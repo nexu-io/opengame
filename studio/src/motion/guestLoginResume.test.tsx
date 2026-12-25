@@ -189,6 +189,9 @@ function stubGameApi(failFirstChat = false) {
 }
 
 it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot as general Super Agent without forcing game mode after %s', async entry => {
+  // Exercise the standard Home brief outside the year-end models-first layout.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   const guest = entry === 'guest sign-in' || entry === 'cancelled sign-in';
@@ -200,7 +203,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   await mountApp();
   const findHomePromptInput = () =>
     host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
-      'textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]',
+      'textarea[aria-label="Create anything"]',
     )!;
   const input = findHomePromptInput();
   const prompt = 'Race gliders through a canyon.';
@@ -210,7 +213,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const send = () => host.querySelector<HTMLButtonElement>(
-    '.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]',
+    '.om-home-agent button[aria-label="Send"]',
   )!;
   let expectedKey: string | undefined;
   if (guest) {
@@ -265,6 +268,9 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
 });
 
 it('restores a legacy Home auto-resume draft without sending or navigating', async () => {
+  // Exercise the standard Home brief outside the year-end models-first layout.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   setCloudAuthHint('authenticated');
@@ -279,7 +285,7 @@ it('restores a legacy Home auto-resume draft without sending or navigating', asy
   await settle();
   expect(location.pathname).toBe('/explore');
   expect(host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
-    '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]',
+    '.om-home-agent-input',
   )?.value).toBe(prompt);
   expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
   expect(writes).toEqual([]);

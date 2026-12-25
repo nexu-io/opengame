@@ -191,15 +191,9 @@ export const V2_PAGE_SCENES = [
   'overview',
   'search',
   'other',
-  'image',
-  'audio',
-  'website',
-  'deck',
-  'document',
-  'coding',
-  'research',
-  'visualization',
-  'workflows', 'model_hub', 'plugins',
+  'image', 'audio', 'website', 'deck', 'document',
+  'prototype', 'mobile_app', 'poster', 'web_clone', 'live_artifact', 'webgl',
+  'coding', 'research', 'visualization', 'workflows', 'model_hub', 'plugins',
 ] as const;
 export type V2PageScene = (typeof V2_PAGE_SCENES)[number];
 
@@ -397,12 +391,10 @@ export const V2_ELEMENTS = [
   'random_inspiration',
   'use_preset',
   'remix_style',
-  'new_task',
-  'select_task',
-  'toggle_sidebar',
-  'brand_logo',
-  'open_account',
-  'toggle_theme',
+  // Workspace navigation
+  'new_task', 'select_task', 'toggle_sidebar', 'brand_logo',
+  'github_link', 'nav_explore', 'nav_mcp', 'nav_studio', 'nav_media',
+  'open_account', 'toggle_theme',
   'approve_action',
   'always_allow_action',
   'reject_action',
@@ -445,7 +437,7 @@ export const V2_ELEMENTS = [
   'toggle_setting',
   'manage_api_tokens',
   'cursor_deeplink',
-  'card', 'open_external', 'install_plugin',
+  'card', 'open_external', 'install_plugin', 'design_module_select', 'design_format_select', 'image_scene_select',
 ] as const;
 export type V2Element = string;
 
@@ -459,23 +451,10 @@ export const V2_NAV_TARGETS = [
 export type V2NavTarget = string;
 
 export const V2_OPTION_VALUES = [
-  'all',
-  'game',
-  'motion',
-  'video',
-  'design',
-  'ppt',
-  'prototype',
-  'website',
-  'template',
-  'skill',
-  'community',
-  'latest',
-  'popular',
-  'trending',
-  'recommended',
-  'likes',
-  'plays',
+  'all', 'game', 'motion', 'video', 'design', 'ppt', 'prototype', 'website',
+  'image', 'html', 'mobile_app', 'deck', 'document', 'poster', 'web_clone', 'live_artifact', 'webgl',
+  'text_to_image', 'image_edit', 'remove_background', 'relight', 'image_blend',
+  'template', 'skill', 'community', 'latest', 'popular', 'trending', 'recommended', 'likes', 'plays',
   'on',
   'off',
   'like_add',
@@ -814,12 +793,9 @@ export const V2_WORK_SUB_CATEGORIES = [
   'explainer',
   'ui_showcase',
   'brand_intro',
-  // PPT / Prototype / Website / Design
-  'pitch_deck',
-  'landing_page',
-  'web_app',
-  'poster_banner',
-  'other',
+  // PPT / Prototype / Website / Design (`pitch_deck` retained for schema-lock compatibility; emit `deck` for slides)
+  'prototype', 'mobile_app', 'deck', 'document', 'web_clone', 'live_artifact', 'webgl', 'image_design',
+  'pitch_deck', 'landing_page', 'web_app', 'poster_banner', 'other',
 ] as const;
 export type V2WorkSubCategory = (typeof V2_WORK_SUB_CATEGORIES)[number];
 

@@ -24,7 +24,7 @@ function gameCardAt(target: EventTarget | null) {
 
 export { computeColumnWindow, computeMasonryLayout } from './gameMasonryLayout';
 export type { MasonryColumnEntry, MasonryColumnLayout, MasonryColumnWindow, MasonryLayout } from './gameMasonryLayout';
-export { interleavePortrait } from '../../../../shared/game-gallery';
+export { orderGameGalleryDefault } from '../../../../shared/game-gallery';
 
 export const VIEWPORT_AUTOPLAY_DELAY_MS = 650;
 export const VIEWPORT_AFTER_SCROLL_DELAY_MS = 300;

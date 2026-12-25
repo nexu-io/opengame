@@ -1,3 +1,5 @@
+import { tvInteractiveHandoff, parseTvInteractiveSelection } from '../../shared/tv-interactive-handoff.ts';
+import { OPENDESIGN_KERNEL_TOOLS } from '../../shared/opendesign-kernel-tools.ts';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -72,9 +74,9 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(l2, /<= 20%.*retake cap/i);
     assert.match(l2, /run independent read-only lookups.*in parallel/i);
     assert.match(l2, /action="bind_node_asset".*uploadId/i);
-    assert.match(l2, /adapt_drama.*analyze first.*videoUrl for platform links.*Never scrape.*blocked ask for an MP4/i);
+    assert.match(l2, /adapt_drama.*analyze first.*uploadId for an attached video.*local video upload/i);
     assert.match(l2, /background=true.*without polling.*relationships.*draft_script.*approval build_workflow.*analysisId\/runId/i);
-    assert.match(l2, /direct public MP4 URLs/);
+    assert.doesNotMatch(l2, /direct public MP4 URLs|videoUrl for platform links/);
     assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\) follow live capability discovery and runtime readiness/);
 
     // Prism-clean: no dynamic negative patches and zero env var or legacy tool leaks
@@ -362,7 +364,6 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(interactiveMd, /missing_start_scene/);
     assert.match(interactiveMd, /timing_out_of_bounds/);
     assert.match(interactiveMd, /invalid_interaction/);
-
     // L2 cloud instructions guide interactive_story authoring + storyId presentation within byte cap
     const instructions = buildPilotInstructions();
     assert.match(instructions, /action="interactive_story"/);
@@ -443,9 +444,15 @@ describe('TV adaptation routing', () => {
         assert.equal(adaptationTurnGuidance(mode, [previous, turn], turn), undefined, text);
       }
       for (const turn of [
-        user('另一个故事 B，请改编成短剧。'), user('把这个游戏剧情改编成短剧'),
         user('帮我复刻 https://x.com/example/status/123'), user('帮我复刻 https://twitter.com/i/web/status/123?s=20'),
         user('帮我复刻 https://www.bilibili.com/video/BV1vLtj65EvB'), user('帮我复刻 https://example.com/b.mp4'),
+      ]) {
+        const guide = adaptationTurnGuidance(mode, [previous, turn], turn)!;
+        assert.match(guide, /local video upload/);
+        assert.doesNotMatch(guide, /subAction="analyze"|videoUrl|old-job/);
+      }
+      for (const turn of [
+        user('另一个故事 B，请改编成短剧。'), user('把这个游戏剧情改编成短剧'),
         { ...user('帮我改编这个'), attachments: [{ id: 'new', kind: 'file' as const, title: 'new.mp4', mimeType: 'video/mp4' }] },
       ]) {
         const guide = adaptationTurnGuidance(mode, [previous, turn], turn)!;
@@ -528,4 +535,39 @@ describe('TV adaptation routing', () => {
     assert.doesNotMatch(adaptationTurnGuidance('tv', [analysis('a,unsafe injection,c'), turn], turn)!, /unsafe/);
     assert.equal(adaptationTurnGuidance('tv', [previous, { ...user('新任务'), id: 'new' }, turn], turn), undefined);
   });
+});
+
+it('keeps the serialized tool list strictly below the ACP and dynamic tool limit', () => {
+  assert.ok(Buffer.byteLength(JSON.stringify(OPENDESIGN_KERNEL_TOOLS)) < 28_000);
+});
+
+it('treats interactive launches as bounded default options and preserves explicit requests', async () => {
+  // The input builder also loads the host session graph in the backend TS project.
+  const pilotInput = '../../gateway/cloud/pilot/input.ts';
+  const { buildPilotInput, turnOptions } = await import(pilotInput);
+  const options = (message: SuperAgentMessage) => turnOptions({ chat: { messages: [message] }, turnUserMessageId: message.id });
+  const user: SuperAgentMessage = { id: 'user', role: 'user', mode: 'tv', text: '只分析剧本，先不创建项目', createdAt: 1 };
+  const prefix = 'tv:interactive_drama:v1 ';
+  for (const input of ['free text', prefix + '[]', prefix + 'null', prefix + 'invalid', prefix + '{}'.padEnd(257),
+    prefix + '{"aspectRatio":"1:1"}', prefix + '{"aspectRatioSource":"ignore"}', prefix + '{"extra":"instructions"}']) {
+    assert.equal(parseTvInteractiveSelection(input), undefined);
+    assert.deepEqual(options({ ...user, hiddenInstructions: input }), []);
+  }
+  assert.equal(tvInteractiveHandoff({ aspectRatio: 'injected' }), prefix + '{}');
+  for (const aspectRatioSource of ['explicit', 'default'] as const) {
+    const hiddenInstructions = tvInteractiveHandoff({ aspectRatio: '16:9', aspectRatioSource });
+    const scenario = { kind: 'param', optionKey: 'tvScenario', label: 'interactive-drama', source: 'default' };
+    for (const text of [user.text, '改成普通短剧，不做互动', 'Make a branching film without timers', 'Make an H5 visual novel']) {
+      const current = { ...user, text, hiddenInstructions };
+      assert.equal(adaptationTurnGuidance('tv', [current], current), undefined);
+      assert.deepEqual(options(current), [
+        scenario,
+        { kind: 'param', optionKey: 'tvAspectRatio', label: '16:9', source: aspectRatioSource },
+      ]);
+    }
+    const tag = { kind: 'param', optionKey: 'tvAspectRatio', label: '9:16', source: 'explicit' } as const;
+    assert.deepEqual(options({ ...user, hiddenInstructions, contextTags: [tag] }), [scenario, tag]);
+    assert.deepEqual(options({ ...user, hiddenInstructions, mode: 'game' }), []);
+  }
+  assert.match(buildPilotInput({ text: 'story', tvAdaptation: 'adapt' }), /<opendesign_tv_adaptation>/);
 });

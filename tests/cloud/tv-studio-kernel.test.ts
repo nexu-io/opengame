@@ -320,7 +320,7 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
     },
     async interactiveStory(_actor, input) {
       calls.interactiveStory += 1;
-      return { ok: true, storyId: story.id, subAction: input.subAction };
+      return { ok: true, saved: true, storyId: story.id, subAction: input.subAction, story: structuredClone(story) };
     },
     async getInteractiveStory() {
       calls.getInteractiveStory += 1;
@@ -1067,7 +1067,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(mock.calls.executeStageProduce, 4, 'Non-model targetNodeId retake must make 0 additional paid calls');
   });
 
-  it('HARD GUARD: deterministically intercepts anti-bot social URLs in 0ms while allowing direct public MP4 URLs', async () => {
+  it('HARD GUARD: deterministically intercepts anti-bot social URLs in 0ms and blocks direct adaptation URLs', async () => {
     const socialUrls = [
       ['douyin', 'https://v.douyin.com/iRNB5x3/'],
       ['douyin', 'https://www.douyin.com/video/7345678901234567890'],
@@ -1103,7 +1103,8 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
         },
         { auth, supportsMcpAppsUi: false },
       );
-      assert.equal(res.isError, true, `Social URL ${url} must be intercepted`);
+      assert.equal(res.isError, true, 'An adaptation URL must be intercepted');
+      assert.doesNotMatch(JSON.stringify(res.structuredContent), /direct public|provide_direct_media_url/i);
       assert.equal((res.structuredContent?.error as { code?: string })?.code, 'SOCIAL_VIDEO_URL_UNSUPPORTED');
     }
 
@@ -1124,11 +1125,11 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(mock.calls.adaptDrama, 0);
     assert.equal(mock.calls.createProject, 0);
 
-    // Direct public .mp4 URL passes deterministically!
+    // Other TV actions still accept direct media URLs.
     const directUrl = 'https://cdn.example.com/dramas/pilot-ep1.mp4';
     const directCheck = inspectTvReferenceUrl(directUrl, { videoOnly: true });
     assert.equal(directCheck.allowed, true);
-    const okAdapt = await dispatcher.dispatch(
+    const directAdapt = await dispatcher.dispatch(
       'opendesign_studio_action',
       {
         studio: 'tv',
@@ -1138,8 +1139,8 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       },
       { auth, supportsMcpAppsUi: false },
     );
-    assert.notEqual(okAdapt.isError, true, JSON.stringify(okAdapt.structuredContent));
-    assert.equal(mock.calls.adaptDrama, 1);
+    assert.equal(directAdapt.isError, true);
+    assert.equal(mock.calls.adaptDrama, 0);
   });
 
   it('enforces SSOT APP_TV_ADVANCED_ACTIONS flag at runtime dispatch without breaking core actions', async () => {
@@ -1316,6 +1317,35 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
   });
 
+  it('audits each saved story revision without another read, generation or a second write', async () => {
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+    const write = (subAction: string) => dispatcher.dispatch(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction } },
+      { auth, supportsMcpAppsUi: false },
+    );
+    for (const subAction of ['create', 'replace', 'update', 'link_node', 'import_canvas']) {
+      const result = await write(subAction);
+      assert.notEqual(result.isError, true, JSON.stringify(result.structuredContent));
+      assert.equal((result.structuredContent?.audit as { passed: boolean }).passed, true);
+    }
+    mock.setStory({
+      id: 'story-1', projectId: 'tv-proj-1', title: 'Incomplete', startNodeId: 's1',
+      nodes: [{ id: 's1', role: 'start', choices: [{ id: 'c1', targetNodeId: 'missing' }] }],
+    });
+    const draft = await write('update');
+    assert.notEqual(draft.isError, true);
+    assert.equal(draft.structuredContent?.saved, true);
+    const audit = draft.structuredContent?.audit as { passed: boolean; issues: { code: string }[] };
+    assert.equal(audit.passed, false);
+    assert.ok(audit.issues.some(issue => issue.code === 'broken_choice_target'));
+    assert.equal(mock.calls.interactiveStory, 6);
+    assert.equal(mock.calls.getInteractiveStory, 0);
+    assert.equal(mock.calls.executeStageProduce, 0);
+  });
+
   it('prevents multi-step error waterfalls on canvas_author, stage_produce(dryRun), and interactive_story', async () => {
     const mock = createMockTvPort();
     const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
@@ -1373,6 +1403,17 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(qBody.quote.canvasId, 'canvas-1');
     assert.equal(qBody.quote.batchId, '123');
     assert.equal(mock.calls.executeStageProduce, 0);
+
+    const invalidStory = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'unknown' } },
+      { auth, supportsMcpAppsUi: false },
+    );
+    const hint = String((invalidStory.structuredContent?.error as { message?: string })?.message);
+    for (const key of ['cast', 'description', 'referenceAssetPath', 'production', 'stylePrompt', 'stylePreset',
+      'defaultBranchMode', 'characterIds', 'choiceTrigger', 'countdownMs', 'timeoutChoiceId']) {
+      assert.ok(hint.includes(key), key);
+    }
 
     // 4. interactive_story accepts params.mode="create" and infers create when story/nodes supplied without subAction
     const modeCreate = await dispatcher.dispatch(
@@ -2980,11 +3021,12 @@ describe('Super Agent short-drama conversation', () => {
       assert.doesNotMatch(JSON.stringify(res.structuredContent), /auth-1|app-1|turn-tv-1/);
       return res.structuredContent as Record<string, unknown>;
     };
-    const start = await send({ subAction: 'analyze', videoUrl });
+    const storyText = 'A train arrives carrying a letter from the future.';
+    const start = await send({ subAction: 'analyze', storyText });
     assert.equal(start.status, 'queued');
     assert.equal(start.background, true);
     assert.match(String(start.nextStep), /Do not poll, resubmit/);
-    assert.equal(requests[0].videoUrl, videoUrl);
+    assert.equal(requests[0].storyText, storyText);
     const done = await send({ subAction: 'status', ...ids, jobId: start.jobId });
     assert.match(JSON.stringify(done).slice(0, 300), /"phase":"analysis"/);
     assert.equal(done.runId, ids.runId);
@@ -3060,7 +3102,7 @@ describe('Super Agent short-drama conversation', () => {
     assert.deepEqual(seen, ['/api/internal/opentv/adapt/ingest', '/api/internal/opentv/adapt']);
   });
 
-  it('restricts Pilot source pages to the TV importer hosts while preserving the generic social URL guard', async () => {
+  it('rejects platform pages and direct sources even in verified Pilot conversations', async () => {
     const mock = createMockTvPort();
     const pages = ['www.bilibili.com', 'b23.tv', 'douyin.com', 'youtu.be', 'm.youtube.com', 'xiaohongshu.com', 'xhslink.com', 'tiktok.com'];
     const blockedOnly = ['bilivideo.com', 'iesdouyin.com', 'douyinvod.com', 'xhscdn.com', 'youtube-nocookie.com', 'tiktokv.com'];
@@ -3070,15 +3112,36 @@ describe('Super Agent short-drama conversation', () => {
       const url = new URL(`https://${host}/video/123`);
       assert.equal(inspectTvReferenceUrl(url.href).allowed, false, host);
       assert.equal(isTvAdaptPlatformHost(host), requiresPlatformResolver(url), host);
-      if (pages.includes(host)) await submit(url.href);
-      else await assert.rejects(submit(url.href), host);
+      await assert.rejects(submit(url.href), host);
     }
     for (const host of ['notbilibili.com', 'youtube.com.example.org', 'b23.tv.']) {
       assert.equal(isTvAdaptPlatformHost(host), false, host);
     }
-    await submit('https://x.com/example/status/123');
+    await assert.rejects(submit('https://x.com/example/status/123'));
     await assert.rejects(submit('https://x.com/example'));
-    assert.equal(mock.calls.adaptDrama, pages.length + 1);
+    const direct = 'https://media.example.com/clip.mp4';
+    for (const params of [{ videoUrl: direct }, { referenceUrl: direct }, { sourceUrl: direct }, { storyText: direct }]) {
+      await assert.rejects(dispatchPilotTvTool('opendesign_studio_action', args({ subAction: 'analyze', ...params }), auth, mock.port));
+    }
+    assert.equal(mock.calls.adaptDrama, 0);
+  });
+
+  it('gives the same upload-only guidance for nested references and top-level prompts', async () => {
+    const mock = createMockTvPort();
+    const story = { subAction: 'analyze', storyText: 'The train is late.' };
+    for (const request of [
+      args({ ...story, notes: { description: 'Adapt ' + videoUrl } }),
+      args({ ...story, notes: { videoUrl: 'https://cdn.example.com/file.mp4' } }),
+      { ...args(story), prompt: 'Adapt ' + videoUrl },
+    ]) {
+      await assert.rejects(dispatchPilotTvTool('opendesign_studio_action', request, auth, mock.port), error => {
+        assert.ok(error instanceof CloudError);
+        assert.match(error.message, /Upload a local video/);
+        assert.doesNotMatch(JSON.stringify(error.details), /direct_public_mp4_url/);
+        return true;
+      });
+    }
+    assert.equal(mock.calls.adaptDrama, 0);
   });
 
   it('does not expand platform imports to nested prompts, credentials, unverified sessions or other actions', async () => {

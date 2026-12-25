@@ -99,6 +99,23 @@ describe('OPEND-7955 static scriptless preview visibility', () => {
     expect(styleIdx).toBeLessThan(srcDoc.lastIndexOf('</body>'));
   });
 
+  it('neutralizes executable script tags in static srcdoc previews without shifting DOM positions or touching data scripts', () => {
+    const sourceHtml = [
+      '<html><head>',
+      '<script type="application/json" id="seed">{"a":1}</script>',
+      '<script type="module" src="./app.js"></script>',
+      '</head><body>',
+      '<script>window.__ran = true;</script>',
+      '<main class="reveal">Hi</main>',
+      '</body></html>',
+    ].join('');
+    const srcDoc = buildStaticPreviewSrcDoc(sourceHtml, policy);
+    expect(srcDoc).toContain('<script type="application/json" id="seed">{"a":1}</script>');
+    expect(srcDoc).toContain('<script type="text/plain" data-od-static-script="1">window.__ran = true;</script>');
+    expect(srcDoc).not.toContain('src="./app.js"');
+    expect(srcDoc).toContain('<script type="text/plain" data-od-static-script="1"></script>');
+  });
+
   it('marks the injected static preview style element as non-visual-editable', () => {
     const styleEl = document.createElement('style');
     styleEl.setAttribute(STATIC_PREVIEW_STYLE_ATTR, '1');

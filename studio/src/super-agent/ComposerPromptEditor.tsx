@@ -245,6 +245,9 @@ function EditorPlugins({
 }
 
 type ComposerExample = {
+  placeholderPrefix?: string;
+  /** Display-only wording around the prompt. Tab inserts only text. */
+  placeholderText?: string;
   text: string;
   hint: string;
   onAccept?: () => void;
@@ -257,6 +260,7 @@ export type ComposerPromptEditorProps = {
   disabled?: boolean;
   mentionMenuOpen?: boolean;
   onMenuKey?: (action: MenuKeyAction) => void;
+  onFocus?: () => void;
   onChange: (snapshot: ComposerSnapshot) => void;
   onTriggerChange: (trigger: ComposerMentionTrigger) => void;
   onSubmit?: (oppositeFollowUp: boolean) => void;
@@ -270,13 +274,16 @@ export type ComposerPromptEditorProps = {
 // to the same editor. History and input handling are live from the first key.
 export function ComposerPromptEditor({
   editorRef, children, ariaLabel, placeholder, example, disabled = false, mentionMenuOpen = false,
-  onMenuKey, onChange, onTriggerChange, onSubmit, onPasteFiles, onRestoreMentions,
+  onMenuKey, onFocus, onChange, onTriggerChange, onSubmit, onPasteFiles, onRestoreMentions,
 }: ComposerPromptEditorProps) {
   const handoff = useContext(ComposerHandoff);
   const [transfer] = useState(() => handoff && !handoff.consumed ? handoff : null);
   const [existing] = useState(() => transfer?.editor);
   const [isEmpty, setIsEmpty] = useState(true);
 
+  const prefix = example?.placeholderPrefix ? example.placeholderPrefix + ' ' : '';
+  const exampleBody = example?.placeholderText ?? example?.text;
+  const exampleLabel = example ? prefix + exampleBody : undefined;
   const visibleExample = isEmpty && !disabled ? example : undefined;
   const tabExample = mentionMenuOpen ? undefined : visibleExample;
 
@@ -300,12 +307,13 @@ export function ComposerPromptEditor({
         contentEditable={
           <ContentEditable
             className="om-sa-composer-editor"
+            onFocus={onFocus}
             aria-label={ariaLabel}
             aria-multiline="true"
             aria-disabled={disabled ? 'true' : undefined}
             aria-keyshortcuts={tabExample ? 'Tab' : undefined}
-            aria-description={tabExample ? `${tabExample.text} ${tabExample.hint}` : visibleExample?.text}
-            data-placeholder={example?.text ?? placeholder}
+            aria-description={visibleExample ? (tabExample ? `${exampleLabel} ${tabExample.hint}` : exampleLabel) : undefined}
+            data-placeholder={exampleLabel ?? placeholder}
             spellCheck
           />
         }
@@ -313,7 +321,7 @@ export function ComposerPromptEditor({
           <div className="om-sa-composer-placeholder" aria-hidden="true">
             {visibleExample ? (
               <>
-                <span className="om-sa-example-text">{visibleExample.text}</span>
+                <span className="om-sa-example-text">{exampleLabel}</span>
                 {tabExample && (
                   <span className="om-sa-example-hint">
                     {tabExample.hint.split(/(\bTab\b)/).map((part, index) =>

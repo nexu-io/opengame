@@ -88,7 +88,7 @@ function setup(platform = false) {
     return { rowCount: 1, rows: [] };
   };
   const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
-  const routes = adapt(db, async ticket => { tickets.push(ticket); }, undefined, false, platform);
+  const routes = adapt(db, async ticket => { tickets.push(ticket); }, undefined, false, platform ? 'platform' : 'uploads');
   const storage = { exists: async () => false, put: async () => {} } as unknown as Storage;
   const app = internalSuperAgentRoutes(db, 'service', { storage, adaptation: {
     routes, membership: async (user, ws) => user === 'auth-alice' && ws === 'ws' ? actor : null,
@@ -184,7 +184,11 @@ it('uses the same platform flag and public resolver, and never returns raw worke
   syncBuiltinESMExports();
   t.after(() => { dnsMock.mock.restore(); syncBuiltinESMExports(); });
   const videoUrl = 'https://www.bilibili.com/video/BV1xx411c7mD?p=2';
-  assert.equal((await setup().post('analyze', { videoUrl })).status, 422);
+  for (const params of [{ videoUrl }, { referenceUrl: videoUrl }, { videoUrl: 'https://cdn.example.com/v.mp4' }]) {
+    const session = setup();
+    assert.equal((await session.post('analyze', params)).status, 422);
+    assert.equal(session.tickets.length, 0);
+  }
   const { db, post, tickets, jobs, grants } = setup(true);
   assert.equal((await post('analyze', { videoUrl: 'https://mixed.bilibili.com/video' })).status, 422);
   const first = await (await post('analyze', { videoUrl })).json();

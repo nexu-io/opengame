@@ -146,7 +146,7 @@ export type YearEndV2Entry = keyof typeof YEAR_END_V2;
 export function reportYearEndViewV2(entry: YearEndV2Entry, page: V2Page, entryId: string, ctx: V2ClientEventContext = {},
   ids: { work_id?: string; template_id?: string } = {}) {
   const { area, element, hook_id } = YEAR_END_V2[entry];
-  trackV2ElementViewed({ page, area, element, hook_id, entry_id: sanitizeV2EntityId(entryId), ...ids }, { ...ctx, viewKey: entryId });
+  return trackV2ElementViewed({ page, area, element, hook_id, entry_id: sanitizeV2EntityId(entryId), ...ids }, { ...ctx, viewKey: entryId });
 }
 
 /** v2 click on a Year-End entry, with the entry_id of its exposure. */

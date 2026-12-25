@@ -569,7 +569,8 @@ export function createNodeTracking<const R extends Registry>(options: {
   registry: R; identity: Identity; host?: string; token?: string; tracert?: { endpoint: string; spmA: string | number } | null;
   appVersion: string; appCommit?: string; device?: () => Promise<DeviceIdentity>;
   env: 'development' | 'test' | 'production'; testRunId?: string; entrypoint: Entry;
-  enabled: boolean; timeoutMs?: number; flushIntervalMs?: number; maxQueue?: number; geoip?: boolean; source?: () => string | null; isEnabled?: () => boolean;
+  enabled: boolean; timeoutMs?: number; flushIntervalMs?: number; maxQueue?: number; geoip?: boolean; source?: () => string | null;
+  resolveEventIdentity?: (event: PendingEvent) => PosthogEventIdentity | undefined; isEnabled?: () => boolean;
   fetch?: typeof fetch;
 }) {
   const posthogEnabled = options.enabled && Boolean(options.host) && Boolean(options.token);

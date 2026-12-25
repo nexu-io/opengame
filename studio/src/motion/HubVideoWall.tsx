@@ -76,7 +76,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
   const shown = useMemo(() => {
     const byCategory = videos.filter(video => filter === 'all' || video.category === filter);
     const trimmed = query.trim();
-    if (!trimmed) return [...byCategory].sort((a, b) => b.views - a.views);
+    if (!trimmed) return byCategory;
     return rankSearchResults(byCategory, trimmed, video => ({
       id: video.id,
       title: t(video.title),
@@ -115,7 +115,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
 
   return <section className="om-hub-videos" aria-label={t('Made with {model}', { model: title })}>
     <div className="om-discovery-heading"><div className="om-hub-video-title">
-      <h2 className="om-subtitle">{t('Made with {model}', { model: title })}</h2><span className="om-hub-video-sort">{xMark}{t('Ranked by X popularity')}</span>
+      <h2 className="om-subtitle">{t('Made with {model}', { model: title })}</h2><span className="om-hub-video-sort"><RiSparklingLine size={12} />{t('Featured showcase')}</span>
     </div>
       <div className="om-hub-video-filters">
       <nav className="om-choice-tabs" aria-label={t('Filter videos')}>{tabs.map(([id, label]) => <Button variant="plain" key={id} className="om-nav-item" aria-pressed={filter === id}

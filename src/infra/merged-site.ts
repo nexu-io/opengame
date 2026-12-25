@@ -6,6 +6,7 @@
  *
  * The trusted header's name and its check live only here so the platform contract can change in one place.
  */
+import type { IncomingMessage } from 'node:http';
 import { z } from 'zod';
 import { normalizeHostForOrigin, resolveIncomingRequestHost } from './request-host.ts';
 import {
@@ -114,6 +115,17 @@ export function validateMergedSiteConfig(config: MergedSiteConfig, productionClo
     throw new Error(`INVALID_CONFIG: APP_MERGED_SITE_ORIGIN requires a trusted gateway (TRUST_PROXY_HOPS > 0) that sets ${MERGED_SITE_ORIGIN_HEADER}.`);
   }
   return config.APP_MERGED_SITE_ORIGIN;
+}
+
+export function directApplicationHost(request: Request, expectedHost: string, incoming?: IncomingMessage): boolean {
+  if (request.headers.get('host') !== expectedHost) return false;
+  if (incoming?.rawHeaders) {
+    const hosts = incoming.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === 'host');
+    if (hosts.length !== 1) return false;
+  }
+  const forwarded = request.headers.get('x-forwarded-host');
+  return !request.headers.has(MERGED_SITE_ORIGIN_HEADER) &&
+    (forwarded === null || forwarded === expectedHost);
 }
 
 /** The build segment of public asset paths; it only has to change when the build does. */

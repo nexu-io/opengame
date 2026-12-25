@@ -4,17 +4,27 @@ import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { Database } from '../db/client.ts';
 import {
   trackingTurnRuns,
+  trackingWorks,
   workFeedback,
   workUsableMilestones,
 } from '../db/schema/tracking-v2.ts';
-import type {
-  V2CorrectionKind,
-  V2IntentStage,
-  V2LabelFailureType,
-  V2SampleReason,
-  V2WorkSubCategory,
+import {
+  V2_WORK_SUB_CATEGORIES,
+  type V2CorrectionKind,
+  type V2IntentStage,
+  type V2LabelFailureType,
+  type V2SampleReason,
+  type V2WorkSubCategory,
 } from '../../tracking/v2/enums.ts';
 import type { TurnColdArchiveRecord } from './turn-cold-archive.ts';
+
+const VALID_WORK_SUB_CATEGORIES: ReadonlySet<string> = new Set(V2_WORK_SUB_CATEGORIES);
+
+function normalizeWorkSubCategory(value: unknown): V2WorkSubCategory | undefined {
+  return typeof value === 'string' && VALID_WORK_SUB_CATEGORIES.has(value)
+    ? (value as V2WorkSubCategory)
+    : undefined;
+}
 
 const QUERY_CHUNK_SIZE = 500;
 const DEFAULT_ABANDONED_AFTER_MS = 24 * 60 * 60_000;
@@ -218,13 +228,42 @@ export async function enrichTurnArchiveRecordsForLabeling(
     }
   }
 
-  return input.records.map((record) => ({
-    ...record,
-    has_negative_feedback:
-      negativeFeedbackTurnIds.has(record.turn_id) || Boolean(record.has_negative_feedback),
-    is_abandoned_session:
-      abandonedChatIds.has(record.chat_id) || Boolean(record.is_abandoned_session),
-  }));
+  // 4. Attach authoritative work_sub_category from tracking_works so offline turn_labeled
+  // stays consistent with the works dimension table instead of relying purely on prompt regexes.
+  const allWorkIds = [...new Set(input.records.map((r) => r.work_id).filter((id): id is string => Boolean(id)))];
+  const workSubCategoryByWorkId = new Map<string, V2WorkSubCategory>();
+  for (const chunk of chunkValues(allWorkIds)) {
+    const workRows = await input.db
+      .select({
+        workId: trackingWorks.workId,
+        workSubCategory: trackingWorks.workSubCategory,
+      })
+      .from(trackingWorks)
+      .where(inArray(trackingWorks.workId, chunk));
+
+    for (const row of workRows) {
+      const subCategory = normalizeWorkSubCategory(row.workSubCategory);
+      if (row.workId && subCategory) {
+        workSubCategoryByWorkId.set(row.workId, subCategory);
+      }
+    }
+  }
+
+  return input.records.map((record) => {
+    // Preserve an explicit turn-level work_sub_category persisted at turn finish (e.g. an Image Artwork turn
+    // in a chat that also holds an earlier deck project); otherwise backfill from tracking_works.
+    const workSubCategory =
+      normalizeWorkSubCategory(record.work_sub_category) ??
+      (record.work_id ? workSubCategoryByWorkId.get(record.work_id) : undefined);
+    return {
+      ...record,
+      ...(workSubCategory ? { work_sub_category: workSubCategory } : {}),
+      has_negative_feedback:
+        negativeFeedbackTurnIds.has(record.turn_id) || Boolean(record.has_negative_feedback),
+      is_abandoned_session:
+        abandonedChatIds.has(record.chat_id) || Boolean(record.is_abandoned_session),
+    };
+  });
 }
 
 export interface TurnLabelClassification {
@@ -334,20 +373,37 @@ export const heuristicTurnClassifier: TurnClassifier = {
       failureType = 'incomplete';
     }
 
-    let workSubCategory: V2WorkSubCategory | undefined;
-    if (record.work_type === 'game') {
-      if (/(?:puzzle|match|2048|sudoku|益智|消除|解谜)/i.test(text)) workSubCategory = 'puzzle';
-      else if (/(?:shoot|bullet|space|射击|飞机)/i.test(text)) workSubCategory = 'shooter';
-      else if (/(?:platform|jump|mario|跑酷|跳跃)/i.test(text)) workSubCategory = 'platformer';
-      else if (/(?:card|chess|poker|卡牌|棋)/i.test(text)) workSubCategory = 'card_board';
-      else if (/(?:tower|strategy|rts|塔防|策略)/i.test(text)) workSubCategory = 'strategy';
-      else if (/(?:rpg|dungeon|冒险|角色扮演)/i.test(text)) workSubCategory = 'rpg';
-      else workSubCategory = 'arcade';
-    } else if (record.work_type === 'motion') {
-      if (/(?:promo|launch|product|宣传|发布)/i.test(text)) workSubCategory = 'product_promo';
-      else if (/(?:chart|data|数据)/i.test(text)) workSubCategory = 'data_story';
-      else if (/(?:short|tiktok|reels|短视频)/i.test(text)) workSubCategory = 'social_short';
-      else workSubCategory = 'explainer';
+    let workSubCategory: V2WorkSubCategory | undefined = normalizeWorkSubCategory(record.work_sub_category);
+    if (!workSubCategory) {
+      if (record.work_type === 'game') {
+        if (/(?:puzzle|match|2048|sudoku|益智|消除|解谜)/i.test(text)) workSubCategory = 'puzzle';
+        else if (/(?:shoot|bullet|space|射击|飞机)/i.test(text)) workSubCategory = 'shooter';
+        else if (/(?:platform|jump|mario|跑酷|跳跃)/i.test(text)) workSubCategory = 'platformer';
+        else if (/(?:card|chess|poker|卡牌|棋)/i.test(text)) workSubCategory = 'card_board';
+        else if (/(?:tower|strategy|rts|塔防|策略)/i.test(text)) workSubCategory = 'strategy';
+        else if (/(?:rpg|dungeon|冒险|角色扮演)/i.test(text)) workSubCategory = 'rpg';
+        else workSubCategory = 'arcade';
+      } else if (record.work_type === 'motion') {
+        if (/(?:promo|launch|product|宣传|发布)/i.test(text)) workSubCategory = 'product_promo';
+        else if (/(?:chart|data|数据)/i.test(text)) workSubCategory = 'data_story';
+        else if (/(?:short|tiktok|reels|短视频)/i.test(text)) workSubCategory = 'social_short';
+        else workSubCategory = 'explainer';
+      } else if (record.work_type === 'ppt') {
+        workSubCategory = 'deck';
+      } else if (record.work_type === 'website') {
+        workSubCategory = /(?:clone|rebuild|复刻|克隆|还原.*网)/i.test(text) ? 'web_clone' : 'landing_page';
+      } else if (record.work_type === 'prototype') {
+        if (/(?:mobile[\s-]*app|ios|android|phone|手机端|移动应用|小程序界面)/i.test(text)) workSubCategory = 'mobile_app';
+        else if (/(?:webgl|shader|3d|three\.?js|粒子)/i.test(text)) workSubCategory = 'webgl';
+        else if (/(?:live[\s-]*artifact|data\.json|实时数据|动态数据看板)/i.test(text)) workSubCategory = 'live_artifact';
+        else workSubCategory = 'prototype';
+      } else if (record.work_type === 'design') {
+        if (/(?:resume|report|document|cv|paper|简历|报告|文档|排印)/i.test(text)) workSubCategory = 'document';
+        else if (/(?:poster|banner|cover|海报|横幅|封面)/i.test(text)) workSubCategory = 'poster_banner';
+        else workSubCategory = 'image_design';
+      } else if (record.studio === 'design' && record.work_type === 'none') {
+        workSubCategory = 'image_design';
+      }
     }
 
     const hasUnmetTemplateNeed = /(?:template|模板|没有.*模板|缺少.*模板)/i.test(text);

@@ -1,7 +1,7 @@
 import { usePlayheadPosition } from './playhead';
 import { useStore, type StoreApi } from 'zustand';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import RiAnchorLine from 'open-design-ui/icons/anchor-line';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAlignItemLeftLine from 'open-design-ui/icons/align-item-left-line';
@@ -28,6 +28,7 @@ import { Slider } from 'open-design-ui/slider';
 import { cn } from 'open-design-ui/cn';
 import { timelineThumbnailUrl } from '@shared/asset-urls';
 import { api } from '@/api/client';
+import { getSignedCacheVersion, subscribeSignedAssets } from '@/api/cloudAssetCache';
 import { useAppStore } from '@/store/useAppStore';
 import type {
   EditorSubtitleItem,
@@ -120,6 +121,8 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
   const subtitleTrackHidden = timeline.burnSubtitles === false;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  // Re-render timeline clip thumbnails immediately once cloud signing or renewal populates cache.
+  useSyncExternalStore(subscribeSignedAssets, getSignedCacheVersion, getSignedCacheVersion);
   useEffect(() => {
     if (selection?.kind === 'clip' && missingClipIds.has(selection.id)) {
       scrollContainerRef.current?.querySelector('.otv-ve-clip.is-selected.is-missing')

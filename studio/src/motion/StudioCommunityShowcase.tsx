@@ -54,26 +54,6 @@ function parseVideoRatio(ratio: string): number {
   return Math.max(0.56, Math.min(2.35, w / h));
 }
 
-/** Visually rich 3D & cinematic Gemini 4 scenes prioritized ahead of text-heavy dashboards or minimal diagrams. */
-const GEMINI_VISUAL_PRIORITY: readonly string[] = [
-  'x-18', // Golden wooden pagoda 3D complex
-  'x-34', // Black hole event horizon in three.js
-  'x-17', // 3D wizard chess
-  'x-4',  // Gemini neon launch film
-  'x-19', // Desk photo to playable 3D racer
-  'x-21', // Procedural future gunship
-  'x-37', // Mechanical eye explosion
-  'x-44', // Yonkers mech walking across NYC
-  'x-16', // 534 paintings generated in code
-  'x-47', // Victorian carriage 3D interactive
-  'x-25', // Synthwave mini golf
-  'x-38', // Radial engine cutaway
-  'x-13', // 3D kinetic type with music
-  'x-14', // Pixel CAD exploded view
-  'x-36', // Electric motor cinematic explainer
-];
-const geminiPriorityRank = new Map(GEMINI_VISUAL_PRIORITY.map((id, idx) => [id, idx]));
-
 /** Weighted model sequence for Video Community "All" so top rows open with flagship cinema VFX before weaving in 3D/code showcases. */
 const VIDEO_ALL_SEQUENCE: readonly MediaShowcaseHubId[] = [
   'happywan', 'seedance-2-5', 'seedance-2-6', 'happywan', 'seedance-2-5', 'seedance-2-6', 'gemini-4',
@@ -98,14 +78,7 @@ function hubShowcaseEntries(hub: ModelHub, target: MediaShowcaseHubTarget, isZh:
     }));
   }
   if (!hub.videos.length) return [];
-  return [...hub.videos]
-    .sort((a, b) => {
-      const rankA = geminiPriorityRank.get(a.id) ?? Number.POSITIVE_INFINITY;
-      const rankB = geminiPriorityRank.get(b.id) ?? Number.POSITIVE_INFINITY;
-      if (rankA !== rankB) return rankA - rankB;
-      return b.views - a.views;
-    })
-    .map(video => ({
+  return hub.videos.map(video => ({
       id: `${hub.id}-${video.id}`,
       title: video.title,
       tag: video.category,

@@ -51,6 +51,10 @@ export const mcpKernelVersions = ['v1', 'v2'] as const;
 export type McpKernelVersion = typeof mcpKernelVersions[number];
 export const kernelStudioIds = ['game', 'design', 'motion', 'media'] as const;
 export type KernelStudioId = typeof kernelStudioIds[number];
+export const designScenarioIds = [
+  'prototype', 'mobile-app', 'deck', 'document', 'poster', 'web-clone', 'live-artifact', 'webgl', 'image',
+] as const;
+export type DesignScenarioTelemetry = typeof designScenarioIds[number];
 export const mcpCallerSurfaces = ['external_mcp', 'studio_super_agent', 'studio_asset_chat'] as const;
 export type McpCallerSurface = typeof mcpCallerSurfaces[number];
 
@@ -228,6 +232,7 @@ export const toolDimensions = {
   action: [...new Set(Object.values(actionSets).flat())],
   target: targets,
   modality: mediaModalities,
+  design_scenario: designScenarioIds,
   capability_id: 'code',
   dry_run: 'boolean',
   executor_kind: capabilityExecutorKinds,
@@ -344,7 +349,7 @@ export const invalidFields = [
   'skillId',
   // OpenDesign Kernel v2 input fields (kept in sync with shared/opendesign-kernel-tools.ts via unit test)
   'studio', 'kind', 'verifier', 'surface', 'kitId', 'catalogId', 'dimension', 'command', 'length',
-  'canvasId', 'nodeId', 'aspectRatio',
+  'canvasId', 'storyId', 'nodeId', 'aspectRatio',
   'params', 'params.subAction', 'params.delayMs', 'params.waitForReadyMs', 'params.requireSelfTests', 'params.expectedRevision',
   'params.expectedVersionId', 'params.versionId', 'params.commentId', 'params.expectedCommentRevision',
   'params.text', 'params.status', 'params.anchor', 'params.format', 'params.outputPath', 'params.actions',

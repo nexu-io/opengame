@@ -1297,7 +1297,7 @@ const LEGACY_HOOK_MAP: Readonly<Record<string, V2HookId>> = {
   community_signin: 'onboarding_signin',
   game_remix_signin: 'share_remix',
   settings_subscription: 'workspace_upgrade',
-  mcp_oauth: 'cli_login',
+  mcp_oauth: 'cli_login', mcp_balance_low: 'insufficient_balance_gate', mcp_plan_upgrade: 'plan_tier_gate',
   session_expired_401: 'other_hook',
   silent_sync: 'other_hook',
   game_publish_signin: 'other_hook',

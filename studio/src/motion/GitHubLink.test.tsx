@@ -77,3 +77,11 @@ it('renders the count last seen in this browser on first paint, before the live 
     expect(container.querySelector('a')!.textContent).toBe('111.6K');
   } finally { localStorage.removeItem('opendesign.github-stars'); }
 });
+
+it('shows the last completed thousand in the header and keeps the exact accessible count', async () => {
+  vi.mocked(readRepositoryStars).mockResolvedValue(113987);
+  await act(async () => root.render(<GitHubLink showMilestone />));
+  const link = container.querySelector('a')!;
+  expect(link.textContent).toBe('113K+');
+  expect(link.getAttribute('aria-label')).toContain('113,987');
+});

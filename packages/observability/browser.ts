@@ -1,4 +1,6 @@
 import type * as SentryTypes from '@sentry/react';
+import { AUTH_REQUEST, authSurfaceMounted, canShowAuthForm, protectAuthFetch } from './auth-privacy.ts';
+import { cleanBrowserEnvelope, cleanRequestUrls, excludedSpan } from './browser-urls.ts';
 import { createPageBundleFilter, PAGE_BUNDLE } from './page-bundles.ts';
 import type { ErrorInfo } from 'react';
 import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
@@ -38,6 +40,7 @@ export const PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN = new RegExp(
 
 export interface SentryBrowserSdkLike {
   init: typeof SentryTypes.init;
+  breadcrumbsIntegration?: typeof SentryTypes.breadcrumbsIntegration;
   browserTracingIntegration: typeof SentryTypes.browserTracingIntegration;
   captureException: typeof SentryTypes.captureException;
   captureReactException: typeof SentryTypes.captureReactException;
@@ -125,18 +128,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Keep the i flag so Sentry uses this target directly instead of rebuilding it from source.
+class TraceTarget extends RegExp {
+  override test(url: string): boolean {
+    return !AUTH_REQUEST.test(url) && super.test(url);
+  }
+}
+
 function resolveTracePropagationTargets(
   config: BrowserObservabilityConfig,
 ): Array<string | RegExp> {
   if (config.tracePropagationTargets && config.tracePropagationTargets.length > 0) {
     // Sentry tests custom strings as substrings, against the full URL and,
     // for same-origin requests, the pathname. Exclude redirects in both forms.
-    return config.tracePropagationTargets.map(target => new RegExp(
+    return config.tracePropagationTargets.map(target => new TraceTarget(
       `^(?!(?:https?://[^/?#]+)?${storagePath}).*${escapeRegExp(target)}`, 'i',
     ));
   }
   // A pathname target matches only same-origin requests in the browser SDK.
-  return [new RegExp(`^(?!${storagePath})${apiPrefix}`)];
+  return [new TraceTarget(`^(?!${storagePath})${apiPrefix}`, 'i')];
 }
 
 function resolveBrowserAppName(): string {
@@ -159,7 +169,7 @@ function isEmbeddedPresentation(): boolean {
 }
 
 function enqueueOperation(op: QueuedOperation): void {
-  if (queuedOperations.length >= MAX_QUEUED_BOOT_OPERATIONS) return;
+  if (authSurfaceMounted() || queuedOperations.length >= MAX_QUEUED_BOOT_OPERATIONS) return;
   queuedOperations.push(op);
 }
 
@@ -304,15 +314,49 @@ function initializeSdkInstance(
     // `/t/events` anti-loop filtering, PII scrubbing, session error quota, and live `session_id`
     // linkage are enabled uniformly by default, while also preserving OpenGame's preview-path
     // suppression on transactions (`beforeSendTransaction`).
+    const privateDocument = typeof document !== 'undefined' && canShowAuthForm(document);
     const wrappedSdk: SentryBrowserSdkLike = {
       ...sdk,
+      browserTracingIntegration(options) {
+        // These Sentry metrics include DOM selectors. Tracert keeps the numeric vitals.
+        return sdk.browserTracingIntegration(privateDocument
+          ? { ...options, webVitals: { ignore: ['inp', 'lcp', 'cls'] } }
+          : options);
+      },
       init(initOptions) {
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
+        const resolvedErrorSampleRate =
+          typeof config.errorSampleRate === 'number' && Number.isFinite(config.errorSampleRate)
+            ? Math.min(1, Math.max(0, config.errorSampleRate))
+            : undefined;
+        // Perform non-fatal error sampling before Lens's `initOptions.beforeSend` charges its
+        // per-session error quota (`maxErrorsPerSession = 15`), and keep SDK `sampleRate` at 1
+        // when enabled so Sentry v11 (`Client._processEvent` when `session.status === "ok"`)
+        // neither double-samples nor burns session quota on sampled-out handled errors.
+        const sdkSampleRate =
+          resolvedErrorSampleRate !== undefined ? (resolvedErrorSampleRate <= 0 ? 0 : 1) : undefined;
         renderCrashClient = sdk.init({
           ...initOptions,
-          ...(config.errorSampleRate !== undefined ? { sampleRate: config.errorSampleRate } : {}),
+          ...(sdkSampleRate !== undefined ? { sampleRate: sdkSampleRate } : {}),
+          dataCollection: { ...initOptions.dataCollection, urlQueryParams: false },
+          beforeSendSpan(span) {
+            const accepted = initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span;
+            if (!accepted) {
+              Object.assign(span, { [excludedSpan]: true });
+              return accepted;
+            }
+            return cleanRequestUrls(accepted);
+          },
+          beforeBreadcrumb(crumb, hint) {
+            if (authSurfaceMounted()) return null;
+            return cleanRequestUrls(initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
+          },
           beforeSend(event, hint) {
-            // Drop common browser noise and duplicate bundle failures before Lens charges its session quota.
+            // Drop auth surfaces, browser noise, and duplicate bundle failures before Lens charges its session quota.
+            if (authSurfaceMounted() || AUTH_REQUEST.test(event.request?.url ?? '') ||
+                (typeof event.extra?.url === 'string' && AUTH_REQUEST.test(event.extra.url))) {
+              return null;
+            }
             if (shouldDropBrowserEvent(
               event as unknown as SentryLikeEvent,
               hint as SentryLikeEventHint,
@@ -321,9 +365,25 @@ function initializeSdkInstance(
               return null;
             }
             if (!allowEvent(event)) return null;
+            const bypassSampling =
+              Boolean(
+                hint &&
+                  typeof hint === 'object' &&
+                  '__bypassErrorSampleRate' in hint &&
+                  (hint as { __bypassErrorSampleRate?: unknown }).__bypassErrorSampleRate === true,
+              );
+            if (!bypassSampling && resolvedErrorSampleRate !== undefined) {
+              if (
+                resolvedErrorSampleRate <= 0 ||
+                (resolvedErrorSampleRate < 1 && Math.random() >= resolvedErrorSampleRate)
+              ) {
+                return null;
+              }
+            }
             return initOptions.beforeSend ? initOptions.beforeSend(event, hint) : event;
           },
           beforeSendTransaction(event, hint) {
+            if (AUTH_REQUEST.test(event.request?.url ?? '') || AUTH_REQUEST.test(event.transaction ?? '')) return null;
             if (shouldDropBrowserEvent(
               event as unknown as SentryLikeEvent,
               hint as SentryLikeEventHint,
@@ -336,6 +396,7 @@ function initializeSdkInstance(
               : event;
           },
         });
+        renderCrashClient?.on?.('beforeEnvelope', cleanBrowserEnvelope);
         return renderCrashClient;
       },
     };
@@ -351,6 +412,10 @@ function initializeSdkInstance(
       storageRedirectPaths: [PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN],
       previewOrigin: config.previewOrigin ?? null,
       replay: false,
+      extraIgnoreUrls: [AUTH_REQUEST],
+      // Avoid installing the keypress listener in the first place.
+      extraIntegrations: privateDocument && sdk.breadcrumbsIntegration
+        ? [sdk.breadcrumbsIntegration({ dom: false })] : [],
       captureHttpErrors: {
         enabled: true,
         statusCodes: SENTRY_CAPTURED_HTTP_STATUS_CODES,
@@ -363,6 +428,7 @@ function initializeSdkInstance(
       },
     });
 
+    const previous = globalThis.window?.fetch;
     monitor.init({
       app: resolveBrowserAppName(),
       environment: config.environment,
@@ -372,6 +438,7 @@ function initializeSdkInstance(
         liveIdentityProvider?.() ?? { userId: null, sessionId: null, anonymousId: null },
     });
 
+    protectAuthFetch(previous);
     sdk.setTag('app_surface', 'studio-web');
     sdk.setTag('deployment_mode', config.deploymentMode ?? 'cloud-container');
     if (config.appVersion) sdk.setTag('app_version', config.appVersion);
@@ -471,7 +538,7 @@ export function captureBrowserException(
   error: unknown,
   context: CaptureExceptionContext = {},
 ): string | undefined {
-  if (!enabled) return undefined;
+  if (!enabled || authSurfaceMounted()) return undefined;
   if (!activeSdk) {
     enqueueOperation({ kind: 'exception', error, context });
     return undefined;
@@ -563,14 +630,14 @@ async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
     // Fatal React render-boundary crashes capture at 100% whenever error reporting is enabled
     // (unified with OpenTV cloudSentry), while preserving errorSampleRate <= 0 as a hard kill-switch
     // and still enforcing Lens consent + session error quota via beforeSend.
-    const rawSampleRate = options.sampleRate ?? activeConfig?.errorSampleRate;
+    const rawSampleRate = activeConfig?.errorSampleRate ?? options.sampleRate;
     if (typeof rawSampleRate === 'number' && Number.isFinite(rawSampleRate) && rawSampleRate <= 0) {
       return;
     }
     // Sentry 11 runs beforeSend in captureEvent, upstream of sendEvent.
-    // Apply Lens consent and quota once, then send only the prepared event
-    // without scope attachments, session updates or consecutive deduplication.
-    const allowed = await options.beforeSend?.(event, {});
+    // Apply Lens consent and quota once (bypassing non-fatal error sampling), then send only
+    // the prepared event without scope attachments, session updates or consecutive deduplication.
+    const allowed = await options.beforeSend?.(event, { __bypassErrorSampleRate: true } as never);
     if (allowed && client === renderCrashClient) client.sendEvent(event);
   } catch {
     // Reporting must never interrupt recovery or trigger another exception.
@@ -612,23 +679,25 @@ export function captureStudioRenderCrash(
 }
 
 /**
- * Intentionally reports through `sdk.captureReactException` with SDK-level
- * `options.sampleRate` (`config.errorSampleRate`) rather than bypassing sampling
- * like `captureStudioRenderCrash`: all Studio routes and sections are already
+ * Intentionally reports through `sdk.captureReactException` so non-fatal
+ * `config.errorSampleRate` sampling runs in `beforeSend` ahead of Lens's
+ * per-session error quota rather than bypassing sampling like
+ * `captureStudioRenderCrash`: all Studio routes and sections are already
  * covered by privacy-isolated `captureStudioRenderCrash`
  * (`RouteErrorBoundary` / `SettingsSurfaceBoundary` / `SectionErrorBoundary`),
  * which reports at 100% whenever `errorSampleRate > 0`. Keeping this boundary on
  * `captureReactException` preserves the full React `componentStack`, scope and
- * breadcrumbs, and SDK-level `sampleRate` quota protection (notably for noisy
- * `ReactRootRecoverable` hydration/transition loops), while preserving the
- * existing `sdk.init({ sampleRate: config.errorSampleRate })` contract.
+ * breadcrumbs, and pre-quota error sampling protection (notably for noisy
+ * `ReactRootRecoverable` hydration/transition loops) while keeping SDK
+ * `sampleRate: 1` when enabled (`0` when kill-switched) so Sentry v11 does not
+ * burn session quota on sampled-out events.
  */
 export function captureReactBoundaryError(
   error: Error,
   info: Pick<ErrorInfo, 'componentStack'>,
   boundaryName = 'StudioErrorBoundary',
 ): string | undefined {
-  if (!enabled) return undefined;
+  if (!enabled || authSurfaceMounted()) return undefined;
   if (!activeSdk) {
     enqueueOperation({
       kind: 'react_boundary',
@@ -709,7 +778,7 @@ export function recordPerformanceMetric(
 }
 
 export function addObservabilityBreadcrumb(breadcrumb: ObservabilityBreadcrumbInput): void {
-  if (!enabled) return;
+  if (!enabled || authSurfaceMounted()) return;
   if (!activeSdk) {
     enqueueOperation({ kind: 'breadcrumb', breadcrumb });
     return;

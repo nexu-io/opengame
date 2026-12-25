@@ -22,7 +22,7 @@ function fakeDns(t: TestContext) {
   return resolve.mock;
 }
 
-function fixture(enabled?: boolean) {
+function fixture(mode?: 'direct' | 'platform') {
   const tickets: Ticket[] = [];
   const actor = { workspaceId: 'ws', memberId: 'alice', appUserId: 'alice', writable: true, role: 'owner' };
   const rows = new Map<string, { source_id: string; source_text: string; run_id: string; status: string; blob_sha256?: string }>();
@@ -51,7 +51,7 @@ function fixture(enabled?: boolean) {
     c.set('sessionSecret', 'test');
     await next();
   });
-  app.route('/remake', adapt(db, async ticket => { tickets.push(ticket); }, undefined, false, enabled));
+  app.route('/remake', adapt(db, async ticket => { tickets.push(ticket); }, undefined, false, mode));
   const post = (path: string, data: object) => app.request('/remake/adapt/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   });
@@ -60,7 +60,7 @@ function fixture(enabled?: boolean) {
 
 it('coalesces BV sharing links without combining parts, ranges, members or signed URLs', async t => {
   fakeDns(t);
-  const { post, tickets, actor } = fixture(true);
+  const { post, tickets, actor } = fixture('platform');
   const base = 'https://www.bilibili.com/video/BV1vLtj65EvB';
   const send = (videoUrl: string, startSec = 0) => post('analyze', { videoUrl, startSec });
   await send(base + '/?spm_id_from=feed&vd_source=tracking#share');
@@ -80,7 +80,7 @@ it('coalesces BV sharing links without combining parts, ranges, members or signe
 it('re-analyzes the verified original after a model failure without using an incomplete result', async t => {
   fakeDns(t);
   for (const variant of ['ready', 'missing', 'foreign', 'mismatch', 'force', 'blocked']) {
-    const { post, tickets, rows, blobs } = fixture(true);
+    const { post, tickets, rows, blobs } = fixture('platform');
     await post('analyze', { videoUrl: url });
     const [row] = rows.values();
     row.status = 'failed';
@@ -101,9 +101,25 @@ it('re-analyzes the verified original after a model failure without using an inc
   }
 });
 
-it('keeps platform imports disabled by default while preserving direct file links and their cache keys', async t => {
+it('turns off link capabilities and rejects remote sources before DNS or queueing by default', async t => {
   const dns = fakeDns(t);
-  const { app, post, tickets, rows } = fixture();
+  const { app, post, tickets } = fixture();
+  assert.deepEqual(await (await app.request('/remake/capabilities')).json(),
+    { ytDlp: false, platformImport: false, directMp4Url: false, s3DirectUpload: true, asyncJobs: true });
+  for (const op of ['lookup', 'analyze']) {
+    for (const params of [{ videoUrl: url }, { videoUrl: 'https://media.example/v.mp4' }, { storyText: url }]) {
+      const response = await post(op, params);
+      assert.equal(response.status, 422);
+      assert.deepEqual(await response.json(), { code: 'ADAPT_UPLOAD_REQUIRED' });
+    }
+  }
+  assert.equal(dns.callCount(), 0);
+  assert.equal(tickets.length, 0);
+});
+
+it('preserves direct file cache keys in explicit legacy mode', async t => {
+  const dns = fakeDns(t);
+  const { app, post, tickets, rows } = fixture('direct');
   const response = await app.request('/remake/capabilities');
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(await response.json(), { ytDlp: false, platformImport: false, directMp4Url: true, s3DirectUpload: true, asyncJobs: true });
@@ -119,7 +135,7 @@ it('keeps platform imports disabled by default while preserving direct file link
 
 it('checks the platform allowlist, DNS, credentials and length on both routes before queueing', async t => {
   fakeDns(t);
-  const { post, tickets } = fixture(true);
+  const { post, tickets } = fixture('platform');
   for (const op of ['lookup', 'analyze']) {
     for (const videoUrl of ['https://bilibili.com.example/test', 'https://mixed.bilibili.com/test',
       'https://user@youtu.be/id', 'ftp://b23.tv/test', 'https://b23.tv:22/test', 'https://b23.tv:8080/test', 'https://b23.tv:80/test']) {
@@ -132,7 +148,7 @@ it('checks the platform allowlist, DNS, credentials and length on both routes be
 
 it('passes the platform URL to the Adapt worker and only reuses the same member import', async t => {
   fakeDns(t);
-  const { app, post, tickets, actor, rows } = fixture(true);
+  const { app, post, tickets, actor, rows } = fixture('platform');
   const caps = await (await app.request('/remake/capabilities')).json();
   assert.equal(caps.platformImport, true);
   assert.equal(caps.ytDlp, true);
@@ -164,7 +180,7 @@ it('passes the platform URL to the Adapt worker and only reuses the same member 
 
 it('keeps failed or cancelled imports out of history, lookups and the legacy analysis screen', async t => {
   fakeDns(t);
-  const { app, post, tickets, rows } = fixture(true);
+  const { app, post, tickets, rows } = fixture('platform');
   await post('analyze', { videoUrl: url });
   const [row] = rows.values();
   for (const status of ['failed', 'cancelled', 'queued', 'running']) {

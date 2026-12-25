@@ -1,3 +1,4 @@
+import { SessionActions } from '../contexts/SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -543,6 +544,7 @@ export function GameStudioTopbar({
               />
             </Tooltip>
           )}
+          <SessionActions viewer />
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import { VIDEO_EXT } from '../../../shared/asset-names.ts';
 import { isTvAdaptPlatformPage } from '../../../shared/tv-capabilities.ts';
 import { buildTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
 import { detectIntentFromPrompt, normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent.ts';
+import { parseTvInteractiveSelection } from '../../../shared/tv-interactive-handoff.ts';
 import { parseTvAdaptationPreview, pendingTvAdaptation, TV_BACKGROUND_GUIDANCE, tvAdaptationGuidance, tvAdaptationSelection } from '../../../shared/tv-adaptation-handoff.ts';
 
 // A direct request has no launch payload. Supply routing guidance only, never
@@ -54,7 +55,7 @@ export function adaptationTurnGuidance(
   messages: readonly SuperAgentMessage[],
   current?: SuperAgentMessage,
 ) {
-  if (!current) return;
+  if (!current || parseTvInteractiveSelection(current.hiddenInstructions)) return;
   const selected = tvAdaptationGuidance(current.hiddenInstructions);
   if (selected) return selected;
   if (entryMode !== 'tv' && entryMode !== 'super-agent') return;
@@ -106,10 +107,12 @@ export function adaptationTurnGuidance(
   }
   if (!requested) return;
   const url = link && URL.parse(link);
-  const videoSource = (url && (VIDEO_EXT.test(url.pathname) || isTvAdaptPlatformPage(url))) ||
-    current.attachments?.some(a => a.modality === 'video' || a.mimeType?.startsWith('video/') || VIDEO_EXT.test(a.title));
+  const videoSource = current.attachments?.some(a => a.modality === 'video' || a.mimeType?.startsWith('video/') || VIDEO_EXT.test(a.title));
+  if (!videoSource && url && (VIDEO_EXT.test(url.pathname) || isTvAdaptPlatformPage(url) || /短[剧劇]|drama/i.test(text))) {
+    return 'Ask for a local video upload and wait. Do not fetch the URL or use it as story text.';
+  }
   if (videoSource || /短[剧劇片]|[剧劇]本|故事|[剧劇]情|视频|影片|電影|电影|\b(?:film|drama|story|script|video|episode)\b|ドラマ|드라마/iu.test(text)) {
-    return 'If the user asks to turn a supplied story, script or video into a short drama, start with opendesign_studio_action(studio="tv", action="adapt_drama", params.subAction="analyze"). Use storyText for a written source, videoUrl for a link, uploadId for an attachment. Omit targetDurationSec unless the user specified output seconds. ' + TV_BACKGROUND_GUIDANCE + ' On success the card lists directions. Show relationships, then ask the user to choose from the card without repeating or reordering choices. Skip template selection and project creation. Do not apply this to original briefs, other media, questions or negated requests.';
+    return 'If the user asks to turn a supplied story, script or video into a short drama, start with opendesign_studio_action(studio="tv", action="adapt_drama", params.subAction="analyze"). Use storyText for a written source, uploadId for an attached video. Omit targetDurationSec unless the user specified output seconds. ' + TV_BACKGROUND_GUIDANCE + ' On success the card lists directions. Show relationships, then ask the user to choose from the card without repeating or reordering choices. Skip template selection and project creation. Do not apply this to original briefs, other media, questions or negated requests.';
   }
 }
 

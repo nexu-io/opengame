@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { installMotionLane, simulateBrowserEvent } from '../utils/motionLaneTestUtils';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -23,9 +23,6 @@ const storage = safeLocalStorage()!;
 beforeEach(installMotionLane);
 afterEach(() => { storage.clear(); document.body.innerHTML = ''; vi.clearAllMocks(); });
 
-function simulateBrowserEvent(target: EventTarget, event: Event) {
-  return target.dispatchEvent(event);
-}
 const canLeave = () => simulateBrowserEvent(window, new Event('beforeunload', { cancelable: true }));
 
 function installMergedAmrRuntime() {
@@ -84,6 +81,8 @@ it.each([['app-1', 'app-2'], ['app-2', 'app-1']])('logs out Studio %s without en
   vi.stubGlobal('fetch', fetcher);
   try {
     await loadStudioOwner(appUserId);
+    // The console replacement happens after Studio has bound the original session.
+    await vi.waitFor(() => expect(studioSignoutOwner(appUserId)?.sessionId).toBe('original'));
     expect((await signOutHostedAccount()).state).toBe('signed-out');
     expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST').map(([url]) => url)).toEqual(['/auth/logout']);
     expect(fetcher).toHaveBeenCalledTimes(3);

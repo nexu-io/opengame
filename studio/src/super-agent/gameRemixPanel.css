@@ -638,6 +638,7 @@ div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
 .om-remix-hero-gate .om-sa-action-card-title { flex: 0 0 auto; }
 /* The sign-in card is the minimal one-row card: no extra dark box around it inside the popover. */
 .om-remix-hero-gate .om-sa-action-card:not([data-paid]) { padding: 0; background: transparent; }
+.om-remix-hero-gate .om-sa-action-card[data-paid] { border: 1px solid var(--motion-border-subtle); }
 .om-remix-hero-gate .om-remix-link { margin-top: 0; }
 
 /* "Draw with AI" opens as a popover beside the hero row; the panel keeps only its tile. */

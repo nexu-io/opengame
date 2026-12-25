@@ -1,3 +1,5 @@
+import { CategoryStrip } from '../../motion/CategoryStrip';
+import { stageFilterBar } from '../../utils/stageFilterBar';
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -525,12 +527,14 @@ export function DesignScenePage({
                   onChange={setTemplateQuery}
                 />
               </div>
-              <nav aria-label={t('Scenes')}>
-                <DesignSceneTabs activeTab={scene} showProjects={false} onSelectDesignScene={next => {
-                  if (next === scene) return;
-                  reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', { studio: 'design', scene: next });
-                  onSelectDesignScene(next);
-                }} />
+              <nav ref={stageFilterBar} aria-label={t('Scenes')}>
+                <CategoryStrip label="Scenes" selection={scene} plainArrows>
+                  <DesignSceneTabs activeTab={scene} showProjects={false} onSelectDesignScene={next => {
+                    if (next === scene) return;
+                    reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', { studio: 'design', scene: next });
+                    onSelectDesignScene(next);
+                  }} />
+                </CategoryStrip>
               </nav>
 
               {templatesLoading ? (

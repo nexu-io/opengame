@@ -36,7 +36,10 @@ function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>, publish
 }
 
 export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof production>,
-  directorAvailable = false, platformImport = false, publish?: Services['publishFailure']) {
+  directorAvailable = false, sourceMode: 'uploads' | 'direct' | 'platform' = 'uploads', publish?: Services['publishFailure']) {
+  const platformImport = sourceMode === 'platform';
+  const needsUpload = (input: z.infer<typeof reference>) => sourceMode === 'uploads' &&
+    (input.videoUrl || input.sampleId || (input.storyText && /^https?:\/\/\S+$/i.test(input.storyText)));
   const submitJob = enqueue ?? productionQueue(db, process, publish);
   const app = router();
   const studio = router();
@@ -96,7 +99,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
 
   app.get('/capabilities', c => {
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ ytDlp: platformImport, platformImport, directMp4Url: true, s3DirectUpload: true, asyncJobs: true });
+    return c.json({ ytDlp: platformImport, platformImport, directMp4Url: sourceMode !== 'uploads', s3DirectUpload: true, asyncJobs: true });
   });
   app.get('/samples', c => c.json({ samples }));
   app.get('/sample-media/:id/:kind', c => {
@@ -129,6 +132,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
   }));
   studio.post('/lookup', async c => {
     const input = await body(c, z.union([reference, z.strictObject({ sourceKey: name })]));
+    if (!('sourceKey' in input) && needsUpload(input)) return c.json({ code: 'ADAPT_UPLOAD_REQUIRED' }, 422);
     const scope = platformScope(c);
     const key = 'sourceKey' in input ? input.sourceKey : (await source(input, scope))?.key;
     if (key?.startsWith('platform:') && (!scope || !key.startsWith(scope))) return c.json({ match: null }, 404);
@@ -138,6 +142,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
   });
   studio.post('/analyze', async c => {
     const input = await body(c, reference);
+    if (needsUpload(input)) return c.json({ code: 'ADAPT_UPLOAD_REQUIRED' }, 422);
     const ref = await source(input, platformScope(c));
     if (!ref) return input.sampleId ? c.notFound() : c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
     const actor = c.get('actor');

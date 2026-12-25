@@ -68,7 +68,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | null },
+  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | 'motion' | null },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -486,6 +486,32 @@ it('leaves a redirect draft untouched on a different route', async () => {
   }
 });
 
+
+it.each(['popup', 'redirect'])('keeps the Motion prompt after %s sign-in and waits for another Send', async flow => {
+  const requests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => requests.push(request));
+  try {
+    const prompt = '让耳机缓缓旋转，柔光扫过金属外壳。';
+    const guest = render(prompt, undefined, { mode: 'motion', key: 1 });
+    await flush();
+    await act(async () => { sendButton()!.click(); });
+    expect(guest.onSend).not.toHaveBeenCalled();
+    expect(requests[0]).toMatchObject({ mode: 'guest', preferPopup: true });
+    if (flow === 'redirect') {
+      requests[0].onBeforeAuthRedirect?.();
+      expect(JSON.parse(readStorage('session', DRAFT_KEY)!)).toMatchObject({ text: prompt, modeId: 'motion' });
+    }
+
+    cloudState.guest = false;
+    const signedIn = render(undefined, undefined, { mode: 'motion', key: flow === 'redirect' ? 2 : 1 });
+    await flush();
+    expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(prompt);
+    expect(readStorage('session', DRAFT_KEY)).toBeNull();
+    expect(signedIn.onSend).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+  }
+});
 
 it('opens media sign-in in place and preserves the template model if sign-in redirects', async () => {
   const modalRequests: EntitlementModalRequest[] = [];

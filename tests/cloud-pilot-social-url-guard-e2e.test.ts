@@ -77,9 +77,9 @@ test('runPilotTurn E2E: short-circuits blocked Douyin share link in <50ms withou
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0].type, 'message.complete');
   assert.equal(emitted[0].messageId, 'tv-social-url-guard:og-turn:chat-otvc61-e2e:req-otvc61-1');
-  assert.match(emitted[0].text ?? '', /抖音/);
+  assert.match(emitted[0].text ?? '', /上传本地视频/);
   assert.match(emitted[0].text ?? '', /\.mp4/i);
-  assert.match(emitted[0].text ?? '', /0 扣费/);
+  assert.doesNotMatch(emitted[0].text ?? '', /直链|https?:/);
 });
 
 test('SuperAgentConversations full local HTTP E2E: blocks Douyin link with 0 Pilot session/input calls, passes Design link through to Pilot', () => fixture(async store => {
@@ -181,9 +181,23 @@ test('SuperAgentConversations full local HTTP E2E: blocks Douyin link with 0 Pil
     assert.ok(elapsedMs < 500, `expected fast gateway intercept, got ${elapsedMs}ms`);
     const replyMsg = [...tvDone.messages].reverse().find(m => m.role === 'assistant');
     assert.ok(replyMsg, 'assistant guidance reply must be persisted on chat');
-    assert.match(replyMsg.text, /抖音/);
+    assert.match(replyMsg.text, /上传本地视频/);
     assert.match(replyMsg.text, /\.mp4/i);
-    assert.match(replyMsg.text, /0 扣费/);
+    assert.doesNotMatch(replyMsg.text, /直链|https?:/);
+
+    await service.start(tvChat.id, {
+      requestId: 'req-e2e-direct',
+      text: '帮我改编这个短剧 https://cdn.example.com/episode.mp4?token=private',
+      mode: 'tv',
+    }, runtime);
+    const direct = await service.waitForChat(tvChat.id);
+    assert.equal(direct.state, 'idle', direct.error);
+    assert.equal(direct.threadId, undefined);
+    assert.deepEqual(pilotHits.filter(hit => hit.path !== '/v1/models'), []);
+    const guidance = [...direct.messages].reverse().find(m => m.role === 'assistant');
+    assert.ok(guidance && guidance.id !== replyMsg.id);
+    assert.match(guidance.text, /上传本地视频/);
+    assert.doesNotMatch(guidance.text, /直链|https?:|private/);
 
     // 2) Design chat citing a Bilibili URL for palette inspiration -> NOT blocked, reaches Pilot normally
     const designChat = await service.create({ intent: 'design' });

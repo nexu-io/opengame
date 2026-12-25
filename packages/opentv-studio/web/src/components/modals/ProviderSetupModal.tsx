@@ -7,6 +7,7 @@ import type {
   AgentExecutionMode,
   AgentPermissionMode,
   AspectRatio,
+  AssetRef,
   MentionItem,
   NodeType,
 } from '@shared/types';
@@ -14,8 +15,8 @@ import type { WorkflowScope } from '@shared/workflow-scope';
 import { navigateApp } from '../../router/navigation';
 import { buildWorkspacePath } from '../../router/paths';
 import { resolveAgentSend, setupModelId, setupSession, type SetupDraft, type SetupLocation } from '../../store/agentSend';
-import type { AgentTurnInput } from '../../api/client';
-import { useAppStore } from '../../store/useAppStore';
+import { api, type AgentTurnInput } from '../../api/client';
+import { interactiveLaunchPrompt, useAppStore, type AppState } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { isOpenDesignAccountEnabled, needsProviderSetupForAgent } from '../../utils/providerReadiness';
 import { createTrackingEntryId, trackUiClick } from '../../tracking/tracert';
@@ -39,6 +40,7 @@ export type ProviderSetupPendingAction = ({ projectId: string; canvasId: string;
     }))
   | {
       kind: 'home-launch';
+      intent?: 'interactive_drama';
       draftId?: string;
       draft: SetupDraft;
       files?: File[];
@@ -67,6 +69,46 @@ export type ProviderSetupPendingAction = ({ projectId: string; canvasId: string;
       modelId?: string;
     };
 
+type HomeRetry = SetupLocation & { attachments: AssetRef[]; submission?: AgentTurnInput; complete?: () => void };
+
+export async function prepareHomeLaunch(
+  action: Extract<ProviderSetupPendingAction, { kind: 'home-launch' }>,
+  retry: HomeRetry | undefined,
+  remember: (next: HomeRetry) => void,
+  store: Pick<AppState, 'createProject' | 'prepareProject'>,
+  fallbackName: string,
+) {
+  if (retry && action.intent === 'interactive_drama') return retry;
+  let destination = retry;
+  if (!destination) {
+    const prompt = action.draft.content;
+    const input = {
+      name: prompt.replace(/\s+/g, ' ').slice(0, 18) || fallbackName,
+      kind: 'short-drama', aspectRatio: action.aspectRatio ?? '9:16', description: prompt,
+      initialPrompt: prompt, initialViewMode: action.intent === 'interactive_drama' ? 'interactive' : 'canvas',
+      draftId: action.draftId, intent: action.intent,
+    } as const;
+    if (action.intent === 'interactive_drama') {
+      const { project, targetCanvasId, uploadedAttachments, complete } = await store.prepareProject({
+        ...input, initialFiles: action.files,
+      });
+      destination = { projectId: project.id, canvasId: targetCanvasId, attachments: uploadedAttachments, complete };
+      remember(destination);
+      return destination;
+    }
+    const project = await store.createProject(input);
+    destination = { projectId: project.id, canvasId: project.activeCanvasId, attachments: [] };
+    remember(destination);
+  }
+  // Checkpoint each successful upload so a partial failure can resume at the next file.
+  for (const file of action.files?.slice(destination.attachments.length) ?? []) {
+    const asset = await api.uploadAsset(destination.projectId, file);
+    destination = { ...destination, attachments: [...destination.attachments, asset] };
+    remember(destination);
+  }
+  return destination;
+}
+
 interface ProviderSetupModalProps {
   pendingAction?: ProviderSetupPendingAction;
 }
@@ -84,7 +126,6 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
   const closeModal = useAppStore((s) => s.closeModal);
   const runNode = useAppStore((s) => s.runNode);
   const runWorkflow = useAppStore((s) => s.runWorkflow);
-  const createProject = useAppStore((s) => s.createProject);
   const startAgentTurn = useAppStore((s) => s.startAgentTurn);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -126,7 +167,7 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [resuming, setResuming] = useState(false);
   // Keep a created project/session for an explicit retry after a rejected turn.
-  const [homeRetry, setHomeRetry] = useState<SetupLocation & { submission?: AgentTurnInput }>();
+  const [homeRetry, setHomeRetry] = useState<HomeRetry>();
   const replay = pendingAction?.kind === 'agent-message' || pendingAction?.kind === 'home-launch' ? pendingAction : undefined;
   const modelsStatus = useAppStore(s => s.modelsStatus);
   const location = replay?.kind === 'agent-message' ? replay : homeRetry;
@@ -235,17 +276,11 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
       if (!modelId) return;
       setResuming(true);
       const home = pendingAction.kind === 'home-launch';
-      let destination = location;
-      if (!destination) {
-        const prompt = pendingAction.draft.content;
-        const project = await createProject({
-          name: prompt.replace(/\s+/g, ' ').slice(0, 18) || t.app.newProject,
-          kind: 'short-drama', aspectRatio: '9:16', description: prompt, initialPrompt: prompt,
-          draftId: home ? pendingAction.draftId : undefined,
-        });
-        destination = { projectId: project.id, canvasId: project.activeCanvasId };
-        setHomeRetry(destination);
-      }
+      const prepared = home
+        ? await prepareHomeLaunch(pendingAction, homeRetry, setHomeRetry, current, t.app.newProject)
+        : undefined;
+      const destination = prepared ?? location;
+      if (!destination) return;
       const { projectId, canvasId } = destination;
       const state = useAppStore.getState();
       if (setupModelId(state, pendingAction, destination) !== modelId) {
@@ -253,7 +288,13 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
         return;
       }
       const expected = setupSession(state, destination);
-      const draft = { ...pendingAction.draft, canvasId, modelId, agentId: pendingAction.agentId };
+      const draft = {
+        ...pendingAction.draft, canvasId, modelId, agentId: pendingAction.agentId,
+        ...(home && pendingAction.intent === 'interactive_drama'
+          ? { content: interactiveLaunchPrompt(pendingAction.draft.content, locale) } : {}),
+        ...(prepared?.attachments.length
+          ? { attachments: [...(pendingAction.draft.attachments ?? []), ...prepared.attachments] } : {}),
+      };
       const target = await resolveAgentSend(projectId, canvasId, expected, draft, {
         implicitModelId: modelId, launchAgentId: home ? pendingAction.agentId : undefined,
         resumeRevision: home ? undefined : pendingAction.revision,
@@ -262,17 +303,18 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
         pushToast(t.agentFeedback.sendFailed, 'warning');
         return;
       }
-      if (home) setHomeRetry({ projectId, canvasId, sessionId: target.session.id, submission: draft });
-      else pendingAction.rememberSession(target.session.id);
+      if (prepared) setHomeRetry({ ...prepared, sessionId: target.session.id, submission: draft });
+      else if (!home) pendingAction.rememberSession(target.session.id);
       const accepted = !home && pendingAction.delivery === 'message'
         ? await sendAgentMessage(projectId, target.session.id, draft, pendingAction.onAccepted, target.revision)
         : await startAgentTurn(projectId, target.session.id, draft, { resumeRevision: target.revision, retryOf: homeRetry?.submission });
       if (!accepted) return;
+      prepared?.complete?.();
       pendingAction.onAccepted?.();
       closeModal();
       if (home) {
         state.setAgentDock('sidebar');
-        navigateApp(buildWorkspacePath(projectId, 'canvas', canvasId));
+        navigateApp(buildWorkspacePath(projectId, pendingAction.intent === 'interactive_drama' ? 'interactive' : 'canvas', canvasId));
       }
     } catch (err) {
       pushToast(

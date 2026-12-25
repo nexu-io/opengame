@@ -6,3 +6,7 @@ export function installMotionLane() {
   document.head.prepend(meta);
   onTestFinished(() => meta.remove());
 }
+
+export function simulateBrowserEvent(target: EventTarget, event: Event) {
+  return target.dispatchEvent(event);
+}

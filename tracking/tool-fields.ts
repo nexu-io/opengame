@@ -3,13 +3,8 @@ import { templateEntries } from '../shared/template-attribution.ts';
 import { isPilotModelAuthFailedMessage } from '../shared/pilot-errors.ts';
 import { isGameAssetCatalogKind } from '../shared/registries/types.ts';
 import { uuid } from './core.ts';
-import {
-  extractErrorSource,
-  extractHttpStatus,
-  extractInvalidReason,
-  extractUpstreamErrorCode,
-  safeCapabilityId,
-} from './media-tool-params.ts';
+import { designToolInputFields, designToolResultFields } from './design-tool-fields.ts';
+import { extractErrorSource, extractHttpStatus, extractInvalidReason, extractUpstreamErrorCode, safeCapabilityId } from './media-tool-params.ts';
 import {
   actionSets,
   assetImportErrorCodes,
@@ -292,20 +287,9 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
 export function toolInputFields(tool: string, input: unknown) {
   const args = input && typeof input === 'object' && !Array.isArray(input)
     ? input as {
-      action?: unknown;
-      subAction?: unknown;
-      verifier?: unknown;
-      target?: unknown;
-      kind?: unknown;
-      id?: unknown;
-      params?: unknown;
-      modality?: unknown;
-      capabilityId?: unknown;
-      dryRun?: unknown;
-      model?: unknown;
-      templateId?: unknown;
-      copyAttemptId?: unknown;
-      templateEntry?: unknown;
+      action?: unknown; subAction?: unknown; verifier?: unknown; target?: unknown; studio?: unknown;
+      kind?: unknown; id?: unknown; params?: unknown; modality?: unknown; capabilityId?: unknown;
+      dryRun?: unknown; model?: unknown; templateId?: unknown; copyAttemptId?: unknown; templateEntry?: unknown;
     }
     : {};
   const params = args.params && typeof args.params === 'object' && !Array.isArray(args.params)
@@ -372,7 +356,7 @@ export function toolInputFields(tool: string, input: unknown) {
     ...(templateEntry ? { template_entry: templateEntry } : {}),
     ...(action ? { action } : {}),
     ...(target ? { target } : {}),
-    ...(modality ? { modality } : {}),
+    ...(modality ? { modality } : {}), ...designToolInputFields(tool, args),
     ...(capability_id ? { capability_id } : {}),
     ...(dry_run !== undefined ? { dry_run } : {}),
     ...(fallback_raw_model !== undefined ? { fallback_raw_model } : {}),
@@ -386,6 +370,7 @@ export function toolResultFields(tool: string, input: unknown, result: unknown) 
   const value = result && typeof result === 'object' && !Array.isArray(result)
     ? result as { capabilityId?: unknown; executorKind?: unknown; dryRun?: unknown; modality?: unknown; job?: { modality?: unknown } }
     : {};
+  const designFields = designToolResultFields(tool, input, result);
   const supportsModality = tool === 'openmotion_media_use'
     || tool === 'openmotion_assets_use'
     || tool === 'openmotion_assets'
@@ -403,7 +388,7 @@ export function toolResultFields(tool: string, input: unknown, result: unknown) 
   const isCapRun = tool === 'openmotion_capability_run' || tool === 'opendesign_capability_run';
   const isCapDiscover = tool === 'openmotion_capability_discover' || (tool === 'opendesign_discover' && args.target === 'capabilities');
   if (!isCapRun && !isCapDiscover) {
-    return modality ? { modality } : {};
+    return { ...(modality ? { modality } : {}), ...designFields };
   }
   const capabilitySource = tool === 'opendesign_discover' ? (value.capabilityId ?? args.id) : (value.capabilityId ?? args.capabilityId);
   const capability_id = safeCapabilityId(capabilitySource);
@@ -413,7 +398,7 @@ export function toolResultFields(tool: string, input: unknown, result: unknown) 
     ? (!capability_id && typeof args.model === 'string' && args.model.trim().length > 0)
     : undefined;
   return {
-    ...(modality ? { modality } : {}),
+    ...(modality ? { modality } : {}), ...designFields,
     ...(capability_id ? { capability_id } : {}),
     ...(executor_kind ? { executor_kind } : {}),
     ...(dry_run !== undefined ? { dry_run } : {}),

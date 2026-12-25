@@ -40,3 +40,14 @@ export function pricingLocalePrefix(locale: string | undefined): string {
   if (!norm) return '';
   return LOCALE_PREFIX_BY_TAG[norm] ?? LOCALE_PREFIX_BY_TAG[norm.split('-')[0]] ?? '';
 }
+
+/** Canonicalize only final links to the public site. AMR ticket paths and other origins keep their own routing. */
+export function canonicalPricingHref(url: URL): string {
+  if (url.origin !== 'https://open-design.ai' ||
+      (url.pathname !== '/pricing' && !LOCALIZED_PRICING_PREFIXES.includes(url.pathname))) {
+    return url.href;
+  }
+  const canonical = new URL(url.href);
+  canonical.pathname += '/';
+  return canonical.href;
+}

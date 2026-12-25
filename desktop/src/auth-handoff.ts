@@ -20,6 +20,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { canonicalPricingHref } from '../../shared/pricing-locales.ts';
 import {
   DESKTOP_HANDOFF_EXCHANGE_PATH,
   DESKTOP_HANDOFF_START_PATH,
@@ -33,7 +34,7 @@ import {
 export const DEFAULT_DESKTOP_HANDOFF_TIMEOUT_MS = 5 * 60 * 1000;
 export const DEFAULT_DESKTOP_EXCHANGE_TIMEOUT_MS = 15 * 1000;
 export const DEFAULT_DESKTOP_CALLBACK_PATH = '/callback' as const;
-export const DEFAULT_DESKTOP_PRICING_URL_PROD = 'https://open-design.ai/pricing' as const;
+export const DEFAULT_DESKTOP_PRICING_URL_PROD = 'https://open-design.ai/pricing/' as const;
 
 const ALLOWED_DESKTOP_PRICING_HOSTS = [
   'open-design.ai',
@@ -69,8 +70,7 @@ export function resolveSafeDesktopPricingUrl(
     const pathAllowed = ALLOWED_DESKTOP_PRICING_PATH_PREFIXES.some(
       prefix => normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`),
     );
-    if (!pathAllowed) return null;
-    return parsed.toString();
+    return pathAllowed ? canonicalPricingHref(parsed) : null;
   } catch {
     return null;
   }

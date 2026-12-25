@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { accountMediaMessages, accountSignInMessages } from '../../../gateway/account.ts';
 import { ConnectorUnavailable, type ConnectorProblem } from '../../../gateway/account-connector.ts';
+import { mcpAccountRecoveryUrl } from '../../../shared/product-identity.ts';
 import { isKnownMessage, NON_ENGLISH_LOCALES, translate } from './messages';
 
 // The failure card translates gateway errors by exact text, so a reworded gateway message would silently stay English.
@@ -58,3 +59,27 @@ it('has a Chinese translation for every maintained cloud account and gateway UI 
   expect(cloudAccountAndGatewayMessages.length).toBeGreaterThan(10);
   expect(cloudAccountAndGatewayMessages.filter(message => !isKnownMessage(message))).toEqual([]);
 });
+
+it.each(['opengame', 'openmotion'] as const)(
+  'localizes MCP recovery messages across all Studio languages for product %s',
+  product => {
+    const balanceUrl = mcpAccountRecoveryUrl('mcp_balance_low', product);
+    const planUrl = mcpAccountRecoveryUrl('mcp_plan_upgrade', product);
+    const messages = [
+      `Your OpenDesign balance is too low for this request. Top up or upgrade at ${balanceUrl}, then try again.`,
+      `You have used up your OpenDesign plan quota. Top up or upgrade at ${balanceUrl}, then try again.`,
+      `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${planUrl}.`,
+    ];
+    for (const message of messages) {
+      const expectedUrl = message.includes('mcp_plan_upgrade') ? planUrl : balanceUrl;
+      expect(isKnownMessage(message), message).toBe(true);
+      expect(translate('en', message)).toBe(message);
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = translate(locale, message);
+        expect(localized, `${locale}:${product}`).not.toBe(message);
+        expect(localized, `${locale}:${product}`).toContain(expectedUrl);
+        expect(localized, `${locale}:${product}`).not.toContain('{url}');
+      }
+    }
+  },
+);

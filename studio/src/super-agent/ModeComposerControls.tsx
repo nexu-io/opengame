@@ -1,10 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import {
-  designScenarios,
-  findDesignScenario,
-  type DesignScenarioId,
-} from '../../../shared/design-project';
+import { designScenarios, findDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
 import {
   gameGenres,
   gameSettings,
@@ -39,6 +35,8 @@ import { MediaModelPopover } from '../motion/MediaModelPopover';
 import { findPreferredTemplateModel } from '../motion/creationModels';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { Toggle } from '../ui';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { trackDesignFormatSelect, trackDesignModuleSelect, trackImageSceneSelect } from './designModuleTracking';
 import {
   buildMediaHiddenDirective,
   migrateModelParameters,
@@ -49,8 +47,7 @@ import {
   resolveSubmittedMediaParameters,
   type ModelFilter,
 } from './modelParams';
-import { ModelParameterPills, type ModelParamMenuKey } from './ModelParameterPills';
-import type { MotionSceneId } from './MotionSceneDeck';
+import { ModelParameterPills, ratioPreviewBox, type ModelParamMenuKey } from './ModelParameterPills';
 import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourceShowcase';
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
 import type { ResourceCategoryTab } from './ResourcePickerDialog';
@@ -61,7 +58,7 @@ export type { DesignModeFormat, DesignViewportTarget, DocPaperFormat, HtmlDesign
 
 const MOTION_DURATIONS = ['5s', '8s', '10s', '12s', '15s', '20s', '30s'] as const;
 
-export type MotionPresetOptions = Partial<Pick<ModeComposerOptions, 'motionAspect' | 'motionDuration'>>;
+export type MotionPresetOptions = Partial<Pick<ModeComposerOptions, 'motionAspect' | 'motionDuration' | 'motionFps' | 'motionEngine' | 'motionStyle'>>;
 
 export type ModeComposerOptions = {
   /** GUI choices confirmed by the user, including choices equal to their defaults. */
@@ -121,11 +118,10 @@ export type ModeComposerOptions = {
   audioDuration: '10s' | '30s' | '60s';
 
   // Motion Video (also supports switching directly to AI Video models like Seedance)
-  motionScene?: MotionSceneId | null;
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: typeof MOTION_DURATIONS[number];
-  motionFps: '30fps' | '60fps';
+  motionDuration: `${number}s`;
+  motionFps: '24fps' | '25fps' | '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
   // Slides & Docs
@@ -1292,6 +1288,7 @@ export function ModeComposerTopBar({
     | null
   >(null);
   const isWebClone = modeId === 'design' && options.designFormat === 'html' && options.designScenario === 'web-clone';
+  const routeCtx = useV2RouteContext({ page: 'home', scene: 'design', studio: 'super_agent', workType: 'design' });
   const [urlDraft, setUrlDraft] = useState(options.webReferenceUrl);
   const [workdirDraft, setWorkdirDraft] = useState(options.codingWorkdir);
 
@@ -1849,7 +1846,7 @@ export function ModeComposerTopBar({
                   aria-selected={selected}
                   data-active={selected || undefined}
                   className="om-sa-game-choice-row"
-                  onClick={() => {
+                  onClick={() => { if (!selected) trackImageSceneSelect(routeCtx, sc.id);
                     const nextFilters = preferredImageModelFilters(sc.id, hasInputImage);
                     const nextAuto = resolveEffectiveMediaModel(
                       getModelsFor('image', nextFilters),
@@ -1929,7 +1926,7 @@ export function ModeComposerTopBar({
             <span className="om-sa-popover-label">{t('Design module')}</span>
           </div>
           <div className="om-sa-game-choice-list" role="listbox" aria-label={t('Design module')}>
-            {DESIGN_DECK_ITEMS.map(sc => {
+            {DESIGN_DECK_ITEMS.map((sc, index) => {
               const selected = sc.id === 'image' ? !isHtml : isHtml && activeScenario.id === sc.id;
               return (
                 <Button
@@ -1940,7 +1937,7 @@ export function ModeComposerTopBar({
                   aria-selected={selected}
                   data-active={selected || undefined}
                   className="om-sa-game-choice-row"
-                  onClick={() => {
+                  onClick={() => { if (!selected) trackDesignModuleSelect(routeCtx, sc.id, { area: 'composer', position: index + 1 });
                     if (sc.id === 'image') onChange({ designFormat: 'image' });
                     else onChange(designScenarioOptionsPatch(sc.id), ['designScenario']);
                     setOpenMenu(null);
@@ -2165,7 +2162,7 @@ export function ModeComposerTopBar({
                     aria-selected={selected}
                     data-active={selected || undefined}
                     className="om-sa-game-choice-row"
-                    onClick={() => {
+                    onClick={() => { if (!selected) trackDesignFormatSelect(routeCtx, item.id);
                       onChange({ designFormat: item.id });
                       setOpenMenu(null);
                     }}
@@ -2225,7 +2222,7 @@ export function ModeComposerTopBar({
                   <span className="om-sa-popover-label">{t('Design module')}</span>
                 </div>
                 <div className="om-sa-game-choice-list" role="listbox" aria-label={t('Design module')}>
-                  {designScenarios.map(sc => {
+                  {designScenarios.map((sc, index) => {
                     const selected = activeScenario.id === sc.id;
                     return (
                       <Button
@@ -2236,7 +2233,7 @@ export function ModeComposerTopBar({
                         aria-selected={selected}
                         data-active={selected || undefined}
                         className="om-sa-game-choice-row"
-                        onClick={() => {
+                        onClick={() => { if (!selected) trackDesignModuleSelect(routeCtx, sc.id, { area: 'composer', position: index + 1 });
                           onChange(designScenarioOptionsPatch(sc.id), ['designScenario']);
                           setOpenMenu(null);
                         }}
@@ -2378,94 +2375,7 @@ export function ModeComposerTopBar({
         ) : (
           <>
             {/* Pill 2: Image Scene selector */}
-            <Popover
-              open={openMenu === 'design-image-scene'}
-              onOpenChange={next => setOpenMenu(next ? 'design-image-scene' : null)}
-              side="top"
-              align="start"
-              initialFocus={false}
-              aria-label={t('Image scene')}
-              className={pickerClass}
-              trigger={
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-composer-top-pill"
-                  data-active={options.imageScene !== 'text-to-image' || openMenu === 'design-image-scene' || undefined}
-                  data-open={openMenu === 'design-image-scene' || undefined}
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === 'design-image-scene'}
-                  disabled={disabled}
-                >
-                  <span key={activeImageScene.id} className="om-sa-pill-swap">
-                    <RemixIcon name={activeImageScene.icon} size={13} />
-                    <span className="om-sa-composer-top-pill-label">{t(activeImageScene.label)}</span>
-                  </span>
-                  <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
-                </Button>
-              }
-            >
-              <div className="om-sa-mode-menu">
-                <div className="om-sa-mode-menu-head">
-                  <span className="om-sa-popover-label">{t('Image scene')}</span>
-                </div>
-                <div className="om-sa-game-choice-list" role="listbox" aria-label={t('Image scene')}>
-                  {IMAGE_SCENE_CHOICES.map(sc => {
-                    const selected = options.imageScene === sc.id;
-                    return (
-                      <Button
-                        key={sc.id}
-                        variant="plain"
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        data-active={selected || undefined}
-                        className="om-sa-game-choice-row"
-                        onClick={() => {
-                          const nextFilters = preferredImageModelFilters(sc.id, hasInputImage);
-                          const nextAuto = resolveEffectiveMediaModel(
-                            getModelsFor('image', nextFilters),
-                            catalog?.status.routes,
-                            'image',
-                            'auto',
-                            nextFilters,
-                            providers,
-                          );
-                          const primaryNextFilter = nextFilters[0];
-                          const incompatibleExplicit = options.imageModelId !== 'auto'
-                            && Boolean(primaryNextFilter && effectiveImageModel && !primaryNextFilter(effectiveImageModel))
-                            && Boolean(nextAuto);
-                          const nextModelId = incompatibleExplicit ? 'auto' : options.imageModelId;
-                          const nextModel = nextModelId === 'auto' ? nextAuto : effectiveImageModel;
-                          if (nextModel?.id !== effectiveImageModel?.id || nextModelId !== options.imageModelId) {
-                            changeMediaSelection('image', effectiveImageModel, nextModel, {
-                              imageScene: sc.id,
-                              ...(nextModelId !== options.imageModelId ? { imageModelId: nextModelId } : {}),
-                            }, 'imageScene');
-                          } else {
-                            onChange({ imageScene: sc.id });
-                          }
-                          setOpenMenu(null);
-                        }}
-                      >
-                        <span className="om-sa-game-choice-visual" aria-hidden="true">
-                          <RemixIcon name={sc.icon} size={15} />
-                        </span>
-                        <span className="om-sa-game-choice-copy">
-                          <span className="om-sa-game-choice-title">
-                            <strong>{t(sc.label)}</strong>
-                          </span>
-                          <span>{t(sc.description)}</span>
-                        </span>
-                        <span className="om-sa-game-choice-check" aria-hidden="true">
-                          {selected && <RiCheckLine size={15} />}
-                        </span>
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-            </Popover>
+            {imageSceneMenu}
 
             {/* Pill 3: Image Model */}
             {renderFloatingModelPill({
@@ -3710,10 +3620,45 @@ export function ModeComposerControls({
     return null;
   }
 
-  const durationLabel = (duration: string) => t('{count}s', { count: Number.parseInt(duration, 10) });
+  const durationLabel = (duration: string) => t('{count}s', { count: Number.parseFloat(duration) });
 
   const renderMotionParamsPopover = () => {
-    const motionSummary = `${options.motionAspect} · ${durationLabel(options.motionDuration)} · ${options.motionFps}`;
+    const durations = MOTION_DURATIONS.some(value => value === options.motionDuration)
+      ? MOTION_DURATIONS : [...MOTION_DURATIONS, options.motionDuration];
+    const frameRates = options.motionFps === '24fps'
+      ? ['24fps', '25fps', '30fps', '60fps'] as const
+      : ['25fps', '30fps', '60fps'] as const;
+    const parameterLabel = modeId === 'motion'
+      ? t('Parameter settings')
+      : `${options.motionAspect} · ${durationLabel(options.motionDuration)} · ${options.motionFps}`;
+    const renderChoices = <T extends string,>(
+      label: string,
+      choices: readonly T[],
+      selected: T,
+      select: (value: T) => void,
+      format: (value: T) => string = value => value,
+      ratios = false,
+    ) => (
+      <div className="om-sa-mode-field">
+        <div className="om-sa-param-field-head">
+          <span className="om-sa-popover-label">{label}</span>
+        </div>
+        <div className={`om-sa-popover-pills om-parameter-choices${ratios ? ' om-sa-ratio-pills' : ''}`}
+          role="group" aria-label={label}>
+          {choices.map(value => {
+            const box = ratios ? ratioPreviewBox(value) : null;
+            return (
+              <Button key={value} variant="plain" type="button" className="om-sa-popover-pill"
+                aria-pressed={selected === value} data-active={selected === value || undefined}
+                onClick={() => select(value)}>
+                {box && <span className="om-sa-ratio-mini" style={box} aria-hidden="true" />}
+                <span>{format(value)}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+    );
     return (
       <Popover
         open={openMenu === 'params'}
@@ -3721,91 +3666,34 @@ export function ModeComposerControls({
         side="top"
         align="start"
         aria-label={t('Motion graphics parameters')}
-        className="om-sa-mode-popover"
+        className="om-sa-mode-popover om-sa-params-popover om-parameter-popover om-sa-motion-settings"
         trigger={
           <Button
             variant="plain"
             type="button"
             className="om-sa-mode-param-trigger"
+            data-motion-params={modeId === 'motion' || undefined}
             data-active={openMenu === 'params' || undefined}
             disabled={disabled}
           >
-            <RiMovieLine size={13} />
-            <span className="om-sa-mode-param-label">{motionSummary}</span>
-            <RiArrowDownSLine size={14} />
+            {modeId === 'motion'
+              ? <RemixIcon name="equalizer-line" size={16} />
+              : <RiMovieLine size={13} />}
+            <span className="om-sa-mode-param-label">{parameterLabel}</span>
+            {modeId !== 'motion' && <RiArrowDownSLine size={14} />}
           </Button>
         }
       >
         <div className="om-sa-mode-menu">
-          <div className="om-sa-mode-field">
-            <span className="om-sa-popover-label">{t('Aspect ratio')}</span>
-            <div className="om-sa-popover-pills">
-              {(['16:9', '9:16', '1:1', '4:5'] as const).map(ratio => (
-                <Button
-                  key={ratio}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionAspect === ratio}
-                  data-active={options.motionAspect === ratio || undefined}
-                  onClick={() => onChange({ motionAspect: ratio })}
-                >
-                  {ratio}
-                </Button>
-              ))}
-            </div>
+          <div className="om-sa-mode-menu-head">
+            <span className="om-sa-popover-label">{t('Parameters')}</span>
           </div>
-          <div className="om-sa-mode-field">
-            <span className="om-sa-popover-label">{t('Duration')}</span>
-            <div className="om-sa-popover-pills">
-              {MOTION_DURATIONS.map(dur => (
-                <Button
-                  key={dur}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionDuration === dur}
-                  data-active={options.motionDuration === dur || undefined}
-                  onClick={() => onChange({ motionDuration: dur })}
-                >
-                  {durationLabel(dur)}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <div className="om-sa-mode-field">
-            <span className="om-sa-popover-label">{t('Frame rate & style')}</span>
-            <div className="om-sa-popover-pills">
-              {(['30fps', '60fps'] as const).map(fps => (
-                <Button
-                  key={fps}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionFps === fps}
-                  data-active={options.motionFps === fps || undefined}
-                  onClick={() => onChange({ motionFps: fps })}
-                >
-                  {fps}
-                </Button>
-              ))}
-            </div>
-            <div className="om-sa-popover-pills">
-              {(['kinetic', 'product', 'editorial', 'minimal'] as const).map(style => (
-                <Button
-                  key={style}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionStyle === style}
-                  data-active={options.motionStyle === style || undefined}
-                  onClick={() => onChange({ motionStyle: style })}
-                >
-                  {t(MOTION_STYLE_LABELS[style])}
-                </Button>
-              ))}
-            </div>
-          </div>
+          {renderChoices(t('Aspect ratio'), ['16:9', '9:16', '1:1', '4:5'] as const, options.motionAspect,
+            motionAspect => onChange({ motionAspect }), undefined, true)}
+          {renderChoices(t('Duration'), durations, options.motionDuration,
+            motionDuration => onChange({ motionDuration }), durationLabel)}
+          {renderChoices(t('Frame rate'), frameRates, options.motionFps,
+            motionFps => onChange({ motionFps }))}
         </div>
       </Popover>
     );

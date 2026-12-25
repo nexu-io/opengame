@@ -349,6 +349,67 @@ export function stripDocumentCspMetas(html: string): string {
   return output + html.slice(cursor);
 }
 
+const EXECUTABLE_SCRIPT_TYPES = new Set([
+  '',
+  'module',
+  'importmap',
+  'text/javascript',
+  'application/javascript',
+  'application/ecmascript',
+  'application/x-ecmascript',
+  'application/x-javascript',
+  'text/ecmascript',
+  'text/javascript1.0',
+  'text/javascript1.1',
+  'text/javascript1.2',
+  'text/javascript1.3',
+  'text/javascript1.4',
+  'text/javascript1.5',
+  'text/jscript',
+  'text/livescript',
+  'text/x-ecmascript',
+  'text/x-javascript',
+]);
+
+/**
+ * Neutralize executable `<script>` opening tags in scriptless static `srcdoc`
+ * previews (`sandbox="allow-same-origin"` without `allow-scripts`) so browsers do
+ * not log `Blocked script execution in 'about:srcdoc'` console errors while keeping
+ * DOM node positions (`:nth-child`) intact for Visual Edit and Annotations.
+ */
+export function neutralizeStaticPreviewScripts(html: string): string {
+  if (!/<script\b/i.test(html)) return html;
+  const edits: Array<{ start: number; end: number; replacement: string }> = [];
+  const nodes: DefaultTreeAdapterMap['node'][] = [parse(html, { sourceCodeLocationInfo: true })];
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if ('childNodes' in node) {
+      for (const child of node.childNodes) nodes.push(child);
+    }
+    if (!('tagName' in node) || node.tagName !== 'script' || !node.sourceCodeLocation?.startTag) continue;
+    const rawType = node.attrs.find(attr => attr.name.toLowerCase() === 'type')?.value.trim().toLowerCase() ?? '';
+    const mime = rawType.split(';', 1)[0]?.trim() ?? '';
+    const hasSrc = node.attrs.some(attr => attr.name.toLowerCase() === 'src');
+    if (!hasSrc && !EXECUTABLE_SCRIPT_TYPES.has(mime)) continue;
+    const { startOffset, endOffset } = node.sourceCodeLocation.startTag;
+    edits.push({
+      start: startOffset,
+      end: endOffset,
+      replacement: '<script type="text/plain" data-od-static-script="1">',
+    });
+  }
+  if (!edits.length) return html;
+  edits.sort((a, b) => a.start - b.start);
+  let output = '';
+  let cursor = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) continue;
+    output += html.slice(cursor, edit.start) + edit.replacement;
+    cursor = edit.end;
+  }
+  return output + html.slice(cursor);
+}
+
 function injectBeforeClose(html: string, snippet: string): string {
   const bodyClose = findRealTagOffset(html, HTML_TAG_PATTERNS.bodyClose);
   const headClose = bodyClose >= 0 ? -1 : findRealTagOffset(html, HTML_TAG_PATTERNS.headClose);
@@ -638,7 +699,7 @@ function injectPreviewStyleAndSingleCsp(
   let headPrefix = '';
   if (includeFallbackCss) {
     const styleTag = `<style ${STATIC_PREVIEW_STYLE_ATTR}="1">${STATIC_PREVIEW_FALLBACK_CSS}</style>`;
-    patchedBody = injectBeforeClose(sanitized, styleTag);
+    patchedBody = neutralizeStaticPreviewScripts(injectBeforeClose(sanitized, styleTag));
   } else {
     if (options?.dataFiles?.size) {
       headPrefix += buildInlinedDataFetchShimScript(options.dataFiles, options.entryPath);

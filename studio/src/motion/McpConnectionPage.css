@@ -109,7 +109,8 @@
 /* Hosted media setup keeps both steps in view, including inside Settings. */
 [data-media-guide] .om-mcp-client-subbar { padding-block-start: var(--motion-space-32); }
 [data-motion-studio] [data-media-guide] .om-mcp-client-ico [data-provider="cursor-agent"] { background: transparent; }
-[data-media-guide] .om-mcp-hero-top { max-width: 1040px; padding-block: var(--motion-space-32) var(--motion-space-40); }
+[data-media-guide] :is(.om-mcp-hero-top, .om-mcp-media-faq) { --guide-bottom: var(--motion-space-40); }
+[data-media-guide] .om-mcp-hero-top { max-width: 1040px; padding-block: var(--motion-space-32) var(--guide-bottom); }
 [data-media-guide] .om-mcp-hero-h1 { margin-block-end: 0; inset-block-start: auto; }
 :root[data-motion-ui] [data-media-guide] .om-mcp-hero-h1:focus { outline: none; }
 .om-mcp-content .om-mcp-media-lead { margin: var(--motion-space-12) 0 var(--motion-space-32); }
@@ -119,7 +120,7 @@
 }
 .om-mcp-media-steps > li {
   min-width: 0; padding: var(--motion-space-24); border-radius: var(--motion-radius-xl);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), color-mix(in srgb, var(--motion-panel) 45%, var(--motion-bg)));
 }
 .om-mcp-media-steps > li > h2 {
   display: flex; align-items: baseline; gap: var(--motion-space-12);
@@ -146,7 +147,8 @@
 @container (max-width: 720px) {
   .om-mcp-media-steps { grid-template-columns: minmax(0, 1fr); }
   .om-mcp-media-steps > li { padding: var(--motion-space-16); }
-  [data-media-guide] .om-mcp-hero-top { padding-block: var(--motion-space-24); }
+  [data-media-guide] :is(.om-mcp-hero-top, .om-mcp-media-faq) { --guide-bottom: var(--motion-space-24); }
+  [data-media-guide] .om-mcp-hero-top { padding-block: var(--guide-bottom); }
   .om-mcp-page[data-media-guide] .om-mcp-hero-h1 { font-size: var(--motion-text-section); }
   [data-media-guide] .om-mcp-media-lead { margin-block-end: var(--motion-space-16); }
   [data-media-guide] .om-mcp-client-subbar { padding-block-start: var(--motion-space-16); }
@@ -338,4 +340,25 @@
 @container (max-width: 720px) {
   .om-mcp-stage-layout, .om-mcp-template-grid, .om-mcp-policy-grid, .om-mcp-tool-grid, .om-mcp-capability-grid { grid-template-columns: minmax(0, 1fr); }
   .om-mcp-site-footer-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.om-mcp-page .om-mcp-products {
+  padding-block: var(--motion-space-32) 0;
+}
+.om-mcp-products + .om-mcp-media-faq { padding-block-start: calc(var(--guide-bottom) + var(--motion-space-32)); }
+.om-mcp-products h2 { margin: 0 0 var(--motion-space-16); }
+.om-mcp-products h2,
+.om-mcp-media-faq #mcp-faq-heading {
+  font-size: var(--motion-text-title);
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-strong);
+}
+.om-mcp-products .om-plugins-mcp-card-desc { margin: 0; }
+.om-mcp-products .om-plugins-mcp-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+}
+.om-mcp-products .om-plugins-mcp-card-body { container-type: inline-size; }
+@container (max-width: 224px) {
+  .om-mcp-products .om-plugins-mcp-card-title .om-badge { display: none; }
+  .om-mcp-products .om-plugins-mcp-card-title strong { white-space: normal; }
 }

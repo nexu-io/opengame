@@ -31,6 +31,11 @@ export interface MonetizationGateRequest {
   /** Optional attribution carried from the triggering card/touchpoint so entry_id and hook_id stay unbroken. */
   entryId?: string;
   hookId?: EntitlementHookId;
+  gameId?: string;
+  templateId?: string;
+  hubId?: string;
+  skillId?: string;
+  subGate?: string;
   /** Optional contextual detail from a failed generation or publish call (never raw stack traces). */
   reason?: MonetizationGateReason;
   /** Uses media-job recovery actions for balance and plan quota errors. */
@@ -51,7 +56,7 @@ export interface MonetizationGateRequest {
 
 export type MonetizationGateContext = Pick<
   MonetizationGateRequest,
-  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'activeCount' | 'limitCount' | 'onRecovered'
+  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'activeCount' | 'limitCount' | 'onRecovered'
 > & {
   /** Route provider ID (e.g. `account`, `opendesign`, `fal`). Non-OpenDesign BYOK providers never open an OpenDesign paywall. */
   provider?: string | null;
@@ -165,6 +170,11 @@ export function detectMonetizationGateFromError(
     ...(context.modality !== undefined ? { modality: context.modality } : {}),
     ...(context.entryId !== undefined ? { entryId: context.entryId } : {}),
     ...(context.hookId !== undefined ? { hookId: context.hookId } : {}),
+    ...(context.gameId !== undefined ? { gameId: context.gameId } : {}),
+    ...(context.templateId !== undefined ? { templateId: context.templateId } : {}),
+    ...(context.hubId !== undefined ? { hubId: context.hubId } : {}),
+    ...(context.skillId !== undefined ? { skillId: context.skillId } : {}),
+    ...(context.subGate !== undefined ? { subGate: context.subGate } : {}),
     ...(context.activeCount !== undefined ? { activeCount: context.activeCount } : {}),
     ...(context.limitCount !== undefined ? { limitCount: context.limitCount } : {}),
     ...(context.onRecovered !== undefined ? { onRecovered: context.onRecovered } : {}),
@@ -240,4 +250,27 @@ export function readPreviewGateFromSearch(search: string): MonetizationGateReque
     return { kind: 'resolution', reason: 'high_resolution', resolutionLabel: '4K', pageName: 'creative_studio', studioId: 'design' };
   }
   return null;
+}
+
+export function gateTemplateContextExtras(
+  activeTpl: { gameId?: string; templateId?: string; hubId?: string; skillId?: string } | null | undefined,
+  subGate?: string,
+) {
+  return {
+    ...(activeTpl?.gameId ? { gameId: activeTpl.gameId } : {}),
+    ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
+    ...(activeTpl?.hubId ? { hubId: activeTpl.hubId } : {}),
+    ...(activeTpl?.skillId ? { skillId: activeTpl.skillId } : {}),
+    ...(subGate ? { subGate } : {}),
+  };
+}
+
+export function gateTemplateTrackingIds(
+  activeTpl: { gameId?: string; templateId?: string; hubId?: string } | null | undefined,
+) {
+  return {
+    ...(activeTpl?.gameId ? { game_id: activeTpl.gameId } : {}),
+    ...(activeTpl?.templateId ? { template_id: activeTpl.templateId } : {}),
+    ...(activeTpl?.hubId ? { hub_id: activeTpl.hubId } : {}),
+  };
 }

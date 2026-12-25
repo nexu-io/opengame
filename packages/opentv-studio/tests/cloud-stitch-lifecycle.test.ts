@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { WorkflowJob } from '../../opentv-shared/types.ts';
+import type { EditorTimelineState, WorkflowJob } from '../../opentv-shared/types.ts';
 import { DEFAULT_CLOUD_STITCH_TIMEOUT_MS, normalizeCloudStitchJob, pollCloudStitch } from '../web/src/api/cloudJobs.ts';
 import { ApiError } from '../web/src/api/job-poll.ts';
+import { exportStage, fetchBoundedDownloadBlob } from '../web/src/components/common/exportStageUtils.ts';
+import { computeExportSignature, resolveReusableExportAsset } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
+import { zhExportTask } from '../web/src/i18n/export-task.ts';
 
 describe('OpenTV cloud stitch job lifecycle normalization', () => {
   it('backfills startedAt and finishedAt when cloud stitch status omits timestamps', () => {
@@ -239,6 +242,169 @@ describe('OpenTV cloud stitch job lifecycle normalization', () => {
       /Closed/,
     );
     assert.equal(externalReports.length, 0);
+  });
+
+  it('OPEND-8763: computeExportSignature resists PG JSONB key reorder, normalizes bare UUIDs, and preserves Undo/Redo version reuse', () => {
+    const uuid = '11111111-2222-4333-8444-555555555555';
+    const baseTimeline: EditorTimelineState = {
+      aspectRatio: '9:16',
+      resolution: '720p',
+      fps: 24,
+      keepClipAudio: true,
+      burnSubtitles: true,
+      clips: [
+        {
+          id: 'c-1',
+          label: 'Shot 1',
+          track: 'video',
+          kind: 'video',
+          assetPath: `${uuid}.mp4`,
+          startSec: 0,
+          durationSec: 4,
+          trimStartSec: 0,
+          trimEndSec: 4,
+        },
+      ],
+      subtitles: [
+        { id: 's-1', startSec: 0, endSec: 2, text: '第一句', style: 'classic' },
+      ],
+    };
+
+    // Simulate PG JSONB key reordering + bare UUID vs .mp4 extension
+    const reorderedTimeline: EditorTimelineState = {
+      subtitles: [
+        { style: 'classic', text: '第一句', endSec: 2, startSec: 0, id: 's-1' },
+      ],
+      clips: [
+        {
+          trimEndSec: 4,
+          trimStartSec: 0,
+          durationSec: 4,
+          startSec: 0,
+          assetPath: uuid,
+          kind: 'video',
+          track: 'video',
+          label: 'Renamed Label Does Not Change Video',
+          id: 'c-1',
+        },
+      ],
+      burnSubtitles: true,
+      keepClipAudio: true,
+      fps: 24,
+      resolution: '720p',
+      aspectRatio: '9:16',
+    };
+
+    const sig1 = computeExportSignature(baseTimeline);
+    assert.equal(computeExportSignature(reorderedTimeline), sig1);
+
+    // Editing subtitle text or duration invalidates signature
+    const editedTimeline: EditorTimelineState = {
+      ...baseTimeline,
+      subtitles: [{ id: 's-1', startSec: 0, endSec: 2, text: '改过的字幕', style: 'classic' }],
+    };
+    const sig2 = computeExportSignature(editedTimeline);
+    assert.notEqual(sig2, sig1);
+
+    // Undo back to V1 while latestRender points to V2 must resolve V1's persisted asset, NOT V2!
+    const v1Persisted: EditorTimelineState = {
+      ...baseTimeline,
+      lastRenderedAssetPath: 'export-v1.mp4',
+      lastRenderedSignature: sig1,
+    };
+    const v2LatestRender = {
+      id: 'export-v2',
+      relativePath: 'export-v2.mp4',
+      kind: 'video' as const,
+      name: 'export-v2.mp4',
+      createdAt: '2026-12-24T10:00:00.000Z',
+    };
+    const reusedV1 = resolveReusableExportAsset(v1Persisted, sig1, v2LatestRender, null, '短剧');
+    assert.equal(reusedV1?.relativePath, 'export-v1.mp4');
+
+    // Edited timeline with stale V1 signature must NOT reuse V1
+    const dirtyWithV1Meta: EditorTimelineState = {
+      ...editedTimeline,
+      lastRenderedAssetPath: 'export-v1.mp4',
+      lastRenderedSignature: sig1,
+    };
+    assert.equal(resolveReusableExportAsset(dirtyWithV1Meta, sig2, v2LatestRender, null, '短剧'), undefined);
+  });
+
+  it('OPEND-8763: exportStage formats staged stitch percentages and fetchBoundedDownloadBlob guards against OOM', async () => {
+    const mk = (progress: number): WorkflowJob => ({
+      id: 'st-1',
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      kind: 'stitch',
+      status: 'running',
+      progress,
+      startedAt: '2026-12-24T10:00:00.000Z',
+    });
+    assert.equal(exportStage(mk(12), zhExportTask), '准备导出… · 12%');
+    assert.equal(exportStage(mk(34), zhExportTask), '准备导出… · 34%');
+    assert.equal(exportStage(mk(40), zhExportTask), '正在处理片段 · 40%');
+    assert.equal(exportStage(mk(85), zhExportTask), '正在写入成片 · 85%');
+    assert.equal(exportStage(mk(95), zhExportTask), '正在写入成片 · 95%');
+
+    // Content-Length over limit rejects immediately and aborts request
+    let abortedHeaderCase = false;
+    await assert.rejects(
+      () =>
+        fetchBoundedDownloadBlob(
+          'https://cdn.example.test/huge.mp4',
+          1024,
+          (async (_input, init) => {
+            init?.signal?.addEventListener('abort', () => {
+              abortedHeaderCase = true;
+            });
+            return new Response(new Uint8Array(16), {
+              status: 200,
+              headers: { 'content-length': '2048', 'content-type': 'video/mp4' },
+            });
+          }) as typeof fetch,
+        ),
+      /BLOB_SIZE_EXCEEDED/,
+    );
+    assert.equal(abortedHeaderCase, true);
+
+    // Streaming chunks exceeding limit without Content-Length abort mid-stream
+    let abortedStreamCase = false;
+    await assert.rejects(
+      () =>
+        fetchBoundedDownloadBlob(
+          'https://cdn.example.test/stream-huge.mp4',
+          100,
+          (async (_input, init) => {
+            init?.signal?.addEventListener('abort', () => {
+              abortedStreamCase = true;
+            });
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array(60));
+                controller.enqueue(new Uint8Array(60));
+                controller.close();
+              },
+            });
+            return new Response(stream, { status: 200, headers: { 'content-type': 'video/mp4' } });
+          }) as typeof fetch,
+        ),
+      /BLOB_SIZE_EXCEEDED/,
+    );
+    assert.equal(abortedStreamCase, true);
+
+    // Within limit succeeds and returns Blob with preserved content-type
+    const small = await fetchBoundedDownloadBlob(
+      'https://cdn.example.test/small.mp4',
+      1024,
+      (async () =>
+        new Response(new Uint8Array(64), {
+          status: 200,
+          headers: { 'content-type': 'video/mp4' },
+        })) as typeof fetch,
+    );
+    assert.equal(small.size, 64);
+    assert.equal(small.type, 'video/mp4');
   });
 });
 

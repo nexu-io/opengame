@@ -41,6 +41,8 @@ function normalizeCloudAspectRatio(raw?: string): AspectRatio | undefined {
 export async function launchCloudPrompt(options: {
   prompt: string;
   adaptation?: AdaptationIntent;
+  intent?: 'interactive_drama';
+  aspectRatioSource?: 'default' | 'explicit';
   files?: File[];
   aspectRatio?: string;
   executionMode?: string;
@@ -64,29 +66,31 @@ export async function launchCloudPrompt(options: {
     // pre-creating an empty TV project or passing projectId/canvasId.
     // Wait for host ACK so prompt & staged files are never cleared on upload/validation failure.
     const workspace = cloudScope();
-    if (options.adaptation && !workspace?.id) {
+    const requiresHost = Boolean(options.adaptation || options.intent === 'interactive_drama');
+    if (requiresHost && !workspace?.id) {
       options.onError(options.fallbackError);
       return;
     }
     const message = options.adaptation
       ? await prepareAdaptation(options.adaptation, options.prompt, options.files ?? [], uploadBlobDirect)
       : { prompt: options.prompt, files: options.files };
-    if (options.adaptation && workspace !== cloudScope()) {
+    if (requiresHost && workspace !== cloudScope()) {
       options.onError(options.fallbackError);
       return;
     }
     const handoff = await requestSuperAgentHandoff({
       ...message,
-      ...(options.adaptation ? { autoSend: true, intent: 'adapt_drama' } : {}),
+      ...(requiresHost ? { autoSend: true, intent: options.adaptation ? 'adapt_drama' : options.intent } : {}),
+      aspectRatioSource: options.aspectRatioSource,
       aspectRatio: options.aspectRatio,
       executionMode: mapExecutionModeForSuperAgent(options.executionMode),
       permissionMode: options.permissionMode,
       ...(options.modelId ? { modelId: options.modelId } : {}),
     });
-    // Adaptations require the host. Never fall back to a blank project or
+    // Adaptations and interactive stories require the host. Never fall back to a blank project or
     // clear another workspace's draft when an upload / ACK races a switch.
-    if (options.adaptation && (!handoff.handedOff || workspace !== cloudScope())) {
-      options.onError(options.fallbackError);
+    if (requiresHost && (!handoff.handedOff || workspace !== cloudScope())) {
+      options.onError(handoff.error || options.fallbackError);
       return;
     }
     if (handoff.handedOff) {

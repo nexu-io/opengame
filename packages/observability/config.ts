@@ -1,7 +1,7 @@
 export const RUNTIME_CONFIG_GLOBAL_KEY = '__OPENMOTION_OBSERVABILITY__' as const;
 export const RUNTIME_CONFIG_PLACEHOLDER = '<!-- openmotion:observability-config -->' as const;
-export const DEFAULT_TRACES_SAMPLE_RATE = 0.02;
-export const DEFAULT_PROD_ERROR_SAMPLE_RATE = 0.25;
+export const DEFAULT_TRACES_SAMPLE_RATE = 0;
+export const DEFAULT_PROD_ERROR_SAMPLE_RATE = 0.1;
 
 export interface BrowserObservabilityConfig {
   readonly dsn: string;
@@ -139,7 +139,7 @@ function escapeJsonForInlineScript(value: unknown): string {
 export function serializeRuntimeConfigScript(config: BrowserObservabilityConfig | null): string {
   if (!config) return '';
   const payload = escapeJsonForInlineScript(config);
-  return `<script>window.${RUNTIME_CONFIG_GLOBAL_KEY}=Object.freeze(${payload});</script>`;
+  return `<script type="application/json" id="${RUNTIME_CONFIG_GLOBAL_KEY}">${payload}</script>`;
 }
 
 export function injectRuntimeConfigIntoHtml(

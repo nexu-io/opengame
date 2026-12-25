@@ -43,6 +43,11 @@ export interface TvSessionResolveResponse {
   identity: TvSessionResolveIdentity | null;
 }
 
+export interface TvSuperAgentLaunchOptions {
+  intent?: 'adapt_drama' | 'interactive_drama';
+  aspectRatioSource?: 'default' | 'explicit';
+}
+
 export interface TvSuperAgentCreateCanvasRequest {
   requestId: string;
   workspaceId: string;
@@ -386,11 +391,14 @@ export interface TvInternalJobRecord {
 
 export interface TvInternalInteractiveSceneChoice {
   id: string;
+  condition?: { mode?: string; clauses?: unknown[] } | null;
+  lockedMode?: 'disabled' | 'hidden';
   label?: string;
   targetNodeId: string;
 }
 
 export interface TvInternalInteractiveScene {
+  characterIds?: string[];
   id: string;
   title?: string;
   role?: 'start' | 'main' | 'branch' | 'converge' | 'ending';
@@ -445,6 +453,14 @@ export interface TvInternalInteractiveScene {
 }
 
 export interface TvInternalInteractiveStoryGraph {
+  aspectRatio?: '9:16' | '16:9';
+  defaultBranchMode?: 'drama_buttons' | 'character_walk' | 'prop_drag' | 'scene_hotspots';
+  variables?: Array<{ id: string; name: string; type: string; initialValue: number | boolean }>;
+  cast?: Array<{ id: string; name: string; description?: string; referenceAssetPath?: string; referenceUrl?: string }>;
+  production?: {
+    stylePreset?: string; stylePrompt?: string; imageModel?: string; videoModel?: string;
+    defaultDurationSec?: number; generateAudio?: boolean;
+  };
   id: string;
   projectId: string;
   title?: string;

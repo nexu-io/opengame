@@ -108,6 +108,8 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const [story, setStory] = useState<Story | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
+  const interactiveSyncSeq = useAppStore(state => state.interactiveSyncSeq);
+  const lastSync = useRef(interactiveSyncSeq);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -143,6 +145,12 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const videoCount = stages.filter(stage => stage === 'video').length;
   const node = story?.nodes.find(item => item.id === selected) ?? null;
 
+  useEffect(() => {
+    if (lastSync.current === interactiveSyncSeq) return;
+    lastSync.current = interactiveSyncSeq;
+    if (!isCloud() && saving === 'saved' && !saves.hasUnsavedChanges(saveKey)) setReload(current => current + 1);
+  }, [interactiveSyncSeq, saveKey, saves, saving]);
+
   // Reading the latest locale and selection must not restart the story request.
   const checkSaved = useEffectEvent((key: string) => {
     if (saves.hasUnsavedChanges(key)) throw new Error(studio.unsavedEdits);
@@ -176,6 +184,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
       checkSaved(key);
       const response = await interactiveApi.getStory(projectId, id);
       if (cancelled) return;
+      checkSaved(key);
       latest.current = response.story;
       setStory(response.story);
       selectStartNode(response.story.startNodeId);

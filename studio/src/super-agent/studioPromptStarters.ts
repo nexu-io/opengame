@@ -23,7 +23,7 @@ import seedanceHeroArt from './starter-thumbs/launch-film.webp';
 import gptImageHeroArt from './starter-thumbs/brand-site.webp';
 import magi2PlanetArt from '../motion/black-friday-modal/magi2-planet-poster.webp';
 import bfHeroArt from '../motion/bf-upgrade-background.webp';
-import saVideoArt from '../motion/scene-art/super-agent/video.webp';
+import { aestheticsTemplate, motionBrief, motionCards, type MotionScene } from './motionStarterCards';
 import saImageArt from '../motion/scene-art/super-agent/image.webp';
 import saAudioArt from '../motion/scene-art/super-agent/audio.webp';
 import komonaSunsetArt from '../motion/scene-art/komona-sunset.webp';
@@ -58,12 +58,14 @@ export interface StudioPromptStarter {
   prompt: string;
   coverUrl: string;
   motionOptions?: MotionPresetOptions;
+  motionScene?: MotionScene;
+  filmFrames?: [string, string, string];
   /** Optional built-in playable game template id attached for instant project remixing. */
   gameTemplateId?: string;
   projectTemplate?:
     | { kind: 'motion-template'; id: string; title: string }
     | { kind: 'design-template'; id: string; title: string; scenario: DesignScenarioId };
-  preview?: { poster?: string; video?: string; aspect: 'portrait' | 'landscape' | 'desktop' | 'mobile' };
+  preview?: { poster?: string; video?: string; aspect: 'portrait' | '4:5' | 'landscape' | 'desktop' | 'mobile' };
 }
 
 interface LocalizedFeaturedCard extends Omit<StudioPromptStarter, 'label' | 'hint' | 'prompt'> {
@@ -78,11 +80,28 @@ interface LocalizedInspirationPool {
   zh: readonly string[];
 }
 
+// Keep this unclassified example separate from the four curated cards per scene.
+export function getMotionProductPromotion(t: Translate): StudioPromptStarter {
+  return {
+    id: 'motion-featured-promo',
+    projectTemplate: aestheticsTemplate,
+    coverUrl: aestheticsPoster,
+    preview: {
+      aspect: 'landscape',
+      video: 'https://r.open-design.ai/files/4809294d3cc0fe08f51909002ccf415d64d1334609088bd67d5dcac52851e1b7',
+    },
+    motionOptions: { motionEngine: 'motion', motionAspect: '16:9', motionDuration: '54.25s', motionFps: '30fps', motionStyle: 'product' },
+    label: t('Product promotion'),
+    hint: t('Cut between colorful shapes and animated type, then show how one idea becomes a finished design.'),
+    prompt: t('Create a 54-second opening film for my product launch in 16:9, inspired by Lovable’s “Aesthetics”. Open with a question. Cut to the beat between orange, pink and blue geometric gradients, close-ups of textures and animated typography. Slow down to show someone typing a brief, choosing a design and refining it with annotations. Reveal the finished work and answer the opening question with the brand tagline.'),
+  };
+}
+
 /**
  * Curated 4 high-CTR featured cards per studio (shown beneath the composer).
  * Uses top designer-crafted covers and distinct prompts that never overlap with RANDOM_INSPIRATIONS.
  */
-const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard[]> = {
+const FEATURED_CARDS: Record<Exclude<PromptStarterStudio, 'motion'>, readonly LocalizedFeaturedCard[]> = {
   default: [
     {
       id: 'default-featured-drift',
@@ -97,7 +116,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
     },
     {
       id: 'default-featured-launch-film',
-      projectTemplate: { kind: 'motion-template', id: 'motion-46f34492-8ba1-4ba5-ac6e-4b4a13c80373', title: 'Aesthetics' },
+      projectTemplate: aestheticsTemplate,
       coverUrl: aestheticsPoster,
       // Keep the 4.31s thumbnail out of the film's opening sequence.
       preview: { video: launchPreviewUrl, aspect: 'landscape' },
@@ -189,68 +208,6 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
         label: '忍者跑酷',
         hint: '3D 跑酷模板 · 改关卡即玩',
         prompt: '基于这个 3D 忍者跑酷模板，改成赛博霓虹屋顶夜景，加入二段跳冲刺光环、连击金币和 3 个递进难度关卡。',
-      },
-    },
-  ],
-  motion: [
-    {
-      id: 'motion-featured-launch',
-      motionOptions: { motionDuration: '15s' },
-      coverUrl: seedanceHeroArt,
-      en: {
-        label: 'Launch film',
-        hint: '15s dark luxury · beat sync',
-        prompt: 'Create a 15-second flagship product launch motion film with dramatic rim lighting, beat-synced headline reveals, and a signature logo outro.',
-      },
-      zh: {
-        label: '新品发布',
-        hint: '15s 暗调大片 · 卡点揭晓',
-        prompt: '做一支 15 秒旗舰新品发布动效大片，电影级轮廓光、节奏卡点大字揭晓与极具记忆点的品牌 Logo 定格。',
-      },
-    },
-    {
-      id: 'motion-featured-3d-planet',
-      motionOptions: { motionDuration: '8s' },
-      coverUrl: magi2PlanetArt,
-      en: {
-        label: '3D intro',
-        hint: '8s orbital reveal · 4K look',
-        prompt: 'Create an 8-second 3D orbital brand intro with luminous planetary light sweeps, crisp glassmorphic typography, and smooth camera pull-back.',
-      },
-      zh: {
-        label: '3D 片头',
-        hint: '8s 星球光效 · 电影运镜',
-        prompt: '做一段 8 秒 3D 科幻星球光效品牌片头，流光扫过、毛玻璃立体标题浮现与丝滑拉远运镜。',
-      },
-    },
-    {
-      id: 'motion-featured-reel',
-      motionOptions: { motionAspect: '9:16', motionDuration: '12s' },
-      coverUrl: saVideoArt,
-      en: {
-        label: 'Social promo',
-        hint: '12s vertical · fast cuts',
-        prompt: 'Make a 12-second high-energy vertical promo reel with kinetic captions, elastic UI card pop-ins, and a punchy call-to-action end frame.',
-      },
-      zh: {
-        label: '社媒短片',
-        hint: '12s 竖屏 · 弹性卡片快切',
-        prompt: '做一支 12 秒高转化竖屏社媒推广短片，动态字幕卡点、弹性功能卡片弹出与强引导结尾 CTA。',
-      },
-    },
-    {
-      id: 'motion-featured-metrics',
-      motionOptions: { motionDuration: '12s' },
-      coverUrl: bfHeroArt,
-      en: {
-        label: 'Data story',
-        hint: '12s animated KPIs · clean',
-        prompt: 'Create a 12-second animated growth story where revenue bars and trend curves rise on beat with glowing milestone badges popping into view.',
-      },
-      zh: {
-        label: '数据动效',
-        hint: '12s 曲线生长 · 里程碑弹出',
-        prompt: '做一段 12 秒业绩增长可视化动效，柱状图与曲线随节拍跃升并弹出关键里程碑数字徽章。',
       },
     },
   ],
@@ -595,6 +552,31 @@ function resolveStarterLocale(locale?: string): Locale {
   return (locale ?? '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
 }
 
+export function getMotionSceneTabs(locale: string) {
+  const resolved = resolveStarterLocale(locale);
+  const t = (key: string) => translate(resolved, key);
+  return [
+    { scene: 'explain' as const, icon: 'slideshow-line', label: t('Product explainer'),
+      prompt: t('Show the core feature in three steps. Zoom in on each action and caption the result.') },
+    { scene: 'launch' as const, icon: 'film-line', label: t('Product launch'),
+      prompt: t('Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.') },
+    { scene: 'social' as const, icon: 'smartphone-line', label: t('Social promo'),
+      prompt: t('In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.') },
+    { scene: 'logo' as const, icon: 'sparkling-line', label: t('Logo animation'),
+      prompt: t('Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.') },
+    { scene: 'type' as const, icon: 'font-size', label: t('Kinetic type'),
+      prompt: t('Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.') },
+  ];
+}
+
+export function getMotionPlaceholderPrompts(t: Translate): readonly string[] {
+  return [
+    t('Slowly rotate a pair of headphones in midair. Sweep light across the metal shell, then reveal the brand name.'),
+    t('Turn a travel photo into a moving postcard with waves washing ashore and a handwritten title appearing slowly.'),
+    t('Cut between bold colorful type and geometric shapes on the beat, then bring them together into a music festival poster.'),
+  ];
+}
+
 export function getHomePlaceholderPrompts(locale: string, translateFn?: Translate): readonly string[] {
   const resolved = resolveStarterLocale(locale);
   const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
@@ -879,6 +861,12 @@ export function getStudioPromptStarters(
   const resolved = resolveStarterLocale(locale);
   const isZh = resolved.startsWith('zh');
   const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  if (studio === 'motion') {
+    const localize = (key: string) => translateFn
+      ? translateFn(key, undefined, 'Motion starter')
+      : translate(resolved, key, {}, 'Motion starter');
+    return motionCards.map(card => ({ ...card, ...motionBrief(card.projectTemplate.id, localize) }));
+  }
   return FEATURED_CARDS[studio].map(({ en, zh, literalHint, ...card }) => {
     if (studio === 'default') {
       return {

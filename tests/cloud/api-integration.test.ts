@@ -3843,7 +3843,7 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);
       assert.match(withGamesHtml, /<meta name="openmotion-runtime" [^>]*data-game-shell="1">/);
       const spaEtag = spaRes.headers.get('etag') ?? '';
-      assert.match(spaEtag, /^"sha256:[a-f0-9]{64}"$/);
+      assert.match(spaEtag, new RegExp(`^"sha256:${createHash('sha256').update(spaHtml).digest('hex')}:[A-Za-z0-9_-]{43}"$`));
       const spaNotModified = await app.request('/editor/client-route', {
         headers: { 'If-None-Match': spaEtag },
       });

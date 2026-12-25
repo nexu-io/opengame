@@ -1,5 +1,5 @@
 import type { PrismMotionCatalog, PreparedCatalogTemplate } from './prism-motion-catalog.ts';
-import { BUILTIN_TEMPLATES, builtinTemplateMetadata, getBuiltinTemplateSource } from './builtin-template-source.ts';
+import { projectDefinitions, builtinTemplateMetadata, getBuiltinTemplateSource } from './builtin-template-source.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mimeTypeForPath, normalizeCatalogAssetPath } from './catalog-template-source.ts';
 import { and, asc, eq } from 'drizzle-orm';
@@ -575,7 +575,7 @@ export class CatalogService implements CatalogPort {
       const cards = this.publishedCards.get(cms) ?? new Map<string, GalleryTemplate[]>();
       let items = cards.get(key);
       if (!items) {
-        const builtins = options.kind === 'prism' ? [] : BUILTIN_TEMPLATES.map(builtinTemplateMetadata);
+        const builtins = options.kind === 'prism' ? [] : projectDefinitions.map(builtinTemplateMetadata);
         const rows = [...cms].sort((a, b) => a.sortOrder - b.sortOrder).concat(builtins);
         items = rows.map(row => projectRowToGalleryTemplate(row, locale));
         cards.set(key, items);

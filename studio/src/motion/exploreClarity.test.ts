@@ -31,7 +31,14 @@ function mountTrackingConfig(clarityProjectId?: string) {
   document.head.appendChild(template.content.firstElementChild!);
 }
 
+const originalFetch = window.fetch;
+const originalBeacon = navigator.sendBeacon;
+const { open, send } = XMLHttpRequest.prototype;
+
 afterEach(() => {
+  window.fetch = originalFetch;
+  if (originalBeacon) navigator.sendBeacon = originalBeacon;
+  Object.assign(XMLHttpRequest.prototype, { open, send });
   vi.useRealTimers();
   document.head.innerHTML = '';
   delete (window as unknown as Record<string, unknown>).clarity;
@@ -41,6 +48,182 @@ afterEach(() => {
 });
 
 describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
+  function explore(marker = 'data-embedded-auth="1"') {
+    vi.useFakeTimers();
+    Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });
+    setLocationUrl('https://app.example.test/studio/explore');
+    mountTrackingConfig('og123456');
+    document.head.insertAdjacentHTML('beforeend', `<meta name="openmotion-auth" ${marker}>`);
+    return createExploreClarityController({ isTestMode: false });
+  }
+
+  it.each(['data-embedded-auth="1"', 'data-hosted-popup-origin="https://accounts.example.test"'])(
+    'records Explore until sign-in and stays stopped after navigation (%s)', marker => {
+      const controller = explore(marker);
+      controller.sync(true);
+      vi.advanceTimersByTime(2000);
+      expect(document.querySelector('script[data-openmotion-clarity]')).not.toBeNull();
+      const active = vi.fn();
+      Object.assign(window, { clarity: active });
+      controller.stopForSignIn();
+      expect(active.mock.calls).toEqual([['stop']]);
+      controller.sync(false);
+      controller.sync(true, { locale: 'en' });
+      controller.stopForSignIn();
+      vi.advanceTimersByTime(2000);
+      expect(active).toHaveBeenCalledTimes(1);
+      expect(controller.getState().stopped).toBe(true);
+    },
+  );
+
+  it.each(['before Explore', 'before load', 'before idle'])('cancels scheduling on sign-in %s', when => {
+    const controller = explore();
+    if (when === 'before load') Object.defineProperty(document, 'readyState', { configurable: true, value: 'loading' });
+    const remove = vi.spyOn(window, 'removeEventListener');
+    try {
+      if (when !== 'before Explore') controller.sync(true);
+      controller.stopForSignIn();
+      if (when === 'before load') expect(remove).toHaveBeenCalledWith('load', expect.any(Function));
+    } finally {
+      remove.mockRestore();
+    }
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    expect(controller.getState()).toEqual({ started: false, scheduled: false, stopped: true });
+    expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+  });
+
+  it.each(['sign-in', 'exit'])('reports a failed stop on %s without forwarding the error and retries synchronously', reason => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let recording = true;
+    const active = vi.fn((command: string) => {
+      if (command === 'stop') recording = false;
+    }).mockImplementationOnce(() => { throw new Error('private-fixture'); });
+    Object.assign(window, { clarity: active });
+    try {
+      if (reason === 'exit') controller.sync(false);
+      else controller.stopForSignIn();
+      expect(warn.mock.calls).toEqual([['[Clarity] stop failed']]);
+      expect(active.mock.calls).toEqual([['stop'], ['pause'], ['stop']]);
+      expect(recording).toBe(false);
+      controller.sync(true);
+      vi.advanceTimersByTime(2000);
+      expect(active).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps embedded inputs blocked when recorder commands keep throwing', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const active = vi.fn(() => { throw new Error('private-fixture'); });
+    Object.assign(window, { clarity: active });
+    try {
+      expect(controller.stopForSignIn()).toBe(false);
+      controller.sync(true);
+      expect(controller.stopForSignIn()).toBe(false);
+      expect(active.mock.calls).toEqual([['stop'], ['pause'], ['stop']]);
+      expect(warn.mock.calls).toEqual([['[Clarity] stop failed'], ['[Clarity] pause failed'], ['[Clarity] stop failed']]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not inject the recorder when upload protection cannot be installed', () => {
+    const controller = explore();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'fetch')!;
+    try {
+      Object.defineProperty(window, 'fetch', { configurable: true, writable: false, value: originalFetch });
+      controller.sync(true);
+      vi.advanceTimersByTime(2000);
+      expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+      expect(controller.getState()).toEqual({ started: false, scheduled: false, stopped: true });
+      expect(warn.mock.calls).toEqual([['[Clarity] upload protection unavailable']]);
+    } finally {
+      Object.defineProperty(window, 'fetch', descriptor);
+      warn.mockRestore();
+    }
+  });
+
+  it('does not schedule recording when privacy settings cannot be read', () => {
+    const controller = explore();
+    Object.defineProperty(navigator, 'globalPrivacyControl', {
+      configurable: true, get: () => { throw new Error('private-fixture'); },
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      controller.sync(true);
+      expect(controller.getState().scheduled).toBe(false);
+      expect(warn.mock.calls).toEqual([['[Clarity] recording eligibility unavailable']]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('discards queued startup even if the removed tag finishes after sign-in', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const { clarity } = window as unknown as { clarity: { q: unknown[][] } };
+    clarity.q.unshift(['start']);
+    controller.sync(false);
+    controller.stopForSignIn();
+    clarity.q.unshift(['start']);
+    expect(clarity.q).toEqual([]);
+    expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+  });
+
+  it('discards late startup on Explore exit even without opening the dialog', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const { clarity } = window as unknown as { clarity: { q: unknown[][] } };
+    controller.sync(false);
+    clarity.q.unshift(['start']);
+    expect(clarity.q).toEqual([]);
+    expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+  });
+
+  it('locks uploads on Explore exit even when every stop command fails', () => {
+    const original = vi.fn(() => true);
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'sendBeacon');
+    Object.defineProperty(navigator, 'sendBeacon', { configurable: true, writable: true, value: original });
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.assign(window, { clarity: () => { throw new Error('private-fixture'); } });
+    try {
+      controller.sync(false);
+      expect(navigator.sendBeacon('https://k.clarity.ms/collect', 'test')).toBe(true);
+      expect(original).not.toHaveBeenCalled();
+      expect(controller.stopForSignIn()).toBe(false);
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'sendBeacon', descriptor);
+      else Reflect.deleteProperty(navigator, 'sendBeacon');
+      warn.mockRestore();
+    }
+  });
+
+  it('queues a stop for a pending SDK restart on a route change', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const inactive = vi.fn();
+    const active = vi.fn(() => { Object.assign(window, { clarity: inactive }); });
+    Object.assign(window, { clarity: active });
+    controller.stopForSignIn();
+    expect(active.mock.calls).toEqual([['stop']]);
+    expect(inactive.mock.calls).toEqual([['stop']]);
+  });
+
   it('stays silent when clarityProjectId is unset, on loopback, on desktop, or under DNT', () => {
     vi.useFakeTimers();
     Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });

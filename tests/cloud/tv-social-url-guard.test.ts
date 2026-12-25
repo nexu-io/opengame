@@ -12,8 +12,8 @@ test('evaluateBlockedSocialVideoTurn intercepts anti-bot social links in 0ms for
   assert.equal(douyin.actionRequired, 'upload_local_mp4');
   assert.equal(douyin.platform, 'douyin');
   assert.equal(douyin.url, 'https://v.douyin.com/iY8k9Test123/');
-  assert.match(douyin.message, /抖音/);
-  assert.match(douyin.message, /v\.douyin\.com\/iY8k9Test123/);
+  assert.match(douyin.message, /上传本地视频/);
+  assert.doesNotMatch(douyin.message, /直链|https?:/);
   assert.match(douyin.message, /\.mp4/i);
 
   const xhsInTvChat = evaluateBlockedSocialVideoTurn({
@@ -29,19 +29,18 @@ test('evaluateBlockedSocialVideoTurn intercepts anti-bot social links in 0ms for
   });
   assert.ok(youtubeEn, 'English YouTube remake prompt must return English guidance');
   assert.equal(youtubeEn.platform, 'youtube');
-  assert.match(youtubeEn.message, /Upload the local MP4 file/i);
+  assert.match(youtubeEn.message, /Upload a local video file/i);
   assert.doesNotMatch(youtubeEn.message, /抖音/);
 });
 
-test('evaluateBlockedSocialVideoTurn avoids false positives on direct MP4s, uploaded videos, and non-TV Design/Game chats', () => {
-  // Direct MP4 URL passes through untouched
-  assert.equal(
-    evaluateBlockedSocialVideoTurn({
-      text: '帮我拆解这个直链视频 https://cdn.example.com/clips/trailer.mp4',
-      isTvConversation: true,
-    }),
-    null,
-  );
+test('blocks TV video sources but permits attached files and unrelated design or game requests', () => {
+  const url = 'https://cdn.example.com/clips/trailer.mp4?token=example';
+  assert.equal(evaluateBlockedSocialVideoTurn({
+    text: '帮我拆解这个直链视频 ' + url, isTvConversation: true,
+  })?.actionRequired, 'upload_local_mp4');
+  assert.equal(evaluateBlockedSocialVideoTurn({ text: 'Embed ' + url, mode: 'design' }), null);
+  assert.equal(evaluateBlockedSocialVideoTurn({ text: 'Add this to the canvas ' + url, mode: 'tv' }), null);
+  assert.equal(evaluateBlockedSocialVideoTurn({ text: '帮我改编这个短剧 https://example.com/watch/123' })?.actionRequired, 'upload_local_mp4');
 
   // User already attached a local MP4 file (or video-modality asset) alongside a reference link -> let Pilot handle it
   assert.equal(
@@ -100,22 +99,19 @@ test('evaluateBlockedSocialVideoTurn avoids false positives on direct MP4s, uplo
   );
 });
 
-test('evaluateBlockedSocialVideoTurn inserts user URLs literally without interpreting $& / $$ / $` replacement patterns', () => {
-  const trickyUrl = 'https://www.youtube.com/watch?v=abc&$filter=1&$&x&$$y&$`z';
-  const hit = evaluateBlockedSocialVideoTurn({
-    text: `Please remake and break down: ${trickyUrl}`,
-  });
+test('never echoes signed URLs or recommends another link', () => {
+  const hit = evaluateBlockedSocialVideoTurn({ text: 'Remake https://www.youtube.com/watch?v=abc&token=private' });
   assert.ok(hit);
-  assert.equal(hit.url, trickyUrl);
-  assert.ok(hit.message.includes(trickyUrl), 'guidance must preserve literal $&, $$, $` characters in URL');
-  assert.doesNotMatch(hit.message, /\{url\}/);
+  assert.doesNotMatch(hit.message, /private|https?:|direct.*URL/i);
 });
 
-test('only a TV adaptation launch with one supported page can request scoped platform import', () => {
+test('even legacy handoffs require a local file for video adaptation', () => {
   const source = 'https://www.bilibili.com/video/BV1vLtj65EvB?x=1';
   const launch = { mode: 'tv', tvHandoff: tvAdaptationHandoff(undefined, '16:9'), text: '帮我改编这个短剧 ' + source };
-  assert.equal(evaluateBlockedSocialVideoTurn(launch), null);
+  assert.equal(evaluateBlockedSocialVideoTurn(launch)?.actionRequired, 'upload_local_mp4');
   for (const changes of [
+    { text: 'https://cdn.example.com/video.mp4' }, { text: 'https://unknown.example.com/watch/1' },
+    { text: 'https://x.com/user/status/123' },
     { mode: 'motion' }, { tvHandoff: undefined }, { tvHandoff: 'adapt_drama' },
     { tvHandoff: tvAdaptationHandoff({ list: true }) },
     { tvHandoff: tvAdaptationHandoff({ blobSha256: 'c'.repeat(64) }) },

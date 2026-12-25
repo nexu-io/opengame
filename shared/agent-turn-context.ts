@@ -186,6 +186,22 @@ export function composerTurnOptions(message?: Pick<SuperAgentMessage, 'mode' | '
     });
 }
 
+/** Normalizes a model string, returning undefined for empty values or `'default'`. */
+export function explicitTurnModel(model?: string): string | undefined {
+  const trimmed = typeof model === 'string' ? model.trim() : '';
+  return trimmed && trimmed !== 'default' ? trimmed.slice(0, 300) : undefined;
+}
+
+/** Appends rendered composer options to `parts` when at least one option survives filtering. */
+export function appendTurnComposerOptions(
+  parts: string[],
+  message?: Pick<SuperAgentMessage, 'mode' | 'contextTags'>,
+): void {
+  if (!message?.contextTags?.length) return;
+  const rendered = renderComposerOptions(composerTurnOptions(message));
+  if (rendered) parts.push(rendered);
+}
+
 /** GUI selections are facts about this turn. Legacy tags have no record of a deliberate choice. */
 export function renderComposerOptions(tags: readonly SuperAgentContextTag[], maxBytes = TURN_CONTEXT_MAX_BYTES): string {
   const groups: string[] = [];

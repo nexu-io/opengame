@@ -269,6 +269,11 @@ it('renders native GameMasonry tiles with preview ids, routes Play to native gam
     );
   });
 
+  const hub = container.querySelector<HTMLElement>('.om-fable-hub-page')!;
+  const toolbar = hub.querySelector('.om-gallery-header')!;
+  expect(toolbar.closest('.om-gallery-sticky-header')).toBeNull();
+  expect(toolbar.querySelector('.om-back-to-explore')).not.toBeNull();
+
   // 1. Page view & GameMasonry tiles with data-game-preview-id for hover video playback
   expect(sent.some(r => r.event === 'page_view' && r.properties.hub_id === FABLE_5_2_HUB_ID)).toBe(true);
   const tiles = container.querySelectorAll<HTMLElement>('.om-fable-game-tile');
@@ -381,6 +386,8 @@ it('starts hosted web sign-in from the Fable hub without detouring through accou
     expect(mockState.startAccountLogin).toHaveBeenCalledWith({
       hookId: 'model_hub_signin',
       entryId: signInClick?.entry_id,
+      studioId: 'game',
+      hubId: FABLE_5_2_HUB_ID,
     });
     expect(onSettings).not.toHaveBeenCalled();
     expect(onBuildGame).not.toHaveBeenCalled();

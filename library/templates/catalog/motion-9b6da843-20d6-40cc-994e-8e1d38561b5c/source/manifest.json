@@ -154,6 +154,41 @@
       "path": "viewer/guide.js",
       "bytes": 4315,
       "sha256": "dd981be273f26282da81a5c957cc078b5e8594b4d1096d93de3ee817b47e90c2"
+    },
+    {
+      "path": "assets/fonts/Inter-variable.woff2",
+      "bytes": 33788,
+      "sha256": "227fdfe6ded2bbd62eef8f71328190789b38c6148c273d827b5cbbafeb5c9582"
+    },
+    {
+      "path": "assets/fonts/OFL-inter.txt",
+      "bytes": 4477,
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+    },
+    {
+      "path": "assets/gsap.min.js",
+      "bytes": 72927,
+      "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    {
+      "path": "assets/modyfi.js",
+      "bytes": 6828,
+      "sha256": "f700711a87c1261bd6af9a1d10f4ccc09d40bf0d43db79f5e1d83fbac4fed2d1"
+    },
+    {
+      "path": "assets/lfs/original-soundtrack.m4a",
+      "bytes": 140452,
+      "sha256": "32536843b2b192a3286c13e83adc6bfc3921db65b2b5debc2196cda01090d25e"
+    },
+    {
+      "path": "compositions/modyfi-type.html",
+      "bytes": 1509,
+      "sha256": "68e2fd3f100d5b2afb58954dc6d9e76e0b01f54634552411d9496e190cd28fd7"
+    },
+    {
+      "path": "index.html",
+      "bytes": 3942,
+      "sha256": "52dbfa0eb041e1f9b1a34efb74573271a1e97c4aadf6c43389f90bd830da7fbe"
     }
   ],
   "contentSlots": [

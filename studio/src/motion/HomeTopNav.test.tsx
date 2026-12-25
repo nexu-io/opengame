@@ -171,7 +171,7 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
     const enRouter = enEl.querySelector('[data-testid="topbar-router-link"]') as HTMLAnchorElement;
     expect(enRouter).not.toBeNull();
     expect(enRouter.getAttribute('href')).toBe('https://router.open-design.ai/?od_locale=en');
-    expect(enEl.querySelector('.om-home-topnav-actions .motion-github-link')).toBeNull();
+    expect(enEl.querySelector('.om-home-topnav-actions [data-testid="github-link"]')).not.toBeNull();
     expect(enEl.querySelector('.om-home-topnav-actions .motion-community-link')).toBeNull();
 
     act(() => {

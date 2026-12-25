@@ -15,7 +15,8 @@ import { RecentProjectTrack } from '../home/RecentProjects';
 import { PortalContainer } from '../../productRoot';
 import { useI18n } from '../../store/useI18n';
 import { defaultProjectCover, useProjectCovers } from '../home/CardCover';
-import { ScriptComposerControls } from './ScriptComposerControls';
+import { InteractiveHubComposer } from './InteractiveHubComposer';
+import { ScriptImportDialog, useScriptInput } from './ScriptImportDialog';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiPlayFill from 'open-design-ui/icons/play-fill';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
@@ -34,7 +35,7 @@ import { LazyStyle } from '../common/LazyStyle';
 import interactiveCss from './interactive.css?inline';
 import interactiveHubCss from './interactive-hub.css?inline';
 import { buildWorkspacePath } from '@/router/paths';
-import { useAppStore } from '@/store/useAppStore';
+import { isCloudWorkspaceReadOnly, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { difficultyLabels, TemplateTopologyPreview } from './TemplateTopologyPreview';
 import { deriveInteractiveHubStoriesState } from './interactiveHubState';
@@ -44,90 +45,24 @@ const grid: CSSProperties = { display: 'grid', gap: 'var(--od-space-16)', gridTe
 const panel: CSSProperties = { display: 'grid', gap: 'var(--od-space-12)', alignContent: 'start', padding: 'var(--od-space-20)',
   background: 'var(--otv-surface-1)', border: '1px solid var(--otv-border-subtle)', borderRadius: 'var(--otv-radius-lg)' };
 
-export function ScriptImport({ zh, busy, onImport, composer }: {
+export function ScriptImport({ zh, busy, onImport }: {
   zh: boolean;
   busy: boolean;
   onImport: (scriptText: string, title?: string, aspectRatio?: '16:9' | '9:16') => void;
-  composer?: boolean;
 }) {
   const { hub } = getInteractiveStudioCopy(zh);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState('');
-  const [title, setTitle] = useState('');
-  const [reading, setReading] = useState(false);
-  const [error, setError] = useState(false);
-  const editor = useRef<HTMLTextAreaElement>(null);
-  const send = useRef<HTMLButtonElement>(null);
-  const picker = (
-    <input ref={fileInput} data-testid="interactive-script-file" type="file" hidden accept=".txt,.md,.markdown,text/plain,text/markdown"
-        onChange={async event => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (!file) return;
-          setReading(true);
-          setError(false);
-          try {
-            const content = await file.text();
-            if (!content.trim()) { setError(true); return; }
-            setText(content);
-            setTitle(file.name.replace(/\.[^.]+$/, ''));
-          } catch {
-            setError(true);
-          } finally {
-            setReading(false);
-          }
-        }} />
-  );
-  if (composer) {
-    const disabled = busy || reading;
-    return (
-      <header className="otv-ig-composer otv-home-agent-inner" aria-label={hub.title}>
-        <div className="otv-composer-card">
-          {picker}
-          <div className="otv-source-row">
-            <div className="otv-source-actions">
-              <div className="otv-script-slot">
-                <Button type="button" variant="plain" className="otv-source-tile" disabled={disabled}
-                  title={title || hub.chooseFile + ' (.txt, .md)'} onClick={() => fileInput.current?.click()}>
-                  <RiFileTextLine size={19} aria-hidden="true" />
-                  <span>{title || hub.importScript}</span>
-                </Button>
-              </div>
-            </div>
-            <div className="otv-source-text">
-              <textarea ref={editor} data-testid="interactive-script-text" rows={1} aria-label={hub.script}
-                placeholder={hub.composerHint} disabled={disabled} value={text}
-                onChange={event => {
-                  setText(event.target.value);
-                  if (!event.target.value.trim()) setTitle('');
-                  setError(false);
-                }}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    send.current?.click();
-                  }
-                }} />
-              {error && <span role="alert">{hub.fileError}</span>}
-            </div>
-          </div>
-          <ScriptComposerControls zh={zh} disabled={disabled} text={text} title={title} editor={editor} send={send}
-            pick={() => fileInput.current?.click()} update={value => { setText(value); setError(false); }} onImport={onImport} />
-        </div>
-      </header>
-    );
-  }
+  const { text, title, reading, error, picker, update, pick } = useScriptInput();
   return (
     <div className="otv-ig-script" style={{ display: 'grid', gap: 'var(--od-space-12)' }}>
       <h3>{hub.importScript}</h3>
       {picker}
       <textarea className="otv-ig-textarea" data-testid="interactive-script-text" rows={5}
         aria-label={hub.script} disabled={reading || busy} value={text}
-        onChange={event => setText(event.target.value)}
+        onChange={event => update(event.target.value)}
         placeholder={hub.scriptExample} />
-      {error && <span role="alert">{hub.fileError}</span>}
+      {error && <span role="alert">{hub[error]}</span>}
       <div style={row}>
-        <Button variant="secondary" icon={<RiUploadLine />} disabled={busy || reading} onClick={() => fileInput.current?.click()}>
+        <Button variant="secondary" icon={<RiUploadLine />} disabled={busy || reading} onClick={pick}>
           {hub.chooseFile}
         </Button>
         <Button data-testid="interactive-import-script" icon={<RiGitBranchLine />} disabled={busy || reading || !text.trim()}
@@ -137,9 +72,10 @@ export function ScriptImport({ zh, busy, onImport, composer }: {
   );
 }
 
-function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, refreshing, onRefresh, onCreate }: {
+function TemplateLibrary({ zh, busy, readOnly, creatingTemplateId, templates: catalog, refreshing, onRefresh, onCreate }: {
   zh: boolean;
   busy: boolean;
+  readOnly: boolean;
   creatingTemplateId: string | null;
   templates: InteractiveTemplateMeta[];
   refreshing: boolean;
@@ -202,7 +138,7 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
               <span>{hub.templateStats(template)}</span>
               <small>{template.tags.join(' · ')}</small>
             </div>
-            <Button variant="secondary" data-testid={`interactive-template-${template.id}`} disabled={busy} onClick={() => onCreate(template.id)}>
+            <Button variant="secondary" data-testid={`interactive-template-${template.id}`} disabled={busy || readOnly} onClick={() => onCreate(template.id)}>
               {isLoadingThis ? hub.downloadingTemplate : hub.useTemplate}
             </Button>
           </article>
@@ -230,6 +166,8 @@ export function InteractiveHubView() {
   const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [scriptOpen, setScriptOpen] = useState(false);
+  const readOnly = useAppStore(state => isCloudWorkspaceReadOnly(state.accountStatus));
   const templateReqSeq = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
@@ -288,7 +226,7 @@ export function InteractiveHubView() {
     void navigate(`${buildWorkspacePath(owner, 'interactive', canvasId)}?${params}`);
   }
   async function run(operation: () => Promise<void>) {
-    if (busy) return;
+    if (busy || readOnly) return;
     setBusy(true);
     try {
       await operation();
@@ -409,7 +347,7 @@ export function InteractiveHubView() {
                 >{shareCopy.copyQuickLink}</DropdownItem>
               )}
               {standalone && <DropdownSeparator />}
-              <DropdownItem icon={<RiDeleteBinLine />} disabled={busy} aria-label={hub.deleteFilm}
+              <DropdownItem icon={<RiDeleteBinLine />} disabled={busy || readOnly} aria-label={hub.deleteFilm}
                 data-testid={`interactive-delete-${item.id}`} onClick={() => {
                   if (!window.confirm(hub.confirmDelete(item.title))) return;
                   void run(async () => {
@@ -427,38 +365,43 @@ export function InteractiveHubView() {
     <section className="otv-home-hero-grid" data-projects={Math.max(2, films.length)} aria-busy={storiesLoading || undefined}>
       <div className="otv-projects-heading">
         <strong>{t.home.recentProjects}</strong>
-        <Button size="sm" variant="plain" style={{ visibility: films.length ? 'visible' : 'hidden' }}
-          aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {expanded ? hub.collapse : t.home.viewAllProjects + ' ›'}
-        </Button>
+        <div className="otv-ig-heading-actions">
+          <Button size="sm" variant="ghost" icon={<RiFileTextLine />} disabled={busy || readOnly}
+            data-testid="interactive-open-script-dialog" onClick={() => setScriptOpen(true)}>{hub.importScript}</Button>
+          {!!films.length && <Button size="sm" variant="plain" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? hub.collapse : t.home.viewAllProjects + ' ›'}
+          </Button>}
+        </div>
       </div>
-      <Button variant="plain" className="otv-hero-card otv-hero-card--canvas" disabled={busy}
+      <Button variant="plain" className="otv-hero-card otv-hero-card--canvas" disabled={busy || readOnly}
         data-testid="interactive-create-blank" onClick={() => create({ mode: 'blank' })}>
         <span className="otv-hero-plus-tile" aria-hidden="true"><RiAddLine size={22} /></span>
         <span className="otv-hero-title">{hub.newFilm}</span>
       </Button>
-      <Button variant="plain" className="otv-hero-card otv-hero-card--import" disabled={busy}
+      <Button variant="plain" className="otv-hero-card otv-hero-card--import" disabled={busy || readOnly}
         data-testid="interactive-open-canvas" onClick={() => setCanvasOpen(true)}>
         <span className="otv-hero-folder-icon" aria-hidden="true"><RiFolderFill size={32} /><span className="otv-hero-folder-sheets" /></span>
         <span className="otv-hero-title">{hub.importCanvas}</span>
       </Button>
       {films.length > 0 && <RecentProjectTrack items={films} expanded={expanded} label={t.home.recentProjects} />}
-      {loadError && <Button variant="outline" onClick={() => setReload(reload + 1)}>{hub.loadFailed}</Button>}
+      {loadError && <Button variant="plain" style={{ minWidth: 0, whiteSpace: 'normal', height: 'auto' }}
+        onClick={() => setReload(reload + 1)}>{hub.loadFailed}</Button>}
     </section>
   );
   return (
     <div className="otv-ig-hub" data-testid="interactive-hub">
       <LazyStyle id="interactive" css={interactiveCss} />
       <LazyStyle id="interactive-hub" css={interactiveHubCss} />
-      <ScriptImport zh={zh} busy={busy} composer
-        onImport={(scriptText, title, aspectRatio) => create({ mode: 'script', scriptText, title, aspectRatio })} />
+      <InteractiveHubComposer zh={zh} busy={busy || readOnly} setCreating={setBusy} onImport={() => setScriptOpen(true)} />
+      {scriptOpen && !readOnly && <ScriptImportDialog zh={zh} busy={busy} onClose={() => setScriptOpen(false)}
+        onImport={(scriptText, title, aspectRatio) => create({ mode: 'script', scriptText, title, aspectRatio })} />}
       <div className="otv-ig-hub-body">
         {myStoriesSection}
-        <TemplateLibrary zh={zh} busy={busy} creatingTemplateId={creatingTemplateId} templates={templates}
+        <TemplateLibrary zh={zh} busy={busy} readOnly={readOnly} creatingTemplateId={creatingTemplateId} templates={templates}
           refreshing={refreshingTemplates} onRefresh={refreshTemplates}
           onCreate={templateId => create({ mode: 'template', templateId })} />
       </div>
-      <Dialog.Root open={canvasOpen} onOpenChange={setCanvasOpen}>
+      <Dialog.Root open={canvasOpen && !readOnly} onOpenChange={setCanvasOpen}>
         <Dialog.Portal container={portal}>
           <Dialog.Viewport className="otv-modal-backdrop">
             <Dialog.Popup className="otv-modal otv-source-modal">

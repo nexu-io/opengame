@@ -348,7 +348,6 @@ test('pilot turn: definitive no-approval errors (404 not_found / 403 approval_ac
   for (const err of [
     sdkError('not_found'),
     sdkError('approval_actor_forbidden'),
-    sdkError('authentication'),
     Object.assign(new Error('HTTP 404'), { code: 'http_error', retryable: false }),
     Object.assign(new Error('Not found'), { status: 404 }),
   ]) {
@@ -368,19 +367,23 @@ test('pilot turn: definitive no-approval errors (404 not_found / 403 approval_ac
   }
 });
 
-test('pilot turn: persistent unknown getTurnApprovals errors (including per-probe aborted timeouts) cap at 3 probes without infinite keepalive (OPEND-8683)', async () => {
-  const { chat, pilot, deps } = turnSetup();
-  pilot.initialInputState = 'processing';
-  pilot.obeysCancel = false;
-  deps.processingIdleTimeoutMs = 35;
-  let probeCalls = 0;
-  pilot.getTurnApprovals = async () => {
-    probeCalls += 1;
-    // `pilot-sdk` throws `SdkError('aborted', false)` when the 5s per-probe timeout fires while `waitSignal` is still active.
-    throw Object.assign(new Error('probe timed out'), { code: 'aborted', retryable: false });
-  };
-  const outcome = await runPilotTurn({ chat }, input, deps);
-  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
-  assert.equal(probeCalls, 3, 'unknown probes must retry boundedly and terminate at 3 consecutive failures');
-  assert.equal(pilot.cancels, 1);
+test('pilot turn: persistent unknown getTurnApprovals errors (including 401 authentication and per-probe aborted timeouts) cap at 3 probes without infinite keepalive (OPEND-8683)', async () => {
+  for (const err of [
+    Object.assign(new Error('probe timed out'), { code: 'aborted', retryable: false }),
+    Object.assign(new Error('HTTP 401'), { code: 'authentication', retryable: false, status: 401 }),
+  ]) {
+    const { chat, pilot, deps } = turnSetup();
+    pilot.initialInputState = 'processing';
+    pilot.obeysCancel = false;
+    deps.processingIdleTimeoutMs = 35;
+    let probeCalls = 0;
+    pilot.getTurnApprovals = async () => {
+      probeCalls += 1;
+      throw err;
+    };
+    const outcome = await runPilotTurn({ chat }, input, deps);
+    assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
+    assert.equal(probeCalls, 3, `unknown probes must retry boundedly and terminate at 3 consecutive failures (${String((err as { code?: string }).code)})`);
+    assert.equal(pilot.cancels, 1);
+  }
 });

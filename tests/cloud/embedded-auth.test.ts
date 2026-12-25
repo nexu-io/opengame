@@ -115,6 +115,11 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal(embeddedAuthConfigured(config()), true);
     assert.equal(embeddedAuthConfigured(config({ AMR_EMBEDDED_AUTH_ENABLED: 'false' })), false);
     assert.throws(() => config({ STUDIO_CSP_ENFORCE: 'false' }), /AMR_EMBEDDED_AUTH_ENABLED requires/);
+    assert.throws(() => config({
+      STUDIO_CSP_ENFORCE: 'false', STUDIO_CSP_ENFORCE_ORIGIN: 'https://site.example.test',
+      APP_MERGED_SITE_ORIGIN: 'https://site.example.test', APP_MERGED_SITE_PASSTHROUGH: 'true',
+      APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+    }), /AMR_EMBEDDED_AUTH_ENABLED requires/);
   });
 
   it('advertises only the configured hosted recovery path before the user enters an email', async () => {

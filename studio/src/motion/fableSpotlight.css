@@ -193,3 +193,7 @@
     justify-content: center;
   }
 }
+
+.om-fable-toolbar-row {
+  margin-bottom: var(--motion-space-4);
+}

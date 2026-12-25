@@ -8,6 +8,33 @@ import { PromptStarterCard } from './PromptStarterCard';
 afterEach(() => {
   cleanupMounted();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('keeps the Motion poster mounted while buffering and after playback fails', () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const host = mountHost(
+    <PromptStarterCard
+      coverUrl="/poster.webp"
+      title="Launch film"
+      film={{ label: 'Launch', covers: ['/poster.webp'] }}
+      preview={{ video: '/launch.mp4', aspect: 'landscape' }}
+      onClick={vi.fn()}
+    >
+      Launch
+    </PromptStarterCard>,
+  );
+  const film = host.querySelector('.om-sa-starter-film')!;
+  const poster = film.querySelector('img')!;
+  const video = film.querySelector('video')!;
+  expect(poster.getAttribute('src')).toBe('/poster.webp');
+  expect(video.style.visibility).toBe('hidden');
+  act(() => { video.dispatchEvent(new Event('playing')); });
+  expect(video.style.visibility).toBe('visible');
+  act(() => { video.dispatchEvent(new Event('error')); });
+  expect(video.style.visibility).toBe('hidden');
+  expect(film.querySelector('img')).toBe(poster);
 });
 
 it('shows the result on keyboard focus, dismisses on Escape and fills only on click', async () => {

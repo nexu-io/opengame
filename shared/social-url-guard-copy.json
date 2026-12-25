@@ -33,40 +33,8 @@
     "adapt this short",
     "adapt the video"
   ],
-  "platformLabels": {
-    "zh-CN": {
-      "douyin": "抖音",
-      "tiktok": "TikTok",
-      "xiaohongshu": "小红书",
-      "bilibili": "B 站",
-      "youtube": "YouTube",
-      "kuaishou": "快手",
-      "vimeo": "Vimeo",
-      "instagram": "Instagram",
-      "x": "X / Twitter",
-      "weibo": "微博",
-      "default": "该社交平台"
-    },
-    "en": {
-      "douyin": "Douyin",
-      "tiktok": "TikTok",
-      "xiaohongshu": "Xiaohongshu (RedNote)",
-      "bilibili": "Bilibili",
-      "youtube": "YouTube",
-      "kuaishou": "Kuaishou",
-      "vimeo": "Vimeo",
-      "instagram": "Instagram",
-      "x": "X / Twitter",
-      "weibo": "Weibo",
-      "default": "this social platform"
-    }
-  },
-  "urlWrapper": {
-    "zh-CN": "（`{url}`）",
-    "en": " (`{url}`)"
-  },
   "templates": {
-    "zh-CN": "### 无法直接抓取 {platform} 链接（已触发防反爬保护）\n\n云端无法直接抓取 **{platform}** 网页或分享短链{urlClause}，为避免反复重试卡死与误扣额度，本次已立即拦截（**0 扣费**）。\n\n**请按以下任一方式继续拆解与改编：**\n1. **本地下载原片并上传（推荐）**：将原视频保存为本地 `.mp4` / `.mov` / `.webm` 文件后，直接拖拽或点击输入框附件按钮上传（支持大视频分片直传），上传完成后我将自动为你拆解镜头、提取角色并建好改编画布。\n2. **提供直链 MP4 地址**：如已有可直接下载的公网 `.mp4` 文件直链，发送给我即可继续。\n3. **无原片直接原创**：如果你希望跳过原片抓取、直接按题材从零创作改编剧本，直接回复「按原创短剧继续」并告诉我题材与时长即可。",
-    "en": "### Direct {platform} Links Cannot Be Scraped in Cloud\n\nCloud workflows cannot directly fetch **{platform}** web pages or share short-links{urlClause} due to platform anti-bot restrictions. This turn was intercepted immediately with **0 credits charged** so it does not stall.\n\n**How to continue your breakdown / adaptation:**\n1. **Upload the local MP4 file (Recommended)**: Download the source video locally (`.mp4`, `.mov`, or `.webm`) and attach/drop it into this chat (large files use chunked direct upload). Once attached, I will break down the shots, cast characters, and build your editable TV canvas.\n2. **Paste a direct `.mp4` URL**: If you already host a direct public `.mp4` file URL, send that link instead.\n3. **Start an original adaptation without the video**: Reply with your premise and target runtime if you want to skip scraping and draft a fresh script/storyboard directly."
+    "zh-CN": "请在对话框中上传本地视频文件（.mp4、.mov 或 .webm），我会沿用你的改编要求。",
+    "en": "Upload a local video file (.mp4, .mov or .webm) in this chat to continue with the same instructions."
   }
 }

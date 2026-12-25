@@ -21,6 +21,7 @@ export const enExportTask = {
   noVisuals: 'No video or image clips are available for this export.',
   emptyCanvas: 'No images or videos to export on this canvas yet',
   unavailable: 'Export result expired. Start a new export.',
+  reusedDownload: 'Timeline unchanged — downloading previous export',
 };
 
 export const zhExportTask = {
@@ -46,4 +47,5 @@ export const zhExportTask = {
   noVisuals: '此次导出没有可用的视频或图片。',
   emptyCanvas: '画布中还没有可导出的图片或视频',
   unavailable: '导出结果已失效，请重新导出。',
+  reusedDownload: '未修改时间线，已复用上次成片开始下载',
 };

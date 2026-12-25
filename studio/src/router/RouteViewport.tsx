@@ -1,6 +1,5 @@
-import { tvAdaptationHandoff } from '../../../shared/tv-adaptation-handoff';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { useCloudDisklessMode, usePrivateCacheEpoch } from '../utils/cloudRuntime';
@@ -9,7 +8,6 @@ import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { findScenarioRouting } from '../motion/routingMeta';
-import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { useI18n } from '../i18n/I18n';
 import type { AssetDraft } from '../motion/AssetComposer';
 import type { LibraryAssetTab } from '../motion/AssetsPage';
@@ -21,12 +19,14 @@ import type { McpEntry } from '../motion/pageTracking';
 import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
 import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
+import { getPrivateAccountLeaveEpoch } from '../motion/swrCache';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import {
   buildTvCanvasArtifactUrl,
   isAllowedTvHandoffFile,
   parseTvStudioWorkspaceSubPath,
   readValidTvWorkspaceId,
+  resolveTvLaunchTurn,
   TV_HANDOFF_MAX_FILES,
   TV_HANDOFF_MAX_TOTAL_BYTES,
   TV_HANDOFF_UPLOAD_TIMEOUT_MS,
@@ -45,7 +45,6 @@ import type { FableAgentSelectionMatch } from '../motion/model-hubs/fableCollect
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import {
   LazyAssetsPage,
-  LazyBrandKitPage,
   LazyCinemaStudioPage,
   LazyCreativeWorkspace,
   LazyDesignProjectEditor, LazyDesignScenePage,
@@ -57,28 +56,15 @@ import {
   LazyNotFoundPage,
   LazyPluginsPage,
   LazyScenarioHub, LazyScenarioWorkspace,
-  LazySettingsCenter,
   LazySkillsPage,
   LazyTvStudioPage,
+  LazyWorkflowAppPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
-import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
-
-function RouteLoadingFallback() {
-  return (
-    <div className="motion-route-skeleton" role="status" aria-busy="true">
-      <OpenDesignLoadingMark height={32} />
-    </div>
-  );
-}
-
-/** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
-function RouteSurface({ children }: { children: ReactNode }) {
-  return <RouteErrorBoundary>{children}</RouteErrorBoundary>;
-}
 
 export type RouteViewportProps = {
   page: WorkspacePage;
@@ -197,10 +183,7 @@ export function RouteViewport({
     locale,
     pathname: typeof window !== 'undefined' ? window.location.pathname : undefined,
   });
-  // The Explore hero sits inside the `<Activity mode="hidden">` keep-alive boundary, so this viewport (mounted
-  // across route switches) owns its checkout-return listener and stays reachable after the user leaves Explore.
-  const markHeroCheckoutReturn = useCheckoutReturnRefresh('explore', 'explore_bf_hero');
-  // Kept here, like the hero's, so a purchase finished after leaving Explore still refreshes the plan.
+  // Refresh the plan even if checkout finishes after leaving Explore.
   const markGridCheckoutReturn = useCheckoutReturnRefresh('explore', 'explore_bf_grid');
   const [externalGameRemixSeed, setExternalGameRemixSeed] = useState<{ id: number; game: GameCard } | null>(null);
   const [externalSelectionSeed, setExternalSelectionSeed] = useState<{
@@ -209,9 +192,8 @@ export function RouteViewport({
     targetLabel?: string;
   } | null>(null);
   const remixSeedSeqRef = useRef(0);
-  const tvHandoffInFlightRef = useRef(false);
   const tvHandoffAbortRef = useRef<AbortController | null>(null);
-  const tvStudioActiveRef = useRef(false);
+  const tvWorkspaceRef = useRef<string | undefined>(undefined);
   const openGameStudioDetail = (gameId?: string, view?: 'templates' | 'news') => {
     const gameStudio = creativeStudios.find(
       (s): s is TechniqueStudio => s.surface === 'techniques' && s.id === 'game',
@@ -270,17 +252,15 @@ export function RouteViewport({
     [tvCanvasKind, tvCanvasProjectId, tvCanvasId, tvStoryId, tvInteractiveMode, activeTvWorkspaceId],
   );
   const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage && !tvCanvasCompanionActive;
-  tvStudioActiveRef.current = tvStudioActive;
-  useEffect(() => {
-    if (!tvStudioActive && tvHandoffAbortRef.current) {
-      tvHandoffAbortRef.current.abort();
+  useLayoutEffect(() => {
+    tvWorkspaceRef.current = tvStudioActive ? activeTvWorkspaceId : undefined;
+    return () => {
+      // Invalidate the request even if the user switches back before an upload resolves.
+      tvWorkspaceRef.current = undefined;
+      tvHandoffAbortRef.current?.abort();
       tvHandoffAbortRef.current = null;
-    }
-  }, [tvStudioActive]);
-  useEffect(() => () => {
-    tvHandoffAbortRef.current?.abort();
-    tvHandoffAbortRef.current = null;
-  }, []);
+    };
+  }, [tvStudioActive, activeTvWorkspaceId]);
   const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive || tvCanvasCompanionActive ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
@@ -340,7 +320,6 @@ export function RouteViewport({
         <RouteSurface>
           <LazyExploreStudios
             campaign={exploreCampaign}
-            onMarkHeroCheckoutReturn={markHeroCheckoutReturn}
             onMarkGridCheckoutReturn={markGridCheckoutReturn}
             initialTemplateCollection={page.templateCollection}
             onModel={openModelFromPage}
@@ -677,6 +656,18 @@ export function RouteViewport({
         </div>
       )}
 
+      {page.workflowApps && !templatesPage && (
+        <div className="om-assets-host om-route-surface" style={{ padding: 0 }}>
+          <RouteSurface>
+            <LazyWorkflowAppPage
+              slug={page.workflowAppSlug}
+              onSelectApp={nextSlug => navigatePage({ workflowApps: true, workflowAppSlug: nextSlug, templates: false })}
+              onBack={returnToExplore}
+            />
+          </RouteSurface>
+        </div>
+      )}
+
       <KeepAliveSlot
         key={assetLibraryEpoch}
         routeId="assets"
@@ -821,6 +812,12 @@ export function RouteViewport({
             subPath={tvCanvasCompanionActive ? '/' : (page.tvPath ?? null)}
             onSubPathChange={nextPath => navigatePage({ tvPath: nextPath }, true)}
             onOpenSuperAgent={async launch => {
+              const sourceWorkspaceId = activeTvWorkspaceId;
+              const sourceEpoch = getPrivateAccountLeaveEpoch();
+              const inSourceWorkspace = () => !!sourceWorkspaceId && tvWorkspaceRef.current === sourceWorkspaceId
+                && sourceEpoch === getPrivateAccountLeaveEpoch();
+              const cancelled = () => ({ ok: false, error: t('Upload cancelled after leaving Short Drama Studio') });
+              if (!inSourceWorkspace()) return cancelled();
               const prompt = launch.prompt.trim();
               const files = launch.files ?? [];
               const tvProjectId = launch.projectId?.trim() || undefined;
@@ -829,7 +826,7 @@ export function RouteViewport({
               if (!prompt && files.length === 0 && !hasTvCanvas) {
                 return { ok: false, error: t('Empty launch request') };
               }
-              if (tvHandoffInFlightRef.current) {
+              if (tvHandoffAbortRef.current) {
                 return { ok: false, error: t('A previous handoff is still uploading') };
               }
               if (files.length > TV_HANDOFF_MAX_FILES) {
@@ -866,47 +863,31 @@ export function RouteViewport({
                 uploadController.abort();
               }, TV_HANDOFF_UPLOAD_TIMEOUT_MS);
               tvHandoffAbortRef.current = uploadController;
-              tvHandoffInFlightRef.current = true;
+              const interrupted = () => uploadController.signal.aborted || !inSourceWorkspace();
+              const interruption = () => {
+                if (!timedOut) return cancelled();
+                const error = t('Upload timed out. Please retry with fewer or smaller files.');
+                showToast(error, 'error');
+                return { ok: false, error };
+              };
               try {
                 const uploadedAttachments: SuperAgentResourceAttachment[] = [];
-                if (files.length > 0) {
-                  for (const file of files) {
-                    if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
-                      const msg = timedOut
-                        ? t('Upload timed out. Please retry with fewer or smaller files.')
-                        : t('Upload cancelled after leaving Short Drama Studio');
-                      if (timedOut) showToast(msg, 'error');
-                      return { ok: false, error: msg };
-                    }
-                    try {
-                      uploadedAttachments.push(
-                        await uploadSuperAgentFile(file, undefined, { signal: uploadController.signal }),
-                      );
-                    } catch (error) {
-                      if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
-                        const msg = timedOut
-                          ? t('Upload timed out. Please retry with fewer or smaller files.')
-                          : t('Upload cancelled after leaving Short Drama Studio');
-                        if (timedOut) showToast(msg, 'error');
-                        return { ok: false, error: msg };
-                      }
-                      const detail = error instanceof Error && error.message ? error.message : t('Upload failed');
-                      const msg = t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail });
-                      showToast(msg, 'error');
-                      // Stop immediately on the first upload failure and never drop staged files.
-                      return { ok: false, error: msg };
-                    }
+                for (const file of files) {
+                  if (interrupted()) return interruption();
+                  try {
+                    uploadedAttachments.push(await uploadSuperAgentFile(file, undefined, { signal: uploadController.signal }));
+                  } catch (error) {
+                    if (interrupted()) return interruption();
+                    const detail = error instanceof Error && error.message ? error.message : t('Upload failed');
+                    const msg = t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail });
+                    showToast(msg, 'error');
+                    return { ok: false, error: msg };
                   }
                 }
-                if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
-                  const msg = timedOut
-                    ? t('Upload timed out. Please retry with fewer or smaller files.')
-                    : t('Upload cancelled after leaving Short Drama Studio');
-                  if (timedOut) showToast(msg, 'error');
-                  return { ok: false, error: msg };
-                }
+                if (interrupted()) return interruption();
 
-                const title = launch.title || prompt.slice(0, 48) || t('Short Drama Studio');
+                const turn = resolveTvLaunchTurn(launch, t);
+                const { title, ratioSource } = turn;
                 const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
                 if (tvProjectId) {
                   attachments.push({
@@ -923,7 +904,7 @@ export function RouteViewport({
                     kind: 'param',
                     optionKey: 'tvAspectRatio',
                     label: launch.aspectRatio,
-                    source: 'explicit',
+                    source: ratioSource,
                   });
                 }
                 if (launch.executionMode && launch.executionMode !== 'auto') {
@@ -935,23 +916,23 @@ export function RouteViewport({
                   });
                 }
 
-                const isZeroToOneWithoutAttachments = !tvProjectId && attachments.length === 0;
                 const shouldAutoSend = typeof launch.autoSend === 'boolean'
                   ? launch.autoSend
                   : Boolean(prompt || files.length > 0);
+                if (interrupted()) return interruption();
                 queueSuperAgentHandoff({
-                  prompt: prompt || (files.length > 0 ? t('Create a video from the attached reference') : ''),
+                  prompt: turn.prompt,
                   title,
                   mode: 'tv',
-                  ...(launch.intent === 'adapt_drama' ? { hiddenInstructions: tvAdaptationHandoff(launch.adaptation, launch.aspectRatio) } : {}),
+                  hiddenInstructions: turn.hiddenInstructions,
                   newChat: true,
                   autoSend: shouldAutoSend,
                   ...(attachments.length > 0 ? { attachments } : {}),
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
                   ...(launch.modelId ? { modelId: launch.modelId } : {}),
-                  interactionTrack: isZeroToOneWithoutAttachments && launch.intent !== 'adapt_drama' ? 'creative-align' : 'direct',
-                  supportsChoiceCard: isZeroToOneWithoutAttachments,
+                  interactionTrack: turn.interactionTrack,
+                  supportsChoiceCard: turn.supportsChoiceCard,
                   ...(hasTvCanvas
                     ? {
                         initialArtifact: {
@@ -959,19 +940,20 @@ export function RouteViewport({
                           kind: 'web',
                           title,
                           subtitle: 'Short Drama Studio',
-                          url: buildTvCanvasArtifactUrl(tvProjectId!, tvCanvasId!, activeTvWorkspaceId),
+                          url: buildTvCanvasArtifactUrl(tvProjectId!, tvCanvasId!, sourceWorkspaceId),
                         },
                       }
                     : {}),
                 });
+                if (interrupted()) return interruption();
                 navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false });
+                if (interrupted()) return interruption();
                 return { ok: true };
               } finally {
                 window.clearTimeout(uploadTimeoutId);
                 if (tvHandoffAbortRef.current === uploadController) {
                   tvHandoffAbortRef.current = null;
                 }
-                tvHandoffInFlightRef.current = false;
               }
             }}
           />
@@ -1021,35 +1003,23 @@ export function RouteViewport({
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
 
-      {visibleSettings === 'brand-kit' && brandKitEnabled ? (
-        <SettingsSurfaceBoundary key="brand-kit">
-          <LazyBrandKitPage
-            inWorkspace={!hostChrome}
-            onClose={source?.sidebarSearch ? returnToExplore : openHome}
-            onOpenLibraryTab={openLibraryAssetTab}
-            selectedId={page.brandKit}
-            onSelect={brandKit => navigatePage({ brandKit })}
-            previewsEnabled={!connectionsOpen}
-            hasProject={Boolean(projectId)}
-          />
-        </SettingsSurfaceBoundary>
-      ) : (
-        visibleSettings && visibleSettings !== 'brand-kit' && (
-          <SettingsSurfaceBoundary key="settings">
-            <LazySettingsCenter hasProject={Boolean(projectId)}
-              section={visibleSettings}
-              onBack={closeSettings}
-              onHome={openHome}
-              openFreeImages={modelId => openStudioFromPage(mediaEditorDestination('text-to-image', `opendesign:${modelId}`))}
-              onSection={openSettings}
-              openConnections={entry => openSettings('mcp', entry)}
-              mcp={mcpPage}
-              providerId={page.provider}
-              onProviderChange={provider => navigatePage({ provider })}
-            />
-          </SettingsSurfaceBoundary>
-        )
-      )}
+      <RouteViewportSettings
+        visibleSettings={visibleSettings}
+        brandKitEnabled={brandKitEnabled}
+        hostChrome={hostChrome}
+        source={source}
+        page={page}
+        connectionsOpen={connectionsOpen}
+        projectId={projectId}
+        mcpPage={mcpPage}
+        returnToExplore={returnToExplore}
+        openHome={openHome}
+        closeSettings={closeSettings}
+        openSettings={openSettings}
+        openLibraryAssetTab={openLibraryAssetTab}
+        openStudioFromPage={openStudioFromPage}
+        navigatePage={navigatePage}
+      />
     </Suspense>
     {gameStudioEnabled && <GameBuildReadyNotice
       viewingChatId={superAgentActive ? page.superAgentChat ?? null : null}

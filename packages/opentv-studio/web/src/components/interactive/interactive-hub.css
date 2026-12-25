@@ -227,3 +227,21 @@
 .otv-home-hero-grid:has(.otv-recent-projects[data-expanded]) {
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
 }
+
+.otv-ig-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--od-space-6);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.otv-ig-script-summary {
+  display: grid;
+  gap: var(--od-space-6);
+  padding: var(--od-space-10) var(--od-space-12);
+  border-radius: var(--otv-radius-md);
+  background: var(--otv-inset);
+  color: var(--otv-text-2);
+  overflow-wrap: anywhere;
+}

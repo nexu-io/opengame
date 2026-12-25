@@ -9,7 +9,7 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import type { CreativePage } from './exploreTracking';
 import { newTrackingId } from './reporting';
 import { trackMotion } from './tracking';
-import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { onTrackingV2Activated, trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
@@ -79,8 +79,7 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
     if (routeCtx.suppressed || !onScreen || authorizing || busy) return;
     const viewKey = `header_signin:${routeCtx.page}:${routeCtx.scene ?? ''}:${entryId}`;
     if (viewedEntryIdRef.current === viewKey) return;
-    viewedEntryIdRef.current = viewKey;
-    trackV2ElementViewed(
+    const report = () => trackV2ElementViewed(
       {
         page: routeCtx.page,
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
@@ -91,6 +90,8 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       },
       { viewKey },
     );
+    if (report() === 'disabled') return onTrackingV2Activated(report);
+    viewedEntryIdRef.current = viewKey;
   }, [routeCtx.suppressed, routeCtx.page, routeCtx.scene, onScreen, authorizing, busy, entryId]);
 
   useEffect(() => {
@@ -185,9 +186,9 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
         <Popover.Trigger
           render={
             <Button ref={triggerRef} onPointerEnter={warm} onFocus={warm} onPointerDown={warm}
-              variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
+              variant="plain" type="button" className="om-header-action" disabled={busy || syncing} onClick={event => void start(event)}>
               <RiSparklingFill className={styles.icon} size={14} />
-              <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
+              <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Sign in')}</span>
             </Button>
           }
         />

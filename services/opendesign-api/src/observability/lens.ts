@@ -37,6 +37,51 @@ const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.ur
 const METRIC_PREFIX = 'opendesign_cloud_api';
 const OTLP_IGNORE_PATHS = ['/api/health/live', '/api/health/ready', '/metrics'] as const;
 const HEALTH_SILENT_PATHS = new Set<string>(OTLP_IGNORE_PATHS);
+const W3C_TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/i;
+const SENTRY_TRACE_RE = /^([0-9a-f]{32})-([0-9a-f]{16})(?:-([01]))?$/i;
+
+export function promoteSentryDisabledTraceparent(
+  traceparent: string | undefined,
+  sentryTrace: string | undefined,
+  baggage: string | undefined,
+  otlpSampleRate: number,
+  randomFn: () => number = Math.random,
+): string | undefined {
+  if (!traceparent || !sentryTrace) return undefined;
+  const tpMatch = W3C_TRACEPARENT_RE.exec(traceparent.trim());
+  const traceId = tpMatch?.[1];
+  const spanId = tpMatch?.[2];
+  const tpFlags = tpMatch?.[3];
+  if (!traceId || !spanId || !tpFlags || tpFlags.toLowerCase() !== '00') return undefined;
+  const stMatch = SENTRY_TRACE_RE.exec(sentryTrace.trim());
+  const stTraceId = stMatch?.[1];
+  const stSpanId = stMatch?.[2];
+  if (
+    !stTraceId ||
+    !stSpanId ||
+    stTraceId.toLowerCase() !== traceId.toLowerCase() ||
+    stSpanId.toLowerCase() !== spanId.toLowerCase()
+  ) {
+    return undefined;
+  }
+  const sampledFlag = stMatch[3];
+  const isDisabledBrowserTrace =
+    sampledFlag === undefined ||
+    (sampledFlag === '0' &&
+      Boolean(
+        baggage &&
+          baggage.split(',').some((part) => {
+            const [rawKey, rawVal] = part.split('=', 2);
+            if (rawKey?.trim() !== 'sentry-sample_rate' || rawVal === undefined) return false;
+            const rate = Number(rawVal.trim());
+            return Number.isFinite(rate) && rate === 0;
+          }),
+      ));
+  if (!isDisabledBrowserTrace) return undefined;
+  if (!(Number.isFinite(otlpSampleRate) && otlpSampleRate > 0)) return undefined;
+  if (otlpSampleRate < 1 && randomFn() >= otlpSampleRate) return undefined;
+  return `00-${traceId.toLowerCase()}-${spanId.toLowerCase()}-01`;
+}
 const MIN_METRICS_TOKEN_BYTES = 16;
 const ALLOWED_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
@@ -588,8 +633,16 @@ export function createCloudObservability(
     });
     // Pass normalized route to Lens httpMiddleware so OTLP span names/paths stay low-cardinality
     // and never expose bearer capability paths such as `/private/<JWE>`.
+    // Re-sample browser `traceparent: ...-00` emitted when Sentry performance is disabled so
+    // backend Tempo OTLP traces stay active with the same browser trace_id.
+    const promotedTraceparent = promoteSentryDisabledTraceparent(
+      typeof req.headers.traceparent === 'string' ? req.headers.traceparent : undefined,
+      typeof req.headers['sentry-trace'] === 'string' ? req.headers['sentry-trace'] : undefined,
+      typeof req.headers.baggage === 'string' ? req.headers.baggage : undefined,
+      sampleRate,
+    );
     const sanitizedReq = {
-      headers: req.headers,
+      headers: promotedTraceparent ? { ...req.headers, traceparent: promotedTraceparent } : req.headers,
       method,
       url: route,
     } as IncomingMessage;

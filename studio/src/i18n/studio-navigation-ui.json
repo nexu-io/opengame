@@ -517,7 +517,15 @@
     "Delete \"{title}\"? This cannot be undone.": "确定删除「{title}」吗？此操作无法撤销。",
     "Move \"{title}\" to trash?": "确定将「{title}」移至回收站吗？",
     "This conversation is unavailable or belongs to another workspace.": "该会话不存在，或当前工作区无权访问。",
-    "Upload cancelled after leaving Short Drama Studio": "离开短剧工作室后已取消上传"
+    "Upload cancelled after leaving Short Drama Studio": "离开短剧工作室后已取消上传",
+    "Drama Ad Studio": "剧情广告工坊",
+    "Scan to preview on phone": "手机扫码预览",
+    "Scan with your phone camera to preview directly": "打开手机相机扫一扫，即可在手机上预览",
+    "Owner": "所有者",
+    "Member": "成员",
+    "Viewer": "只读",
+    "Team": "团队",
+    "Personal": "个人"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -1037,7 +1045,15 @@
     "Delete \"{title}\"? This cannot be undone.": "「{title}」を削除しますか？この操作は取り消せません。",
     "Move \"{title}\" to trash?": "「{title}」をゴミ箱に移動しますか？",
     "This conversation is unavailable or belongs to another workspace.": "この会話は存在しないか、別のワークスペースに属しています。",
-    "Upload cancelled after leaving Short Drama Studio": "ショートドラマスタジオを離れたためアップロードがキャンセルされました"
+    "Upload cancelled after leaving Short Drama Studio": "ショートドラマスタジオを離れたためアップロードがキャンセルされました",
+    "Drama Ad Studio": "ドラマ広告スタジオ",
+    "Scan to preview on phone": "スマホでスキャンしてプレビュー",
+    "Scan with your phone camera to preview directly": "スマホのカメラで読み取るとそのままプレビューできます",
+    "Owner": "オーナー",
+    "Member": "メンバー",
+    "Viewer": "閲覧者",
+    "Team": "チーム",
+    "Personal": "個人"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1557,7 +1573,15 @@
     "Delete \"{title}\"? This cannot be undone.": "\"{title}\"을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     "Move \"{title}\" to trash?": "\"{title}\"을(를) 휴지통으로 이동하시겠습니까?",
     "This conversation is unavailable or belongs to another workspace.": "이 대화는 존재하지 않거나 다른 워크스페이스에 속해 있습니다.",
-    "Upload cancelled after leaving Short Drama Studio": "숏폼 드라마 스튜디오를 떠나 업로드가 취소되었습니다"
+    "Upload cancelled after leaving Short Drama Studio": "숏폼 드라마 스튜디오를 떠나 업로드가 취소되었습니다",
+    "Drama Ad Studio": "드라마 광고 스튜디오",
+    "Scan to preview on phone": "휴대폰 QR로 미리보기",
+    "Scan with your phone camera to preview directly": "휴대폰 카메라로 스캔하면 바로 미리볼 수 있습니다",
+    "Owner": "소유자",
+    "Member": "멤버",
+    "Viewer": "뷰어",
+    "Team": "팀",
+    "Personal": "개인"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -2077,7 +2101,15 @@
     "Delete \"{title}\"? This cannot be undone.": "„{title}“ löschen? Dies kann nicht rückgängig gemacht werden.",
     "Move \"{title}\" to trash?": "„{title}“ in den Papierkorb verschieben?",
     "This conversation is unavailable or belongs to another workspace.": "Diese Unterhaltung ist nicht verfügbar oder gehört zu einem anderen Workspace.",
-    "Upload cancelled after leaving Short Drama Studio": "Upload nach dem Verlassen des Kurzdrama-Studios abgebrochen"
+    "Upload cancelled after leaving Short Drama Studio": "Upload nach dem Verlassen des Kurzdrama-Studios abgebrochen",
+    "Drama Ad Studio": "Drama-Ad-Studio",
+    "Scan to preview on phone": "Auf dem Handy scannen zur Vorschau",
+    "Scan with your phone camera to preview directly": "Mit der Handykamera scannen, um direkt in der Vorschau zu öffnen",
+    "Owner": "Eigentümer",
+    "Member": "Mitglied",
+    "Viewer": "Betrachter",
+    "Team": "Team",
+    "Personal": "Privat"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2597,7 +2629,15 @@
     "Delete \"{title}\"? This cannot be undone.": "Supprimer « {title} » ? Cette action est irréversible.",
     "Move \"{title}\" to trash?": "Déplacer « {title} » vers la corbeille ?",
     "This conversation is unavailable or belongs to another workspace.": "Cette conversation est introuvable ou appartient à un autre espace de travail.",
-    "Upload cancelled after leaving Short Drama Studio": "Téléversement annulé après avoir quitté le Studio de séries courtes"
+    "Upload cancelled after leaving Short Drama Studio": "Téléversement annulé après avoir quitté le Studio de séries courtes",
+    "Drama Ad Studio": "Studio Pub Drama",
+    "Scan to preview on phone": "Scanner sur mobile pour prévisualiser",
+    "Scan with your phone camera to preview directly": "Scannez avec votre téléphone pour prévisualiser directement",
+    "Owner": "Propriétaire",
+    "Member": "Membre",
+    "Viewer": "Lecteur",
+    "Team": "Équipe",
+    "Personal": "Personnel"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -3117,7 +3157,15 @@
     "Delete \"{title}\"? This cannot be undone.": "Удалить «{title}»? Это действие нельзя отменить.",
     "Move \"{title}\" to trash?": "Переместить «{title}» в корзину?",
     "This conversation is unavailable or belongs to another workspace.": "Эта беседа недоступна или принадлежит другому рабочему пространству.",
-    "Upload cancelled after leaving Short Drama Studio": "Загрузка отменена после выхода из Студии мини-драм"
+    "Upload cancelled after leaving Short Drama Studio": "Загрузка отменена после выхода из Студии мини-драм",
+    "Drama Ad Studio": "Студия сюжетной рекламы",
+    "Scan to preview on phone": "Предпросмотр на телефоне по QR",
+    "Scan with your phone camera to preview directly": "Наведите камеру телефона, чтобы сразу открыть предпросмотр",
+    "Owner": "Владелец",
+    "Member": "Участник",
+    "Viewer": "Наблюдатель",
+    "Team": "Команда",
+    "Personal": "Личное"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3637,7 +3685,15 @@
     "Delete \"{title}\"? This cannot be undone.": "¿Eliminar \"{title}\"? Esta acción no se puede deshacer.",
     "Move \"{title}\" to trash?": "¿Mover \"{title}\" a la papelera?",
     "This conversation is unavailable or belongs to another workspace.": "Esta conversación no está disponible o pertenece a otro espacio de trabajo.",
-    "Upload cancelled after leaving Short Drama Studio": "Carga cancelada al salir del Estudio de miniseries"
+    "Upload cancelled after leaving Short Drama Studio": "Carga cancelada al salir del Estudio de miniseries",
+    "Drama Ad Studio": "Estudio de anuncios",
+    "Scan to preview on phone": "Escanear en el móvil para previsualizar",
+    "Scan with your phone camera to preview directly": "Escanea con la cámara del móvil para previsualizar al instante",
+    "Owner": "Propietario",
+    "Member": "Miembro",
+    "Viewer": "Lector",
+    "Team": "Equipo",
+    "Personal": "Personal"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -4157,7 +4213,15 @@
     "Delete \"{title}\"? This cannot be undone.": "Excluir \"{title}\"? Esta ação não pode ser desfeita.",
     "Move \"{title}\" to trash?": "Mover \"{title}\" para a lixeira?",
     "This conversation is unavailable or belongs to another workspace.": "Esta conversa não está disponível ou pertence a outro espaço de trabalho.",
-    "Upload cancelled after leaving Short Drama Studio": "Envio cancelado após sair do Estúdio de minisséries"
+    "Upload cancelled after leaving Short Drama Studio": "Envio cancelado após sair do Estúdio de minisséries",
+    "Drama Ad Studio": "Estúdio de anúncios",
+    "Scan to preview on phone": "Escanear no celular para pré-visualizar",
+    "Scan with your phone camera to preview directly": "Aponte a câmera do celular para pré-visualizar na hora",
+    "Owner": "Proprietário",
+    "Member": "Membro",
+    "Viewer": "Leitor",
+    "Team": "Equipe",
+    "Personal": "Pessoal"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4677,7 +4741,15 @@
     "Delete \"{title}\"? This cannot be undone.": "Eliminare \"{title}\"? Questa azione non può essere annullata.",
     "Move \"{title}\" to trash?": "Spostare \"{title}\" nel cestino?",
     "This conversation is unavailable or belongs to another workspace.": "Questa conversazione non è disponibile o appartiene a un altro workspace.",
-    "Upload cancelled after leaving Short Drama Studio": "Caricamento annullato dopo aver lasciato Studio di miniserie"
+    "Upload cancelled after leaving Short Drama Studio": "Caricamento annullato dopo aver lasciato Studio di miniserie",
+    "Drama Ad Studio": "Studio annunci drama",
+    "Scan to preview on phone": "Scansiona sul telefono per l’anteprima",
+    "Scan with your phone camera to preview directly": "Inquadra con la fotocamera per visualizzare subito l’anteprima",
+    "Owner": "Proprietario",
+    "Member": "Membro",
+    "Viewer": "Visualizzatore",
+    "Team": "Squadra",
+    "Personal": "Personale"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -5197,6 +5269,14 @@
     "Delete \"{title}\"? This cannot be undone.": "\"{title}\" silinsin mi? Bu işlem geri alınamaz.",
     "Move \"{title}\" to trash?": "\"{title}\" çöp kutusuna taşınsın mı?",
     "This conversation is unavailable or belongs to another workspace.": "Bu görüşme kullanılamıyor veya başka bir çalışma alanına ait.",
-    "Upload cancelled after leaving Short Drama Studio": "Kısa Dizi Stüdyosu'ndan ayrıldıktan sonra yükleme iptal edildi"
+    "Upload cancelled after leaving Short Drama Studio": "Kısa Dizi Stüdyosu'ndan ayrıldıktan sonra yükleme iptal edildi",
+    "Drama Ad Studio": "Drama Reklam Stüdyosu",
+    "Scan to preview on phone": "Önizlemek için telefonda QR okutun",
+    "Scan with your phone camera to preview directly": "Doğrudan önizlemek için telefon kamerasıyla tarayın",
+    "Owner": "Sahip",
+    "Member": "Üye",
+    "Viewer": "Görüntüleyici",
+    "Team": "Ekip",
+    "Personal": "Kişisel"
   }
 }

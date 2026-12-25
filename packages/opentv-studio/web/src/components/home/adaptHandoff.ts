@@ -1,6 +1,6 @@
 import { getFileVisualKind } from '../../utils/composerFiles.ts';
 import { isScript } from './homeAdapt.ts';
-import { extractFirstUrl, storyLimits, validateVideo } from '../remake/adapt-input.ts';
+import { storyLimits, validateVideo } from '../remake/adapt-input.ts';
 import type { AdaptationTarget } from '../../router/paths.ts';
 import type { SuperAgentHandoffPayload } from './superAgentHandoff.ts';
 
@@ -33,12 +33,11 @@ export async function prepareAdaptation(
   if (intent.list) adaptation.list = true;
   const source = videos[0];
   const scripts = files.filter(isScript);
-  const hasUrl = !!extractFirstUrl(prompt);
-  if ((source && hasUrl) || (prompt.match(/https?:\/\//gi)?.length ?? 0) > 1 || (intent.target && source)) {
+  if (/https?:\/\//i.test(prompt) || (intent.target && source)) {
     throw new Error(intent.invalidSource);
   }
   // Only a primary script is inlined. Notes alongside a video stay attachments.
-  const script = !intent.target && !source && !hasUrl ? scripts[0] : undefined;
+  const script = !intent.target && !source ? scripts[0] : undefined;
   let scriptBody: string | undefined;
   if (script) {
     if (scripts.length !== 1 || script.size > 1024 * 1024) throw new Error(intent.invalidSource);

@@ -92,6 +92,12 @@ test('fails on cross-environment content, the wrong resource or channel and inco
   }
 });
 
+test('reserves Motion starter IDs for built-in projects', () => {
+  const data = fixture();
+  data.content['zh-CN'].templates[1].templateId = 'starter-cash-app';
+  assert.throws(() => parsePrismMotionPublication(data, 'dev'), /reserved for a builtin: starter-cash-app/);
+});
+
 test('rejects reserved or duplicated template IDs and conflicting, incomplete, or untrusted file lists', () => {
   const changes: Array<(d: ReturnType<typeof fixture>) => void> = [
     d => { d.content['zh-CN'].templates[1].templateId = 'openmotion-welcome'; },
@@ -149,6 +155,225 @@ test('rejects publication mixups or untrusted locale URLs before fetching any co
     }));
     assert.equal(requests, 1);
   }
+});
+
+function deliveryV1(options: { includeManifestLocaleVersion?: boolean; prettySourceBytes?: boolean } = {}) {
+  const { includeManifestLocaleVersion = true, prettySourceBytes = true } = options;
+  const { mainVersion: _version, content, ...identity } = fixture();
+  const prefix = `/resources/${resourceId}/channels/default/versions/0.1.0`;
+  const envelopes = new Map<string, Record<string, unknown>>();
+  const contents = Object.entries(content).map(([locale, value]) => {
+    const contentUrl = `${prefix}/${locale}.json`;
+    const sourceBytes = Buffer.from(prettySourceBytes ? JSON.stringify(value, null, 2) : JSON.stringify(value));
+    envelopes.set(contentUrl, {
+      localeVersion: 'v1',
+      ...identity,
+      versionRevision: 3,
+      schemaId: '423f3da1-9bc6-42c7-9703-37ac920ceed7',
+      schemaVersion: 5,
+      locale,
+      content: value,
+    });
+    return {
+      locale,
+      contentUrl,
+      byteLength: sourceBytes.length,
+      sha256: createHash('sha256').update(sourceBytes).digest('hex'),
+    };
+  });
+  return {
+    manifest: {
+      ...identity,
+      manifestVersion: 'v4',
+      ...(includeManifestLocaleVersion ? { localeVersion: 'v1' } : {}),
+      versionRevision: 3,
+      schemaId: '423f3da1-9bc6-42c7-9703-37ac920ceed7',
+      schemaVersion: 5,
+      contentPublicationId: publicationId,
+      mainUrl: prefix + '/main.json',
+      contents,
+    },
+    envelopes,
+  };
+}
+
+test('reads Prism localeVersion v1 enveloped locales with pretty or compact manifest digests', async () => {
+  for (const options of [
+    { includeManifestLocaleVersion: true, prettySourceBytes: true },
+    { includeManifestLocaleVersion: true, prettySourceBytes: false },
+    { includeManifestLocaleVersion: false, prettySourceBytes: true },
+  ]) {
+    const { manifest, envelopes } = deliveryV1(options);
+    const result = await loadPrismMotionTemplates('dev', async input => {
+      const path = new URL(String(input)).pathname;
+      return path.endsWith('/manifest.json')
+        ? Response.json(manifest)
+        : new Response(JSON.stringify(envelopes.get(path)!));
+    });
+    const [project, reference] = result;
+    assert.equal(project.catalogVersion, 'prism:dev:' + publicationId);
+    assert.equal(project.metadata.version, '0.1.0');
+    assert.equal(project.metadata.generation, 7);
+    assert.deepEqual(project.metadata.brands, { OpenMotion: url });
+    assert.deepEqual(project.metadata.locales, {
+      'zh-CN': { original: { templateName: '可编辑', author: 'Motion' }, motionGuideUrl: guide, motionDocumentUrl: undefined, conversionNotes: undefined },
+      en: { original: { templateName: 'Editable', author: 'Motion' }, motionGuideUrl: url, motionDocumentUrl: undefined, conversionNotes: undefined },
+    });
+    assert.equal(project.hasHtmlProject, true);
+    assert.equal(reference.hasHtmlProject, false);
+    assert.equal(Object.hasOwn(reference.metadata.locales as object, 'en'), false);
+  }
+});
+
+test('accepts rollback channel manifests pointing to immutable earlier localeVersion v1 envelopes', async () => {
+  const { manifest, envelopes } = deliveryV1();
+  const rollbackPublicationId = '121e747a-bb51-48d6-a44b-56ea20d07c99';
+  manifest.publicationId = rollbackPublicationId;
+  manifest.generation = 9;
+  const result = await loadPrismMotionTemplates('dev', async input => {
+    const path = new URL(String(input)).pathname;
+    return path.endsWith('/manifest.json')
+      ? Response.json(manifest)
+      : new Response(JSON.stringify(envelopes.get(path)!));
+  });
+  assert.equal(result.length, 2);
+  assert.equal(result[0].catalogVersion, 'prism:dev:' + rollbackPublicationId);
+  assert.equal(result[0].metadata.generation, 9);
+});
+
+test('rejects Prism localeVersion v1 envelopes with mismatched identity, locale, unsupported version, or missing content', async () => {
+  const otherPublicationId = '121e747a-bb51-48d6-a44b-56ea20d07c99';
+  const mutations: Array<(env: Record<string, unknown>) => void> = [
+    env => { env.publicationId = otherPublicationId; },
+    env => { env.environment = 'prod'; },
+    env => { env.generation = 8; },
+    env => { env.generation = 6; },
+    env => { env.publicationId = otherPublicationId; env.generation = 6; },
+    env => { env.versionId = 'ver_' + '2'.repeat(32); },
+    env => { env.version = '0.2.0'; },
+    env => { env.versionRevision = 4; },
+    env => { env.schemaId = otherPublicationId; },
+    env => { env.schemaVersion = 6; },
+    env => { env.defaultLocale = 'en'; },
+    env => { env.resourceId = otherPublicationId; },
+    env => { env.channel = 'other'; },
+    env => { env.locale = 'en'; },
+    env => { env.localeVersion = 'v2'; },
+    env => { delete env.content; },
+  ];
+  for (const mutate of mutations) {
+    const { manifest, envelopes } = deliveryV1();
+    const targetUrl = manifest.contents[0].contentUrl;
+    mutate(envelopes.get(targetUrl)!);
+    await assert.rejects(loadPrismMotionTemplates('dev', async input => {
+      const path = new URL(String(input)).pathname;
+      return path.endsWith('/manifest.json')
+        ? Response.json(manifest)
+        : new Response(JSON.stringify(envelopes.get(path)!));
+    }));
+  }
+
+  // Unsupported manifest.localeVersion is rejected before fetching any locale payload.
+  const badManifest = { ...deliveryV1().manifest, localeVersion: 'v2' };
+  let requests = 0;
+  await assert.rejects(loadPrismMotionTemplates('dev', async () => {
+    requests++;
+    return Response.json(badManifest);
+  }));
+  assert.equal(requests, 1);
+
+  // A manifest declaring localeVersion v1 rejects raw non-enveloped locale payloads.
+  const rawUnderV1 = delivery();
+  const v1Manifest = { ...rawUnderV1.manifest, localeVersion: 'v1' };
+  await assert.rejects(loadPrismMotionTemplates('dev', async input => {
+    const path = new URL(String(input)).pathname;
+    return path.endsWith('/manifest.json')
+      ? Response.json(v1Manifest)
+      : new Response(rawUnderV1.payloads.get(path)!.toString());
+  }));
+});
+
+test('rejects an oversized localeVersion v1 envelope exceeding the per-locale cap and cancels the stream', async () => {
+  const { manifest, envelopes } = deliveryV1({ prettySourceBytes: false });
+  const targetEntry = manifest.contents[0];
+  const baseBody = Buffer.from(JSON.stringify(envelopes.get(targetEntry.contentUrl)!), 'utf8');
+  const maxAllowed = targetEntry.byteLength + 16 * 1024;
+  assert(baseBody.length < maxAllowed);
+
+  // Exactly at the per-locale cap succeeds (extra trailing JSON whitespace).
+  const exactPadded = Buffer.concat([baseBody, Buffer.alloc(maxAllowed - baseBody.length, 0x20)]);
+  const okResult = await loadPrismMotionTemplates('dev', async input => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/manifest.json')) return Response.json(manifest);
+    if (path === targetEntry.contentUrl) return new Response(exactPadded);
+    return new Response(JSON.stringify(envelopes.get(path)!));
+  });
+  assert.equal(okResult.length, 2);
+
+  // One byte over the per-locale cap cancels the stream and rejects.
+  let cancelled = false;
+  const oversized = Buffer.concat([baseBody, Buffer.alloc(maxAllowed - baseBody.length + 1, 0x20)]);
+  await assert.rejects(loadPrismMotionTemplates('dev', async input => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/manifest.json')) return Response.json(manifest);
+    if (path === targetEntry.contentUrl) {
+      let sent = false;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(oversized);
+          } else {
+            controller.enqueue(new Uint8Array(1024));
+          }
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(stream);
+    }
+    return new Response(JSON.stringify(envelopes.get(path)!));
+  }), /exceeds/);
+  assert.equal(cancelled, true);
+});
+
+test('enforces the shared 64 MiB publication budget while streaming concurrent locale downloads', async () => {
+  const { manifest } = deliveryV1({ prettySourceBytes: false });
+  manifest.contents[0].byteLength = 32 * 1024 * 1024;
+  manifest.contents[1].byteLength = 32 * 1024 * 1024;
+  const oneMiB = new Uint8Array(1024 * 1024).fill(0x20);
+  const oneKiB = new Uint8Array(1024).fill(0x20);
+  const targetPerLocale = 32 * 1024 * 1024 + 8 * 1024;
+  let cancelledStreams = 0;
+  let totalEnqueuedBytes = 0;
+
+  function streamingLocale(targetBytes: number) {
+    let sent = 0;
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= targetBytes) {
+          controller.close();
+          return;
+        }
+        const remaining = targetBytes - sent;
+        const chunk = remaining >= oneMiB.byteLength
+          ? oneMiB
+          : oneKiB.subarray(0, Math.min(oneKiB.byteLength, remaining));
+        sent += chunk.byteLength;
+        totalEnqueuedBytes += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelledStreams++; },
+    });
+  }
+
+  await assert.rejects(loadPrismMotionTemplates('dev', async input => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/manifest.json')) return Response.json(manifest);
+    // Each locale stays within its per-locale cap (32 MiB + 16 KiB), but together they exceed 64 MiB.
+    return new Response(streamingLocale(targetPerLocale));
+  }), /exceeds maximum bytes/);
+  assert(cancelledStreams >= 1);
+  assert(totalEnqueuedBytes < targetPerLocale * 2);
 });
 
 test('verifies every locale against the single manifest before accepting the publication', async () => {

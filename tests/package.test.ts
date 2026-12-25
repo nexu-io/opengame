@@ -1,3 +1,4 @@
+import { verifyStudioClips } from './studio-package-media.ts';
 import { onboardingSourceFiles } from '../shared/onboarding-templates.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -78,24 +79,10 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert([...files].some(file => /^studio\/build\/editor-assets\/sfx-whoosh-[\w-]+\.m4a$/.test(file)), 'Sound Studio template previews must ship');
     assert(![...files].some(file => /^studio\/build\/editor-assets\/three-js-.*\.webp$/.test(file)), 'Skill posters are hosted and loaded on demand');
     const studioClips = [...files].filter(file => /^studio\/build\/.+\.(?:mp4|gif|webm)$/.test(file));
-    const studioClipSources = [
-      ['mcp-gallery', 'studio-editing'],
-      ['mcp-gallery', 'template-brief'],
-      ['scene-art', 'video-vfx-bullet'],
-      ['scene-art', 'video-vfx-liquid'],
-      ['scene-art', 'video-vfx-fpv'],
-      ['model-hubs/nano-banana-3', 'explore-featured-nano-banana-3'],
-      ['model-hubs/hellowan', 'explore-featured-happywan'],
-      ['model-hubs/seedance-2-5', 'explore-featured-seedance-2-5'],
-      ['model-hubs/seedance-2-6', 'explore-featured-seedance-2-6'],
-      ['../super-agent/art', 'home-seedance-2-6'],
-    ];
-    assert.equal(studioClips.length, studioClipSources.length, 'Studio ships only the registered offline video previews');
-    for (const [directory, name] of studioClipSources) {
-      const built = studioClips.find(file => new RegExp(`^studio/build/editor-assets/${name}-[\\w-]+\\.mp4$`).test(file));
-      assert(built, `Missing offline Studio preview: ${name}`);
-      assert.deepEqual(await readFile(built), await readFile(`studio/src/motion/${directory}/${name}.mp4`));
-    }
+    await verifyStudioClips(studioClips);
+    const starter = 'template-library/starter-cash-app/';
+    const manifest = JSON.parse(await readFile(starter + 'registry-item.json', 'utf8'));
+    for (const { path } of manifest.files) assert(files.has(starter + path), 'Missing starter file: ' + path);
     assert(files.has('studio/skill-cover-attribution.md'));
     assert(![...files].some(file => /^(?:\.agents\/skills\/|tests\/|studio\/(?:src|tests)\/)|\.map$|publish-test-package|acceptance\.md$/.test(file)));
     for (const [workflow, definition] of Object.entries(workflowRegistry)) {

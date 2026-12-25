@@ -7,7 +7,6 @@ import { I18nProvider } from '../i18n/I18n';
 import * as availability from '../gameHostBoundary/availability';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
-import * as trackingV2 from '../motion/trackingV2';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { workspacePageHref } from '../motion/workspacePageRouting';
 import { ApprovalCard, ExecutionTimeline } from './ExecutionTimeline';
@@ -253,7 +252,7 @@ describe('ExecutionTimeline inline action cards', () => {
     await act(async () => {
       signInBtn!.click();
     });
-    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: expect.any(String) });
+    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: expect.any(String), studioId: 'super_agent' });
     // Account cards are handled in the card itself; top-up keeps the #24 balance gate (not the trigger callback).
     expect(onTriggerActionCard).not.toHaveBeenCalled();
   });
@@ -297,7 +296,7 @@ describe('ExecutionTimeline inline action cards', () => {
       publishBtn!.click();
     });
     // Signs in inside the card with the game publish hook instead of jumping to settings.
-    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'game_publish_signin', entryId: expect.any(String) });
+    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'game_publish_signin', entryId: expect.any(String), studioId: 'super_agent' });
     expect(onTriggerActionCard).not.toHaveBeenCalled();
   });
 
@@ -3521,184 +3520,30 @@ describe('failed turn recovery cards', () => {
     expect(container!.querySelector('.om-sa-error-card')).toBeNull();
   });
 
-  it('adds Check plan & credits and Retry on the paused error card for RATE_LIMITED', async () => {
-    const onContinue = vi.fn();
+  it.each([false, true])('offers only retry for a temporary limit (alternative available: %s)', async hasFallback => {
+    const onRecoverTurn = vi.fn();
     const chat: SuperAgentChat = {
-      id: 'chat-rl',
-      title: 'Rate limit test',
-      state: 'failed',
-      error: 'Upstream model rate_limited',
-      errorCode: 'RATE_LIMITED',
-      createdAt: 1,
-      updatedAt: 2,
-      artifacts: [],
-      approvals: [],
-      messages: [
-        { id: 'u1', role: 'user', text: 'Make a game', createdAt: 1 },
-      ],
+      ...chatWithCards([]), state: 'failed', error: 'Upstream model rate_limited', errorCode: 'RATE_LIMITED',
+      messages: [{ id: 'u1', role: 'user', text: 'Make a game', createdAt: 1 }],
     };
-
     await render(
       <ExecutionTimeline
+        {...timelineCallbacks}
         chat={chat}
         busy={false}
         sending={false}
-        onContinue={onContinue}
-        onOpenArtifactId={vi.fn()}
-        onPreviewAttachment={vi.fn()}
-        onCopyText={vi.fn()}
-        onApprove={vi.fn()}
+        fallbackCloudModel={hasFallback ? { id: 'vela/flash', label: 'Flash' } : undefined}
+        onRecoverTurn={onRecoverTurn}
+        onContinue={vi.fn()}
       />,
     );
-
-    const card = container!.querySelector<HTMLElement>('.om-sa-error-card');
-    expect(card).not.toBeNull();
-    expect(card!.textContent).toContain('Request temporarily limited');
-    expect(card!.textContent).toContain('Check plan & credits');
-    expect(card!.textContent).toContain('Retry');
-  });
-
-  it('renders choose_model without paywall copy even when billing is disabled and offers 1-click switch & retry (OPEND-8683)', async () => {
-    const openSubscriptionSettings = vi.fn();
-    const onChooseModel = vi.fn();
-    const onSwitchModelAndRetry = vi.fn();
-    const chat: SuperAgentChat = {
-      id: 'chat-unavailable',
-      title: 'Unavailable model test',
-      state: 'failed',
-      error: 'The selected cloud model is unavailable. Choose another model.',
-      pilotFailure: { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' },
-      createdAt: 1,
-      updatedAt: 2,
-      artifacts: [],
-      approvals: [],
-      messages: [
-        { id: 'u1', role: 'user', text: 'Design a landing page', createdAt: 1 },
-      ],
-    };
-
-    const billing = vi.spyOn(availability, 'useGameBillingAvailable').mockReturnValue(false);
-    const viewedSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed');
-    const clickedSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
-    try {
-      await render(
-        <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
-          <ExecutionTimeline
-            {...timelineCallbacks}
-            chat={chat}
-            busy={false}
-            sending={false}
-            onChooseModel={onChooseModel}
-            fallbackCloudModel={{ id: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash' }}
-            onSwitchModelAndRetry={onSwitchModelAndRetry}
-          />
-        </WorkspaceChromeContext.Provider>,
-      );
-
-      const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="choose_model"]');
-      expect(card).not.toBeNull();
-      expect(card!.textContent).toContain('Selected model unavailable');
-      expect(card!.textContent).not.toContain('Upgrade plan');
-      expect(
-        viewedSpy.mock.calls.filter(([payload]) => payload.area === 'entitlement_gate'),
-      ).toHaveLength(0);
-      const buttons = [...card!.querySelectorAll('button')];
-      expect(buttons.map(btn => btn.textContent)).toEqual([
-        'Choose model',
-        'Switch to DeepSeek V4.1 Flash & retry',
-      ]);
-      buttons[1]!.click();
-      expect(onSwitchModelAndRetry).toHaveBeenCalledWith('deepseek/deepseek-v4.1-flash', 'retry');
-      expect(clickedSpy).toHaveBeenCalledWith(
-        {
-          page: 'chat',
-          area: 'chat_action_card',
-          element: 'retry_task',
-        },
-        { studio: 'super_agent' },
-      );
-      expect(openSubscriptionSettings).not.toHaveBeenCalled();
-    } finally {
-      viewedSpy.mockRestore();
-      clickedSpy.mockRestore();
-      billing.mockRestore();
-    }
-  });
-
-  it('offers 1-click fallback model switch on MODEL_ERROR paused cards and uses continue mode when partial turn progress exists (OPEND-8683)', async () => {
-    const onSwitchModelAndRetry = vi.fn();
-    const onContinue = vi.fn();
-    const turn0Chat: SuperAgentChat = {
-      id: 'chat-turn0-err',
-      title: 'Turn 0 model error',
-      state: 'failed',
-      error: 'The cloud Agent could not finish this message. Try again.',
-      errorCode: 'MODEL_ERROR',
-      createdAt: 1,
-      updatedAt: 2,
-      artifacts: [],
-      approvals: [],
-      messages: [
-        { id: 'u1', role: 'user', text: 'Build a puzzle game', createdAt: 1 },
-      ],
-    };
-
-    const clickedSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
-    try {
-      await render(
-        <ExecutionTimeline
-          {...timelineCallbacks}
-          chat={turn0Chat}
-          busy={false}
-          sending={false}
-          onContinue={onContinue}
-          fallbackCloudModel={{ id: 'vela/flash', label: 'Flash' }}
-          onSwitchModelAndRetry={onSwitchModelAndRetry}
-        />,
-      );
-
-      const card = container!.querySelector<HTMLElement>('.om-sa-error-card');
-      expect(card).not.toBeNull();
-      const buttons = [...card!.querySelectorAll('button')];
-      expect(buttons.map(btn => btn.textContent)).toEqual(['Switch to Flash & retry', 'Continue']);
-      buttons[0]!.click();
-      expect(onSwitchModelAndRetry).toHaveBeenCalledWith('vela/flash', 'retry');
-      expect(clickedSpy).toHaveBeenCalledWith(
-        {
-          page: 'chat',
-          area: 'chat_action_card',
-          element: 'retry_task',
-        },
-        { studio: 'super_agent' },
-      );
-
-      const midTurnChat: SuperAgentChat = {
-        ...turn0Chat,
-        id: 'chat-midturn-err',
-        messages: [
-          { id: 'u1', role: 'user', text: 'Build a puzzle game', createdAt: 1 },
-          { id: 'a1', role: 'assistant', text: 'Scaffolded index.html', createdAt: 2 },
-        ],
-      };
-      onSwitchModelAndRetry.mockClear();
-      clickedSpy.mockClear();
-      await render(
-        <ExecutionTimeline
-          {...timelineCallbacks}
-          chat={midTurnChat}
-          busy={false}
-          sending={false}
-          onContinue={onContinue}
-          fallbackCloudModel={{ id: 'vela/flash', label: 'Flash' }}
-          onSwitchModelAndRetry={onSwitchModelAndRetry}
-        />,
-      );
-      container!.querySelector<HTMLButtonElement>('.om-sa-error-card button[data-primary]')!.click();
-      expect(onSwitchModelAndRetry).toHaveBeenCalledWith('vela/flash', 'continue');
-      expect(clickedSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      clickedSpy.mockRestore();
-    }
+    const card = container!.querySelector<HTMLElement>('.om-sa-error-card')!;
+    expect(card.textContent).not.toMatch(/plan|quota|credits/i);
+    const buttons = card.querySelectorAll('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.textContent).toBe('Retry');
+    buttons[0]!.click();
+    expect(onRecoverTurn).toHaveBeenCalledWith('retry');
   });
 });
 
@@ -3747,4 +3592,38 @@ it('renders TV adaptation results in chat and defers to a native choice card whe
   expect(container.textContent).toContain('Which genre?');
   expect(container.querySelector('.om-sa-tv-adaptation')?.textContent).toContain('One letter changes everything.');
   expect(container.querySelector('.om-sa-tv-adaptation button')).toBeNull();
+});
+
+it('keeps TV quotes in their original turns even when the next stage reuses the batch ID', async () => {
+  const chat = chatWithCards([]);
+  const onContinue = vi.fn();
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+  chat.messages = [];
+  for (const [i, name] of ['Character', 'Storyboard', 'Video'].entries()) {
+    const createdAt = chat.createdAt + i * 10;
+    const quote = {
+      quoteId: String(i + 1).repeat(128), canvasId: 'canvas', batchId: 'stage-default', expectedRevision: String(i + 1),
+      baselineCost: String(200 + i), retakeCap: '40', confirmed: i === 0,
+      nodeId: name, pricedNodeIds: [name], pricedNodeLabels: { [name]: name }, totalCanvasNodeCount: 3,
+    };
+    chat.messages.push(
+      { id: 'u' + i, role: 'user', text: 'Request ' + name, createdAt },
+      { id: 't' + i, role: 'tool', text: 'Quote', createdAt: createdAt + 1, toolEvent: {
+        tool: 'opendesign_studio_action', label: 'Quote', callId: 'q' + i, status: 'completed', startedAt: createdAt,
+        outputPreview: JSON.stringify({ studio: 'tv', action: 'stage_produce', projectId: 'proj', dryRun: true, confirmationRequired: true, quote }),
+      } },
+      { id: 'a' + i, role: 'assistant', text: 'Review ' + name, createdAt: createdAt + 2 },
+    );
+  }
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  await act(async () => root!.render(<I18nProvider initialLocale="en">
+    <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinueTvWorkflow={onContinue} />
+  </I18nProvider>));
+  const cards = [...container.querySelectorAll('.om-sa-tv-quote')];
+  expect(cards.map(c => c.getAttribute('data-tv-quote-state'))).toEqual(['confirmed', 'history', 'ready']);
+  expect(cards.slice(0, 2).every(c => !c.querySelector('[data-primary]'))).toBe(true);
+  expect(cards[2].textContent).toContain('202 credits');
+  expect(onContinue).not.toHaveBeenCalled();
+  expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
 });

@@ -23,6 +23,7 @@ import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { RiCheckboxCircleLine, RiErrorWarningLine, RiFlashlightLine, RiInformationLine } from 'open-design-ui/icons';
+import { trackRetryTaskClick } from './pilotFallbackModel';
 
 const FAST_POLL_INTERVAL_MS = 5000;
 const SLOW_POLL_INTERVAL_MS = 15000;
@@ -96,7 +97,6 @@ export function hasBalanceRecovered(
   if (baseline.quota !== null && nextQuota !== null && nextQuota > baseline.quota) return true;
   return false;
 }
-
 export function PilotFailureCard({
   failure,
   message,
@@ -420,14 +420,7 @@ export function PilotFailureCard({
 
   const handleQuickSwitch = () => {
     if (!onSwitchToFallbackModel) return;
-    trackV2ElementClicked(
-      {
-        page: 'chat',
-        area: 'chat_action_card',
-        element: 'retry_task',
-      },
-      { studio: resolvedStudio },
-    );
+    trackRetryTaskClick(resolvedStudio);
     onSwitchToFallbackModel();
   };
 
@@ -487,6 +480,7 @@ export function PilotFailureCard({
           : t('Upgrade plan for this model');
 
   const hasQuickSwitch = !topUp && Boolean(fallbackModelLabel && onSwitchToFallbackModel);
+  const showBodyMessage = Boolean(message) && !(chooseOnly && hasQuickSwitch);
 
   const statusTag = readyToContinue
     ? { label: t('Ready'), tone: 'done' as const }
@@ -521,12 +515,12 @@ export function PilotFailureCard({
           </span>
         )}
       </div>
-      {(readyToContinue || message || isTeamMemberTopUp || resumeError) && (
+      {(readyToContinue || showBodyMessage || isTeamMemberTopUp || resumeError) && (
         <div className="om-sa-action-card-body om-sa-action-card-copy">
           {readyToContinue ? (
             <p>{t('Your credits are ready. Continue sending your request.')}</p>
           ) : (
-            message && <p>{t(message)}</p>
+            showBodyMessage && message && <p>{t(message)}</p>
           )}
           {!readyToContinue && isTeamMemberTopUp && (
             <div className="om-mg-status" data-tone="warn" role="status" data-testid="pilot-failure-contact-owner">
@@ -575,7 +569,7 @@ export function PilotFailureCard({
                   {topUp ? t('Subscription & usage') : t('Upgrade plan')}
                 </Button>
               )}
-              {hasQuickSwitch && onChooseModel && (
+              {!chooseOnly && hasQuickSwitch && onChooseModel && (
                 <Button
                   variant="plain"
                   type="button"

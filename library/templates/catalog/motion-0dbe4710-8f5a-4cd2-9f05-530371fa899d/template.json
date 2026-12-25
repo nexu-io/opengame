@@ -5,15 +5,93 @@
     "sortOrder": 219,
     "folderPath": "motion-template/P0-20261111/",
     "folderId": "6acca2cc-3a31-45f4-b931-6d6a59e36044",
-    "indexUrl": null,
+    "indexUrl": "https://r.open-design.ai/files/78490c073cc3919b4d41f546c4005bad9ee3ad3d4004f52c689dedb984ed622e",
     "jsUrl": null,
     "cssUrl": null,
     "previewUrl": "https://r.open-design.ai/files/b9be09b4c13d15b4a2138ebc5da606460ecb0d60139c0b26e85e596d40e58528",
     "coverUrl": "https://r.open-design.ai/files/386f8e8f76193d25ce3a137dda8be38f03a769375ba5b45a193ce9177bb3d641",
     "motionDocumentUrl": "https://r.open-design.ai/files/7918675fac723dfa161448bd9ceec5e303c6038a458969adb298086252a78cbd",
     "motionGuideUrl": "https://r.open-design.ai/files/fe47db7eb14f3274078b9bf461706f5118fb2169240e3a5acc2d8aa5ce445825",
-    "projectFileUrl": null,
-    "files": [],
+    "projectFileUrl": "https://r.open-design.ai/files/5c21a0ba25c6999c7cb8539f88da6a8fd85113eb93c328eee232624d9005b9ef",
+    "files": [
+      {
+        "path": "assets/THREE-LICENSE.txt",
+        "mimeType": "text/plain",
+        "bytes": 1081,
+        "sha256": "19aa260992514dcb7a91d7ebef5ac6e75c3d2b7ba3562124d5c4fc151d8d0b8b",
+        "url": "https://r.open-design.ai/files/19aa260992514dcb7a91d7ebef5ac6e75c3d2b7ba3562124d5c4fc151d8d0b8b"
+      },
+      {
+        "path": "assets/fonts/Inter-variable-latin.woff2",
+        "mimeType": "font/woff2",
+        "bytes": 31388,
+        "sha256": "a7578810fc5ca3ccdb1c56ce077b47f7db921c1860dfb054408d95eb5f9016f9",
+        "url": "https://r.open-design.ai/files/a7578810fc5ca3ccdb1c56ce077b47f7db921c1860dfb054408d95eb5f9016f9"
+      },
+      {
+        "path": "assets/fonts/OFL-inter.txt",
+        "mimeType": "text/plain",
+        "bytes": 4477,
+        "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+        "url": "https://r.open-design.ai/files/3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+      },
+      {
+        "path": "assets/ground.png",
+        "mimeType": "image/png",
+        "bytes": 33232,
+        "sha256": "26243c521d67392c3995fb5949ffd8cc13fdd6b7190e360799b2b410686f18ea",
+        "url": "https://r.open-design.ai/files/26243c521d67392c3995fb5949ffd8cc13fdd6b7190e360799b2b410686f18ea"
+      },
+      {
+        "path": "assets/gsap.min.js",
+        "mimeType": "text/javascript",
+        "bytes": 72927,
+        "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb",
+        "url": "https://r.open-design.ai/files/92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+      },
+      {
+        "path": "assets/motion.js",
+        "mimeType": "text/javascript",
+        "bytes": 12423,
+        "sha256": "a36d1ebe79689ac0168d93c60c5babc31701bb53d3807c2897ae91d169bb3530",
+        "url": "https://r.open-design.ai/files/a36d1ebe79689ac0168d93c60c5babc31701bb53d3807c2897ae91d169bb3530"
+      },
+      {
+        "path": "assets/plaster.png",
+        "mimeType": "image/png",
+        "bytes": 84435,
+        "sha256": "05527dd85e0df9ef0040f0d846e466919b5570d2cb26e0317723734ae279d377",
+        "url": "https://r.open-design.ai/files/05527dd85e0df9ef0040f0d846e466919b5570d2cb26e0317723734ae279d377"
+      },
+      {
+        "path": "assets/style.css",
+        "mimeType": "text/css",
+        "bytes": 447,
+        "sha256": "43fb65b2d5b0034e8cce1a74fbe237591cdf4657efc73d7a9efde125e9914ccc",
+        "url": "https://r.open-design.ai/files/43fb65b2d5b0034e8cce1a74fbe237591cdf4657efc73d7a9efde125e9914ccc"
+      },
+      {
+        "path": "assets/three.min.js",
+        "mimeType": "text/javascript",
+        "bytes": 669884,
+        "sha256": "170c6789f43217c96b3170f4b42fafe135de7f7cd48497a4218f9757ee1d49fa",
+        "url": "https://r.open-design.ai/files/170c6789f43217c96b3170f4b42fafe135de7f7cd48497a4218f9757ee1d49fa"
+      },
+      {
+        "path": "compositions/cube-reveal.html",
+        "mimeType": "text/html",
+        "bytes": 698,
+        "sha256": "7ea3cf6824d5462a39babb368252ee260dbf89418de2ae66ffacab69c5135f95",
+        "url": "https://r.open-design.ai/files/7ea3cf6824d5462a39babb368252ee260dbf89418de2ae66ffacab69c5135f95"
+      },
+      {
+        "path": "index.html",
+        "mimeType": "text/html",
+        "bytes": 2509,
+        "sha256": "78490c073cc3919b4d41f546c4005bad9ee3ad3d4004f52c689dedb984ed622e",
+        "url": "https://r.open-design.ai/files/78490c073cc3919b4d41f546c4005bad9ee3ad3d4004f52c689dedb984ed622e"
+      }
+    ],
     "verification": {
       "render": "not_run",
       "portableFiles": "not_run",

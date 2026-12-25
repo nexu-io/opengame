@@ -188,6 +188,18 @@ export function classifyPilotMediaFailure(
   }
 
   if (
+    explicitCode === 'signup_grant_unsupported_operation' ||
+    lower.includes('signup_grant_unsupported_operation')
+  ) {
+    return {
+      outcome: 'failure',
+      failureStage: 'validation',
+      failureCode: 'entitlement_required',
+      failureCategory: 'user',
+    };
+  }
+
+  if (
     explicitCategory === 'permission_denied' ||
     explicitCode === 'paid_generation_forbidden' ||
     explicitCode === 'paid_media_forbidden' ||

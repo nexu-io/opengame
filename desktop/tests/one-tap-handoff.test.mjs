@@ -85,7 +85,7 @@ test('P0-5 suspends loopback HTTP response until PKCE exchange and session deliv
     releaseVerify();
     const res = await responsePromise;
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), 'https://open-design.ai/pricing');
+    assert.equal(res.headers.get('location'), 'https://open-design.ai/pricing/');
     assert.equal(res.headers.get('cache-control'), 'no-store');
 
     const finalState = await started.completion;
@@ -108,7 +108,7 @@ test('P0-5 returns 302 for interactive Go (public pricing default) and 200 HTML 
       pricingUrl: undefined,
       payload: { planTier: 'go', interactiveLogin: true },
       expectedStatus: 302,
-      expectedLocation: 'https://open-design.ai/pricing',
+      expectedLocation: 'https://open-design.ai/pricing/',
     },
     {
       label: 'interactive Go on a test Studio origin uses public pricing',
@@ -116,7 +116,7 @@ test('P0-5 returns 302 for interactive Go (public pricing default) and 200 HTML 
       pricingUrl: undefined,
       payload: { planTier: 'go', interactiveLogin: true },
       expectedStatus: 302,
-      expectedLocation: 'https://open-design.ai/pricing',
+      expectedLocation: 'https://open-design.ai/pricing/',
     },
     {
       label: 'non-interactive Free fast-path -> 200 success HTML (never 302)',
@@ -317,11 +317,11 @@ test('P0-5 returns retryable error HTML on session delivery failure, exchange ti
 test('resolveSafeDesktopPricingUrl enforces HTTPS pricing host allowlist and pricing path prefixes', () => {
   assert.equal(
     resolveSafeDesktopPricingUrl(undefined),
-    'https://open-design.ai/pricing',
+    'https://open-design.ai/pricing/',
   );
   assert.equal(
     resolveSafeDesktopPricingUrl('https://open-design.ai/zh/pricing?utm_source=desktop'),
-    'https://open-design.ai/zh/pricing?utm_source=desktop',
+    'https://open-design.ai/zh/pricing/?utm_source=desktop',
   );
   assert.equal(
     resolveSafeDesktopPricingUrl('http://open-design.ai/pricing'),

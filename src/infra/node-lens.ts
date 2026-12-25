@@ -33,6 +33,69 @@ export interface CreateCloudNodeLensOptions {
 
 const NOOP_LOG_SINK = (_entry: StructuredLogEntry): void => {};
 const DEFAULT_OTLP_ERROR_LOG_INTERVAL_MS = 60_000;
+const W3C_TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/i;
+const SENTRY_TRACE_RE = /^([0-9a-f]{32})-([0-9a-f]{16})(?:-([01]))?$/i;
+
+/**
+ * Detects an unsampled W3C `traceparent` (`-00`) that originated from a browser Sentry SDK
+ * with performance tracing disabled (`tracesSampleRate: 0`):
+ * - Outside an active span (TWP/deferred mode): `sentry-trace` carries `<traceId>-<spanId>` with no `-0`/`-1`.
+ * - Inside a non-recording span: `sentry-trace` ends with `-0` and `baggage` declares `sentry-sample_rate=0`.
+ *
+ * Deliberate backend S2S `-00` decisions (no `sentry-trace`) and browser traces sampled out at
+ * non-zero `sentry-sample_rate` return `false` so W3C parent-based sampling is respected.
+ */
+export function isSentryPerformanceDisabledBrowserTrace(
+  traceId: string,
+  parentSpanId: string,
+  sentryTrace: string | null | undefined,
+  baggage: string | null | undefined,
+): boolean {
+  if (!sentryTrace) return false;
+  const match = SENTRY_TRACE_RE.exec(sentryTrace.trim());
+  if (
+    !match ||
+    match[1].toLowerCase() !== traceId.toLowerCase() ||
+    match[2].toLowerCase() !== parentSpanId.toLowerCase()
+  ) {
+    return false;
+  }
+  const sampledFlag = match[3];
+  if (sampledFlag === undefined) return true;
+  if (sampledFlag === '0' && baggage) {
+    for (const part of baggage.split(',')) {
+      const [rawKey, rawVal] = part.split('=', 2);
+      if (rawKey?.trim() === 'sentry-sample_rate' && rawVal !== undefined) {
+        const rate = Number(rawVal.trim());
+        if (Number.isFinite(rate) && rate === 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Re-samples a browser `traceparent: ...-00` header against backend `OTEL_TRACES_SAMPLE_RATE`
+ * when Sentry browser performance tracing is off, keeping `<traceId>` and `<spanId>` identical
+ * so frontend errors, Loki logs, and Tempo backend spans remain correlated.
+ */
+export function promoteSentryDisabledTraceparent(
+  traceparent: string | null | undefined,
+  sentryTrace: string | null | undefined,
+  baggage: string | null | undefined,
+  otlpSampleRate: number,
+  randomFn: () => number = Math.random,
+): string | undefined {
+  if (!traceparent) return undefined;
+  const match = W3C_TRACEPARENT_RE.exec(traceparent.trim());
+  if (!match) return undefined;
+  const [, traceId, spanId, flags] = match;
+  if (flags.toLowerCase() !== '00') return undefined;
+  if (!isSentryPerformanceDisabledBrowserTrace(traceId, spanId, sentryTrace, baggage)) return undefined;
+  if (!(Number.isFinite(otlpSampleRate) && otlpSampleRate > 0)) return undefined;
+  if (otlpSampleRate < 1 && randomFn() >= otlpSampleRate) return undefined;
+  return `00-${traceId.toLowerCase()}-${spanId.toLowerCase()}-01`;
+}
 
 const DEFAULT_OTLP_IGNORE_PATHS: ReadonlyArray<string | RegExp> = [
   '/metrics',
@@ -96,7 +159,7 @@ export function createCloudNodeLens(options: CreateCloudNodeLensOptions): NodeLe
       }
     : undefined;
 
-  return createNodeLens({
+  const lens = createNodeLens({
     app,
     environment,
     release,
@@ -104,6 +167,53 @@ export function createCloudNodeLens(options: CreateCloudNodeLensOptions): NodeLe
     logSink: NOOP_LOG_SINK,
     ...(otlp ? { otlp } : {}),
   });
+
+  const otlpSampleRate = otlp?.sampleRate ?? 0;
+  if (!(otlp && otlpSampleRate > 0)) {
+    return lens;
+  }
+
+  const baseHonoMiddleware = lens.honoMiddleware.bind(lens);
+  return {
+    ...lens,
+    honoMiddleware() {
+      const inner = baseHonoMiddleware();
+      return async (c, next) => {
+        const promoted = promoteSentryDisabledTraceparent(
+          c.req.header('traceparent'),
+          c.req.header('sentry-trace'),
+          c.req.header('baggage'),
+          otlpSampleRate,
+        );
+        if (!promoted) {
+          return inner(c, next);
+        }
+        const origHeader = c.req.header.bind(c.req);
+        const reqProxy = new Proxy(c.req, {
+          get(target, prop) {
+            if (prop === 'header') {
+              return (name?: string) => {
+                if (typeof name === 'string' && name.toLowerCase() === 'traceparent') {
+                  return promoted;
+                }
+                return origHeader(name as never);
+              };
+            }
+            const value = Reflect.get(target, prop, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+        const ctxProxy = new Proxy(c, {
+          get(target, prop) {
+            if (prop === 'req') return reqProxy;
+            const value = Reflect.get(target, prop, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+        return inner(ctxProxy, next);
+      };
+    },
+  };
 }
 
 /**

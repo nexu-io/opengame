@@ -568,7 +568,12 @@ export function WebPublishPopover({
     onStatusChangeRef.current?.(status);
   }, [status]);
 
-  const fileCount = status?.fileCount ?? pub?.fileCount ?? 0;
+  const fileCount =
+    (typeof status?.fileCount === 'number' && status.fileCount > 0 ? status.fileCount : undefined)
+    ?? (typeof pub?.fileCount === 'number' && pub.fileCount > 0 ? pub.fileCount : undefined)
+    ?? status?.fileCount
+    ?? pub?.fileCount
+    ?? 0;
   const bundledAssetCount = status?.bundledAssetCount ?? pub?.bundledAssetCount ?? 0;
   const optimization = status?.optimization ?? pub?.optimization ?? null;
   const showOptimizationSummary = Boolean(
@@ -735,13 +740,13 @@ export function WebPublishPopover({
               <img
                 className="om-web-publish-qr-img"
                 src={shareQrUrl}
-                alt={t('Scan to play on phone')}
+                alt={t(targetKind === 'game' ? 'Scan to play on phone' : 'Scan to preview on phone')}
                 width={76}
                 height={76}
               />
               <div className="om-web-publish-qr-copy">
-                <strong>{t('Scan to play on phone')}</strong>
-                <span>{t('Scan with your phone camera to open directly')}</span>
+                <strong>{t(targetKind === 'game' ? 'Scan to play on phone' : 'Scan to preview on phone')}</strong>
+                <span>{t(targetKind === 'game' ? 'Scan with your phone camera to open directly' : 'Scan with your phone camera to preview directly')}</span>
               </div>
             </div>
           )}
@@ -1016,10 +1021,12 @@ export function WebPublishPopover({
             {pub?.workspaceName || status.accountEmail || account?.user?.email || t('OpenDesign Cloud')}
             {pub?.version ? ` · v${pub.version}` : ''}
           </span>
-          <span>
-            {t('{count} files', { count: fileCount })}
-            {bundledAssetCount > 0 ? ` · +${bundledAssetCount}` : ''}
-          </span>
+          {fileCount > 0 && (
+            <span>
+              {t('{count} files', { count: fileCount })}
+              {bundledAssetCount > 0 ? ` · +${bundledAssetCount}` : ''}
+            </span>
+          )}
         </div>
       )}
     </Popover>

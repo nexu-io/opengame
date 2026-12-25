@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import {
   extractPilotMediaGenerationEvent,
   extractPilotMediaGenerationEvents,
 } from '../../gateway/cloud/pilot/media-tracking.ts';
 import {
+  designScenarioToV2WorkSubCategory,
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
 } from '../../shared/cloud-tracking-bridge.ts';
@@ -17,6 +19,21 @@ import {
   resolveCloudProjectMediaAttribution,
   resolveMediaGenerateTrackingAttribution,
 } from '../../src/services/media-tracking-attribution.ts';
+import {
+  trackingTurnRuns,
+  trackingWorks,
+  workFeedback,
+  workUsableMilestones,
+} from '../../src/db/schema/tracking-v2.ts';
+import {
+  enrichTurnArchiveRecordsForLabeling,
+  runOfflineTurnLabelingBatch,
+} from '../../src/services/turn-labeler.ts';
+import {
+  TurnColdArchiveService,
+  type ColdArchiveStorageBackend,
+  type TurnColdArchiveRecord,
+} from '../../src/services/turn-cold-archive.ts';
 import { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { deterministicV2EventId, validateV2Event } from '../../tracking/v2/contract.ts';
 
@@ -921,6 +938,183 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       const captured = capture.events[i]!;
       assert.equal(captured.properties.capability_id, cases[i]!.expected);
       assert.equal(captured.properties.$insert_id, captured.uuid);
+    }
+  });
+
+  it('maps every Design Studio task to its canonical v2 work_sub_category and threads it through DesignProjectService + offline labeling', async () => {
+    assert.equal(designScenarioToV2WorkSubCategory('prototype'), 'prototype');
+    assert.equal(designScenarioToV2WorkSubCategory('mobile-app'), 'mobile_app');
+    assert.equal(designScenarioToV2WorkSubCategory('deck'), 'deck');
+    assert.equal(designScenarioToV2WorkSubCategory('slides'), 'deck');
+    assert.equal(designScenarioToV2WorkSubCategory('document'), 'document');
+    assert.equal(designScenarioToV2WorkSubCategory('web-clone'), 'web_clone');
+    assert.equal(designScenarioToV2WorkSubCategory('website'), 'landing_page');
+    assert.equal(designScenarioToV2WorkSubCategory('live-artifact'), 'live_artifact');
+    assert.equal(designScenarioToV2WorkSubCategory('webgl'), 'webgl');
+    assert.equal(designScenarioToV2WorkSubCategory('image'), 'image_design');
+    assert.equal(designScenarioToV2WorkSubCategory('poster'), 'poster_banner');
+    assert.equal(designScenarioToV2WorkSubCategory('unknown-custom'), 'other');
+
+    const milestones = new WorkUsableMilestoneService(null);
+    await milestones.recordWorkCreated({
+      workId: 'design-sub-1',
+      workType: 'prototype',
+      workSubCategory: 'mobile_app',
+      studio: 'design',
+      createMode: 'brief',
+    });
+    assert.equal(milestones.getMemoryWorkSubCategory('design-sub-1'), 'mobile_app');
+
+    // Backfills workSubCategory on recordUsableReached if creation did not populate one
+    await milestones.recordWorkCreated({
+      workId: 'design-sub-2',
+      workType: 'prototype',
+      studio: 'design',
+      createMode: 'blank',
+    });
+    assert.equal(milestones.getMemoryWorkSubCategory('design-sub-2'), null);
+    await milestones.recordUsableReached({
+      workId: 'design-sub-2',
+      workType: 'prototype',
+      workSubCategory: 'webgl',
+      dedupKey: 'design:rev-1',
+      verification: 'preview_verified',
+    });
+    assert.equal(milestones.getMemoryWorkSubCategory('design-sub-2'), 'webgl');
+
+    // Offline turn_labeled classifier populates work_sub_category for Design Studio tasks
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '2.2.0',
+      {
+        APP_TRACKING_ENABLED: '1',
+        APP_TRACKING_ENV: 'test',
+        APP_POSTHOG_TOKEN: ['phc', 'testtoken123456'].join('_'),
+      },
+      { posthogFetch: capture.fetchFn },
+    );
+    const labelSamples: Array<{
+      turnId: string;
+      workId: string | null;
+      workType: 'ppt' | 'website' | 'prototype' | 'design' | 'none';
+      studio: 'design';
+      workSubCategory?: 'mobile_app' | 'webgl' | 'image_design';
+      userText: string;
+      expected: string;
+    }> = [
+      { turnId: randomUUID(), workId: 'work-label-0', workType: 'ppt', studio: 'design', userText: 'Create a 10-slide investor deck', expected: 'deck' },
+      { turnId: randomUUID(), workId: 'work-label-1', workType: 'website', studio: 'design', userText: 'Clone https://linear.app homepage', expected: 'web_clone' },
+      { turnId: randomUUID(), workId: 'work-label-2', workType: 'prototype', studio: 'design', userText: 'Design an iOS mobile app for fitness', expected: 'mobile_app' },
+      { turnId: randomUUID(), workId: 'work-label-3', workType: 'prototype', studio: 'design', userText: 'Build an interactive WebGL particle hero', expected: 'webgl' },
+      { turnId: randomUUID(), workId: 'work-label-4', workType: 'prototype', studio: 'design', userText: 'Build a clickable CRM prototype', expected: 'prototype' },
+      { turnId: randomUUID(), workId: 'work-label-5', workType: 'design', studio: 'design', userText: 'Format a two-page resume document', expected: 'document' },
+      { turnId: randomUUID(), workId: 'work-label-6', workType: 'design', studio: 'design', userText: 'Design a vertical 3:4 launch poster', expected: 'poster_banner' },
+      { turnId: randomUUID(), workId: null, workType: 'none', studio: 'design', userText: 'Generate a minimalist product illustration', expected: 'image_design' },
+      // Authoritative work_sub_category from cold archive or tracking_works overrides generic prompts without keywords
+      { turnId: randomUUID(), workId: 'work-label-8', workType: 'prototype', studio: 'design', workSubCategory: 'webgl', userText: 'Make the hero section feel snappier', expected: 'webgl' },
+      { turnId: randomUUID(), workId: 'work-label-db', workType: 'prototype', studio: 'design', userText: 'Add a login form to the start screen', expected: 'mobile_app' },
+      // Explicit turn-level work_sub_category (e.g. Image Artwork turn in a chat with an earlier deck work) must not be overwritten by tracking_works
+      { turnId: randomUUID(), workId: 'work-label-deck', workType: 'ppt', studio: 'design', workSubCategory: 'image_design', userText: 'Generate a minimalist geometric icon', expected: 'image_design' },
+    ];
+    const nowIso = new Date().toISOString();
+    const expiresIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const archiveRecords: TurnColdArchiveRecord[] = labelSamples.map((sample, idx) => ({
+      turn_id: sample.turnId,
+      chat_id: `chat-label-${idx}`,
+      anon_session_key: `anon_design_label_${idx}`,
+      work_id: sample.workId,
+      work_type: sample.workType,
+      ...(sample.workSubCategory ? { work_sub_category: sample.workSubCategory } : {}),
+      studio: sample.studio,
+      turn_index: 1,
+      occurred_at: nowIso,
+      expires_at: expiresIso,
+      workspace_type: 'personal',
+      outcome: 'failure',
+      failure_stage: 'model',
+      is_work_modified: false,
+      is_usable_after_turn: false,
+      is_work_usable_before_turn: false,
+      tool_sequence: [],
+      attachment_kinds: [],
+      redacted_user_intent: sample.userText,
+      redacted_assistant_summary: '',
+    }));
+
+    // Verify enrichTurnArchiveRecordsForLabeling joins authoritative work_sub_category from tracking_works
+    const fakeEnrichDb = {
+      select() {
+        return {
+          from(table: unknown) {
+            const rows =
+              table === trackingWorks
+                ? [
+                    { workId: 'work-label-db', workSubCategory: 'mobile_app' },
+                    { workId: 'work-label-deck', workSubCategory: 'deck' },
+                  ]
+                : table === workFeedback || table === trackingTurnRuns || table === workUsableMilestones
+                  ? []
+                  : [];
+            return {
+              where() {
+                const result = Promise.resolve(rows) as Promise<typeof rows> & {
+                  orderBy: () => Promise<typeof rows>;
+                };
+                result.orderBy = () => Promise.resolve(rows);
+                return result;
+              },
+            };
+          },
+        };
+      },
+    };
+    const enrichedRecords = await enrichTurnArchiveRecordsForLabeling({
+      db: fakeEnrichDb as never,
+      records: archiveRecords,
+    });
+
+    // Verify TurnColdArchiveService persists structured work_sub_category without PII
+    const storedObjects = new Map<string, string>();
+    const memoryBackend: ColdArchiveStorageBackend = {
+      async putObject(key, body) { storedObjects.set(key, body); },
+      async listKeys() { return [...storedObjects.keys()]; },
+      async getObject(key) { return storedObjects.get(key) ?? null; },
+      async deleteObject(key) { storedObjects.delete(key); },
+    };
+    const coldArchive = new TurnColdArchiveService({ enabled: true, backend: memoryBackend });
+    const written = await coldArchive.writeTurnRecord({
+      turnId: 'turn-cold-subcat',
+      chatId: 'chat-cold-subcat',
+      workId: null,
+      workType: 'none',
+      workSubCategory: 'image_design',
+      studio: 'design',
+      turnIndex: 1,
+      occurredAt: nowIso,
+      accountId: 'acc-cold-1',
+      workspaceType: 'personal',
+      outcome: 'success',
+      isWorkModified: false,
+      isUsableAfterTurn: false,
+      isWorkUsableBeforeTurn: false,
+      toolSequence: [],
+      attachmentKinds: [],
+      userText: 'Create a minimalist hero visual',
+      assistantText: 'Generated image',
+    });
+    assert.equal(written?.work_sub_category, 'image_design');
+
+    const batchRes = await runOfflineTurnLabelingBatch({
+      records: enrichedRecords,
+      cloudTracking: tracking,
+      labelVersion: 'v2.1-design-subcat',
+    });
+    await tracking.shutdown({ timeoutMs: 2000 });
+    assert.equal(batchRes.emitted, labelSamples.length);
+    for (const sample of labelSamples) {
+      const ev = capture.events.find(item => item.event === 'turn_labeled' && item.properties.turn_id === sample.turnId);
+      assert.ok(ev, `expected turn_labeled for ${sample.expected}`);
+      assert.equal(ev.properties.work_sub_category, sample.expected);
     }
   });
 });

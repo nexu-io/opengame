@@ -1374,7 +1374,7 @@ export function CloudDocument(props: Props) {
           />
         )}
         {writable && !visualEditing && !showAnnotateControls && (source || state.hasUnsavedChanges) && (
-          <div className={`${styles.toolbar} ${styles.row}`}>
+          <div className={`${styles.toolbar} ${styles.row} ${styles.saveFooter}`}>
             <span className={styles.fill} />
             <Button size="xs" variant="primary"
               disabled={!canSave || !state.hasUnsavedChanges}

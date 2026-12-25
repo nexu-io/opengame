@@ -4,12 +4,28 @@ import type { AppConfig } from '../infra/config.ts';
 import { STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 
-export function studioAuthCspOptions(config: AppConfig) {
-  return {
-    enforce: config.STUDIO_CSP_ENFORCE,
+function studioCspEnforced(config: AppConfig, publicOrigin: string): boolean {
+  return config.STUDIO_CSP_ENFORCE_ORIGIN
+    ? config.STUDIO_CSP_ENFORCE_ORIGIN === publicOrigin
+    : config.STUDIO_CSP_ENFORCE === true;
+}
+
+export function studioDocumentPolicies(config: AppConfig, options: Parameters<typeof buildStudioDocumentSecurityHeaders>[0]) {
+  const common = {
+    ...options,
     embeddedAuth: embeddedAuthConfigured(config),
     // Silent OIDC login can run independently of embedded auth, including in report-only mode.
     oidcIssuer: config.AUTH_MODE === 'oidc' ? config.OIDC_ISSUER : null,
+  };
+  const policies = (enforce: boolean) => ({
+    standard: buildStudioDocumentSecurityHeaders({ ...common, enforce }),
+    embedded: buildStudioDocumentSecurityHeaders({ ...common, enforce, allowSameOriginEmbed: true }),
+  });
+  const enforcing = policies(true);
+  const reporting = policies(false);
+  return (publicOrigin: string, allowSameOriginEmbed: boolean) => {
+    const selected = studioCspEnforced(config, publicOrigin) ? enforcing : reporting;
+    return allowSameOriginEmbed ? selected.embedded : selected.standard;
   };
 }
 
@@ -52,6 +68,7 @@ export function buildStudioDocumentSecurityHeaders(
     embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
     clarityEnabled?: boolean;
+    scriptHashes?: readonly string[];
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
@@ -62,7 +79,7 @@ export function buildStudioDocumentSecurityHeaders(
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
     "'self'",
-    "'unsafe-inline'",
+    ...(options.scriptHashes ?? []).filter(hash => /^[A-Za-z0-9+/]{43}=$/.test(hash)).map(hash => `'sha256-${hash}'`),
     "'wasm-unsafe-eval'",
     'https://accounts.google.com/gsi/client',
     'https://static.cloudflareinsights.com/beacon.min.js',

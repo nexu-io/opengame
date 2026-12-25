@@ -9,7 +9,8 @@ import { superAgentConversations, type SuperAgentConversations } from '../gatewa
 import type { Phase1Service } from '../phase1.ts';
 import { Readable, Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { starterTemplates, templatePoster, templates } from '../template-library.ts';
 
 test('the local Short Drama Studio serves only its three preview assets', () => fixture(async store => {
   const request = transport(store);
@@ -47,6 +48,36 @@ test('wrapper serves the locally built Motion editor and hides local source/runt
   assert.equal(wasm.status, 200); assert.equal(wasm.headers.get('content-type'), 'application/wasm');
   assert.equal((await request('/api/studio')).status, 503);
 }));
+test('local Studio serves built Motion starter media and preview clips', () => fixture(async store => {
+  const request = transport(store);
+  const types = new Map([['jpg', 'image/jpeg'], ['webp', 'image/webp'], ['mp4', 'video/mp4']]);
+  const files = await readdir(new URL('../studio/public/motion-starters/', import.meta.url));
+  assert.ok(files.length);
+  const [hover] = await readdir(new URL('../studio/public/motion-hover/', import.meta.url));
+  assert.ok(hover);
+  for (const url of [...files.map(name => '/motion-starters/' + name), '/motion-hover/' + hover]) {
+    const response = await request(url);
+    assert.equal(response.status, 200, url);
+    assert.equal(response.headers.get('content-type'), types.get(url.split('.').pop()!), url);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(new URL('../studio/public' + url, import.meta.url)), url);
+  }
+  for (const url of ['/motion-starters/missing.jpg', '/motion-starters/app.js', '/motion-hover/missing.mp4']) {
+    assert.equal((await request(url)).status, 404, url);
+  }
+}));
+
+test('local template posters resolve both the original and Motion starter catalogs', () => fixture(async store => {
+  const request = transport(store);
+  assert.ok(starterTemplates.length);
+  for (const { id, poster } of [...templates, ...starterTemplates]) {
+    const response = await request(poster);
+    assert.equal(response.status, 200, poster);
+    assert.equal(response.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(new URL('../template-library/' + id + '/poster.jpg', import.meta.url)), poster);
+  }
+  assert.equal((await request(templatePoster('starter-missing'))).status, 404);
+}));
+
 test('HTTP source writes use the same revision contract and reject stale saves', () => fixture(async store => {
   const request = transport(store), initial = await store.get();
   const payload = JSON.stringify({ expectedRevision: initial.revision, files: [{ path: 'notes.md', content: 'HTTP edit' }] });

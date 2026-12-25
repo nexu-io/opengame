@@ -220,3 +220,87 @@ test('listAssets filters kind, projectIds, and coversOnly before signing S3 URLs
   assert.deepEqual(items.map(i => `${i.assetId}:${i.source}`), ['img-gen-1.png:generated', 'img-up-1.png:uploaded']);
   assert.equal(signedKeys.length, 2, 'must not sign videos or redundant cover images');
 });
+
+test('POST /assets/sign resolves prefixed paths, tolerates partial missing IDs in batch, and still 404s when none match or project is unreadable', async () => {
+  const { Hono } = await import('hono');
+  const { assets } = await import('./index.ts');
+  const { resolveAssetLookupCandidates } = await import('./media.ts');
+  type CloudEnv = import('../../auth/session.ts').CloudEnv;
+  type Pool = import('pg').Pool;
+  type Storage = import('../../storage/index.ts').Storage;
+
+  const uuidA = '11111111-1111-4111-8111-111111111111';
+  const uuidB = '22222222-2222-4222-8222-222222222222';
+  assert.deepEqual(
+    resolveAssetLookupCandidates(`assets/${uuidA}.mp4`),
+    [`assets/${uuidA}.mp4`, `${uuidA}.mp4`, uuidA],
+  );
+  assert.deepEqual(
+    resolveAssetLookupCandidates(`remote/${uuidB}.mp4`),
+    [`remote/${uuidB}.mp4`, `${uuidB}.mp4`, uuidB],
+  );
+
+  let unreadableProject = false;
+  const stored = new Map<string, { asset_id: string; blob_sha256: string; remote_cdn_url: string | null }>([
+    [uuidA, { asset_id: uuidA, blob_sha256: 'a'.repeat(64), remote_cdn_url: null }],
+    [uuidB, { asset_id: uuidB, blob_sha256: 'b'.repeat(64), remote_cdn_url: null }],
+  ]);
+  const db = {
+    async query(_sql: string, params?: unknown[]) {
+      if (unreadableProject) return { rows: [], rowCount: 0 };
+      const lookupIds = Array.isArray(params?.[2]) ? (params![2] as string[]) : [];
+      const rows = lookupIds.map(id => stored.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+      return { rows, rowCount: rows.length };
+    },
+  } as unknown as Pool;
+  const mockStorage = {
+    async signGet(key: string) {
+      return `https://s3.example.test/${key}?X-Amz-Date=20261224T120000Z&X-Amz-Expires=900&X-Amz-Signature=sig`;
+    },
+    async exists() {
+      return true;
+    },
+  } as unknown as Storage;
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', { workspaceId: 'ws-1', memberId: 'm-1', role: 'editor', appUserId: 'u-1', writable: true });
+    await next();
+  });
+  app.route('/assets', assets(db, mockStorage));
+
+  // 1. Batch with prefixed paths + one stale/deleted asset signs valid entries instead of poisoning the whole batch with 404.
+  const partialRes = await app.request('/assets/sign', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      projectId: 'p1',
+      assetIds: [`assets/${uuidA}.mp4`, `remote/${uuidB}.mp4`, 'deleted-clip-999.mp4'],
+    }),
+  });
+  assert.equal(partialRes.status, 200);
+  const partialBody = (await partialRes.json()) as {
+    urls: Record<string, { url: string }>;
+    missing?: string[];
+  };
+  assert.ok(partialBody.urls[`assets/${uuidA}.mp4`]?.url.includes('a'.repeat(64)));
+  assert.ok(partialBody.urls[`remote/${uuidB}.mp4`]?.url.includes('b'.repeat(64)));
+  assert.deepEqual(partialBody.missing, ['deleted-clip-999.mp4']);
+
+  // 2. Single missing asset (e.g. renewMedia on deleted asset) STILL returns 404.
+  const missingOneRes = await app.request('/assets/sign', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ projectId: 'p1', assetIds: ['deleted-clip-999.mp4'] }),
+  });
+  assert.equal(missingOneRes.status, 404);
+
+  // 3. Unreadable / unauthorized project STILL returns 404 even for valid asset IDs.
+  unreadableProject = true;
+  const hiddenRes = await app.request('/assets/sign', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ projectId: 'p1', assetIds: [uuidA] }),
+  });
+  assert.equal(hiddenRes.status, 404);
+});

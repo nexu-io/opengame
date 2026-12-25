@@ -1,3 +1,5 @@
+import { sameBrowserUrl } from './browserUrlComparison';
+import { SessionActions } from '../contexts/SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -226,25 +228,6 @@ function normalizeBrowserAddress(raw: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Normalizes protocol/host casing and trailing slash while preserving case-sensitive path, query, and hash. */
-function normalizeUrlForComparison(raw: string): string | null {
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const pathname = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, '') : '';
-    return `${parsed.origin}${pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return null;
-  }
-}
-
-function sameBrowserUrl(a?: string | null, b?: string | null): boolean {
-  if (!a || !b) return false;
-  const na = normalizeUrlForComparison(a);
-  const nb = normalizeUrlForComparison(b);
-  return Boolean(na && nb && na === nb);
 }
 
 function artifactAddressDisplay(artifact: SuperAgentArtifact): string {
@@ -5268,6 +5251,7 @@ export function ArtifactBrowserPane({
                   />
                 </Tooltip>
               )}
+              <SessionActions viewer />
             </div>
           </div>
 

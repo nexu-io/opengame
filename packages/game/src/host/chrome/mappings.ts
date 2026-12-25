@@ -1,6 +1,11 @@
 import type { HostMapping } from "../../../build/resolve-host.ts";
 
 export default [
+  { from: "studio/src/super-agent/motionStarterCards.ts", to: "./samples.ts", exports: ["motionCards", "motionBrief", "aestheticsTemplate"] },
+  { from: "studio/src/super-agent/MotionMediaPicker.tsx", to: "./samples.ts", exports: ["MotionMediaPicker", "isMotionMedia"] },
+  { from: "studio/src/motion/TemplateGalleryCard.tsx", to: "./samples.ts", exports: ["TemplateIdentity"] },
+  { from: "studio/src/motion/templateSearch.ts", to: "./samples.ts", exports: ["prepareTemplateSearchIndex", "rankTemplateSearch"] },
+  { from: "studio/src/motion/useTemplatePlayback.ts", to: "./samples.ts", exports: ["useTemplatePlaybackStore", "useTemplatePlaybackActive"] },
   { from: "studio/src/super-agent/CreationHome.tsx", to: "./workspace.tsx", exports: ["CreationHome"] },
   { from: "studio/src/motion/soundPresets.ts", to: "./samples.ts", exports: ["deterministicWaveform", "resampleWaveform"] },
   { from: "studio/src/motion/brandStoryData.ts", to: "./samples.ts", exports: ["groupBrandSeries", "rankDiscoverySeries"] },

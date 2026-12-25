@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 vi.mock('./pageTracking', () => ({ newTrackingId: () => 'id', reportEntitlementRefresh: vi.fn(), settingsEntryFrom: () => undefined }));
+const { setCachedCloudDisklessMode, setCloudAuthHint } = await import('../utils/cloudRuntime');
 const { gatewayRequest } = await import('./gatewayClient');
 const { reportEntitlementRefresh } = await import('./pageTracking');
 const { useCheckoutReturnRefresh } = await import('./entitlementAttribution');
@@ -29,11 +30,41 @@ async function plansOpenedThenReturn(detail: Record<string, unknown>) {
 }
 
 beforeEach(() => {
-  vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free' } as never);
+  vi.mocked(gatewayRequest).mockClear().mockResolvedValue({ state: 'signed-in', plan: 'free' } as never);
   reported.mockClear();
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); });
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  setCachedCloudDisklessMode(null);
+});
+
+it('reads cloud billing before checkout and refreshes it on return', async () => {
+  setCachedCloudDisklessMode(true);
+  vi.mocked(gatewayRequest)
+    .mockResolvedValueOnce({ authenticated: true, user: { id: 'a' }, billing: { plan: 'go' } })
+    .mockResolvedValueOnce({ authenticated: true, user: { id: 'a' }, billing: { plan: 'plus' } });
+  await act(async () => { root.render(<Entries scoped />); });
+  await plansOpenedThenReturn({ hookId: 'bf_banner', entryId, studioId: 'game' });
+  expect(vi.mocked(gatewayRequest).mock.calls.map(([path]) => path)).toEqual(['account/summary', 'account/summary?refresh=true']);
+  expect(reported.mock.calls[0]?.slice(3, 5)).toEqual(['success', true]);
+});
+
+it('skips account reads for a known cloud guest', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  await act(async () => { root.render(<Entries scoped />); });
+  await plansOpenedThenReturn({ hookId: 'bf_banner', entryId, studioId: 'game' });
+  expect(gatewayRequest).not.toHaveBeenCalled();
+});
+
+it('keeps both local checkout reads on the settings gateway', async () => {
+  setCachedCloudDisklessMode(false);
+  await act(async () => { root.render(<Entries scoped />); });
+  await plansOpenedThenReturn({ hookId: 'bf_banner', entryId, studioId: 'game' });
+  expect(vi.mocked(gatewayRequest).mock.calls.map(([path]) => path)).toEqual(['settings/account', 'settings/account?refresh=true']);
+});
 
 it('arms only the entry of the clicked studio when entries share a hook', async () => {
   await act(async () => { root.render(<Entries scoped />); });

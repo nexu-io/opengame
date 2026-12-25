@@ -11,6 +11,8 @@ export interface QuoteableNode {
 
 export interface NodePricingResult {
   costs: Map<string, bigint>;
+  /** Exact per-unit credits per node (before multiplying by batchCount). */
+  unitCosts: Map<string, bigint>;
   baseline: bigint;
   /** Number of unique AMR pricing lookups performed (diagnostics & testing). */
   uniqueEstimates: number;
@@ -175,16 +177,19 @@ export async function priceNodesWithDedup<T extends QuoteableNode>(
   }
 
   const costs = new Map<string, bigint>();
+  const unitCostsByNode = new Map<string, bigint>();
   let baseline = 0n;
   for (const entry of nodeSpecs) {
     const unit = unitCosts.get(entry.key) ?? 0n;
     const total = unit * BigInt(entry.batchCount);
     costs.set(entry.node.id, total);
+    unitCostsByNode.set(entry.node.id, unit);
     baseline += total;
   }
 
   return {
     costs,
+    unitCosts: unitCostsByNode,
     baseline,
     uniqueEstimates: billableGroups.length,
   };

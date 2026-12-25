@@ -1,3 +1,5 @@
+import { canonicalPricingHref } from './pricing-locales.ts';
+
 // AMR owns the grant and its funding rules. This projection never authorizes a request.
 export type SignupGrant = {
   status: 'active' | 'exhausted' | 'expired';
@@ -30,6 +32,10 @@ export function signupGrantState(grant: SignupGrant | null | undefined, now = Da
   return Number(grant.remainingUsd) > 0 ? 'active' : 'exhausted';
 }
 export const SIGNUP_GRANT_LOW_BALANCE_USD = 0.03;
+
+export function signupGrantUpgradeUrl(consoleUrl: string): string {
+  return canonicalPricingHref(new URL('/pricing', consoleUrl));
+}
 
 export type SignupGrantParameters = Partial<Record<'quality' | 'size', {
   defaultValue: string;

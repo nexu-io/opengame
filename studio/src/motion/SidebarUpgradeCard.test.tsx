@@ -196,40 +196,12 @@ it('collapses into a single-row bar and expands back while persisting preference
   expect(clicks().map(props => props.element)).toEqual(['open_pricing']);
 });
 
-it('auto-collapses only on Create after 60 seconds and respects a manual expansion across sidebar remounts', async () => {
+it('keeps the Create upgrade card expanded beyond one minute', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-  const card = () => container.querySelector('section')?.getAttribute('data-collapsed');
-  const create = <SidebarUpgradeCard trackingPage="home" isCreatePage />;
-
-  await render(create);
-  await advance(30_000);
-  await render(<SidebarUpgradeCard trackingPage="studio" />);
-  await advance(60_000);
-  expect(card()).toBe('false');
-
-  await render(create);
-  await advance(59_999);
-  expect(card()).toBe('false');
-  await advance(1);
-  expect(card()).toBe('true');
+  await render(<SidebarUpgradeCard trackingPage="home" />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(container.querySelector('section[data-collapsed="false"]')).toBeTruthy();
   expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBeNull();
-
-  await render(<SidebarUpgradeCard trackingPage="studio" />);
-  expect(card()).toBe('false');
-  await render(create);
-  expect(card()).toBe('true');
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click();
-  });
-  expect(card()).toBe('false');
-  await advance(60_000);
-  expect(card()).toBe('false');
-
-  await render(null);
-  await render(create);
-  await advance(60_000);
-  expect(card()).toBe('false');
 });
 
 it('opens Pricing in a new tab under Cloud Web in both expanded and collapsed states', async () => {

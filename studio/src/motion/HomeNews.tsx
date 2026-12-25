@@ -2,14 +2,14 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { exploreCommunityCards, communityCover } from './game/gameCommunityExplore';
-import { requestCommunityFeed, requestCommunityPost } from './game/gameCommunityFeedData';
+import { clearCommunityEntryTarget, requestCommunityPost } from './game/gameCommunityFeedData';
 import { loadCommunityServer, useCommunityServer } from './game/gameCommunityServer';
 import { useCommunityText } from './game/gameCommunityText';
 import { send, slugField } from './reporting';
 import './homeLanding.css';
 
 /** Community news at the end of the home page; each item opens its post. */
-export function NewsColumn({ onOpen }: { onOpen: () => void }) {
+export function NewsColumn({ onOpen, onViewAll }: { onOpen: () => void; onViewAll: () => void }) {
   const { t, locale } = useI18n();
   const text = useCommunityText(locale);
   const server = useCommunityServer();
@@ -42,7 +42,7 @@ export function NewsColumn({ onOpen }: { onOpen: () => void }) {
   return (
     <section ref={sectionRef} className="om-home-card om-home-news" aria-labelledby="om-home-news-title">
       <header><h2 id="om-home-news-title">{t('News')}</h2>
-        <Button variant="plain" type="button" className="om-home-link" onClick={() => { requestCommunityFeed(); onOpen(); }}>{t('View all')}</Button>
+        <Button variant="plain" type="button" className="om-home-link" onClick={() => { clearCommunityEntryTarget(); onViewAll(); }}>{t('View all')}</Button>
       </header>
       <ol>
         {cards.map(({ item, rank }) => (

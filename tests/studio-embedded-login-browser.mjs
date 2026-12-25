@@ -1,5 +1,7 @@
 // Run after build:studio with node --test tests/studio-embedded-login-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
+import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -8,6 +10,8 @@ import test from 'node:test';
 import { showcaseImages } from '../studio/src/motion/signInShowcaseImages.ts';
 import { chromium } from 'playwright';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
+import { studioScriptHashes } from '../src/entrypoints/studio-script-hashes.ts';
+import { fileURLToPath } from 'node:url';
 import { buildStudioDocumentSecurityHeaders } from '../src/entrypoints/api.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
@@ -36,24 +40,26 @@ function luminance(rgb) {
 
 test('Embedded email sign-in and registration preserve the document and drafts; hosted provider fallback returns without sending', { timeout: 120_000 }, async () => {
   const html = await readFile(new URL('index.html', build), 'utf8');
+  const scriptHashes = studioScriptHashes(fileURLToPath(new URL('../', import.meta.url)));
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
   try {
     for (const [method, routePath, theme, viewport] of [
-      ['password', '/explore', 'dark', { width: 1366, height: 768 }],
+      ['password', '/agent', 'dark', { width: 1366, height: 768 }],
       ['switch', '/studios/game', 'light', { width: 390, height: 844 }],
       ['register', '/studios/game', 'light', { width: 390, height: 844 }],
       ['github', '/studios/game', 'dark', { width: 1366, height: 768 }],
-      ['github', '/explore', 'light', { width: 959, height: 800 }],
-      ['github', '/explore', 'light', { width: 960, height: 800 }],
-      ['apple', '/explore', 'light', { width: 1366, height: 768 }],
-      ['google', '/explore', 'light', { width: 1366, height: 768 }],
-      ['google', '/explore', 'dark', { width: 390, height: 844 }],
-      ['restart', '/explore', 'dark', { width: 1366, height: 960 }],
+      ['header', '/explore', 'light', { width: 1366, height: 768 }],
+      ['github', '/agent', 'light', { width: 959, height: 800 }],
+      ['github', '/agent', 'light', { width: 960, height: 800 }],
+      ['apple', '/agent', 'light', { width: 1366, height: 768 }],
+      ['google', '/agent', 'light', { width: 1366, height: 768 }],
+      ['google', '/agent', 'dark', { width: 390, height: 844 }],
+      ['restart', '/agent', 'dark', { width: 1366, height: 960 }],
       ['turnstile-missing', '/studios/game', 'light', { width: 390, height: 844 }],
       ['turnstile-password', '/studios/game', 'light', { width: 390, height: 844 }],
-      ['turnstile-password', '/explore', 'dark', { width: 1366, height: 960 }],
-      ['turnstile-register', '/explore', 'dark', { width: 1366, height: 960 }],
+      ['turnstile-password', '/agent', 'dark', { width: 1366, height: 960 }],
+      ['turnstile-register', '/agent', 'dark', { width: 1366, height: 960 }],
     ]) {
       const context = await browser.newContext({ viewport, locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce' });
       const slow = method === 'password';
@@ -80,10 +86,10 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           };
           const json = (value, status = 200) => send(JSON.stringify(value), 'application/json', status);
           const redirect = location => { res.writeHead(302, { location }); res.end(); };
-          if (pathname === '/explore' || pathname === '/studios/game' || pathname === '/') {
+          if (pathname === '/explore' || pathname === '/agent' || pathname === '/studios/game' || pathname === '/') {
             return send(html.replace('</head>',
-              '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
-              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin, embeddedAuth: true }));
+              runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
+              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin, embeddedAuth: true, scriptHashes }));
           }
           if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
             try {
@@ -198,19 +204,26 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         }, theme);
         const page = await context.newPage();
         await page.goto(origin + returnTo);
-        const home = routePath === '/explore';
-        const homeInputSelector = '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]';
-        const input = home ? page.locator(homeInputSelector).first() : page.locator('.om-sa-composer-editor');
-        await input.fill(prompt);
+        if (method === 'header') {
+          // Explore has no composer. Its header goes directly to hosted sign-in.
+          await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+          await page.waitForURL(idp + '/login');
+          await page.getByRole('link', { name: 'Complete fixture login' }).click();
+          await page.waitForURL(origin + returnTo);
+          await page.locator('[data-home-landing]').waitFor();
+          assert.equal(page.url(), origin + returnTo);
+          assert.equal(context.pages().length, 1);
+          assert.equal(writes.length, 0);
+          assert.deepEqual(await page.evaluate(() => window.__cspViolations), []);
+          continue;
+        }
+        await page.locator('.om-sa-composer-editor').fill(prompt);
         const originalDocument = await page.evaluate(() => window.__documentMarker);
         const cdp = await context.newCDPSession(page);
         await cdp.send('Page.enable');
         let navigations = 0;
         cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) navigations++; });
-        const submitButton = home
-          ? page.locator('.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]').first()
-          : page.getByRole('button', { name: 'Sign in to send', exact: true }).first();
-        await submitButton.click();
+        await page.getByRole('button', { name: 'Sign in to send', exact: true }).first().click();
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
         await modal.locator('.om-auth-surface').waitFor();
@@ -482,10 +495,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             assert.equal(navigations, 0);
           }
         }
-        await page.waitForFunction(({ home, homeInputSelector, prompt }) => {
-          const input = document.querySelector(home ? homeInputSelector : '.om-sa-composer-editor');
-          return (home ? input?.value : input?.textContent) === prompt;
-        }, { home, homeInputSelector, prompt });
+        await page.waitForFunction(expected => document.querySelector('.om-sa-composer-editor')?.textContent === expected, prompt);
         assert.equal(page.url(), origin + returnTo);
         assert.equal(context.pages().length, 1);
         assert.equal(writes.length, 0);

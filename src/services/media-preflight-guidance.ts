@@ -1,5 +1,5 @@
 import { SIGNUP_RESTRICTED, signupRestrictionMessage } from './signup-restriction.ts';
-import { signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
+import { signupGrantUpgradeUrl, signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { randomUUID } from 'node:crypto';
 import type { Model, Modality } from '../../shared/gateway.ts';
 import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';
@@ -562,7 +562,7 @@ export function runMediaGenerationPreflight(input: {
       if (!eligible) {
         throw new CloudError('FORBIDDEN', signupRestrictionMessage(rule.parameters), {
           status: 403, applied: false, retryable: false,
-          details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: new URL('/pricing', consoleUrl).href },
+          details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: signupGrantUpgradeUrl(consoleUrl) },
         });
       }
       parameters = eligible;

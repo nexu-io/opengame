@@ -139,6 +139,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   container.remove();
   setCloudFeatureOverridesForTest(null);
@@ -226,7 +227,7 @@ describe('Cloud Phase 1 feature gates', () => {
     ['/agent/review-chat', 1440, false],
     ['/explore', 390, false],
     ['/agent?mode=motion', 390, false],
-  ] as const)('places Help beside navigation only on narrow Agent home and chat pages (%s, %d px)', async (path, width, inDrawer) => {
+  ] as const)('preserves Help placement on Agent and Explore pages (%s, %d px)', async (path, width, inDrawer) => {
     vi.stubGlobal('innerWidth', width);
     await mountApp(path);
     const floating = document.querySelector('[data-testid="floating-help-widget"]');
@@ -239,13 +240,36 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
   });
 
+  it.each([[1440, 900], [1280, 800], [390, 844]])('keeps Help in navigation without covering workflow actions at %d × %d', async (width, height) => {
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('innerHeight', height);
+    await mountApp('/apps/drama-ad');
+    expect(container.textContent).toContain('Generate turnarounds & queue');
+    expect(document.querySelector('[data-testid="floating-help-widget"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('.od-wa-queue-toggle')!.click());
+    expect(container.textContent).toContain('Export for editors');
+    if (width !== 390) {
+      expect(container.querySelector('.om-app-sidebar-foot')?.textContent).toContain('Help');
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Collapse sidebar"]')!.click());
+      expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(true);
+    }
+    expect(document.querySelector('[data-testid="floating-help-widget"], .om-app-floating-login-bonus')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
+    const sidebar = width === 390 ? '.om-app-sidebar-drawer' : '.om-app-sidebar-slot:not([inert])';
+    const help = [...document.querySelectorAll<HTMLButtonElement>(sidebar + ' .om-app-sidebar-foot button')].find(button => button.textContent?.trim() === 'Help');
+    await act(async () => help!.click());
+    expect(document.querySelector('[role="menu"][aria-label="Help"]')?.textContent).toContain('Help Center');
+  });
+
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
     vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
     setCloudFeatureOverridesForTest({ gameStudio: true, localAgents: true });
     await mountApp('/explore');
 
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]')).not.toBeNull();
+    expect(container.querySelector('textarea[aria-label="Create anything"]')).not.toBeNull();
     expect(container.querySelector('.om-home-topnav')!.textContent).toContain('MCP');
     expect(container.querySelector('.om-capability-index')!.textContent).not.toContain('Connect Agent');
     expect(container.textContent).not.toContain('Connect OpenDesign MCP');

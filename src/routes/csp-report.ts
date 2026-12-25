@@ -13,6 +13,13 @@ const DIRECTIVES = new Set([
 ]);
 const SPECIAL_RESOURCES = new Set(['inline', 'eval', 'wasm-eval', 'data', 'data:', 'blob', 'blob:', 'about', 'about:', 'self']);
 
+function isBodyDisconnect(error: unknown, request: Request): boolean {
+  return error instanceof Error && (
+    error.name === 'AbortError' ||
+    ('code' in error && error.code === 'ECONNRESET' && request.signal.aborted)
+  );
+}
+
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
@@ -46,7 +53,20 @@ export function cspReportRoutes(options: {
   appOrigin: string;
 }) {
   const router = new Hono();
-  router.post('/', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+  const limitReport = bodyLimit({ maxSize: 32 * 1024 });
+  router.post('/', async (c, next) => {
+    // Chunked bodies are read by the limiter before the JSON handler runs.
+    let reading = true;
+    try {
+      return await limitReport(c, () => {
+        reading = false;
+        return next();
+      });
+    } catch (error) {
+      if (reading && isBodyDisconnect(error, c.req.raw)) return c.body(null, 204);
+      throw error;
+    }
+  }, async (c) => {
     const origin = c.req.header('origin');
     const site = c.req.header('sec-fetch-site');
     if ((origin && origin !== options.appOrigin && origin !== 'null') || (site && site !== 'same-origin' && site !== 'none')) {
@@ -56,7 +76,14 @@ export function cspReportRoutes(options: {
     if (contentType !== 'application/csp-report' && contentType !== 'application/reports+json') return c.body(null, 415);
     const ip = resolveTrustedClientIp(c.req.raw.headers, { trustProxyHops: options.trustProxyHops, fallback: 'local' });
     if (!await options.limiter.allow('csp-report-requests', ip, { perKeyLimit: 120, globalLimit: 6000 })) return c.body(null, 429);
-    const json: unknown = await c.req.json().catch(() => null);
+    // With Content-Length the limiter checks the header and leaves the stream unread.
+    let json: unknown = null;
+    try {
+      json = await c.req.json();
+    } catch (error) {
+      if (isBodyDisconnect(error, c.req.raw)) return c.body(null, 204);
+      if (!(error instanceof SyntaxError)) throw error;
+    }
     const modern = contentType === 'application/reports+json';
     if (modern && (!Array.isArray(json) || json.length > MAX_BATCH)) return c.body(null, 400);
     const reports: unknown[] = modern ? json as unknown[] : [record(json)?.['csp-report']];

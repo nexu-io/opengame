@@ -20,7 +20,7 @@ const publicGenerationCodes = new Set([
 ]);
 
 export interface GenerationRoutesOptions {
-  readonly media?: Pick<Media, 'catalog'>;
+  readonly media?: Partial<Pick<Media, 'catalog' | 'estimate' | 'estimateUnit' | 'prepareEstimate'>>;
   /** Maximum lifetime of an SSE connection before emitting a graceful reconnect event (default 60s). */
   readonly sseMaxLifetimeMs?: number;
   /** Interval between SSE keepalive comments (default 15s). */

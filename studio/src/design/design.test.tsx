@@ -1273,6 +1273,7 @@ describe('DesignProjectEditor', () => {
         await Promise.resolve();
       });
       expect(container.querySelector('iframe')?.getAttribute('src')).toContain('?thumb=1');
+      expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
 
       await act(async () => {
         root.render(
@@ -1315,6 +1316,9 @@ describe('DesignProjectEditor', () => {
       );
     });
     expect(document.querySelectorAll('.om-design-tpl-detail-popup iframe').length).toBe(1);
+    const detail = document.querySelector<HTMLIFrameElement>('.om-design-tpl-detail-popup iframe')!;
+    expect(new URL(detail.src).origin).toBe(window.location.origin);
+    expect(detail.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
     expect(document.querySelector('.om-design-tpl-ambient')).toBeNull();
   });
 

@@ -18,7 +18,7 @@ import { campaignPlansAttribution, campaignPricingUrl, newCampaignEntryId, useBl
 import { useCloudWebMode } from '../entitlementModalBus';
 import { routeUpgradeClick } from '../upgradeRouting';
 import { isGoOrPlusPlanTier, isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../yearEndFlagships';
-import { evaluateEntitlementRefresh, readAccountPlan, readActiveTemplateAttribution, templateTrackingIds } from '../entitlementAttribution';
+import { evaluateEntitlementRefresh, readAccountPlan, resolveTemplateAttribution, templateTrackingIds } from '../entitlementAttribution';
 import { peekCachedGateway } from '../gatewayCache';
 import { gatewayRequest } from '../gatewayClient';
 import { reportEntitlementModalClick, reportEntitlementModalView, reportEntitlementRefresh } from '../pageTracking';
@@ -30,6 +30,8 @@ import { notifyProvidersChanged } from '../useProviderDirectory';
 import {
   closeMonetizationGate,
   defaultGateHookId,
+  gateTemplateContextExtras,
+  gateTemplateTrackingIds,
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
@@ -272,7 +274,7 @@ export function MonetizationGateModal() {
         element: 'gate',
         hook_id: normalizeHookId(hookId),
         entry_id: resolvedEntryIdRef.current,
-        ...templateTrackingIds(),
+        ...templateTrackingIds(gate),
       },
       { studio: gate.studioId, viewKey },
     );
@@ -285,6 +287,7 @@ export function MonetizationGateModal() {
     reportEntitlementModalView(gate.pageName ?? 'creative_studio', hookId, {
       ...(gate.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate.modality ? { modality: gate.modality } : {}),
+      ...gateTemplateTrackingIds(resolveTemplateAttribution(gate)),
       entry_id: effectiveEntryId,
       ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
     });
@@ -533,21 +536,19 @@ export function MonetizationGateModal() {
     ?? (isPlanNotIncluded && !requiresGoPlan
       ? (explicitTargetTier ?? (!isPaidAccount ? 'plus' : undefined))
       : undefined);
+  const gateContextExtras = gateTemplateContextExtras(resolveTemplateAttribution(gate), gate.subGate);
   const useHostedRechargeHandoff = Boolean(isMediaTopUp && cloudWeb && !isDesktopApp() && hostedAccount?.authMode !== 'dev');
   const pricingHref = isMediaTopUp
     ? useHostedRechargeHandoff
       ? buildCloudSubscriptionUrl(
-          { hookId, entryId: resolvedEntryId, studioId: gate.studioId, modality: gate.modality },
-          hostedAccount,
-          { requireAuth: true, billing: 'recharge', persistAuthContext: false },
+          { hookId, entryId: resolvedEntryId, studioId: gate.studioId, modality: gate.modality, ...gateContextExtras },
+          hostedAccount, { requireAuth: true, billing: 'recharge', persistAuthContext: false },
         )
       : directAttributedBillingUrl({
-          target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
+          target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality, ...gateContextExtras,
         })
     : campaignPricingUrl(locale, source, resolvedEntryId, {
-        hookId,
-        studioId: gate.studioId ?? 'unknown',
-        modality: gate.modality ?? 'all',
+        hookId, studioId: gate.studioId ?? 'unknown', modality: gate.modality ?? 'all', ...gateContextExtras,
         ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}),
         ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       });
@@ -555,9 +556,7 @@ export function MonetizationGateModal() {
   const primaryHref = useCloudNativeHandoff
     ? buildCloudSubscriptionUrl(
       campaignPlansAttribution(source, resolvedEntryId, {
-        hookId,
-        studioId: gate.studioId ?? 'unknown',
-        modality: gate.modality ?? 'all',
+        hookId, studioId: gate.studioId ?? 'unknown', modality: gate.modality ?? 'all', ...gateContextExtras,
       }),
       undefined,
       { requireAuth: true, persistAuthContext: false, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
@@ -592,6 +591,7 @@ export function MonetizationGateModal() {
     reportEntitlementModalClick(pageName, 'close_modal', hookId, {
       ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate?.modality ? { modality: gate.modality } : {}),
+      ...gateTemplateTrackingIds(resolveTemplateAttribution(gate)),
       entry_id: activeEntryId,
       ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
     });
@@ -602,7 +602,7 @@ export function MonetizationGateModal() {
         area: 'entitlement_gate',
         element: 'dismiss',
         option_value: method,
-        ...templateTrackingIds(),
+        ...templateTrackingIds(gate),
         hook_id: normalizeHookId(hookId),
         entry_id: activeEntryId,
       },
@@ -625,7 +625,9 @@ export function MonetizationGateModal() {
 
   function handleOpenPricing(event: MouseEvent<HTMLAnchorElement>) {
     const activeEntryId = resolvedEntryIdRef.current;
-    const activeTpl = readActiveTemplateAttribution();
+    const activeTpl = resolveTemplateAttribution(gate);
+    const clickContextExtras = gateTemplateContextExtras(activeTpl, gate?.subGate);
+    const clickTrackingIds = gateTemplateTrackingIds(activeTpl);
     trackV2ElementClicked(
       {
         page: routeCtx.page,
@@ -641,7 +643,7 @@ export function MonetizationGateModal() {
     if (isMediaTopUp) {
       if (useHostedRechargeHandoff) {
         event.currentTarget.href = buildCloudSubscriptionUrl(
-          { hookId, entryId: activeEntryId, studioId: gate?.studioId, modality: gate?.modality },
+          { hookId, entryId: activeEntryId, studioId: gate?.studioId, modality: gate?.modality, ...clickContextExtras },
           hostedAccount,
           { requireAuth: true, billing: 'recharge', persistAuthContext: true },
         );
@@ -658,8 +660,7 @@ export function MonetizationGateModal() {
           hookId,
           studioId: gate?.studioId ?? 'unknown',
           modality: gate?.modality ?? 'all',
-          ...(activeTpl?.gameId ? { gameId: activeTpl.gameId } : {}),
-          ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
+          ...clickContextExtras,
         }),
         undefined,
         { requireAuth: true, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
@@ -667,8 +668,7 @@ export function MonetizationGateModal() {
       reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
         ...(gate?.modality ? { modality: gate.modality } : {}),
-        ...(activeTpl?.gameId ? { game_id: activeTpl.gameId } : {}),
-        ...(activeTpl?.templateId ? { template_id: activeTpl.templateId } : {}),
+        ...clickTrackingIds,
         entry_id: activeEntryId,
         destination: 'amr_plans',
         ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
@@ -677,7 +677,7 @@ export function MonetizationGateModal() {
       return;
     }
     event.currentTarget.href = campaignPricingUrl(locale, source, activeEntryId, {
-      ...activeTpl,
+      ...clickContextExtras,
       hookId,
       studioId: gate?.studioId,
       modality: gate?.modality,
@@ -690,14 +690,14 @@ export function MonetizationGateModal() {
         hookId,
         studioId: gate?.studioId ?? 'unknown',
         modality: gate?.modality ?? 'all',
-        ...(activeTpl?.gameId ? { gameId: activeTpl.gameId } : {}),
-        ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
+        ...clickContextExtras,
+        ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}),
+        ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       },
       report: destination => reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
         ...(gate?.modality ? { modality: gate.modality } : {}),
-        ...(activeTpl?.gameId ? { game_id: activeTpl.gameId } : {}),
-        ...(activeTpl?.templateId ? { template_id: activeTpl.templateId } : {}),
+        ...clickTrackingIds,
         entry_id: activeEntryId,
         destination,
         ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),

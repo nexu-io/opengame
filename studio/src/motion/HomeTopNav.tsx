@@ -1,3 +1,4 @@
+import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
@@ -10,7 +11,7 @@ import { useEffectiveStudioContext } from './useEffectiveStudioContext';
 import { DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
-import { TopBarRouterLink } from './AppsCornerEntries';
+import { TopBarGitHubLink, TopBarRouterLink } from './AppsCornerEntries';
 import { PricingEntry } from './PricingEntry';
 import { BetaBadge } from './BetaBadge';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
@@ -134,25 +135,23 @@ export function HomeTopNav({
     if (studio.id === 'cinema') return Boolean(cinemaActive);
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
-  const onNonNavSurface = Boolean(settings || onSkills);
+  const onNonNavSurface = Boolean(settings || onSkills || onPlugins);
   const activeNavKey = onNonNavSurface
     ? null
     : onMcp
       ? 'mcp'
-      : onPlugins
-        ? 'plugins'
-        : isOnCommunity
-          ? 'community'
-          : (() => {
-            const matchedStudio = primary.find(rawStudioActive);
-            if (matchedStudio) return `studio:${matchedStudio.id}`;
-            if (assetsOpen) return null;
-            if (Boolean(soundTab) || destination?.scene.modality === 'audio') return 'audio';
-            if (destination?.scene.modality === 'image') return 'image';
-            if (destination?.scene.modality === 'video' || Boolean(cinemaActive)) return 'video';
-            if (currentPage === 'explore') return 'explore';
-            return null;
-          })();
+      : isOnCommunity
+        ? 'community'
+        : (() => {
+          const matchedStudio = primary.find(rawStudioActive);
+          if (matchedStudio) return `studio:${matchedStudio.id}`;
+          if (assetsOpen) return null;
+          if (Boolean(soundTab) || destination?.scene.modality === 'audio') return 'audio';
+          if (destination?.scene.modality === 'image') return 'image';
+          if (destination?.scene.modality === 'video' || Boolean(cinemaActive)) return 'video';
+          if (currentPage === 'explore') return 'explore';
+          return null;
+        })();
   const isStudioActive = (studio: CreativeStudio) => activeNavKey === `studio:${studio.id}`;
   const onAudio = activeNavKey === 'audio';
   const onImage = activeNavKey === 'image';
@@ -165,7 +164,6 @@ export function HomeTopNav({
   const signupOffer = useSignupGrantOffer(hostedAccount);
   const onCommunityActive = activeNavKey === 'community';
   const onMcpActive = activeNavKey === 'mcp';
-  const onPluginsActive = activeNavKey === 'plugins';
 
   const navRef = useRef<HTMLElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
@@ -280,7 +278,7 @@ export function HomeTopNav({
     <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcpActive ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_mcp', 'mcp', compactNav); onOpenPage('mcp'); }}>
       MCP
     </Button>
-    <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPluginsActive ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'plugins', compactNav); onOpenPage('plugins'); }}>
+    <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPlugins ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'plugins', compactNav); onOpenPage('plugins'); }}>
       {t('Plugins')}
     </Button>
   </>);
@@ -342,7 +340,7 @@ export function HomeTopNav({
         {compactNav ? (
           <Popover open={moreOpen} onOpenChange={setMoreOpen} align="end" aria-label={t('More')}
             trigger={<Button variant="plain" type="button" className="om-home-topnav-link om-home-topnav-more"
-              aria-current={onCommunityActive || onMcpActive || onPluginsActive ? 'page' : undefined}>
+              aria-current={onCommunityActive || onMcpActive || onPlugins ? 'page' : undefined}>
               {t('More')}<RiArrowDownSLine size={14} />
             </Button>}>
             <div className="om-home-topnav-more-links">{secondaryLinks}</div>
@@ -351,28 +349,14 @@ export function HomeTopNav({
       </nav>
       <div className="om-home-topnav-actions">
         <WorkspaceSearchTrigger
-          onSkill={onSkill}
-          destination={destination}
-          onLibrary={openAssets}
-          onAccount={() => openSettings('account')}
-          onAsset={openAsset}
-          onScene={onNavigate}
-          onStudio={onChooseStudio}
-          onCommunity={onCommunity}
-          onNewAgentChat={onNewTask}
-          onAgentChat={onSelectChat}
-          onOpenDesignScene={onOpenDesignScene}
-          onOpenDesignProject={onOpenDesignProject}
-          onOpenMotionProject={onOpenMotionProject}
-          onOpenGame={onOpenGame}
-          onOpenBrandKit={onOpenBrandKit}
-          onOpenMcp={onOpenMcp}
-          onOpenSettings={openSettings}
-          onOpenScenario={id => onOpenScenario?.(id)}
-          onOpenScenarioHub={onOpenScenarioHub}
-          onNotify={onNotify}
+          {...workspaceSearchTargets({
+            onSkill, destination, openAssets, openSettings, openAsset, onNavigate, onChooseStudio,
+            onCommunity, onNewTask, onSelectChat, onOpenDesignScene, onOpenDesignProject,
+            onOpenMotionProject, onOpenGame, onOpenBrandKit, onOpenMcp, onOpenScenario, onOpenScenarioHub, onNotify,
+          })}
         />
         <TopBarRouterLink trackingPage={trackingPage} />
+        <TopBarGitHubLink trackingPage={trackingPage} />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />

@@ -249,6 +249,7 @@
 .notesText[role=textbox]:focus-visible { outline: 1px solid var(--motion-focus); outline-offset: -1px; }
 .notesText[role=textbox]:hover { background: var(--wash); }
 .toolbar { padding: 8px 12px; border-block-start: 1px solid var(--line); }
+.saveFooter { padding-inline-end: var(--od-space-64); }
 .fill { flex: 1; }
 .panel { overflow: auto; padding: 0 14px; width: clamp(304px, 24vw, 352px); border-inline-start: 1px solid var(--line); }
 .panel > button { height: auto; min-height: 36px; white-space: normal; }

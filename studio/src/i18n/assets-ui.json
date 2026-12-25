@@ -620,7 +620,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "确定要将已选中的 {trashCount} 项移入回收站（可恢复），并彻底删除 {permanentCount} 个游戏/TV 项目吗？彻底删除无法撤销。",
     "Trash & delete permanently": "移入回收站并彻底删除",
     "Permanently deleted {count} projects": "已彻底删除 {count} 个项目",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "已将 {trashed} 项移入回收站，并彻底删除 {deleted} 个项目"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "已将 {trashed} 项移入回收站，并彻底删除 {deleted} 个项目",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "你的 OpenDesign 余额不足，无法完成此次请求。请前往 {url} 充值或升级后重试。",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "你的 OpenDesign 套餐额度已用完。请前往 {url} 充值或升级后重试。",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "你的 OpenDesign 套餐不包含此模型（多模态能力需 Plus 及以上）。请更换模型或前往 {url} 升级套餐。"
   },
   "ja": {
     "Your creative tasks will appear here.": "作成したタスクがここに表示されます。",
@@ -1245,7 +1248,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "選択した {trashCount} 件をゴミ箱へ移動（復元可能）し、{permanentCount} 件のゲーム／TV プロジェクトを完全に削除しますか？完全な削除は取り消せません。",
     "Trash & delete permanently": "ゴミ箱へ移動して完全に削除",
     "Permanently deleted {count} projects": "{count} 件のプロジェクトを完全に削除しました",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} 件をゴミ箱へ移動し、{deleted} 件のプロジェクトを完全に削除しました"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} 件をゴミ箱へ移動し、{deleted} 件のプロジェクトを完全に削除しました",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "このリクエストを実行するための OpenDesign 残高が不足しています。{url} でチャージまたはアップグレードしてから再試行してください。",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "OpenDesign プランの利用枠を使い切りました。{url} でチャージまたはアップグレードしてから再試行してください。",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "現在の OpenDesign プランにはこのモデルは含まれていません（マルチモーダルには Plus 以上が必要です）。別のモデルを選ぶか、{url} でアップグレードしてください。"
   },
   "ko": {
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
@@ -1535,7 +1541,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "선택한 {trashCount}개 항목을 휴지통으로 이동(복원 가능)하고 게임/TV 프로젝트 {permanentCount}개를 영구 삭제할까요? 영구 삭제는 되돌릴 수 없습니다.",
     "Trash & delete permanently": "휴지통 이동 및 영구 삭제",
     "Permanently deleted {count} projects": "{count}개의 프로젝트를 영구 삭제했습니다",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed}개 항목을 휴지통으로 이동하고 {deleted}개 프로젝트를 영구 삭제했습니다"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed}개 항목을 휴지통으로 이동하고 {deleted}개 프로젝트를 영구 삭제했습니다",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "이 요청을 처리하기에 OpenDesign 잔액이 부족합니다. {url} 에서 충전하거나 업그레이드한 후 다시 시도하세요.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "OpenDesign 플랜 할당량을 모두 사용했습니다. {url} 에서 충전하거나 업그레이드한 후 다시 시도하세요.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "현재 OpenDesign 플랜에는 이 모델이 포함되어 있지 않습니다(멀티모달은 Plus 이상 필요). 다른 모델을 선택하거나 {url} 에서 업그레이드하세요."
   },
   "de": {
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
@@ -1825,7 +1834,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "{trashCount} ausgewählte Elemente in den Papierkorb verschieben (wiederherstellbar) und {permanentCount} Game-/TV-Projekte dauerhaft löschen? Dauerhafte Löschungen können nicht rückgängig gemacht werden.",
     "Trash & delete permanently": "In Papierkorb & dauerhaft löschen",
     "Permanently deleted {count} projects": "{count} Projekte dauerhaft gelöscht",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} Elemente in den Papierkorb verschoben und {deleted} Projekte dauerhaft gelöscht"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} Elemente in den Papierkorb verschoben und {deleted} Projekte dauerhaft gelöscht",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Dein OpenDesign-Guthaben reicht für diese Anfrage nicht aus. Lade unter {url} auf oder upgrade deinen Tarif und versuche es erneut.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Dein OpenDesign-Tarifkontingent ist aufgebraucht. Lade unter {url} auf oder upgrade deinen Tarif und versuche es erneut.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Dein OpenDesign-Tarif enthält dieses Modell nicht (Multimodal erfordert Plus oder höher). Wähle ein anderes Modell oder upgrade unter {url}."
   },
   "fr": {
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
@@ -2115,7 +2127,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Mettre {trashCount} éléments sélectionnés à la corbeille (restaurables) et supprimer définitivement {permanentCount} projets Jeu/TV ? Les suppressions définitives sont irréversibles.",
     "Trash & delete permanently": "Corbeille et suppression définitive",
     "Permanently deleted {count} projects": "{count} projets supprimés définitivement",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} éléments mis à la corbeille et {deleted} projets supprimés définitivement"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} éléments mis à la corbeille et {deleted} projets supprimés définitivement",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Votre solde OpenDesign est insuffisant pour cette requête. Rechargez ou mettez à niveau sur {url}, puis réessayez.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Vous avez épuisé le quota de votre forfait OpenDesign. Rechargez ou mettez à niveau sur {url}, puis réessayez.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Votre forfait OpenDesign n’inclut pas ce modèle (le multimodal nécessite Plus ou supérieur). Choisissez un autre modèle ou mettez à niveau sur {url}."
   },
   "ru": {
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
@@ -2405,7 +2420,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Переместить выбранные элементы ({trashCount}) в корзину (с возможностью восстановления) и удалить навсегда проекты Игр/ТВ ({permanentCount})? Необратимое удаление нельзя отменить.",
     "Trash & delete permanently": "В корзину и удалить навсегда",
     "Permanently deleted {count} projects": "Проекты удалены навсегда: {count}",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "Перемещено в корзину: {trashed}, удалено навсегда проектов: {deleted}"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "Перемещено в корзину: {trashed}, удалено навсегда проектов: {deleted}",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "На балансе OpenDesign недостаточно средств для этого запроса. Пополните баланс или обновите тариф по ссылке {url}, затем повторите попытку.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Квота вашего тарифа OpenDesign исчерпана. Пополните баланс или обновите тариф по ссылке {url}, затем повторите попытку.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Ваш тариф OpenDesign не включает эту модель (для мультимодальности требуется Plus или выше). Выберите другую модель или обновите тариф на {url}."
   },
   "es": {
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
@@ -2695,7 +2713,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "¿Mover {trashCount} elementos seleccionados a la papelera (recuperables) y eliminar permanentemente {permanentCount} proyectos de Juego/TV? Las eliminaciones permanentes no se pueden deshacer.",
     "Trash & delete permanently": "Papelera y eliminar permanentemente",
     "Permanently deleted {count} projects": "{count} proyectos eliminados permanentemente",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} elementos movidos a la papelera y {deleted} proyectos eliminados permanentemente"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} elementos movidos a la papelera y {deleted} proyectos eliminados permanentemente",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Tu saldo de OpenDesign es insuficiente para esta solicitud. Recarga o mejora tu plan en {url} y vuelve a intentarlo.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Has agotado la cuota de tu plan de OpenDesign. Recarga o mejora tu plan en {url} y vuelve a intentarlo.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Tu plan de OpenDesign no incluye este modelo (la generación multimodal requiere Plus o superior). Elige otro modelo o mejora tu plan en {url}."
   },
   "pt-BR": {
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
@@ -2997,7 +3018,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Mover {trashCount} itens selecionados para a lixeira (restauráveis) e excluir permanentemente {permanentCount} projetos de Jogo/TV? Exclusões permanentes não podem ser desfeitas.",
     "Trash & delete permanently": "Lixeira e excluir permanentemente",
     "Permanently deleted {count} projects": "{count} projetos excluídos permanentemente",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} itens movidos para a lixeira e {deleted} projetos excluídos permanentemente"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} itens movidos para a lixeira e {deleted} projetos excluídos permanentemente",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Seu saldo do OpenDesign é insuficiente para esta solicitação. Recarregue ou faça upgrade em {url} e tente novamente.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Você esgotou a cota do seu plano OpenDesign. Recarregue ou faça upgrade em {url} e tente novamente.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Seu plano do OpenDesign não inclui este modelo (multimodal exige Plus ou superior). Escolha outro modelo ou faça upgrade em {url}."
   },
   "it": {
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
@@ -3287,7 +3311,10 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Spostare {trashCount} elementi selezionati nel cestino (ripristinabili) ed eliminare definitivamente {permanentCount} progetti Gioco/TV? Le eliminazioni definitive non possono essere annullate.",
     "Trash & delete permanently": "Cestina ed elimina definitivamente",
     "Permanently deleted {count} projects": "{count} progetti eliminati definitivamente",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} elementi spostati nel cestino e {deleted} progetti eliminati definitivamente"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} elementi spostati nel cestino e {deleted} progetti eliminati definitivamente",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Il tuo saldo OpenDesign è insufficiente per questa richiesta. Ricarica o aggiorna il piano su {url}, quindi riprova.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Hai esaurito la quota del tuo piano OpenDesign. Ricarica o aggiorna il piano su {url}, quindi riprova.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Il tuo piano OpenDesign non include questo modello (il multimodale richiede Plus o superiore). Scegli un altro modello o aggiorna su {url}."
   },
   "tr": {
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
@@ -3577,6 +3604,9 @@
     "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Seçili {trashCount} öğe çöp kutusuna taşınsın (geri yüklenebilir) ve {permanentCount} Oyun/TV projesi kalıcı olarak silinsin mi? Kalıcı silme işlemleri geri alınamaz.",
     "Trash & delete permanently": "Çöpe taşı ve kalıcı olarak sil",
     "Permanently deleted {count} projects": "{count} proje kalıcı olarak silindi",
-    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} öğe çöp kutusuna taşındı ve {deleted} proje kalıcı olarak silindi"
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} öğe çöp kutusuna taşındı ve {deleted} proje kalıcı olarak silindi",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Bu istek için OpenDesign bakiyeniz yetersiz. {url} adresinden kredi ekleyin veya planınızı yükseltin, ardından tekrar deneyin.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "OpenDesign plan kotanızı doldurdunuz. {url} adresinden kredi ekleyin veya planınızı yükseltin, ardından tekrar deneyin.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "OpenDesign planınız bu modeli içermiyor (çok modlu kullanım Plus veya üstünü gerektirir). Başka bir model seçin veya {url} adresinden planınızı yükseltin."
   }
 }

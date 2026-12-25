@@ -1,12 +1,12 @@
 import { useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { campaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
-import { trackV2ElementClicked } from './trackingV2';
+import { onTrackingV2Activated, trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
@@ -54,8 +54,16 @@ export function PricingEntry({
   // Keyed by entry: the entry a click rotates in is shown, so it is an exposure of its own.
   const afterExposure = useYearEndExposure(!routeCtx.suppressed && account !== null, yearEndExposureKey(yearEnd, entryId), () => {
     reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
-    reportYearEndViewV2(layout === 'sidebar' ? 'sidebar_card' : 'pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds());
   });
+  // Retry only the V2 impression if the tracking config arrives after the account.
+  const accountReady = account !== null;
+  useEffect(() => {
+    if (routeCtx.suppressed || !accountReady) return;
+    const report = () => reportYearEndViewV2(
+      layout === 'sidebar' ? 'sidebar_card' : 'pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds(),
+    );
+    if (report() === 'disabled') return onTrackingV2Activated(report);
+  }, [accountReady, routeCtx.suppressed, routeCtx.page, routeCtx.scene, layout, entryId]);
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;

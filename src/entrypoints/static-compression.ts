@@ -278,9 +278,13 @@ export async function buildCompressedStaticResponse(
 export async function encodeHtmlResponsePayload(
   bytes: Buffer,
   acceptEncoding: string | null | undefined,
+  policy: { publicOrigin: string; embeddedAuth: boolean; documentSecurityHeaders: Record<string, string> },
 ): Promise<{ payload: Buffer; encoding: NegotiatedEncoding; etag: string }> {
   const negotiated = negotiateStaticEncoding(acceptEncoding);
-  const digest = createHash('sha256').update(bytes).digest('hex');
+  // A 304 cannot remove a cached report-only header. Revalidate only under the same document policy.
+  const bodyHash = createHash('sha256').update(bytes).digest('hex');
+  const policyHash = createHash('sha256').update(JSON.stringify(policy)).digest('base64url');
+  const digest = `${bodyHash}:${policyHash}`;
   let payload: Buffer = bytes;
   let encoding: NegotiatedEncoding = 'identity';
   if (negotiated !== 'identity' && bytes.byteLength >= MIN_COMPRESS_BYTES) {

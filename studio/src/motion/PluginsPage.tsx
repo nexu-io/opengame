@@ -5,7 +5,7 @@ import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { useI18n } from '../i18n/I18n';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { AgentConnectionDialog } from './AgentConnectionDialog';
-import { McpClientAvatar } from './McpClientAvatar';
+import { McpClientGrid } from './McpClientGrid';
 import { mcpClients, supportsConnection, supportsLocalConnection, type McpClient } from './mcpClients';
 import { SkillCard, SkillsPage } from './SkillsPage';
 import { motionSkills, type MotionSkill } from './skillCatalog';
@@ -29,42 +29,6 @@ const FEATURED_SKILL_IDS = [
   'motion',
   'anime-js',
 ] as const;
-
-const CLIENT_DESCRIPTIONS: Record<McpClient, { badge: string; cloudBadge?: string; summary: string; cloudSummary?: string }> = {
-  codex: {
-    badge: 'CLI & App',
-    summary: 'Connect Codex CLI or desktop via local stdio MCP to build and edit projects in your workspace.',
-    cloudSummary: 'Connect Codex CLI or desktop via Streamable HTTP MCP to build and edit projects in your workspace.',
-  },
-  claude: {
-    badge: 'CLI',
-    summary: 'Add OpenMotion MCP in Claude Code to create motion scenes, manage assets and review drafts.',
-  },
-  cursor: {
-    badge: 'MCP Config',
-    summary: 'Merge the local MCP server snippet into Cursor settings to drive OpenMotion from Agent chat.',
-    cloudSummary: 'Add the Streamable HTTP MCP server to Cursor settings to drive OpenMotion from Agent chat.',
-  },
-  deepseek: {
-    badge: 'Harness',
-    summary: 'Attach OpenMotion to DeepSeek Harness as a Cordis MCP plugin for long-running video tasks.',
-  },
-  desktop: {
-    badge: 'Desktop',
-    summary: 'Configure Claude Desktop local MCP JSON to discover templates, Skills and workspace tools.',
-    cloudSummary: 'Connect Claude Desktop via Streamable HTTP MCP to discover templates, Skills and workspace tools.',
-  },
-  chatgpt: {
-    badge: 'Cloud',
-    summary: 'Connect ChatGPT over HTTPS Streamable HTTP MCP with OAuth to drive your cloud workspace.',
-  },
-  mcp: {
-    badge: 'stdio',
-    cloudBadge: 'HTTP',
-    summary: 'Use the standard local stdio MCP configuration or Streamable HTTP with any compatible client.',
-    cloudSummary: 'Connect any MCP-compatible client to your workspace using Streamable HTTP MCP.',
-  },
-};
 
 export function PluginsPage({
   skillId,
@@ -143,40 +107,15 @@ export function PluginsPage({
               </Button>
             </header>
 
-            <div className="om-plugins-mcp-grid">
-              {supportedClients.map(client => {
-                const meta = CLIENT_DESCRIPTIONS[client.id];
-                const badge = isHttpTransport && meta.cloudBadge ? meta.cloudBadge : meta.badge;
-                const summary = isHttpTransport && meta.cloudSummary ? meta.cloudSummary : meta.summary;
-                return (
-                  <Button
-                    key={client.id}
-                    variant="plain"
-                    type="button"
-                    className="om-card om-plugins-mcp-card"
-                    data-interactive
-                    data-client-id={client.id}
-                    onClick={event => {
-                      trackPluginClick('install_plugin', client.id);
-                      mcpTriggerRef.current = event.currentTarget;
-                      setActiveMcpClient(client.id);
-                    }}
-                  >
-                    <McpClientAvatar client={client} />
-                    <div className="om-plugins-mcp-card-body">
-                      <div className="om-plugins-mcp-card-title">
-                        <strong>{t(client.name)}</strong>
-                        <span className="om-badge">{badge}</span>
-                      </div>
-                      <p className="om-plugins-mcp-card-desc" title={t(summary)}>{t(summary)}</p>
-                    </div>
-                    <span className="om-plugins-mcp-card-cta">
-                      {t('Connect')}
-                    </span>
-                  </Button>
-                );
-              })}
-            </div>
+            <McpClientGrid
+              supportedClients={supportedClients}
+              isHttpTransport={isHttpTransport}
+              onSelect={(id, trigger) => {
+                trackPluginClick('install_plugin', id);
+                mcpTriggerRef.current = trigger;
+                setActiveMcpClient(id);
+              }}
+            />
           </section>
 
           <section className="om-plugins-section" aria-labelledby="plugins-skills-heading">

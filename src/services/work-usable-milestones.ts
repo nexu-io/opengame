@@ -6,12 +6,14 @@ import type {
   V2CreateMode,
   V2Studio,
   V2UsableVerification,
+  V2WorkSubCategory,
   V2WorkType,
 } from '../../tracking/v2/enums.ts';
 
 export interface RecordCreatedWorkInput {
   workId: string;
   workType: V2WorkType;
+  workSubCategory?: V2WorkSubCategory | null;
   studio: V2Studio;
   authorAccountId?: string | null;
   workspaceId?: string | null;
@@ -24,6 +26,7 @@ export interface RecordCreatedWorkInput {
 export interface RecordWorkUsableInput {
   workId: string;
   workType: V2WorkType;
+  workSubCategory?: V2WorkSubCategory | null;
   /** Deterministic per-version dedup key (e.g. exportId, revision hash, delivery id). */
   dedupKey: string;
   verification: V2UsableVerification;
@@ -45,6 +48,7 @@ interface MemoryWorkState {
   usableSeq: number;
   dedupKeys: Map<string, number>;
   hasManualEdit: boolean;
+  workSubCategory: V2WorkSubCategory | null;
 }
 
 /**
@@ -68,13 +72,17 @@ export class WorkUsableMilestoneService {
   async recordWorkCreated(input: RecordCreatedWorkInput): Promise<void> {
     const createdAt = input.createdAt ?? new Date();
     if (!this.db) {
-      if (!this.memory.has(input.workId)) {
+      const existing = this.memory.get(input.workId);
+      if (!existing) {
         this.memory.set(input.workId, {
           createdAt,
           usableSeq: 0,
           dedupKeys: new Map(),
           hasManualEdit: false,
+          workSubCategory: input.workSubCategory ?? null,
         });
+      } else if (!existing.workSubCategory && input.workSubCategory) {
+        existing.workSubCategory = input.workSubCategory;
       }
       return;
     }
@@ -84,6 +92,7 @@ export class WorkUsableMilestoneService {
       .values(asInsert(trackingWorks, {
         workId: input.workId,
         workType: input.workType,
+        workSubCategory: input.workSubCategory ?? null,
         studio: input.studio,
         authorAccountId: input.authorAccountId ?? null,
         workspaceId: input.workspaceId ?? null,
@@ -94,6 +103,10 @@ export class WorkUsableMilestoneService {
         updatedAt: createdAt,
       }))
       .onConflictDoNothing({ target: trackingWorks.workId });
+  }
+
+  getMemoryWorkSubCategory(workId: string): V2WorkSubCategory | null {
+    return this.memory.get(workId)?.workSubCategory ?? null;
   }
 
   async markManualEdit(workId: string): Promise<void> {
@@ -200,6 +213,7 @@ export class WorkUsableMilestoneService {
         .values(asInsert(trackingWorks, {
           workId: input.workId,
           workType: input.workType,
+          workSubCategory: input.workSubCategory ?? null,
           studio:
             input.workType === 'game'
               ? 'game'
@@ -221,6 +235,9 @@ export class WorkUsableMilestoneService {
         .onConflictDoUpdate({
           target: trackingWorks.workId,
           set: asUpdate(trackingWorks, {
+            ...(input.workSubCategory
+              ? { workSubCategory: sql`COALESCE(${trackingWorks.workSubCategory}, ${input.workSubCategory})` }
+              : {}),
             firstUsableAt: sql`COALESCE(${trackingWorks.firstUsableAt}, ${now})`,
             usableCount: sql`GREATEST(${trackingWorks.usableCount}, ${usableSeq})`,
             hasManualEdit:
@@ -243,8 +260,11 @@ export class WorkUsableMilestoneService {
         usableSeq: 0,
         dedupKeys: new Map(),
         hasManualEdit: Boolean(input.hasManualEdit),
+        workSubCategory: input.workSubCategory ?? null,
       };
       this.memory.set(input.workId, state);
+    } else if (!state.workSubCategory && input.workSubCategory) {
+      state.workSubCategory = input.workSubCategory;
     }
     const existingSeq = state.dedupKeys.get(input.dedupKey);
     const sinceCreatedMs = Math.max(

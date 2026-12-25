@@ -279,21 +279,15 @@ function failedTurn(error: string, code?: string | null): PilotTurnFailure {
     );
   }
   switch (code) {
-    case 'timeout':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
-    case 'interrupted':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'INTERRUPTED' }, code);
-    case 'network':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'NETWORK_ERROR' }, code);
+    case 'timeout': return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
+    case 'interrupted': return withPilotFailureReason({ state: 'failed', error, terminalCode: 'INTERRUPTED' }, code);
+    case 'network': return withPilotFailureReason({ state: 'failed', error, terminalCode: 'NETWORK_ERROR' }, code);
     case 'insufficient_balance':
     case 'quota_exceeded':
       return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } }, code);
-    case 'rate_limited':
-      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.rateLimited }, code);
-    case 'model_not_entitled':
-      return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } }, code);
-    default:
-      return withPilotFailureReason({ state: 'failed', error }, code);
+    case 'rate_limited': return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.rateLimited }, code);
+    case 'model_not_entitled': return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } }, code);
+    default: return withPilotFailureReason({ state: 'failed', error }, code);
   }
 }
 

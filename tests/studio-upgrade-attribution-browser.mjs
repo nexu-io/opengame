@@ -1,5 +1,7 @@
 // Run after build:studio with node --test tests/studio-upgrade-attribution-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
+import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -28,7 +30,7 @@ function assertAttribution(href, origin) {
 
 test('signed-in Studio preserves landing attribution on upgrade links and API requests across a page reload', { timeout: 60_000 }, async () => {
   const html = (await readFile(new URL('index.html', build), 'utf8')).replace('</head>',
-    '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
+    runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
   const assetRequests = [];
@@ -125,9 +127,9 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     await context.addCookies([{ name: 'od_bf_yearend_modal_seen_cloud', value: '1', url: origin }]);
     await page.clock.setFixedTime(new Date('2026-12-11T12:00:00Z'));
     await page.goto(origin + '/explore?' + incoming + '&access_token=not-attribution&unknown=not-attribution');
-    const hero = page.locator('a[href*="od_entry_source=explore_bf_hero"]').first();
-    await hero.waitFor({ timeout: 15000 });
-    assertAttribution(await hero.getAttribute('href'), origin);
+    const grid = page.locator('a[href*="od_entry_source=explore_bf_grid"]').first();
+    await grid.waitFor({ timeout: 15000 });
+    assertAttribution(await grid.getAttribute('href'), origin);
     await page.goto(origin + '/agent');
     const pricing = page.locator('[data-testid="stage-topbar-monetization"] a[data-layout="header"]').first();
     const banner = page.locator('a[href*="od_entry_source=bf_banner"]').first();

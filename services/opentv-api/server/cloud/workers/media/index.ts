@@ -5,7 +5,7 @@ import { metrics } from '../../metrics.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { storage, temporaryKey } from '../../storage/index.ts';
 import { channel, publishJobSnapshots } from '../gen/queue.ts';
-import { processMedia, type MediaJob } from './jobs.ts';
+import { processMedia, stitchProgressKey, type MediaJob } from './jobs.ts';
 import { objects } from './objects.ts';
 import { mediaConfig } from './runtime.ts';
 
@@ -25,8 +25,31 @@ const worker = new Worker<MediaJob | { workspaceId: string; uploadId: string }>(
     const stitchJob = (job.data.kind === 'stitch' || job.data.kind === 'export') && job.data.writeToCanvas === true
       ? job.data
       : null;
+    const progressJob = (job.data.kind === 'stitch' || job.data.kind === 'export') && job.data.jobId
+      ? { workspaceId: job.data.workspaceId, jobId: job.data.jobId }
+      : null;
     try {
-      const result = await processMedia(db, blobs, config, job.data, retry);
+      const result = await processMedia(
+        db,
+        blobs,
+        config,
+        job.data,
+        retry,
+        undefined,
+        progressJob
+          ? async update => {
+              await events.set(
+                stitchProgressKey(progressJob.workspaceId, progressJob.jobId),
+                JSON.stringify(update),
+                'EX',
+                3600,
+              ).catch(() => {});
+            }
+          : undefined,
+      );
+      if (progressJob) {
+        await events.del(stitchProgressKey(progressJob.workspaceId, progressJob.jobId)).catch(() => {});
+      }
       if (result.updatedCanvas) {
         await events.publish(
           channel(result.workspaceId) + 'proj:' + result.updatedCanvas.projectId,
@@ -40,6 +63,9 @@ const worker = new Worker<MediaJob | { workspaceId: string; uploadId: string }>(
       }
       return result;
     } finally {
+      if (progressJob && !retry) {
+        await events.del(stitchProgressKey(progressJob.workspaceId, progressJob.jobId)).catch(() => {});
+      }
       if (stitchJob?.jobId) {
         await publishJobSnapshots(db, events, stitchJob.workspaceId, [stitchJob.jobId]).catch(() => {
           // fail-open: preserve the media result or original processing error.

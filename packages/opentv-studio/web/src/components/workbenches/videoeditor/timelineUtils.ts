@@ -1,4 +1,4 @@
-import { buildAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../../../packages/opentv-shared/asset-urls.ts';
+import { buildAssetUrl, isExpiredSignedAssetUrl, isExpiringSignedAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../../../packages/opentv-shared/asset-urls.ts';
 import { extractNodeSubtitleCues } from '../../../utils/editorSubtitles.ts';
 import { classifyImageNodeRole } from '../../canvas/canvasGuardrails.ts';
 import type {
@@ -495,7 +495,8 @@ export function buildInitialTimelineFromCanvas(
             ? node.data.durationSec
             : DEFAULT_IMAGE_DURATION_SEC);
       const durationSec = roundSec(Math.max(MIN_CLIP_DURATION_SEC, rawDuration));
-      const thumbUrl = projectId ? buildAssetUrl(projectId, asset) : asset.url;
+      const rawThumbUrl = projectId ? buildAssetUrl(projectId, asset) : asset.url;
+      const thumbUrl = rawThumbUrl && !isExpiringSignedAssetUrl(rawThumbUrl) ? rawThumbUrl : undefined;
 
       clips.push({
         id: `clip-${node.id}-${clipCounter}`,
@@ -1177,9 +1178,16 @@ export function resolveTimelineClipMediaCandidates(
     : '';
   const thumbnail = timelineThumbnailUrl(clip);
   if (!thumbnail) return assetUrl ? [assetUrl] : [];
+  const expiringThumb = isExpiringSignedAssetUrl(thumbnail);
+  // Drop already-expired cloud presigned URLs persisted on legacy timeline clips so
+  // playback never wastes a load attempt on a guaranteed 403.
+  if (expiringThumb && isExpiredSignedAssetUrl(thumbnail)) {
+    return assetUrl ? [assetUrl] : [];
+  }
   const thumbUrl = resolveUrl(projectId, thumbnail);
   const thumbOwner = localAssetLocation({ relativePath: '', url: thumbnail }).sourceProjectId;
-  const preferThumb = isExternalAssetUrl(thumbnail) || (thumbOwner && thumbOwner !== projectId);
+  // Never prioritize a short-lived cloud presigned thumbnail ahead of a freshly signed assetUrl.
+  const preferThumb = (!expiringThumb && isExternalAssetUrl(thumbnail)) || (thumbOwner && thumbOwner !== projectId);
   const ordered = preferThumb ? [thumbUrl, assetUrl] : [assetUrl, thumbUrl];
   const seen = new Set<string>();
   const out: string[] = [];
@@ -1203,4 +1211,127 @@ export function computeClipTargetTime(
     return Math.min(Math.max(0, mediaDurationSec - 0.02), raw);
   }
   return raw;
+}
+
+const BARE_UUID_MEDIA_EXT_RE = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|mov|webm|png|jpe?g|webp|mp3|wav|m4a|aac|ogg)$/i;
+
+/**
+ * Normalizes asset paths for export-signature comparison so bare UUIDs and `<uuid>.<ext>`
+ * resolve identically while preserving directory prefixes like `remote/v-xxx.mp4`.
+ */
+export function normalizeTimelineAssetPathForSignature(rawPath: string | undefined): string {
+  if (!rawPath) return '';
+  const trimmed = rawPath.trim().replace(/^\/+/, '').replace(/^assets\//, '');
+  if (!trimmed) return '';
+  const withoutQuery = trimmed.split(/[?#]/)[0] ?? trimmed;
+  if (withoutQuery.includes('/')) return withoutQuery;
+  return withoutQuery.replace(BARE_UUID_MEDIA_EXT_RE, '$1').toLowerCase();
+}
+
+/**
+ * Canonical, PG-JSONB key-order-independent signature of every timeline field
+ * that affects the stitched video output.
+ */
+export function computeExportSignature(t: EditorTimelineState): string {
+  const pkg = t.packaging;
+  const canonicalPackaging = pkg
+    ? {
+        titleCard: pkg.titleCard
+          ? {
+              title: pkg.titleCard.title,
+              episode: pkg.titleCard.episode ?? null,
+              subtitle: pkg.titleCard.subtitle ?? null,
+              startSec: pkg.titleCard.startSec ?? null,
+              durationSec: pkg.titleCard.durationSec ?? null,
+              style: pkg.titleCard.style ?? null,
+            }
+          : null,
+        endingCard: pkg.endingCard
+          ? {
+              text: pkg.endingCard.text,
+              subtitle: pkg.endingCard.subtitle ?? null,
+              durationSec: pkg.endingCard.durationSec ?? null,
+              style: pkg.endingCard.style ?? null,
+            }
+          : null,
+        subtitlePreset: pkg.subtitlePreset ?? null,
+        speakerStyles: pkg.speakerStyles
+          ? Object.keys(pkg.speakerStyles)
+              .sort()
+              .map((k) => ({
+                speaker: k,
+                tag: pkg.speakerStyles?.[k]?.tag ?? null,
+                color: pkg.speakerStyles?.[k]?.color ?? null,
+              }))
+          : null,
+      }
+    : null;
+  return JSON.stringify({
+    v: 1,
+    aspectRatio: t.aspectRatio,
+    resolution: t.resolution,
+    fps: t.fps,
+    keepClipAudio: t.keepClipAudio !== false,
+    burnSubtitles: t.burnSubtitles !== false,
+    defaultSubtitleStyle: t.defaultSubtitleStyle ?? null,
+    packaging: canonicalPackaging,
+    clips: (t.clips ?? []).map((c) => ({
+      id: c.id,
+      track: c.track,
+      kind: c.kind,
+      assetPath: normalizeTimelineAssetPathForSignature(c.assetPath),
+      sourceProjectId: c.sourceProjectId ?? null,
+      startSec: c.startSec,
+      durationSec: c.durationSec,
+      trimStartSec: c.trimStartSec ?? null,
+      trimEndSec: c.trimEndSec ?? null,
+      speed: c.speed ?? null,
+      volume: c.volume ?? null,
+      muted: Boolean(c.muted),
+      brightness: c.brightness ?? null,
+      contrast: c.contrast ?? null,
+      saturation: c.saturation ?? null,
+      filterPreset: c.filterPreset ?? null,
+      transitionIn: c.transitionIn ?? null,
+      transitionDurationSec: c.transitionDurationSec ?? null,
+    })),
+    subtitles: (t.subtitles ?? []).map((s) => ({
+      id: s.id,
+      startSec: s.startSec,
+      endSec: s.endSec,
+      text: s.text,
+      style: s.style ?? null,
+    })),
+  });
+}
+
+export function resolveReusableExportAsset(
+  timeline: EditorTimelineState,
+  currentSignature: string,
+  latestRender: AssetRef | null | undefined,
+  editorNode: Pick<CanvasNode, 'data'> | null | undefined,
+  fallbackTitle: string,
+): AssetRef | undefined {
+  if (!timeline.lastRenderedSignature || timeline.lastRenderedSignature !== currentSignature) {
+    return undefined;
+  }
+  const targetPath = timeline.lastRenderedAssetPath?.trim();
+  if (!targetPath) return undefined;
+  const targetNorm = normalizeTimelineAssetPathForSignature(targetPath);
+
+  if (latestRender && normalizeTimelineAssetPathForSignature(latestRender.relativePath) === targetNorm) {
+    return latestRender;
+  }
+  const nodeOutput = editorNode?.data.outputAssets?.find(
+    (a) => normalizeTimelineAssetPathForSignature(a.relativePath) === targetNorm,
+  );
+  if (nodeOutput) return nodeOutput;
+
+  return {
+    id: targetPath,
+    relativePath: targetPath,
+    kind: 'video',
+    name: `${fallbackTitle || 'final'}.mp4`,
+    createdAt: '',
+  };
 }

@@ -406,8 +406,8 @@
   color: var(--motion-strong);
 }
 
-/* The desktop rail needs room for the Image and Video links above the pinned card. */
-@media (max-height: 620px), (min-width: 768px) and (max-height: 720px) {
+/* The desktop rail needs room for the Image, Video, and Tasks links above the pinned card. */
+@media (max-height: 620px), (min-width: 768px) and (max-height: 840px) {
   .card:not(.cardCollapsed) {
     gap: var(--motion-space-6);
     padding: var(--motion-space-8);
@@ -432,4 +432,9 @@
   .cta {
     transition: none;
   }
+}
+
+:global(.om-app-sidebar-upgrade):not(:empty) {
+  flex: none;
+  padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
 }

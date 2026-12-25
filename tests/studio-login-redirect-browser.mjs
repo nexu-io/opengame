@@ -1,5 +1,7 @@
 // Run after build:studio with node --test tests/studio-login-redirect-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
+import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -136,7 +138,7 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
   try {
     // Both entries and themes, with no actual identity provider or billable API.
-    for (const [routePath, theme] of [['/explore', 'dark'], ['/studios/game', 'light']]) {
+    for (const [routePath, theme] of [['/agent', 'dark'], ['/studios/game', 'light']]) {
       const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: 'en-US', serviceWorkers: 'block' });
       const returnAssets = deferred();
       const loginResponse = deferred();
@@ -157,9 +159,9 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
           };
           const json = (value, status = 200) => send(JSON.stringify(value), 'application/json', status);
           const redirect = location => { res.writeHead(302, { location }); res.end(); };
-          if (pathname === '/explore' || pathname === '/studios/game' || pathname === '/settings/account' || pathname === '/') {
+          if (pathname === '/agent' || pathname === '/studios/game' || pathname === '/settings/account' || pathname === '/') {
             return send(html.replace('</head>',
-              '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>'), 'text/html');
+              runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>'), 'text/html');
           }
           if (pathname.startsWith('/editor-assets/')) {
             // The real HTTP redirect must be followed by the browser, not a
@@ -224,9 +226,8 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
         }, theme);
         const page = await context.newPage();
         await page.goto(origin + returnTo);
-        const home = routePath === '/explore';
-        const homeInputSelector = '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]';
-        const input = home ? page.locator(homeInputSelector).first() : page.locator('.om-sa-composer-editor');
+        const home = routePath === '/agent';
+        const input = page.locator('.om-sa-composer-editor');
         await input.fill(prompt);
         const documentMarker = await page.evaluate(() => window.__documentMarker);
         const cdp = await context.newCDPSession(page);
@@ -235,10 +236,7 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
         let mainNavigations = 0;
         cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) fullNavigations++; });
         page.on('framenavigated', frame => { if (frame === page.mainFrame()) mainNavigations++; });
-        const send = () => home
-          ? page.locator('.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]').first()
-          : page.getByRole('button', { name: 'Sign in to send', exact: true }).first();
-        await send().click();
+        await page.getByRole('button', { name: 'Sign in to send', exact: true }).first().click();
         await page.getByRole('button', { name: 'Sign in now', exact: true }).waitFor();
         await assertNotBlank(cdp, routePath + ' outgoing gate');
         await page.getByRole('button', { name: 'Sign in now', exact: true }).click({ noWaitAfter: true });
@@ -257,10 +255,7 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
         await assertLoading(cdp, '#root > .motion-loading', routePath + ' returning');
         returnAssets.resolve();
         await input.waitFor({ state: 'visible' });
-        await page.waitForFunction(({ home, homeInputSelector, prompt }) => {
-          const input = document.querySelector(home ? homeInputSelector : '.om-sa-composer-editor');
-          return (home ? input?.value : input?.textContent) === prompt;
-        }, { home, homeInputSelector, prompt });
+        await page.waitForFunction(expected => document.querySelector('.om-sa-composer-editor')?.textContent === expected, prompt);
         await assertNotBlank(cdp, routePath + ' restored');
         assert.notEqual(await page.evaluate(() => window.__documentMarker), documentMarker);
         assert.equal(page.url(), origin + returnTo);

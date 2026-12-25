@@ -55,7 +55,7 @@ export function HorizontalRail({ label, className = '', viewportClassName, selec
   useLayoutEffect(() => {
     if (selection === undefined) return;
     const list = viewport.current!;
-    const choice = list.querySelector('[aria-pressed="true"], [role="tab"][aria-selected="true"]');
+    const choice = list.querySelector('[aria-current="page"], [aria-pressed="true"], [role="tab"][aria-selected="true"]');
     if (!choice || !list.clientWidth) return;
     const bounds = list.getBoundingClientRect(), target = choice.getBoundingClientRect();
     const padding = getComputedStyle(list);

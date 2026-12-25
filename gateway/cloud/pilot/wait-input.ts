@@ -10,14 +10,12 @@ const DEFINITIVE_NO_APPROVAL_CODES = new Set([
   'not_found',
   'approval_actor_forbidden',
   'workspace_forbidden',
-  'unauthorized',
-  'authentication',
   'invalid_request',
   'invalid_media_policy',
   'session_expired',
 ]);
 
-const DEFINITIVE_NO_APPROVAL_STATUSES = new Set([400, 401, 403, 404, 410]);
+const DEFINITIVE_NO_APPROVAL_STATUSES = new Set([400, 403, 404, 410]);
 
 /**
  * Max silence (no substantive SSE progress and no pending user approval) while an input is `processing`
@@ -107,6 +105,9 @@ async function probePendingApproval(
       : typeof rec?.httpStatus === 'number'
         ? rec.httpStatus
         : undefined;
+    if (status === 401 || code === 'authentication' || code === 'unauthorized') {
+      return 'unknown';
+    }
     if (
       DEFINITIVE_NO_APPROVAL_CODES.has(code)
       || (status !== undefined && DEFINITIVE_NO_APPROVAL_STATUSES.has(status))

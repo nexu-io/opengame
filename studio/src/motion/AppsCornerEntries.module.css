@@ -1,26 +1,3 @@
-/* Three-corner apps chrome entries using OpenDesign design-system tokens only (zero colour literals). */
-
-.routerLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--motion-radius-full);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  color: var(--motion-text);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.routerLink:hover {
-  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
-  color: var(--motion-strong);
-}
-
 /* Bottom-right Intercom-style floating help button */
 .floatingHelpRoot {
   position: fixed;
@@ -53,18 +30,28 @@
   transform: translateY(-1px);
 }
 
-/* Persistent borderless top header row for expanded-sidebar workspace views (prevents scroll overlap) */
+/* Float top-right utility controls over the stage so studios bleed uninterrupted from y=0.
+   Expand across the top only when leading media tabs or a back link are mounted inside. */
+.stageTopRightBar > * { pointer-events: auto; }
 .stageTopRightBar {
-  flex: 0 0 auto;
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  pointer-events: none;
   height: 48px;
   min-height: 48px;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   padding: 0 16px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  background: var(--design-bg, var(--motion-bg));
-  z-index: 20;
+  background: transparent;
+  z-index: 30;
+}
+
+.stageTopRightBar:has(> [data-media-tabs]:not(:empty)) {
+  inset-inline-start: 0;
 }

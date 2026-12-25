@@ -6,6 +6,7 @@ import type {
   TvCanvasGraphDocument,
   TvInternalInteractiveStoryGraph,
 } from '../../packages/opentv-contracts/index.ts';
+import { createPlaySession, parseScriptToStory, stepPlaySession } from '../../packages/opentv-shared/interactive-engine.ts';
 import { runTvCanvasAudit, runTvInteractiveAudit } from '../../src/mcp/pilot-tv-verifiers.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -683,14 +684,15 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     assert.equal(report.stats.errorCount, 0);
     assert.deepEqual([...report.reachableEndingIds].sort(), ['end-good', 'end-secret']);
 
-    // Converge role + timeoutTargetNodeId (direct and choiceTrigger) are recognized transitions (no false dead_end_branch)
+    // Only an enabled choice timer can reach the convergence scene.
     const convergeTimeoutStory: TvInternalInteractiveStoryGraph = {
       id: 'story-timeout',
       projectId: 'tv-1',
       startNodeId: 's-start',
       nodes: [
-        { id: 's-start', role: 'start', choiceTrigger: { mode: 'at_end', timeoutTargetNodeId: 's-conv' }, choices: [] },
-        { id: 's-conv', role: 'converge', timeoutTargetNodeId: 's-end' },
+        { id: 's-start', role: 'start', choiceTrigger: { mode: 'at_end', countdownMs: 5000, timeoutTargetNodeId: 's-conv' },
+          choices: [{ id: 'skip', targetNodeId: 's-end' }] },
+        { id: 's-conv', role: 'converge', nextNodeId: 's-end' },
         { id: 's-end', role: 'ending', ending: { id: 'e-t', title: 'Timeout Ending', kind: 'neutral' } },
       ],
     };
@@ -931,3 +933,108 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     );
   });
 });
+
+it('blocks unknown cast and invalid or missing timeout destinations', () => {
+  const story: TvInternalInteractiveStoryGraph = {
+    id: 'test', projectId: 'p', startNodeId: 'branch', cast: [{ id: 'lead', name: 'Lead' }],
+    nodes: [
+      { id: 'branch', characterIds: ['lead', 'ghost'], choices: [{ id: 'go', targetNodeId: 'end' }],
+        choiceTrigger: { countdownMs: 5000, timeoutChoiceId: 'stale' } },
+      { id: 'end', role: 'ending', choiceTrigger: { countdownMs: 1000 } },
+    ],
+  };
+  assert.deepEqual(runTvInteractiveAudit(story).issues.filter(i => i.severity === 'error').map(i => i.code).sort(),
+    ['invalid_character_ref', 'invalid_timeout_choice', 'missing_timeout_target']);
+  story.nodes[0].characterIds = ['lead'];
+  story.nodes[0].choiceTrigger!.timeoutChoiceId = 'go';
+  delete story.nodes[1].choiceTrigger;
+  assert.equal(runTvInteractiveAudit(story).passed, true);
+});
+
+function timedStory() {
+  const story = parseScriptToStory({
+    projectId: 'p', title: 'Test', scriptText: '## Start\n- Go → Left\n- Wait → Right\n## Left\n## Right',
+  });
+  const branch = story.nodes[0];
+  const [go, wait] = branch.choices;
+  branch.choiceTrigger = { mode: 'at_end' as const, countdownMs: 5000, timeoutChoiceId: go.id };
+  const audit = () => runTvInteractiveAudit(story as TvInternalInteractiveStoryGraph);
+  const timeout = () => {
+    const started = createPlaySession(story, { autoStart: true });
+    const ready = stepPlaySession(story, started, { type: 'clip_end' }).state;
+    return stepPlaySession(story, ready, { type: 'timeout' });
+  };
+  return { story, branch, go, wait, audit, timeout };
+}
+
+it('ignores stale destinations on disabled timers', () => {
+  const { branch, audit } = timedStory();
+  for (const countdownMs of [undefined, 0, -1]) {
+    branch.choiceTrigger = { mode: 'at_end', countdownMs, timeoutChoiceId: 'deleted', timeoutTargetNodeId: 'gone' };
+    assert.equal(audit().passed, true, JSON.stringify(audit().issues));
+  }
+});
+
+it('requires a reachable fallback when a conditional timeout choice can be locked', () => {
+  const { branch, go, wait, audit, timeout } = timedStory();
+  go.condition = { mode: 'all', clauses: [{ variableId: 'key', op: 'eq', value: true }] };
+  assert.equal(timeout().changed, false);
+  assert.equal(audit().passed, false);
+  branch.choiceTrigger!.timeoutTargetNodeId = 'gone';
+  assert.equal(audit().passed, false);
+  branch.choiceTrigger!.timeoutTargetNodeId = wait.targetNodeId;
+  assert.equal(audit().passed, true, JSON.stringify(audit().issues));
+  assert.equal(timeout().state.currentNodeId, wait.targetNodeId);
+});
+
+it('rejects timers without a visible choice because the player never enters the decision state', () => {
+  const { branch, go, wait, audit, timeout } = timedStory();
+  branch.choiceTrigger = { mode: 'at_end', countdownMs: 1000, timeoutTargetNodeId: wait.targetNodeId };
+  branch.nextNodeId = null;
+  branch.choices = [];
+  assert.equal(timeout().state.currentNodeId, branch.id);
+  assert.ok(audit().issues.some(i => i.code === 'countdown_without_choices' && i.severity === 'error'));
+  go.condition = { mode: 'all', clauses: [{ variableId: 'key', op: 'eq', value: true }] };
+  go.lockedMode = 'hidden';
+  branch.choices = [go];
+  assert.ok(audit().issues.some(i => i.code === 'countdown_without_choices'));
+});
+
+it('blocks duplicate cast ids even for stories written outside normalization', () => {
+  const { story, audit } = timedStory();
+  story.cast = [{ id: 'lead', name: 'Ada' }, { id: 'lead', name: 'Ben' }];
+  assert.ok(audit().issues.some(issue => issue.code === 'duplicate_cast_id' && issue.severity === 'error'));
+});
+
+for (const field of ['targetNodeId', 'timeoutTargetNodeId', 'timeoutChoiceId', 'characterIds', 'startNodeId', 'choiceId', 'castId', 'nodeId'] as const) {
+  it(`rejects unnormalized ${field} before playback`, () => {
+    const story: TvInternalInteractiveStoryGraph = {
+      id: 'test', projectId: 'p', startNodeId: 'a', cast: [{ id: 'hero', name: 'Hero' }],
+      nodes: [
+        { id: 'a', characterIds: ['hero'], choices: [{ id: 'c1', targetNodeId: 'b' }],
+          choiceTrigger: { countdownMs: 1000, timeoutChoiceId: 'c1', timeoutTargetNodeId: 'b' } },
+        { id: 'b', role: 'ending' },
+      ],
+    };
+    const scene = story.nodes[0];
+    const choice = scene.choices![0];
+    assert.equal(runTvInteractiveAudit(story).passed, true);
+    switch (field) {
+      case 'targetNodeId': choice.targetNodeId = ' b '; break;
+      case 'timeoutTargetNodeId': scene.choiceTrigger!.timeoutTargetNodeId = ' b '; break;
+      case 'timeoutChoiceId': scene.choiceTrigger!.timeoutChoiceId = ' c1 '; break;
+      case 'characterIds': scene.characterIds = [' hero ']; break;
+      case 'startNodeId': story.startNodeId = ' a '; break;
+      case 'choiceId': choice.id = scene.choiceTrigger!.timeoutChoiceId = ' c1 '; break;
+      case 'castId': scene.characterIds = [story.cast![0].id = ' hero ']; break;
+      case 'nodeId': scene.id = story.startNodeId = ' a '; break;
+    }
+    const report = runTvInteractiveAudit(story);
+    assert.equal(report.passed, false);
+    assert.ok(report.issues.some(issue => issue.severity === 'error'));
+    if (field === 'timeoutTargetNodeId' || field === 'timeoutChoiceId') {
+      scene.choiceTrigger!.countdownMs = 0;
+      assert.ok(runTvInteractiveAudit(story).issues.some(issue => issue.severity === 'error'));
+    }
+  });
+}

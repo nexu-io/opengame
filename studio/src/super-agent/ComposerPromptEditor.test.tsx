@@ -92,6 +92,26 @@ describe('ComposerPromptEditor', () => {
     expect(ref.current!.getSnapshot().text).toBe('A short film.');
   });
 
+  it('shows guidance without inserting it into the Tab-filled prompt', async () => {
+    const example = {
+      placeholderPrefix: '【上传产品图或粘贴官网链接】',
+      placeholderText: '描述你想要生成的视频，例如“让耳机缓缓旋转”',
+      text: '让耳机缓缓旋转',
+      hint: 'Tab 填入',
+    };
+    const { ref, editable } = renderEditor({ example });
+    await act(async () => ref.current!.focus());
+    const label = example.placeholderPrefix + ' ' + example.placeholderText;
+    expect(container!.querySelector('.om-sa-example-text')?.textContent).toBe(label);
+    expect(container!.querySelector('.om-sa-example-hint')?.textContent).toBe('Tab 填入');
+    expect(container!.querySelector('.om-sa-example-hint kbd')?.textContent).toBe('Tab');
+    expect(editable.getAttribute('aria-description')).toBe(label + ' ' + example.hint);
+    await act(async () => {
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(ref.current!.getSnapshot().text).toBe(example.text);
+  });
+
   it('fills the visible example with plain Tab once, leaving an editable and undoable draft', async () => {
     const onSubmit = vi.fn();
     const example = { text: 'Make a tiny arcade game.', hint: 'Press Tab to fill in', onAccept: vi.fn() };

@@ -3,6 +3,7 @@ import { act, StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OPENTV_WORKSPACE_HEADER } from '../../../packages/opentv-contracts';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { I18nProvider } from '../i18n/I18n';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
@@ -584,13 +585,16 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     });
     expect(viewerSlot.style.width).toBe('520px');
 
-    // Drag left by 100px from start (growing viewer to 820px)
+    // A 1440px workspace minus sidebar and divider leaves 1199px. Keep 400px for chat.
+    const ratioKey = 'motion.super-agent.viewer-ratio.v1';
+    onTestFinished(() => writeStorage('local', ratioKey, null));
+    expect(readStorage('local', ratioKey)).toBeNull();
     await act(async () => {
       resizer.dispatchEvent(new PointerEvt('pointermove', {
         bubbles: true, clientX: 620, pointerId: 7, isPrimary: true,
       } as PointerEventInit));
     });
-    expect(viewerSlot.style.width).toBe('820px');
+    expect(viewerSlot.style.width).toBe('799px');
 
     await act(async () => {
       resizer.dispatchEvent(new PointerEvt('pointerup', {
@@ -599,6 +603,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     });
 
     expect(releasePointerCapture).toHaveBeenCalledWith(7);
+    expect(Number(readStorage('local', ratioKey))).toBeCloseTo(799 / 1199);
     expect(workspace.hasAttribute('data-resizing')).toBe(false);
 
     // Subsequent pointer moves after release must not resize
@@ -607,7 +612,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
         bubbles: true, clientX: 1000, pointerId: 7, isPrimary: true,
       } as PointerEventInit));
     });
-    expect(viewerSlot.style.width).toBe('820px');
+    expect(viewerSlot.style.width).toBe('799px');
   });
 
   it('re-syncs server-persisted activeCanvasId when switching away and returning to a TV chat in SPA mode (OPEND-8409)', async () => {

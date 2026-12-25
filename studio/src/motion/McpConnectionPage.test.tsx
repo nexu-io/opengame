@@ -185,6 +185,20 @@ it.each(['zh-CN', 'en', 'ja'] as const)('links the FAQ and footer to the README 
   }
 });
 
+it('switches the inline guide from the supported product grid', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(info)));
+  await mount();
+  const products = document.querySelector('.om-mcp-products')!;
+  expect(products.previousElementSibling?.classList.contains('om-mcp-ambient-wrap')).toBe(true);
+  expect(products.querySelectorAll('[data-client-id]')).toHaveLength(5);
+  expect(products.querySelector('[data-client-id="codex"]')).toBeNull();
+  await act(async () => products.querySelector<HTMLButtonElement>('[data-client-id="cursor"]')!.click());
+  expect(products.querySelector('[data-client-id="cursor"]')).toBeNull();
+  expect(products.querySelector('[data-client-id="codex"]')).not.toBeNull();
+  expect(tab('Cursor').getAttribute('aria-selected')).toBe('true');
+  expect(document.querySelector('h1')?.textContent).toContain('Cursor');
+});
+
 it('switches client-specific setup, copies example prompts and performs no mutations', async () => {
   await (await import('./reporting')).loadReportingTransport();
   const fetcher = vi.fn(async () => Response.json(info));

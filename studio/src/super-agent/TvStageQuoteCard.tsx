@@ -1,7 +1,7 @@
 /**
  * Native TV Studio staged quote confirmation card rendered inside SuperAgent turns (OPEND-8429).
  *
- * Uses the shared borderless tonal approval recipe (`.om-sa-approval`) and shared `Button`
+ * Uses the shared approval layout and Button
  * control. Confirms directly against the same-origin OpenTV endpoint, which immediately
  * dispatches the quoted canvas nodes and streams live progress to the right-side canvas.
  */
@@ -40,12 +40,14 @@ import {
   inspectTvStageQuoteLiveState,
   isPartialTvStageQuote,
   isTvQuoteConfirmedCached,
+  readTvQuoteRefresh,
+  rememberTvQuoteRefresh,
   refreshTvStageQuote,
   resolveTvQuoteWorkspaceId,
   type TvQuoteConfirmErrorKind,
   type TvStageQuoteCardData,
 } from './tvStageQuote';
-import { RiAlertLine, RiBankCardLine, RiCheckLine, RiClapperboardLine, RiCloseLine, RiFlashlightFill, RiInformationLine, RiRefreshLine } from 'open-design-ui/icons';
+import { RiAlertLine, RiArrowDownSLine, RiBankCardLine, RiCheckLine, RiClapperboardLine, RiFlashlightFill, RiInformationLine, RiRefreshLine } from 'open-design-ui/icons';
 
 export const TV_QUOTE_CREDITS_PER_USD = 10_000;
 
@@ -117,6 +119,7 @@ export interface TvStageQuoteCardProps {
   continueDisabled?: boolean;
   onOpenArtifactId?: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
+  onAdjustTvQuote?: (draft: string) => void;
   onContinueTvWorkflow?: (prompt: string) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
 }
@@ -124,10 +127,10 @@ export interface TvStageQuoteCardProps {
 type CardState = 'ready' | 'confirming' | 'confirmed' | 'covered' | 'dismissed';
 
 const STAGE_LABEL_KEYS: Record<string, string> = {
-  casting: 'Casting',
+  casting: 'Visual references',
   keyframes: 'Keyframes',
   production: 'Production',
-  video: 'Production',
+  video: 'Shot videos',
   audio: 'Audio',
   stitch: 'Final stitch',
   retake: 'Retake',
@@ -154,6 +157,7 @@ function TvStageQuoteSession({
   continueDisabled = false,
   onOpenArtifactId,
   onFocusTvCanvasNodes,
+  onAdjustTvQuote,
   onContinueTvWorkflow,
   onNotify,
 }: TvStageQuoteCardProps & Pick<ReturnType<typeof useAccountSummary>, 'account' | 'refresh'> & { workspaceId?: string }) {
@@ -164,9 +168,13 @@ function TvStageQuoteSession({
   const e07DescriptionId = useId();
   const [updatedCard, setActiveCard] = useState<TvStageQuoteCardData>();
   const activeCard = updatedCard ?? card;
+  const [verifiedId, setVerifiedId] = useState('');
+  const submitting = useRef(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [localState, setState] = useState<CardState>('ready');
-  const state = card.alreadyExecutedInChat || isTvQuoteConfirmedCached(activeCard.quoteId, workspaceId)
+  const state = activeCard.alreadyExecutedInChat || isTvQuoteConfirmedCached(activeCard.quoteId, workspaceId)
     ? 'confirmed' : activeCard.allCovered ? 'covered' : localState;
   const [errorInfo, setErrorInfo] = useState<{ kind: TvQuoteConfirmErrorKind; message: string } | null>(null);
   const [balanceBlockedByConfirm, setBalanceBlockedByConfirm] = useState(false);
@@ -224,6 +232,8 @@ function TvStageQuoteSession({
   const isConfirmed = state === 'confirmed';
   const isCovered = state === 'covered';
   const isSettled = isConfirmed || isCovered;
+  const checkingQuote = activeCard.canConfirmInChat && !!workspaceId && state === 'ready'
+    && verifiedId !== activeCard.quoteId;
   const isPrecheckBalanceLow = Boolean(
     !isSettled
     && state !== 'dismissed'
@@ -232,7 +242,7 @@ function TvStageQuoteSession({
     && balanceUsd !== null
     && balanceUsd < estimatedCostUsd,
   );
-  const showE07 = !isSettled && state !== 'dismissed' && (isPrecheckBalanceLow || balanceBlockedByConfirm);
+  const showE07 = isLatest && !checkingQuote && activeCard.canConfirmInChat && !errorInfo && !isSettled && state !== 'dismissed' && (isPrecheckBalanceLow || balanceBlockedByConfirm);
 
   const yearEnd = useMemo(
     () => yearEndFields('ye_12', { campaign }),
@@ -245,7 +255,18 @@ function TvStageQuoteSession({
   useEffect(() => {
     if (!activeCard.canConfirmInChat || !activeCard.quoteId || !workspaceId || state !== 'ready') return;
     let cancelled = false;
-    void fetchTvQuoteConfirmationStatus(activeCard.quoteId, workspaceId).then(async (status) => {
+    const verify = async () => {
+      const receipt = await readTvQuoteRefresh(workspaceId, activeCard);
+      if (cancelled) return;
+      if (receipt === 'unknown') {
+        setCheckFailed(true);
+        return;
+      }
+      if (receipt) {
+        setActiveCard(receipt);
+        return;
+      }
+      const status = await fetchTvQuoteConfirmationStatus(activeCard.quoteId, workspaceId);
       if (cancelled) return;
       if (status === 'confirmed') {
         setState('confirmed');
@@ -253,9 +274,15 @@ function TvStageQuoteSession({
         setBalanceBlockedByConfirm(false);
         return;
       }
-      if (status === 'unconfirmed' && activeCard.projectId && activeCard.canvasId) {
+      if (!isLatest) return;
+      if (status === 'unknown') {
+        setCheckFailed(true);
+        return;
+      }
+      if (activeCard.projectId && activeCard.canvasId) {
         const live = await inspectTvStageQuoteLiveState(activeCard, workspaceId);
         if (cancelled) return;
+        setVerifiedId(activeCard.quoteId);
         if (live.kind === 'all_covered') {
           setState('covered');
           setErrorInfo(null);
@@ -276,19 +303,21 @@ function TvStageQuoteSession({
           });
           return;
         }
-        if (live.kind === 'ready' && (live.activeNodeIds.length > 0 || live.completedNodeIds.length > 0)) {
+        if (live.kind === 'ready' && (live.labels || live.activeNodeIds.length || live.completedNodeIds.length)) {
           setActiveCard((prev) => ({
             ...(prev ?? card),
+            pricedNodeLabels: { ...live.labels, ...(prev ?? card).pricedNodeLabels },
             activeNodeIds: live.activeNodeIds,
             completedNodeIds: live.completedNodeIds,
           }));
         }
       }
-    });
+    };
+    void verify();
     return () => {
       cancelled = true;
     };
-  }, [activeCard.canConfirmInChat, activeCard.canvasId, activeCard.expectedRevision, activeCard.projectId, activeCard.quoteId, state, t, workspaceId]);
+  }, [activeCard.canConfirmInChat, activeCard.canvasId, activeCard.expectedRevision, activeCard.projectId, activeCard.quoteId, state, t, workspaceId, isLatest, checkAttempt]);
 
   const handleBalanceRecovered = useCallback(() => {
     if (!mountedRef.current) return;
@@ -538,38 +567,14 @@ function TvStageQuoteSession({
   const retakeCapNum = Number(activeCard.retakeCap);
   const hasRetakeCap = Number.isFinite(retakeCapNum) && retakeCapNum > 0;
   const retakeCapLabel = formatCreditCount(activeCard.retakeCap, formatNumber);
-  const retakeCapPercent = activeCard.retakeCapPercent ?? 20;
   const stageKey = activeCard.stage ? STAGE_LABEL_KEYS[activeCard.stage.toLowerCase()] : undefined;
-  const stageBadge = stageKey ? t(stageKey) : undefined;
-  const nodeCount = focusNodeIds.length;
+  const nodeCount = activeCard.pricedNodeIds.length || focusNodeIds.length;
   const isPartial = isPartialTvStageQuote(activeCard);
-  const totalCanvasNodes = typeof activeCard.totalCanvasNodeCount === 'number' && activeCard.totalCanvasNodeCount > nodeCount
-    ? activeCard.totalCanvasNodeCount
-    : undefined;
-  const remainingNodes = typeof activeCard.remainingUnfinishedNodeCount === 'number'
-    ? activeCard.remainingUnfinishedNodeCount
-    : (totalCanvasNodes !== undefined ? Math.max(0, totalCanvasNodes - nodeCount) : undefined);
-  const scopePill = isPartial
-    ? (totalCanvasNodes !== undefined
-      ? t('Partial stage · {count}/{total} nodes', { count: nodeCount, total: totalCanvasNodes })
-      : t('Stage subset · {count} nodes', { count: nodeCount }))
-    : (nodeCount > 0
-      ? t('Full canvas · {count} nodes', { count: nodeCount })
-      : t('Full canvas'));
-  const targetBadge = stageBadge
-    ? `${stageBadge} · ${totalCanvasNodes !== undefined ? t('{count}/{total} nodes', { count: nodeCount, total: totalCanvasNodes }) : t('{count} nodes', { count: nodeCount })}`
-    : scopePill;
-  const pricedNodeDisplayNames = useMemo(
-    () => activeCard.pricedNodeIds.map((id) => formatTvQuoteNodeLabel(id, activeCard.pricedNodeLabels)),
-    [activeCard.pricedNodeIds, activeCard.pricedNodeLabels],
-  );
-  const hasReadableLabels = useMemo(
-    () => activeCard.pricedNodeIds.some((id) => Boolean(activeCard.pricedNodeLabels?.[id]?.trim())),
-    [activeCard.pricedNodeIds, activeCard.pricedNodeLabels],
-  );
-  const inlineNodePreview = hasReadableLabels && pricedNodeDisplayNames.length > 0 && pricedNodeDisplayNames.length <= 3
-    ? pricedNodeDisplayNames.join(' · ')
-    : undefined;
+  const moreExpected = isPartial && activeCard.remainingUnfinishedNodeCount !== 0;
+  const heading = stageKey ? t(stageKey) : isPartial ? t('This batch') : t('Full canvas');
+  const nodeNames = activeCard.pricedNodeIds.map(id => formatTvQuoteNodeLabel(id, activeCard.pricedNodeLabels));
+  const showNames = nodeNames.length > 0 && nodeNames.length <= 4 &&
+    nodeNames.every((name, i) => name !== activeCard.pricedNodeIds[i] && name.length <= 32);
   const activeOverlapCount = activeCard.activeNodeIds?.length ?? 0;
   const completedOverlapCount = activeCard.completedNodeIds?.length ?? 0;
   const overlapWarning = !isSettled && (activeOverlapCount > 0 || completedOverlapCount > 0)
@@ -587,7 +592,6 @@ function TvStageQuoteSession({
           }))
     : undefined;
 
-  if (state === 'dismissed') return null;
 
   if (showE07) {
     const accountIsUltra = isSignedInWithBilling && isUltraPlanTier(account.plan);
@@ -597,7 +601,7 @@ function TvStageQuoteSession({
     const e07Title = isTeamMemberBillingCard ? t('Workspace credits depleted') : t('Credits required to continue');
     const e07Description = isTeamMemberBillingCard
       ? t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.')
-      : t("Your OpenDesign balance is too low to generate media. Top up your credits and I'll continue automatically.");
+      : t('Insufficient balance to run this TV canvas stage. Top up credits and confirm again.');
     const footHint = checkingBalance || checkoutOpened
       ? t(checkingBalance ? 'Checking balance…' : 'After topping up, return here to continue.')
       : null;
@@ -648,8 +652,8 @@ function TvStageQuoteSession({
               </div>
             )}
             <div className="om-sa-action-card-kv">
-              <span>{t('Current progress')}</span>
-              <strong>{t('Saved — continues automatically after top-up')}</strong>
+              <span>{heading}</span>
+              <strong>{t('Estimate: {credits} credits', { credits: creditsLabel })}</strong>
             </div>
           </div>
           {!isTeamMemberBillingCard && showCampaignPromo && (
@@ -726,16 +730,21 @@ function TvStageQuoteSession({
   };
 
   const handleConfirm = async () => {
-    if (!workspaceId || state !== 'ready' || !activeCard.canConfirmInChat || refreshing) return;
+    if (!isLatest || !workspaceId || state !== 'ready' || !activeCard.canConfirmInChat
+      || submitting.current || refreshing || checkingQuote || errorInfo?.kind === 'expired_or_conflict') return;
+    submitting.current = true;
     setState('confirming');
     setErrorInfo(null);
     const result = await confirmTvStageQuote(activeCard, workspaceId);
     if (result.ok) {
+      rememberTvQuoteRefresh(workspaceId, card, activeCard);
       setState('confirmed');
       onNotify?.(t('TV canvas stage confirmed and running on the right canvas.'), 'info');
       focusCanvas();
       return;
     }
+    submitting.current = false;
+    setVerifiedId('');
     setState('ready');
     if (result.kind === 'balance') {
       balanceBaselineRef.current = balanceUsd;
@@ -764,11 +773,12 @@ function TvStageQuoteSession({
   };
 
   const handleRefreshQuote = async () => {
-    if (!workspaceId || refreshing || state === 'confirming' || state === 'confirmed' || state === 'covered') return;
+    if (!isLatest || !workspaceId || refreshing || state !== 'ready' || checkingQuote) return;
     setRefreshing(true);
     const result = await refreshTvStageQuote(activeCard, workspaceId);
     setRefreshing(false);
     if (result.ok) {
+      setCheckFailed(false);
       setActiveCard(result.card);
       setErrorInfo(null);
       if (result.card.allCovered) {
@@ -793,237 +803,135 @@ function TvStageQuoteSession({
     });
   };
 
-  const heading = isCovered
-    ? t('TV canvas stage already covered')
-    : isConfirmed
-      ? t('TV canvas stage running')
-      : t('Confirm TV canvas stage');
-  const summaryText = isCovered
-    ? t('All nodes in this quote are already running or completed on the canvas. No need to confirm again.')
-    : isConfirmed
-    ? (isPartial
-      ? (remainingNodes !== undefined && remainingNodes > 0
-        ? t('Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.', {
-            count: nodeCount,
-            total: totalCanvasNodes ?? (nodeCount + remainingNodes),
-            credits: creditsLabel,
-            remaining: remainingNodes,
-          })
-        : remainingNodes === 0
-          ? t('Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.', {
-              count: nodeCount,
-              credits: creditsLabel,
-            })
-          : t('Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.', {
-              count: nodeCount,
-              credits: creditsLabel,
-            }))
-      : t('Confirmed ({credits} credits). Follow live node progress directly on the right TV canvas.', { credits: creditsLabel }))
-    : activeCard.canConfirmInChat
-      ? (isPartial && totalCanvasNodes !== undefined
-        ? (remainingNodes === 0
-          ? (hasRetakeCap
-            ? t('Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
-                credits: creditsLabel,
-                count: nodeCount,
-                total: totalCanvasNodes,
-                retakeCapPercent,
-                retakeCap: retakeCapLabel,
-              })
-            : t('Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
-                credits: creditsLabel,
-                count: nodeCount,
-                total: totalCanvasNodes,
-                retakeCapPercent,
-              }))
-          : (hasRetakeCap
-            ? t('Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Remaining nodes will wait until you continue.', {
-                credits: creditsLabel,
-                count: nodeCount,
-                total: totalCanvasNodes,
-                retakeCapPercent,
-                retakeCap: retakeCapLabel,
-              })
-            : t('Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% separate retake reserve). Remaining nodes will wait until you continue.', {
-                credits: creditsLabel,
-                count: nodeCount,
-                total: totalCanvasNodes,
-                retakeCapPercent,
-              })))
-        : (hasRetakeCap
-          ? t('Base estimate {credits} credits (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
-              credits: creditsLabel,
-              retakeCapPercent,
-              retakeCap: retakeCapLabel,
-            })
-          : t('Base estimate {credits} credits (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
-              credits: creditsLabel,
-              retakeCapPercent,
-            })))
-      : (hasRetakeCap
-        ? t('Base estimate of {credits} credits, plus up to {retakeCap} credits for retakes.', { credits: creditsLabel, retakeCap: retakeCapLabel })
-        : t('Base estimate of {credits} credits.', { credits: creditsLabel })) + ' ' +
-          t('Open the TV canvas to review the full node list and confirm.');
+  const locked = state === 'confirming' || refreshing;
+  const focusAvailable = Boolean((activeCard.projectId && onFocusTvCanvasNodes) || (activeCard.canvasArtifactId && onOpenArtifactId));
+  const focusAction = focusAvailable && (
+    <Button variant="plain" type="button" className="om-sa-approval-btn" data-quiet disabled={locked} onClick={focusCanvas}>
+      {isSettled ? t('Focus on canvas') : t('Open canvas')}
+    </Button>
+  );
+  const estimate = t('Estimate: {credits} credits', { credits: creditsLabel });
+  const reserve = hasRetakeCap && t('Retakes may cost up to {credits} extra credits.', { credits: retakeCapLabel });
+  const scope = nodeCount > 0 ? t('Items: {count}', { count: nodeCount }) : null;
+  const items = nodeNames.length > 0 && (
+    <ul className="om-sa-tv-items">{nodeNames.map((name, i) => <li key={activeCard.pricedNodeIds[i]}>{name}</li>)}</ul>
+  );
 
-  const showContinueRemaining = isPartial && remainingNodes !== 0 && isLatest && Boolean(onContinueTvWorkflow);
-
-  const handleContinueRemaining = () => {
-    if (!onContinueTvWorkflow || continueDisabled) return;
-    onContinueTvWorkflow(
-      t('The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.'),
-    );
-  };
-
-  return (
-    <section
-      className="om-sa-approval om-sa-tv-quote"
-      data-tv-quote-state={isCovered ? 'covered' : isConfirmed ? 'confirmed' : errorInfo ? 'error' : 'ready'}
-      aria-label={heading}
-    >
-      <div className="om-sa-approval-head">
-        <span className="om-sa-approval-icon" data-kind={isSettled ? 'confirmed' : 'generation'}>
-          {isSettled ? <RiCheckLine size={16} aria-hidden="true" /> : <RiClapperboardLine size={17} aria-hidden="true" />}
-        </span>
-        <div className="om-sa-approval-copy">
-          <div className="om-sa-approval-title-row">
-            <h3 className="om-sa-approval-title">{heading}</h3>
-            <span className="om-sa-approval-target" title={targetBadge}>
-              {targetBadge}
-            </span>
-          </div>
-          <p className="om-sa-approval-summary">{summaryText}</p>
-        </div>
-      </div>
-
-      {overlapWarning && !errorInfo && (
-        <div className="om-sa-tv-quote-error" role="alert">
-          <RiAlertLine size={14} aria-hidden="true" />
-          <span>{overlapWarning}</span>
-        </div>
-      )}
-
-      {!isSettled && errorInfo && (
-        <div className="om-sa-tv-quote-error" role="alert">
-          <RiAlertLine size={14} aria-hidden="true" />
-          <span>{errorInfo.message}</span>
-        </div>
-      )}
-
-      {activeCard.pricedNodeIds.length > 0 && (
+  // Keep the original quote in its turn. A confirmation is not a charge or a completion receipt.
+  if (!isLatest || isSettled || state === 'dismissed') {
+    const status = isConfirmed ? t('Quote confirmed') : isCovered ? t('No confirmation needed')
+      : isLatest ? t('Generation paused') : t('Previous quote');
+    const canContinue = isLatest && isConfirmed && moreExpected && onContinueTvWorkflow;
+    return (
+      <section className="om-sa-tv-quote om-sa-tv-record" aria-label={status}
+        data-tv-quote-state={isConfirmed ? 'confirmed' : isCovered ? 'covered' : isLatest ? 'paused' : 'history'}>
         <details className="om-sa-approval-details">
           <summary className="om-sa-approval-details-toggle">
-            <span>
-              {inlineNodePreview
-                ? t('Included nodes ({count}): {names}', { count: activeCard.pricedNodeIds.length, names: inlineNodePreview })
-                : t('Included nodes ({count})', { count: activeCard.pricedNodeIds.length })}
-            </span>
+            {isConfirmed && <RiCheckLine size={16} aria-hidden="true" />}
+            <span>{heading} · {status}</span>
+            <strong>{estimate}</strong>
+            <RiArrowDownSLine size={16} aria-hidden="true" />
           </summary>
-          <pre className="om-sa-approval-pre">{pricedNodeDisplayNames.join('\n')}</pre>
+          {items}
+          {reserve && <div className="om-sa-tv-note">{reserve}</div>}
+          {!isLatest && focusAction}
+        </details>
+        {isLatest && (
+          <div className="om-sa-approval-actions">
+            {canContinue && (
+              <Button variant="plain" type="button" className="om-sa-approval-btn" data-primary
+                disabled={continueDisabled}
+                onClick={() => onContinueTvWorkflow(t('The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.'))}>
+                {t('Continue remaining nodes')}
+              </Button>
+            )}
+            {!isSettled && (
+              <Button variant="plain" type="button" className="om-sa-approval-btn" onClick={() => setState('ready')}>
+                {t('Review quote')}
+              </Button>
+            )}
+            {focusAction}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  const needsRefresh = errorInfo?.kind === 'expired_or_conflict';
+  const canReview = activeCard.canConfirmInChat && workspaceId;
+  const showPriceInAction = canReview && !needsRefresh && !checkingQuote && !locked;
+  const budget = activeCard.fullEstimate && t('Full canvas estimate: {credits} credits', {
+    credits: formatCreditCount(activeCard.fullEstimate, formatNumber),
+  });
+  return (
+    <section className="om-sa-approval om-sa-tv-quote" aria-label={heading}
+      data-tv-quote-state={errorInfo || checkFailed ? 'error' : checkingQuote ? 'checking' : state}>
+      <div className="om-sa-approval-title-row">
+        <RiClapperboardLine size={17} aria-hidden="true" />
+        <h3 className="om-sa-approval-title">{heading}</h3>
+        <Button variant="plain" type="button" className="om-sa-approval-btn" data-quiet
+          disabled={locked} onClick={() => { setVerifiedId(''); setCheckFailed(false); setState('dismissed'); }}>
+          {t('Generate later')}
+        </Button>
+      </div>
+      {showNames ? items : items && (
+        <details className="om-sa-approval-details">
+          <summary className="om-sa-approval-details-toggle">
+            {scope}<RiArrowDownSLine size={15} aria-hidden="true" />
+          </summary>
+          {items}
         </details>
       )}
-
-      <div className="om-sa-approval-actions">
-        {isSettled ? (
-          <>
-            {isConfirmed && showContinueRemaining && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-approval-btn"
-                data-primary
-                disabled={continueDisabled}
-                onClick={handleContinueRemaining}
-              >
-                <span>{t('Continue remaining nodes')}</span>
-              </Button>
-            )}
-            {(activeCard.canvasArtifactId || (activeCard.projectId && onFocusTvCanvasNodes)) && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-approval-btn"
-                onClick={focusCanvas}
-              >
-                <span>{t('Focus on canvas')}</span>
-              </Button>
-            )}
-          </>
-        ) : activeCard.canConfirmInChat ? (
-          <>
-            {errorInfo?.kind === 'expired_or_conflict' ? (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-approval-btn"
-                data-primary
-                disabled={!workspaceId || refreshing}
-                onClick={() => { void handleRefreshQuote(); }}
-              >
-                <RiRefreshLine size={15} aria-hidden="true" />
-                <span>{refreshing ? t('Refreshing quote…') : t('Refresh quote')}</span>
-              </Button>
-            ) : (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-approval-btn"
-                data-primary
-                disabled={!workspaceId || state === 'confirming' || refreshing}
-                onClick={() => { void handleConfirm(); }}
-              >
-                <RiCheckLine size={15} aria-hidden="true" />
-                <span>{state === 'confirming' ? t('Confirming…') : t('Confirm & run')}</span>
-              </Button>
-            )}
-            {(activeCard.canvasArtifactId || (activeCard.projectId && onFocusTvCanvasNodes)) && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-approval-btn"
-                disabled={state === 'confirming' || refreshing}
-                onClick={focusCanvas}
-              >
-                <span>{t('Open canvas')}</span>
-              </Button>
-            )}
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-approval-btn"
-              data-quiet
-              disabled={state === 'confirming' || refreshing}
-              onClick={() => setState('dismissed')}
-            >
-              <RiCloseLine size={14} aria-hidden="true" />
-              <span>{t('Cancel')}</span>
-            </Button>
-          </>
-        ) : (
-          <>
-            {(activeCard.canvasArtifactId || (activeCard.projectId && onFocusTvCanvasNodes)) && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-approval-btn"
-                data-primary
-                onClick={focusCanvas}
-              >
-                <span>{t('Open canvas to confirm')}</span>
-              </Button>
-            )}
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-approval-btn"
-              data-quiet
-              onClick={() => setState('dismissed')}
-            >
-              <RiCloseLine size={14} aria-hidden="true" />
-              <span>{t('Cancel')}</span>
-            </Button>
-          </>
-        )}
+      <div className="om-sa-tv-cost">
+        {!showPriceInAction && <strong>{estimate}</strong>}
+        {budget && <span>{budget}</span>}
+        {reserve && <span className="om-sa-tv-note">{reserve}</span>}
+        {moreExpected && <span className="om-sa-tv-note">{t('Other items require separate confirmation.')}</span>}
       </div>
+      {(errorInfo || overlapWarning) && (
+        <div className="om-sa-tv-quote-error" role="alert">
+          <RiAlertLine size={14} aria-hidden="true" />
+          <span>{errorInfo?.message || overlapWarning}</span>
+        </div>
+      )}
+      <div className="om-sa-approval-actions">
+        {!canReview ? (
+          focusAvailable && <Button variant="plain" type="button" className="om-sa-approval-btn" data-primary onClick={focusCanvas}>
+            {t('Open canvas to confirm')}
+          </Button>
+        ) : checkingQuote ? (
+          <Button variant="plain" type="button" className="om-sa-approval-btn" disabled={!checkFailed}
+            onClick={() => { setCheckFailed(false); setCheckAttempt(n => n + 1); }}>
+            {checkFailed ? t('Recheck quote') : t('Checking…')}
+          </Button>
+        ) : needsRefresh ? (
+          <Button variant="plain" type="button" className="om-sa-approval-btn" data-primary disabled={locked}
+            onClick={() => { void handleRefreshQuote(); }}>
+            <RiRefreshLine size={15} aria-hidden="true" />
+            {refreshing ? t('Refreshing quote…') : t('Refresh quote')}
+          </Button>
+        ) : (
+          <Button variant="plain" type="button" className="om-sa-approval-btn" data-primary disabled={locked}
+            onClick={() => { void handleConfirm(); }}>
+            {locked ? t('Confirming…') : t('Confirm & run · {credits} credits', { credits: creditsLabel })}
+          </Button>
+        )}
+        {onAdjustTvQuote && (
+          <Button variant="plain" type="button" className="om-sa-approval-btn" disabled={locked || continueDisabled} onClick={() =>
+            onAdjustTvQuote(t('Before generating, revise this batch and quote it again. Changes:') + ' ')}>
+            {t('Adjust plan')}
+          </Button>
+        )}
+        {canReview && (!onAdjustTvQuote || checkFailed || errorInfo) && focusAction}
+      </div>
+      {onAdjustTvQuote && showPriceInAction && stageKey === 'Visual references' && showNames
+        && nodeNames.length > 1 && !overlapWarning && !errorInfo && new Set(nodeNames).size === nodeNames.length && (
+        <Button variant="plain" type="button" className="om-sa-approval-btn om-sa-tv-trial" data-quiet
+          disabled={continueDisabled}
+          onClick={() => onAdjustTvQuote(t('Please quote only “{name}” first. Wait for my confirmation before generating.', { name: nodeNames[0] }))}>
+          {t('Quote only “{name}”', { name: nodeNames[0] })}
+        </Button>
+      )}
     </section>
   );
 }

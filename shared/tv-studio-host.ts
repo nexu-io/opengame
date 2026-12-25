@@ -1,3 +1,7 @@
+import type { TvSuperAgentLaunchOptions } from '../packages/opentv-contracts/index.ts';
+import { tvInteractiveHandoff } from './tv-interactive-handoff.ts';
+import { tvAdaptationHandoff } from './tv-adaptation-handoff.ts';
+import { canAlignTvPrompt } from './super-agent-choice-card.ts';
 import { fromPublic } from './public-base.ts';
 import type { SuperAgentArtifact } from './super-agent.ts';
 import { readValidTvInteractiveMode, readValidTvInteractiveStoryId, type TvInteractiveMode } from './tv-route.ts';
@@ -647,12 +651,11 @@ export function tightenHandoffPermissionMode(
 export type TvSuperAgentExecutionMode = 'auto' | 'plan' | 'canvas';
 export type TvSuperAgentPermissionMode = 'on-request' | 'auto';
 
-export type TvSuperAgentLaunchPayload = {
+export type TvSuperAgentLaunchPayload = TvSuperAgentLaunchOptions & {
   handoffId?: string;
   prompt: string;
   title?: string;
   autoSend?: boolean;
-  intent?: 'adapt_drama';
   adaptation?: { analysisId?: string; runId?: string; blobSha256?: string; list?: boolean };
   projectId?: string;
   canvasId?: string;
@@ -662,6 +665,27 @@ export type TvSuperAgentLaunchPayload = {
   permissionMode?: TvSuperAgentPermissionMode;
   modelId?: string;
 };
+
+export function resolveTvLaunchTurn(launch: TvSuperAgentLaunchPayload, t: (key: string) => string) {
+  const interactive = launch.intent === 'interactive_drama';
+  const prompt = launch.prompt.trim();
+  const hasFiles = Boolean(launch.files?.length);
+  const ratioSource = launch.aspectRatioSource ?? (interactive ? 'default' : 'explicit');
+  const hiddenInstructions = launch.intent === 'adapt_drama'
+    ? tvAdaptationHandoff(launch.adaptation, launch.aspectRatio)
+    : interactive ? tvInteractiveHandoff({ aspectRatio: launch.aspectRatio, aspectRatioSource: ratioSource }) : undefined;
+  const canAlign = !launch.projectId && !hasFiles && canAlignTvPrompt(prompt, hiddenInstructions);
+  return {
+    hiddenInstructions,
+    prompt: prompt || (hasFiles
+      ? interactive ? t('Create an interactive drama from the attached reference') : t('Create a video from the attached reference')
+      : ''),
+    title: launch.title || prompt.slice(0, 48) || (interactive ? t('Interactive Drama') : t('Short Drama Studio')),
+    ratioSource,
+    interactionTrack: canAlign ? 'creative-align' : 'direct',
+    supportsChoiceCard: canAlign,
+  } as const;
+}
 
 function isFileLike(value: unknown): value is File {
   if (!value || typeof value !== 'object') return false;
@@ -744,12 +768,15 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     prompt,
     ...(title ? { title } : {}),
     ...(autoSend !== undefined ? { autoSend } : {}),
-    ...(payload.intent === 'adapt_drama' ? { intent: payload.intent } : {}),
+    ...(payload.intent === 'adapt_drama' || payload.intent === 'interactive_drama' ? { intent: payload.intent } : {}),
+    ...(payload.aspectRatioSource === 'explicit' || payload.aspectRatioSource === 'default'
+      ? { aspectRatioSource: payload.aspectRatioSource } : {}),
     ...(adaptation ? { adaptation } : {}),
     ...(projectId ? { projectId } : {}),
     ...(canvasId ? { canvasId } : {}),
     ...(files && files.length > 0 ? { files } : {}),
-    ...(aspectRatio ? { aspectRatio } : {}),
+    ...(aspectRatio && (payload.intent !== 'interactive_drama' || aspectRatio === '9:16' || aspectRatio === '16:9')
+      ? { aspectRatio } : {}),
     ...(executionMode ? { executionMode } : {}),
     ...(permissionMode ? { permissionMode } : {}),
     ...(modelId ? { modelId } : {}),

@@ -279,8 +279,8 @@ test('cards open the corresponding game, Motion preview, Design preview or popul
 test('game recommendations use the eight spotlight covers while the Game tab browses the live catalog', async () => {
   const covers = [...group('game').querySelectorAll<HTMLImageElement>('.om-home-game-cover')];
   expect(covers.map(img => img.getAttribute('src'))).toEqual([
-    'plants-vs-zombies', 'fire-water-duo', 'big-hero-squad', 'dream-kitchen-chef',
-    'hoop-dunk-master', 'gold-miner', 'fruit-slash-frenzy', 'billiards-3d-pro',
+    'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
+    'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
   ].map(id => '/motion-api/games/' + id + '/play/cover.webp'));
   await click('[data-tab-id="game"]');
   expect(group('game').querySelectorAll('article')).toHaveLength(1);
@@ -442,7 +442,7 @@ test('selectRecommendedGames backfills 8 cloud games when bundled templates are 
   });
   const liveGames = [
     makeGame('live-1'),
-    makeGame('gold-miner'),
+    makeGame('billiards-3d-pro'),
     makeGame('live-2'),
     makeGame('plants-vs-zombies'),
     makeGame('live-3'),
@@ -453,9 +453,9 @@ test('selectRecommendedGames backfills 8 cloud games when bundled templates are 
   ];
   const picks = selectRecommendedGames([], liveGames, true, 8);
   expect(picks).toHaveLength(8);
-  expect(picks.slice(0, 2).map(g => g.id)).toEqual(['plants-vs-zombies', 'gold-miner']);
+  expect(picks.slice(0, 2).map(g => g.id)).toEqual(['plants-vs-zombies', 'billiards-3d-pro']);
   // Even when only 1 bundled game survives, cloud mode still fills all 8 slots without duplicates.
-  const partialPicks = selectRecommendedGames([makeGame('gold-miner')], liveGames, true, 8);
+  const partialPicks = selectRecommendedGames([makeGame('billiards-3d-pro')], liveGames, true, 8);
   expect(partialPicks).toHaveLength(8);
   expect(new Set(partialPicks.map(g => g.id)).size).toBe(8);
 });

@@ -168,6 +168,8 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('studios/:studioId/:scene', 'studio'),
         leaf('scenarios', 'scenarios'),
         leaf('scenarios/:id', 'scenario'),
+        leaf('apps', 'apps'),
+        leaf('apps/:slug', 'apps'),
         leaf('skills', 'skills'),
         leaf('skills/:id', 'skills'),
         leaf('plugins', 'plugins'),
@@ -190,6 +192,8 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('assets/:id', 'assets'),
         leaf('brand-kit', 'brand-kit'),
         leaf('brand-kit/:id', 'brand-kit'),
+        leaf('account', 'settings'),
+        leaf('account/:section', 'settings'),
         leaf('settings', 'settings'),
         leaf('settings/:section', 'settings'),
         ...(studioRouterBasename() ? [

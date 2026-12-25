@@ -13,7 +13,7 @@ import { RiExternalLinkLine, RiSparklingLine } from 'open-design-ui/icons';
 // and a one-time account intent. When no browser could be launched, Studio tries the returned link itself; the
 // request has used up the click by then, so a blocked popup leaves a link that opens it on the next click.
 export type SubscriptionAction = 'manage_subscription' | 'view_plans';
-export type SubscriptionClickOptions = { v2Area?: V2Area };
+export type SubscriptionClickOptions = { v2Area?: V2Area; billing?: 'plan' | 'recharge' };
 export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attribution: EntryAttribution, cardAttributed: boolean, clickOptions?: SubscriptionClickOptions) => void, onError: (message: string) => void, onReturn: (attribution: EntryAttribution) => void, options?: { trackCardClicks?: boolean; account?: HostedSubscriptionAccount | null }) {
   const { t } = useI18n(), [subscriptionUrl, setSubscriptionUrl] = useState<string>();
   const pendingCheckout = useRef<EntryAttribution | undefined>(undefined);
@@ -47,10 +47,14 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
     const cancelCheckoutReturn = markCheckoutReturn(attribution);
     const openHostedUrl = async () => {
       const resolvedAccount = accountRef.current ?? getHostedSubscriptionAccount();
+      const urlOptions = {
+        ...(resolvedAccount?.state === 'signed-in' ? { requireAuth: true as const } : {}),
+        ...(clickOptions?.billing ? { billing: clickOptions.billing } : {}),
+      };
       const url = buildCloudSubscriptionUrl(
         attribution,
         resolvedAccount,
-        resolvedAccount?.state === 'signed-in' ? { requireAuth: true } : undefined,
+        Object.keys(urlOptions).length > 0 ? urlOptions : undefined,
       );
       if (isDesktopApp()) {
         await openExternalUrl(url);
@@ -70,7 +74,8 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
         await openHostedUrl();
         return;
       }
-      const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', attribution);
+      const payload = clickOptions?.billing ? { ...attribution, billing: clickOptions.billing } : attribution;
+      const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', payload);
       if (opened) return;
       const page = window.open(url, '_blank');
       if (page) page.opener = null;

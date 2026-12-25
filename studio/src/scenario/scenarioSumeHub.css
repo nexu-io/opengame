@@ -23,12 +23,7 @@
   left: 0;
   right: 0;
   z-index: 30;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--motion-scrim-solid) 24%, transparent) 0%,
-    color-mix(in srgb, var(--motion-scrim-solid) 8%, transparent) 60%,
-    transparent 100%
-  );
+  background: transparent;
   border-bottom: 0;
   box-shadow: none;
   pointer-events: none;
@@ -40,11 +35,11 @@
   pointer-events: auto;
 }
 
-.om-app-stage-body:has(> .om-app-collapsed-bar) .om-ads-framer-hub[data-active="true"] .om-sume-topbar-float {
-  top: 52px;
+.om-app-stage-body:has(> :is(.om-stage-top-right-bar, .om-app-collapsed-bar)) .om-ads-framer-hub[data-active="true"] .om-sume-topbar-float {
+  top: calc(var(--stage-inset, 48px) + 8px);
 }
 
-.om-app-stage-body:has(> .om-app-collapsed-bar) .om-ads-framer-hub[data-active="true"] .om-fr-hero--sume {
+.om-app-stage-body:has(> :is(.om-stage-top-right-bar, .om-app-collapsed-bar)) .om-ads-framer-hub[data-active="true"] .om-fr-hero--sume {
   padding-top: clamp(56px, 6.5vh, 76px);
 }
 

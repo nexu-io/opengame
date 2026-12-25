@@ -10,7 +10,7 @@ import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { pluginRoot } from './hyperframes.ts';
 import { resolveDesignSystemFile } from './packages/design-system/index.js';
 import { isSpaRoutePath } from './shared/spa-routes.ts';
-import { currentProductId, type ProductId } from './shared/product-identity.ts';
+import { currentProductId, runtimeProductTag, type ProductId } from './shared/product-identity.ts';
 import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from './shared/runtime-country.ts';
 
 export { detectRequestCountry, injectRuntimeCountry };
@@ -92,7 +92,7 @@ async function compressPayload(raw: Buffer, encoding: 'br' | 'gzip'): Promise<Bu
 }
 
 export function injectRuntimeProduct(html: string, product: ProductId): string {
-  const tag = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(product)};</script>`;
+  const tag = runtimeProductTag(product);
   if (/<head(?:\s[^>]*)?>/i.test(html)) {
     return html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${tag}`);
   }
@@ -109,6 +109,8 @@ export async function serveEditorFile(url: URL, res: ServerResponse, req?: Incom
   else if (url.pathname === '/favicon.svg') relative = 'packages/design-system/brand/favicon.svg';
   else if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
   else if (/^\/short-drama-preview\/(?:index\.html|opentv\.css|features\.js)$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
+  else if (/^\/motion-starters\/[a-z0-9-]+\.(?:jpg|webp|mp4)$/.test(url.pathname)
+    || /^\/motion-hover\/[a-f0-9]{16}\.mp4$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
   else if (/^\/guide-assets\/viewer\.(js|css)$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
   else if (
     /^\/web\/catalog\/(?:hyperframes|template-frames|provenance|covers)\.json$/.test(url.pathname)
@@ -196,6 +198,7 @@ export async function serveEditorFile(url: URL, res: ServerResponse, req?: Incom
     res.end(data);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (relative.startsWith('studio/build/motion-starters/') || relative.startsWith('studio/build/motion-hover/')) return false;
     res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(relative.endsWith('index.html') ? '编辑器尚未构建。请运行 npm run build:studio。' : '编辑器资源不存在，请刷新页面。');
   }

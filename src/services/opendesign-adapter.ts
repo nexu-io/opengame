@@ -17,6 +17,7 @@ import { currentProductId, type ProductId } from '../../shared/product-identity.
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
+import { buildAmrVideoSubmitPayload, readInvalidAmrVideoParams, submitWithAmrVideoAdaptation } from './amr-video-adaptation.ts';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../shared/generation-options.ts';
 import { normalizeImageParameters } from './image-profile-compat.ts';
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
@@ -141,10 +142,12 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
   const rawCode = [error?.code, error?.error_code, body.error_code, body.code, body.error].find(
     (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code),
   );
+  const invalidParams = readInvalidAmrVideoParams(body, error);
   const status = error?.status ?? body.status;
   const retryAfterMs = headerRetryAfterMs ?? readBodyRetryAfterMs(body, error);
   return {
     rawCode,
+    ...(invalidParams.length > 0 ? { invalidParams } : {}),
     status: typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined,
     retryable: typeof error?.retryable === 'boolean' ? error.retryable : undefined,
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
@@ -160,7 +163,7 @@ function httpGatewayError(status: number, body: Record<string, unknown> = {}, he
     status,
     retryable: details.retryable ?? (status === 408 || status === 429 || status >= 500),
   });
-  return new GatewayError(error.code, error.message, { ...error, status });
+  return new GatewayError(error.code, error.message, { ...error, status, ...(details.invalidParams ? { invalidParams: details.invalidParams } : {}) });
 }
 
 function isTimeoutErrorLike(error: unknown): boolean {
@@ -732,38 +735,33 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       };
     } else {
       endpoint = '/videos/tasks';
-      const videoImages = input.inputs.map((entry) => ({
-        asset_id: entry.remoteAssetId,
-        role: entry.role ?? (input.inputs.length === 1 ? 'first_frame' : 'reference'),
-      }));
-      payload = {
-        ...resolved,
-        model: input.modelId,
-        prompt: input.prompt,
-        ...(videoImages.length > 0 ? { images: videoImages } : {}),
-      };
+      payload = await buildAmrVideoSubmitPayload({
+        input, resolved, modelForValidation,
+        hydrateVideoModel: async (modelId) => this.listMediaModels(ctx).then((ms) => ms.find((m) => m.modelId === modelId && m.modality === 'video')).catch((e) => { if (ctx.signal?.aborted) throw e; return undefined; }),
+      });
     }
 
-    const submitted = await this.requestJson(`${mediaApi}${endpoint}`, {
+    const postSubmit = (submitPayload: Record<string, unknown>, idempotencyKey: string) => this.requestJson(`${mediaApi}${endpoint}`, {
       method: 'POST',
       headers: this.buildHeaders(ctx, {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': ctx.idempotencyKey ?? input.jobId,
+        'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey,
         ...(input.requireSignupGrant ? { 'x-vela-require-signup-grant': 'true' } : {}),
-        ...(this.apiUrl === 'https://amr-api.open-design.ai' && {
-          'X-Source-Product': 'openmotion',
-          'X-OpenMotion-Job-Id': input.jobId,
-        }),
+        ...(this.apiUrl === 'https://amr-api.open-design.ai' && { 'X-Source-Product': 'openmotion', 'X-OpenMotion-Job-Id': input.jobId }),
       }),
-      body: JSON.stringify(payload),
-      signal: ctx.signal,
-    }).catch(async (error: unknown) => {
-      if (error instanceof MissingSignupOptionsError) {
-        const offer = await this.getSignupGrantOffer(ctx.signal);
-        error.message = signupRestrictionMessage(signupGrantImageModel(offer, input.modelId)?.parameters);
-      }
-      if (ctx.signal?.aborted || !isTimeoutErrorLike(error)) throw error;
+      body: JSON.stringify(submitPayload), signal: ctx.signal,
+    });
+    const rethrowOrTimeout = async (err: unknown): Promise<never> => {
+      if (ctx.signal?.aborted || !isTimeoutErrorLike(err)) throw err;
       throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
+    };
+    const submitted = await submitWithAmrVideoAdaptation({
+      modality: input.modality, payload, baseIdempotencyKey: ctx.idempotencyKey ?? input.jobId, postSubmit,
+      isAdaptableError: (err) => err instanceof GatewayError && err.status === 400 && err.code === 'invalid_request' && !err.outcomeUnknown ? (err.invalidParams ?? []) : null,
+      onRetryError: rethrowOrTimeout,
+      onNonAdaptableError: async (err) => {
+        if (err instanceof MissingSignupOptionsError) err.message = signupRestrictionMessage(signupGrantImageModel(await this.getSignupGrantOffer(ctx.signal), input.modelId)?.parameters);
+        return rethrowOrTimeout(err);
+      },
     });
 
     if (typeof submitted.task_id !== 'string' || !VALID_REMOTE_ID_REGEX.test(submitted.task_id)) {

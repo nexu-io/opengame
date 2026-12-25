@@ -6,10 +6,10 @@ export const isScript = (file: File) => /\.(txt|md|markdown|fountain)$/i.test(fi
 
 type LinkMode = Parameters<typeof classifyVideoLink>[1];
 
-export function detectReference(prompt: string, files: File[], mode: LinkMode = 'platform') {
+export function detectReference(prompt: string, files: File[], mode: LinkMode | 'upload' = 'platform') {
   const url = extractFirstUrl(prompt);
   const multiple = (prompt.match(/https?:\/\//gi)?.length ?? 0) > 1;
-  const { link, issue } = multiple ? { link: null, issue: 'invalid' as const } : classifyVideoLink(prompt, mode);
+  const { link, issue } = multiple || mode === 'upload' ? { link: null, issue: 'invalid' as const } : classifyVideoLink(prompt, mode);
   const direction = url ? prompt.replace(/https?:\/\/[^\s"'<>，。；！）】]+/i, '').trim() : prompt.trim();
   const file = files.length === 1 ? files[0] : undefined;
   const single = file ? !url && (isScript(file) || !validateVideo(file)) : !files.length && !!link;

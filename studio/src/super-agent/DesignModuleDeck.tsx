@@ -2,6 +2,8 @@ import { Button } from 'open-design-ui/button';
 import { useEffect } from 'react';
 import { designScenarios, type DesignScenarioId } from '../../../shared/design-project';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { trackDesignModuleSelect } from './designModuleTracking';
 
 export type DesignDeckModuleId = 'image' | DesignScenarioId;
 
@@ -171,6 +173,7 @@ export function DesignModuleDeck({
   onClearSelection?: () => void;
 }) {
   const { t, locale } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'home', scene: 'design', studio: 'super_agent', workType: 'design' });
 
   useEffect(() => {
     void ensureActiveLocaleNamespaces(['design', 'assets']).catch(() => {});
@@ -198,6 +201,7 @@ export function DesignModuleDeck({
                 onClearSelection();
                 return;
               }
+              if (!selected) trackDesignModuleSelect(routeCtx, item.id, { area: 'design_studio', position: index + 1 });
               if (item.id === 'image') onSelectImage();
               else onSelectScenario(item.id);
             }}

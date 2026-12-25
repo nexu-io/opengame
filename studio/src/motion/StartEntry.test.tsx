@@ -44,7 +44,7 @@ const render = (account: AccountSummary, openAccount = vi.fn()) => {
 };
 const button = () => container.querySelector('button')!;
 const hint = () => document.body.querySelector('[data-testid="start-entry-waiting-hint"]');
-// The visitor clicks Get started here; the account then reports the sign-in that click started.
+// The visitor clicks Sign in here; the account then reports the sign-in that click started.
 async function startHere(waiting: Omit<AccountSummary, 'state' | 'signInEntryId'>) {
   vi.mocked(gatewayRequest).mockResolvedValueOnce({ state: 'authorizing' });
   render({ state: 'signed-out', consoleUrl: '' });
@@ -92,7 +92,7 @@ it.each(['browser', 'desktop'] as const)('opens hosted %s sign-in with the game 
 it('starts the OpenDesign sign-in in one click and stays on the current page', async () => {
   vi.mocked(gatewayRequest).mockResolvedValue({ state: 'authorizing' });
   const openAccount = render({ state: 'signed-out' });
-  expect(button().textContent).toBe('开始使用');
+  expect(button().textContent).toBe('登录');
   await act(async () => { button().click(); });
   const click = vi.mocked(trackMotion).mock.calls.find(([event]) => event === 'ui_click')![1] as Record<string, unknown>;
   expect(click).toMatchObject({ page_name: 'explore', area: 'header', element: 'start_sign_in', hook_id: 'header_signin', entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
@@ -216,7 +216,7 @@ it('keeps the guide closed for a sign-in that was already waiting when the page 
   } finally { open.mockRestore(); }
 });
 
-it('guides a sign-in that was already running elsewhere when the visitor clicks Get started', async () => {
+it('guides a sign-in that was already running elsewhere when the visitor clicks Sign in', async () => {
   vi.mocked(gatewayRequest).mockResolvedValueOnce({ state: 'authorizing', signInEntryId: '1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b', authorizationUrl: 'https://open-design.ai/activate', consoleUrl: '' });
   render({ state: 'signed-out', consoleUrl: '' });
   await act(async () => { button().click(); });

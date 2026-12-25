@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Storage } from '../../storage/index.ts';
 import { workspaceHeader } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { body, digest, name, router, tvProjectReadableSql } from '../projects/common.ts';
-import { assetFile, listAssets, normalizeGeneratedAssetId, signed, stores, type CloudAssetMetadata, type Media } from './media.ts';
+import { assetFile, listAssets, resolveAssetLookupCandidates, signed, stores, type CloudAssetMetadata, type Media } from './media.ts';
 import { scheduleCleanup } from './objects.ts';
 import { uploads } from './uploads.ts';
 
@@ -52,10 +52,8 @@ export function assets(db: Pool, storage: Storage) {
     }));
     if (projectId === 'adapt-studio') return c.notFound();
     const uniqueIds = [...new Set(assetIds)];
-    const lookupIds = [...new Set(uniqueIds.flatMap(id => {
-      const normalized = normalizeGeneratedAssetId(id);
-      return normalized !== id ? [id, normalized] : [id];
-    }))];
+    const lookupIds = [...new Set(uniqueIds.flatMap(resolveAssetLookupCandidates))];
+    if (!lookupIds.length) return c.notFound();
     const { rows } = await db.query<Media & { asset_id: string }>(
       `SELECT a.asset_id, a.blob_sha256, a.remote_cdn_url
       FROM tv_project_assets a
@@ -65,14 +63,29 @@ export function assets(db: Pool, storage: Storage) {
       [workspaceId, projectId, lookupIds, actor.workspaceType ?? 'personal', actor.memberId],
     );
     const byId = new Map(rows.map(row => [row.asset_id, row]));
-    const resolved = uniqueIds.map(id => [id, byId.get(id) ?? byId.get(normalizeGeneratedAssetId(id))] as const);
-    if (resolved.some(([, row]) => !row)) return c.notFound();
-    const entries = await Promise.all(resolved.map(async ([id, row]) => {
+    const resolved = uniqueIds.map(id => {
+      for (const candidate of resolveAssetLookupCandidates(id)) {
+        const hit = byId.get(candidate);
+        if (hit) return [id, hit] as const;
+      }
+      return [id, undefined] as const;
+    });
+    const matched = resolved.filter((pair): pair is readonly [string, Media & { asset_id: string }] => Boolean(pair[1]));
+    if (!matched.length) return c.notFound();
+    const signedEntries = await Promise.all(matched.map(async ([id, row]) => {
       const downloadFilename = download ? (filename || id) : undefined;
-      return [id, await signed(storage, workspaceId, row!, downloadFilename ? { downloadFilename } : undefined)] as const;
+      return [id, await signed(storage, workspaceId, row, downloadFilename ? { downloadFilename } : undefined)] as const;
     }));
-    if (entries.some(([, value]) => !value)) return c.notFound();
-    return c.json({ urls: Object.fromEntries(entries) });
+    const validEntries = signedEntries.filter(
+      (entry): entry is readonly [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]),
+    );
+    if (!validEntries.length) return c.notFound();
+    const signedIdSet = new Set(validEntries.map(([id]) => id));
+    const missing = uniqueIds.filter(id => !signedIdSet.has(id));
+    return c.json({
+      urls: Object.fromEntries(validEntries),
+      ...(missing.length ? { missing } : {}),
+    });
   });
 
   app.post('/adapt-sources', async c => {

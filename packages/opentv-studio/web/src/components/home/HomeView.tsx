@@ -201,11 +201,10 @@ export function HomeView() {
     updateFiles(prev => ({ ...prev, [scope]: typeof next === 'function' ? next(prev[scope] ?? []) : next }));
   }, [scope]);
   const [analyzing, setAnalyzing] = useState(false);
-  const scrape = cloudEnabled('YtDlpScrape');
-  // The host Agent owns link resolution. A failed legacy capability check must
-  // not turn a recognized video link into an ordinary creation request.
-  const capabilities = useRemakeCapabilities(scrape, !embedded && canAdapt && /https?:\/\//i.test(prompt));
-  const reference = detectReference(prompt, stagedFiles.map(item => item.file), embedded ? 'platform' : capabilities.validationMode);
+  const cloud = isCloud();
+  const scrape = !cloud && cloudEnabled('YtDlpScrape');
+  const capabilities = useRemakeCapabilities(scrape, !cloud && canAdapt && /https?:\/\//i.test(prompt));
+  const reference = detectReference(prompt, stagedFiles.map(item => item.file), cloud ? 'upload' : capabilities.validationMode);
   const adaptActive = useRef(false);
   useEffect(() => {
     adaptActive.current = true;
@@ -233,7 +232,7 @@ export function HomeView() {
       }
       const source = await adaptationInput(prompt, files, aspectRatio, capabilities.validationMode);
       if (!source) {
-        pushToast(t.home.sourceError, 'warning');
+        pushToast(cloud ? t.home.cloudSourceError : t.home.sourceError, 'warning');
         return;
       }
       if (previewLink && !preview.preview) {
@@ -259,6 +258,9 @@ export function HomeView() {
       setCreating(false);
     }
   };
+  const composerPlaceholder = target ? t.home.adaptResumePlaceholder : adapting
+    ? stagedFiles.length ? t.home.adaptDirection : cloud ? t.home.cloudAdaptPlaceholder : t.home.adaptPlaceholder
+    : cloud ? t.home.cloudComposerPlaceholder : t.home.composerPlaceholder;
   const launchLabel = chatAdaptation ? t.home.adaptSend : adapting
     ? previewLink && !preview.preview ? adaptCopy.previewLink : adaptCopy.submit
     : t.home.composerLaunch;
@@ -689,6 +691,10 @@ export function HomeView() {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
     if (writeDisabled || (reference.url && capabilities.loading) || (!target && !trimmedPrompt && filesToUpload.length === 0)) return;
+    if (cloud && adapting && /https?:\/\//i.test(trimmedPrompt)) {
+      pushToast(t.home.cloudUploadRequired, 'warning');
+      return;
+    }
     if (adapting && !embedded) {
       closePopovers();
       await launchStandaloneAdaptation(filesToUpload);
@@ -717,7 +723,7 @@ export function HomeView() {
       const listingHistory = !target && !filesToUpload.length && trimmedPrompt === t.home.adaptHistoryPrompt;
       if (chatAdaptation && !target && !listingHistory) {
         trackUiClick('remake', 'analyze_reference', {
-          option_value: reference.link ? 'link' : filesToUpload.some(file => !validateVideo(file)) ? 'upload' : 'story',
+          option_value: filesToUpload.some(file => !validateVideo(file)) ? 'upload' : 'story',
         });
       }
       await launchCloudPrompt({
@@ -730,7 +736,7 @@ export function HomeView() {
           invalidVideo: t.remake.studio.invalidFile,
           uploadError: t.cloud.failed,
           scriptLabel: t.home.adaptScriptLabel,
-          invalidSource: t.home.sourceError,
+          invalidSource: t.home.cloudSourceError,
         } : undefined,
         files: filesToUpload.length > 0 ? filesToUpload : undefined,
         aspectRatio,
@@ -1071,10 +1077,8 @@ export function HomeView() {
                   readOnly={writeDisabled}
                   ref={composerInputRef}
                   rows={1}
-                  aria-label={target ? t.home.adaptResumePlaceholder : t.home.composerPlaceholder}
-                  placeholder={target ? t.home.adaptResumePlaceholder : adapting
-                    ? stagedFiles.length ? t.home.adaptDirection : t.home.adaptPlaceholder
-                    : t.home.composerPlaceholder}
+                  aria-label={composerPlaceholder}
+                  placeholder={composerPlaceholder}
                   value={setupPrompt ?? prompt}
                   onCompositionStart={() => {
                     composingRef.current = true;

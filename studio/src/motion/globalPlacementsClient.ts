@@ -9,7 +9,7 @@
  */
 import { useEffect, useState } from 'react';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
-import { LOCALIZED_PRICING_PREFIXES } from '../../../shared/pricing-locales';
+import { canonicalPricingHref, LOCALIZED_PRICING_PREFIXES } from '../../../shared/pricing-locales';
 
 export const GLOBAL_PLACEMENTS_RESOURCE_ID = 'f76fe5c9-8406-4024-95ed-2f512d4d11e7';
 export const GLOBAL_PLACEMENTS_DEFAULT_CHANNEL = 'default';
@@ -718,7 +718,7 @@ export function mergeAttributedPlacementHref(
       }
     }
 
-    return target.href;
+    return canonicalPricingHref(target);
   } catch {
     return options.fallbackAttributedUrl ?? '#';
   }

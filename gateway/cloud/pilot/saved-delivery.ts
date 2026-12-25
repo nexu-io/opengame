@@ -28,12 +28,18 @@ export function isMotionContentEdit(
   result: { revision?: string; changedFiles?: unknown; replayed?: boolean },
   args: Record<string, unknown>,
   authoredRevision?: string,
+  includeScenes = false,
 ): boolean {
   if (result.replayed || !result.revision || result.revision === args.expectedRevision || !Array.isArray(result.changedFiles)) return false;
-  if (!result.changedFiles.includes('index.html')) return Boolean(authoredRevision && authoredRevision === args.expectedRevision);
-  // Semantic edits report the changed entry without a full file payload.
-  const entry = Array.isArray(args.files) && args.files.find(file => file?.path === 'index.html');
-  return !entry || (typeof entry.content === 'string' && entry.content.trim().length > 0);
+  // Preview may follow edits to individual scenes. Saved delivery still requires the entry.
+  const compositions = result.changedFiles.filter(path =>
+    path === 'index.html' || (includeScenes && typeof path === 'string' && path.endsWith('.html')));
+  if (!compositions.length) return Boolean(authoredRevision && authoredRevision === args.expectedRevision);
+  return compositions.some(path => {
+    // Semantic edits report the changed composition without a full file payload.
+    const entry = Array.isArray(args.files) && args.files.find(file => file?.path === path);
+    return !entry || (typeof entry.content === 'string' && entry.content.trim().length > 0);
+  });
 }
 
 /** A request can have multiple calls (polling, retries) but only its original job establishes the role. */

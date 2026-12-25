@@ -1,6 +1,6 @@
 import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
-import { legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
+import { MODEL_HUB_LOCALES, legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
 import { copyPresentationParams, isWorkspaceSettingsPage } from './workspace-url.ts';
 
 /**
@@ -53,6 +53,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/model-hub',
   '/assets',
   '/brand-kit',
+  '/account',
   '/settings',
   '/mcp-setup',
   '/templates',
@@ -70,6 +71,20 @@ export const STANDALONE_SPA_PREFIXES = SPA_ROUTE_PREFIXES.filter(
 );
 
 const NON_SPA_FILE_EXTENSION = /\.(?:js|mjs|cjs|ts|tsx|jsx|css|map|json|html|htm|svg|png|jpe?g|webp|gif|ico|woff2?|ttf|eot|mp4|webm|mov|m4a|mp3|wav|txt|md|ya?ml|xml|zip|tgz|pdf)$/i;
+const WORKFLOW_APP_SLUG_SEGMENT = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+const WORKFLOW_APP_LOCALE_SEGMENTS = new Set([
+  ...MODEL_HUB_LOCALES.map(locale => locale.toLowerCase()),
+  'zh',
+]);
+
+function isWorkflowAppsSpaPath(normalized: string): boolean {
+  if (normalized === '/apps') return true;
+  const match = /^\/apps\/([^/]+)$/.exec(normalized);
+  if (!match) return false;
+  const slug = decodeSegment(match[1]);
+  if (!WORKFLOW_APP_SLUG_SEGMENT.test(slug)) return false;
+  return !WORKFLOW_APP_LOCALE_SEGMENTS.has(slug.toLowerCase());
+}
 
 function normalizePathname(pathname: string): string {
   if (!pathname || pathname === '/') return '/';
@@ -201,6 +216,7 @@ export function isSpaRoutePath(pathname: string): boolean {
   if (isReservedBackendPath(normalized)) return false;
   if (NON_SPA_FILE_EXTENSION.test(normalized)) return false;
   if (parseLocalizedModelHubPath(pathname)) return true;
+  if (isWorkflowAppsSpaPath(normalized)) return true;
   return SPA_ROUTE_PREFIXES.some(prefix => prefix !== '/' && matchesPrefix(normalized, prefix));
 }
 
@@ -217,6 +233,7 @@ export function isStandaloneSpaPath(
   const normalized = normalizePathname(pathname);
   if (normalized === '/') return isWorkspaceSettingsPage(search, hash, capabilities);
   if (parseLocalizedModelHubPath(pathname)) return true;
+  if (isWorkflowAppsSpaPath(normalized)) return true;
   if (matchesPrefix(normalized, '/editor')) return false;
   const bookmark = gameBookmark(pathname);
   if (bookmark) return !bookmark.path.startsWith('/editor/');
@@ -375,6 +392,10 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
           query.set('page', 'scenarios');
         }
         break;
+      case 'apps':
+        query.set('page', 'apps');
+        if (second && !query.has('appSlug')) query.set('appSlug', second);
+        break;
       case 'game': {
         query.set('page', 'game');
         const legacyGameId = query.get('id');
@@ -412,6 +433,10 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
       case 'brand-kit':
         query.set('page', 'brand-kit');
         if (second && !query.has('kit')) query.set('kit', second);
+        break;
+      case 'account':
+        query.set('page', 'settings');
+        if (!query.has('section')) query.set('section', second === 'subscription' ? 'subscription' : 'account');
         break;
       case 'settings':
         query.set('page', 'settings');

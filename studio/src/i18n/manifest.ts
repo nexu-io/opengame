@@ -73,6 +73,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/mcp-tools-ui.json', namespace: 'mcp' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/mcp-migration-ui.json', namespace: 'mcp' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/assets-ui.json', namespace: 'assets' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/workflow-apps-ui.json', namespace: 'assets' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/model-preview-ui.json', namespace: 'model-hub' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-asset-preview-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/tiled-preview-ui.json', namespace: 'editor' },
@@ -130,7 +131,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   // The chat viewer and the editor both offer recovery of unsaved changes.
   'Unsaved changes', 'Discard changes',
   // The top-bar feedback dialog shares these labels with lazy feature modules.
-  'Bilibili', 'Sending…',
+  'Bilibili', 'Other', 'Sending…',
   // Shared by the Design Studio and image creation pickers.
   'Auto (Recommended)',
   'Uses {model}',
@@ -465,6 +466,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Upgrade (generation offer)',
   'Upgrade to Plus',
   'Upgrade to Plus (subscription offer)',
+  'Upload files',
   'Upload files…',
   'Use a Bearer token to connect external MCP Agents or evaluation runners when OAuth 2.1 is unavailable.',
   'Use a project name with 1–100 characters.',

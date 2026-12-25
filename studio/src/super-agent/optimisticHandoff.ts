@@ -1,4 +1,5 @@
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { canAlignTvPrompt } from '../../../shared/super-agent-choice-card';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import type {
   SuperAgentChat,
@@ -86,8 +87,12 @@ export function buildAutoSendTurnPayload(params: {
   turn: SuperAgentTurnInput;
 } {
   const { payload, handoffAttachments, reuse, existingChatId, selection, turnModel, permissionMode } = params;
+  const hidden = payload.hiddenInstructions?.trim();
+  const requiresDirect = payload.mode === 'tv'
+    ? !canAlignTvPrompt(payload.prompt, hidden) || payload.supportsChoiceCard !== true
+    : Boolean(hidden);
   const handoffTrack: SuperAgentInteractionTrack =
-    reuse || existingChatId || payload.initialArtifact || handoffAttachments.length > 0 || payload.hiddenInstructions?.trim()
+    reuse || existingChatId || payload.initialArtifact || handoffAttachments.length > 0 || requiresDirect
       ? 'direct'
       : (payload.interactionTrack ?? 'direct');
   const handoffSupportsChoiceCard = handoffTrack === 'creative-align' && payload.supportsChoiceCard === true;
@@ -98,12 +103,12 @@ export function buildAutoSendTurnPayload(params: {
   const turn: SuperAgentTurnInput = {
     requestId,
     text: payload.prompt,
-    ...(payload.hiddenInstructions?.trim() ? { hiddenInstructions: payload.hiddenInstructions.trim() } : {}),
+    ...(hidden ? { hiddenInstructions: hidden } : {}),
     ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
     ...(payload.mode ? { mode: payload.mode } : {}),
     ...(existingChatId ? {
       followUpBehavior: 'queue' as const,
-      ...(!reuse?.threadId
+      ...((reuse ? reuse.runtimeId === PILOT_RUNTIME_ID && !reuse.threadId : selection.runtimeId === PILOT_RUNTIME_ID)
         ? { model: selection.runtimeId === PILOT_RUNTIME_ID ? effectiveTurnModel : 'default' }
         : {}),
     } : {

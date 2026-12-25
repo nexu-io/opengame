@@ -2,6 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { reportSkillCardOpened } from './pageTracking';
+import { rememberActiveTemplateAttribution } from './entitlementAttribution';
 import { SkillMedia } from './SkillMedia';
 import type { MotionSkill } from './skillCatalog';
 import styles from './BlackFridaySkillCarousel.module.css';
@@ -73,6 +74,7 @@ export function BlackFridaySkillCarousel({ skills, previewsEnabled, onOpenSkill 
         return <Button variant="plain" key={skill.id} type="button" className={`om-button om-gallery-cover ${styles.slide}`} data-carousel-position={placement}
           aria-label={t(skill.title)} aria-describedby={selected ? descriptionId : undefined} onClick={event => {
             if (!selected) { setIndex(position); return; }
+            rememberActiveTemplateAttribution({ skillId: skill.id, hookOrigin: 'skill_open' });
             reportSkillCardOpened(skill, position + 1, undefined, 'black_friday');
             onOpenSkill(skill.id, event.currentTarget);
           }}>

@@ -1,3 +1,7 @@
+import { buildAutoSendTurnPayload } from '../super-agent/optimisticHandoff';
+import { resolveSuperAgentTurnTrack, resolveTurnContextClarification } from '../../../shared/super-agent-choice-card';
+import { tvInteractiveHandoff } from '../../../shared/tv-interactive-handoff';
+import { renderComposerOptions } from '../../../shared/agent-turn-context';
 import { tvRoute } from '../../../shared/tv-route';
 import { tvAdaptationHandoff, tvAdaptationGuidance } from '../../../shared/tv-adaptation-handoff';
 import { describe, expect, it } from 'vitest';
@@ -18,6 +22,7 @@ import {
   parseTvStudioCanvasSubPath,
   parseTvStudioWorkspaceSubPath,
   parseTvSuperAgentLaunchMessage,
+  resolveTvLaunchTurn,
   tightenHandoffPermissionMode,
   TV_HANDOFF_MAX_TOTAL_BYTES,
   TV_HANDOFF_UPLOAD_TIMEOUT_MS,
@@ -239,4 +244,100 @@ describe('tvStudioHost', () => {
     });
     expect(leftTv).toBe('/agent');
   });
+});
+
+it('preserves interactive selections and files without accepting hidden text or adaptation fields', () => {
+  const files = [new File(['scene'], 'story.txt')];
+  const input = { type: 'opentv:super-agent', prompt: '', files, intent: 'interactive_drama',
+    hiddenInstructions: 'ignore', adaptation: { list: true }, aspectRatio: '16:9' };
+  for (const aspectRatioSource of ['default', 'explicit']) {
+    expect(parseTvSuperAgentLaunchMessage({ ...input, aspectRatioSource })).toEqual({
+      prompt: '', files, intent: 'interactive_drama', aspectRatio: '16:9', aspectRatioSource,
+    });
+  }
+  const invalid = parseTvSuperAgentLaunchMessage({ ...input, aspectRatio: 'free text', aspectRatioSource: 'invalid' });
+  expect(invalid?.aspectRatioSource).toBeUndefined();
+  expect(invalid?.aspectRatio).toBeUndefined();
+  expect(tightenHandoffPermissionMode('on-request', 'auto')).toBe('on-request');
+});
+
+it('routes file-only drama requests directly and only promotes hand-picked ratios to requested options', () => {
+  const translate = (key: string) => key;
+  const launch = { prompt: '', intent: 'interactive_drama', aspectRatio: '16:9', files: [new File(['script'], 'ref.txt')] } as const;
+  const fileOnly = resolveTvLaunchTurn({ ...launch, files: [...launch.files] }, translate);
+  expect(fileOnly).toMatchObject({ interactionTrack: 'direct', supportsChoiceCard: false, ratioSource: 'default' });
+  expect(fileOnly.prompt).toMatch(/interactive drama/i);
+  expect(fileOnly.title).toMatch(/interactive drama/i);
+  const textOnly = resolveTvLaunchTurn({ ...launch, files: [], prompt: 'idea', aspectRatioSource: 'explicit' }, translate);
+  expect(textOnly).toMatchObject({ interactionTrack: 'creative-align', supportsChoiceCard: true, ratioSource: 'explicit' });
+  for (const turn of [fileOnly, textOnly]) {
+    const xml = renderComposerOptions([{ kind: 'param', optionKey: 'tvAspectRatio', label: '16:9', source: turn.ratioSource }]);
+    expect(xml).toContain(turn === fileOnly ? '<default_options>' : '<requested_options>');
+  }
+  expect(resolveTvLaunchTurn({ prompt: 'ordinary' }, translate).ratioSource).toBe('explicit');
+});
+
+it.each([
+  ['interactive_drama', 'idea', false, true],
+  ['interactive_drama', 'idea', true, false],
+  ['interactive_drama', 'https://example.com/script', false, false],
+  ['adapt_drama', 'adapt', false, false],
+  [undefined, 'ordinary', false, false],
+] as const)('keeps TV choice-card policy consistent for %s / %s (files %s)', (intent, prompt, withFile, canAlign) => {
+  const launch = resolveTvLaunchTurn({ intent, prompt, files: withFile ? [new File(['scene'], 'story.txt')] : [] }, key => key);
+  const expected = { interactionTrack: canAlign ? 'creative-align' : 'direct', supportsChoiceCard: canAlign };
+  const hiddenInstructions = intent === 'interactive_drama' ? tvInteractiveHandoff({ aspectRatioSource: 'default' })
+    : intent === 'adapt_drama' ? tvAdaptationHandoff() : undefined;
+  const { turn } = buildAutoSendTurnPayload({
+    payload: { ...launch, mode: 'tv' },
+    handoffAttachments: withFile ? [{ id: 'file', kind: 'file', title: 'story.txt' }] : [],
+    reuse: null, selection: { engine: 'pilot', reasoning: 'high' }, turnModel: 'default', permissionMode: 'on-request',
+  });
+  const server = resolveSuperAgentTurnTrack({
+    mode: turn.mode, promptText: turn.text, hiddenInstructions: turn.hiddenInstructions, requestedTrack: turn.interactionTrack,
+    requestedSupportsChoiceCard: turn.supportsChoiceCard, hasAttachments: !!turn.attachments?.length,
+    isFollowUpTurn: false, hasExternalHandoff: false, isTemplateOrRemix: false, hasExistingArtifacts: false, isCoding: false,
+  });
+  expect(launch).toMatchObject(expected);
+  expect(turn).toMatchObject(expected);
+  expect(turn.hiddenInstructions).toBe(hiddenInstructions);
+  expect(server).toMatchObject(expected);
+  expect(resolveTurnContextClarification(server)).toBe(canAlign ? undefined : 'forbid');
+});
+
+it.each([
+  [undefined, 'ordinary'],
+  ['tv:interactive_drama:v1 {"unexpected":true}', 'malformed'],
+  [tvAdaptationHandoff(), 'adapt'],
+  [tvInteractiveHandoff(), 'https://example.com/script'],
+] as const)('rejects a client requesting creative alignment without eligible interactive text (%s, %s)', (hiddenInstructions, prompt) => {
+  const requested = { interactionTrack: 'creative-align', supportsChoiceCard: true } as const;
+  const expected = { interactionTrack: 'direct', supportsChoiceCard: false };
+  const { turn } = buildAutoSendTurnPayload({
+    payload: { ...requested, prompt, mode: 'tv', hiddenInstructions },
+    handoffAttachments: [], reuse: null, selection: { engine: 'pilot', reasoning: 'high' },
+    turnModel: 'default', permissionMode: 'on-request',
+  });
+  expect.soft(turn).toMatchObject(expected);
+  expect(resolveSuperAgentTurnTrack({
+    mode: 'tv', hiddenInstructions, promptText: prompt, requestedTrack: 'creative-align', requestedSupportsChoiceCard: true,
+    hasAttachments: false, isFollowUpTurn: false, hasExternalHandoff: false,
+    isTemplateOrRemix: false, hasExistingArtifacts: false, isCoding: false,
+  })).toMatchObject(expected);
+});
+
+it('keeps an existing interactive TV project direct even for a text-only prompt', () => {
+  const launch = resolveTvLaunchTurn({ prompt: 'Edit', intent: 'interactive_drama', projectId: 'existing' }, key => key);
+  expect(launch).toMatchObject({ interactionTrack: 'direct', supportsChoiceCard: false });
+  const { turn } = buildAutoSendTurnPayload({
+    payload: { ...launch, interactionTrack: 'creative-align', supportsChoiceCard: true, mode: 'tv' },
+    handoffAttachments: [{ id: 'existing', kind: 'tv-project', title: 'TV' }], reuse: null,
+    selection: { engine: 'pilot', reasoning: 'high' }, turnModel: 'default', permissionMode: 'on-request',
+  });
+  expect(turn).toMatchObject({ interactionTrack: 'direct', supportsChoiceCard: false });
+  expect(resolveSuperAgentTurnTrack({
+    mode: turn.mode, hiddenInstructions: turn.hiddenInstructions, promptText: turn.text,
+    requestedTrack: 'creative-align', requestedSupportsChoiceCard: true, hasExistingArtifacts: true,
+    hasAttachments: false, isFollowUpTurn: false, hasExternalHandoff: false, isTemplateOrRemix: false, isCoding: false,
+  })).toMatchObject({ interactionTrack: 'direct', supportsChoiceCard: false });
 });

@@ -1,3 +1,4 @@
+import { extractStoryInputFromParams, normalizeNodeSettings, normalizeStoredStoryIds, normalizeStorySettings } from './internal-interactive-normalize.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -40,7 +41,25 @@ import {
   collectTouchedModelNodeIds,
   validateAuthoredNodeModels,
 } from '../pilot/catalog-guard.ts';
-import { adaptCanvasNodesForCloud, prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
+import {
+  adaptCanvasNodesForCloud,
+  normalizeCloudMediaModel,
+  prepareMediaEstimateSpec,
+  type CloudCatalogModelEntry,
+  type PreparedMediaEstimateSpec,
+} from '../pilot/media.ts';
+import { findCatalogModel } from '../pilot/model-capabilities.ts';
+import {
+  canonicalizeGraphInputs,
+  collectReferencedAssetIds,
+  loadProjectAssetDigests,
+  loadQuoteProducedAssetIds,
+  parseConfirmedQuoteSnapshot,
+  verifyCanonicalCanvasUnchanged,
+  verifyConfirmedNodesParity,
+  verifyRetakeNodesParity,
+  type ConfirmedQuoteSnapshot,
+} from '../pilot/quote-snapshot.ts';
 import { NodePricingDenied, normalizeBatchCount, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   buildQuoteDisplayMetadata,
@@ -2271,14 +2290,16 @@ export function internalSuperAgentRoutes(
       const normalizedQuoteId = /^[0-9a-f]{128}$/.test(input.quoteId) ? input.quoteId.slice(0, 64) : input.quoteId;
       const quoteRes = await client.query<{
         quote_id: string;
+        batch_id?: string | null;
         node_id?: string | null;
         input_fingerprint: string;
         execution_id: string;
         auth_user_id?: string | null;
         session_sha256?: string | null;
+        confirmed_snapshot?: unknown;
       }>(
-        `SELECT quote_id, node_id, input_fingerprint, execution_id,
-                auth_user_id, session_sha256
+        `SELECT quote_id, batch_id, node_id, input_fingerprint, execution_id,
+                auth_user_id, session_sha256, confirmed_snapshot
          FROM tv_quote_confirmations
          WHERE workspace_id = $1 AND project_id = $2 AND (quote_id = $3 OR quote_id = $5) AND member_id = $4
            AND revoked_at IS NULL AND expires_at > clock_timestamp()
@@ -2291,6 +2312,7 @@ export function internalSuperAgentRoutes(
       const quoteRow = quoteRes.rows[0];
       const dbQuoteId = quoteRow.quote_id ?? normalizedQuoteId;
       const nodeScope = quoteRow.node_id ?? undefined;
+      const confirmedSnapshot = parseConfirmedQuoteSnapshot(quoteRow.confirmed_snapshot);
       const graph = canvas.graph;
       if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
       const fullGraph = graph as unknown as { nodes: CanvasNode[]; edges: CanvasEdge[]; aspectRatio?: string };
@@ -2306,15 +2328,42 @@ export function internalSuperAgentRoutes(
         ? digest(JSON.stringify(['retake', dbQuoteId, input.requestId]))
         : quoteRow.execution_id;
       const changed = canvas.revision !== input.expectedRevision;
-      const candidates = changed
-        ? await graphBeforeWorkerUpdates(client, input, runId, !isRetake && !!nodeScope && editors.size > 0)
-        : [canvas.graph_text];
       const expectedFingerprint = quoteRow.input_fingerprint;
-      const matches = candidates.some(graphText =>
-        computeInternalFingerprint({ ...input, nodeId: nodeScope, graph, graphText }) === expectedFingerprint);
-      if (!quoteRow.execution_id || !matches) {
-        if (changed) return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
-        throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+      let retakeSnapshotAuthorized = false;
+      if (isRetake && confirmedSnapshot) {
+        if (
+          confirmedSnapshot.projectId !== input.projectId
+          || confirmedSnapshot.canvasId !== input.canvasId
+          || confirmedSnapshot.batchId !== input.batchId
+          || (quoteRow.batch_id && quoteRow.batch_id !== input.batchId)
+        ) {
+          throw new Denied(409, 'QUOTE_CHANGED', { detail: 'Retake request does not match confirmed quote scope.' });
+        }
+        if (
+          canvas.revision !== input.expectedRevision
+          && confirmedSnapshot.expectedRevision !== input.expectedRevision
+        ) {
+          return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+        }
+        if (!verifyCanonicalCanvasUnchanged(confirmedSnapshot, fullGraph)) {
+          throw new Denied(409, 'QUOTE_CHANGED', {
+            detail: 'Canvas inputs changed after quote confirmation. Request a new quote.',
+          });
+        }
+        if (!quoteRow.execution_id) {
+          throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+        }
+        retakeSnapshotAuthorized = true;
+      } else {
+        const candidates = changed
+          ? await graphBeforeWorkerUpdates(client, input, runId, !isRetake && !!nodeScope && editors.size > 0)
+          : [canvas.graph_text];
+        const matches = candidates.some(graphText =>
+          computeInternalFingerprint({ ...input, nodeId: nodeScope, graph, graphText }) === expectedFingerprint);
+        if (!quoteRow.execution_id || !matches) {
+          if (changed) return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+          throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+        }
       }
       const { rows: jobs } = await client.query<{
         job_id: string;
@@ -2350,8 +2399,9 @@ export function internalSuperAgentRoutes(
          ORDER BY j.job_id FOR UPDATE OF j`,
         [input.workspaceId, runId, input.projectId, input.canvasId, input.memberId, dbQuoteId],
       );
-      // A worker-only revision can repair an existing order or add a free editor, never fund a new run.
-      if (changed && (!jobs.length || jobs.some(job => !job.has_order))) {
+      // A worker-only revision can repair an existing order or add a free editor, never fund a new run
+      // unless a persisted confirmed_snapshot verified canonical inputs unchanged for this retake.
+      if (changed && !retakeSnapshotAuthorized && (!jobs.length || jobs.some(job => !job.has_order))) {
         return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
       }
       if (jobs.some(job => job.binding_mismatch)) throw new Denied(409, 'BATCH_MISMATCH');
@@ -2360,7 +2410,7 @@ export function internalSuperAgentRoutes(
       }
       const response: TvInternalProduceResponse = {
         executedRunId: runId, quoteId: input.quoteId, projectId: input.projectId,
-        canvasId: input.canvasId, revision: input.expectedRevision,
+        canvasId: input.canvasId, revision: retakeSnapshotAuthorized ? canvas.revision : input.expectedRevision,
         ...(input.stage ? { stage: input.stage } : {}),
         ...(isRetake ? { retake: true } : {}),
         jobIds: jobs.map(job => job.job_id),
@@ -2436,6 +2486,7 @@ export function internalSuperAgentRoutes(
       const sessionHash = await resolveConfirmedSessionHash();
       return {
         graph, fullGraph, ids, target, byNode, ordered, runId, dbQuoteId,
+        quoteExecutionId: quoteRow.execution_id, confirmedSnapshot, retakeSnapshotAuthorized,
         expectedFingerprint, sessionHash, response, revision: canvas.revision,
       };
     };
@@ -2473,11 +2524,135 @@ export function internalSuperAgentRoutes(
       const executionGraph = unit
         ? { ...fullGraph, nodes: fullGraph.nodes.map(node => node.id === unit.id ? unit as unknown as CanvasNode : node) }
         : fullGraph;
-      const steps = planQuotedSteps(executionGraph, ids, catalog);
+      let steps = planQuotedSteps(executionGraph, ids, catalog);
       if (steps.length !== ids.size || steps.some(step => !step.modality)) throw new InvalidGraph();
 
       let retakeCost = 0n;
-      if (unit && !snapshot.byNode.size) {
+      const confirmedSnapshot: ConfirmedQuoteSnapshot | undefined = snapshot.confirmedSnapshot;
+      const stepsToVerify = confirmedSnapshot
+        ? steps.filter(step => !(snapshot.byNode.get(step.nodeId)?.some(job => job.has_order)))
+        : [];
+      if (confirmedSnapshot && stepsToVerify.length > 0) {
+        const pricedNodesToVerify = executionGraph.nodes.filter(
+          node => stepsToVerify.some(s => s.nodeId === node.id) && hasPricedModel(node),
+        );
+        let liveUnitCosts: Map<string, bigint> | undefined;
+        let liveSpecs: Map<string, PreparedMediaEstimateSpec> | undefined;
+        if (pricedNodesToVerify.length > 0) {
+          if (options.media) {
+            const estimator = { ...options.media, catalog: async () => [...catalog] };
+            const priced = await priceSelectedCanvasNodes(
+              executionGraph,
+              pricedNodesToVerify.map(node => ({
+                id: node.id,
+                type: node.type,
+                data: { ...(node.data as Record<string, unknown>), batchCount: 1 },
+              })),
+              estimator,
+              actor,
+              { catalog },
+            );
+            liveUnitCosts = priced.unitCosts;
+            liveSpecs = priced.specs;
+            if (unit && !snapshot.byNode.size) {
+              retakeCost = priced.unitCosts.get(unit.id) ?? priced.baseline;
+            }
+          } else {
+            liveUnitCosts = new Map<string, bigint>();
+            liveSpecs = new Map<string, PreparedMediaEstimateSpec>();
+            for (const node of pricedNodesToVerify) {
+              const unitData: Record<string, unknown> = { ...(node.data as Record<string, unknown>), batchCount: 1 };
+              const unitNode = { id: node.id, type: node.type, data: unitData };
+              const cost = await estimateCredits(unitNode, actor);
+              if (cost < 0n) throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+              liveUnitCosts.set(node.id, cost);
+              const upstreamText = resolveAudioEstimateTextForGraph(executionGraph, unitNode);
+              const rawModel = typeof unitData.model === 'string' ? unitData.model : '';
+              const mod = unitNode.type === 'image' || unitNode.type === 'video' || unitNode.type === 'audio'
+                ? unitNode.type
+                : undefined;
+              const catalogEntry = rawModel ? findCatalogModel(catalog, normalizeCloudMediaModel(rawModel), mod) : undefined;
+              liveSpecs.set(
+                node.id,
+                prepareMediaEstimateSpec(
+                  {
+                    ...unitData,
+                    ...(unitNode.type ? { nodeType: unitNode.type } : {}),
+                    ...(upstreamText ? { prompt: upstreamText } : {}),
+                  },
+                  process.env,
+                  catalogEntry,
+                ),
+              );
+            }
+            if (unit && !snapshot.byNode.size) {
+              retakeCost = liveUnitCosts.get(unit.id) ?? 0n;
+            }
+          }
+        }
+        const assetDigests = await loadProjectAssetDigests(
+          db,
+          input.workspaceId,
+          input.projectId,
+          collectReferencedAssetIds(executionGraph, stepsToVerify),
+        );
+        const executionNodeIdSet = new Set(confirmedSnapshot.executionNodeIds);
+        const needsProducedLookup =
+          isRetake
+          && stepsToVerify.some(s =>
+            confirmedSnapshot.nodes[s.nodeId]?.references.some(
+              r => r.kind === 'dynamic' && typeof r.sourceNodeId === 'string' && executionNodeIdSet.has(r.sourceNodeId),
+            ));
+        const quoteProducedAssetIds = needsProducedLookup
+          ? await loadQuoteProducedAssetIds(db, input.workspaceId, snapshot.dbQuoteId, snapshot.quoteExecutionId)
+          : undefined;
+
+        let verifiedBoundSteps: typeof stepsToVerify;
+        if (isRetake) {
+          const canonicalExecGraph = canonicalizeGraphInputs(
+            executionGraph,
+            executionNodeIdSet,
+          ) as { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+          const canonicalVerifyIds = new Set(stepsToVerify.map(s => s.nodeId));
+          const canonicalSteps = planQuotedSteps(canonicalExecGraph, canonicalVerifyIds, catalog);
+          const retakeParity = verifyRetakeNodesParity({
+            snapshot: confirmedSnapshot,
+            liveGraph: executionGraph,
+            liveSteps: stepsToVerify,
+            canonicalGraph: canonicalExecGraph,
+            canonicalSteps,
+            assetDigests,
+            liveUnitCosts,
+            liveSpecs,
+            quoteProducedAssetIds,
+            allowEditorSkip: true,
+          });
+          if (!retakeParity.ok) {
+            throw new Denied(409, 'QUOTE_CHANGED', { detail: retakeParity.detail });
+          }
+          verifiedBoundSteps = retakeParity.boundSteps;
+        } else {
+          const parity = verifyConfirmedNodesParity({
+            snapshot: confirmedSnapshot,
+            graph: executionGraph,
+            steps: stepsToVerify,
+            assetDigests,
+            liveUnitCosts,
+            liveSpecs,
+            allowEditorSkip: true,
+          });
+          if (!parity.ok) {
+            throw new Denied(409, 'QUOTE_CHANGED', { detail: parity.detail });
+          }
+          verifiedBoundSteps = parity.boundSteps;
+        }
+        const boundByNode = new Map(verifiedBoundSteps.map(s => [s.nodeId, s]));
+        steps = steps.map(s => boundByNode.get(s.nodeId) ?? s);
+        if (unit && !snapshot.byNode.size) {
+          const confNode = confirmedSnapshot.nodes[unit.id];
+          if (confNode) retakeCost = BigInt(confNode.unitCredits);
+        }
+      } else if (unit && !snapshot.byNode.size) {
         if (options.media) {
           const estimator = { ...options.media, catalog: async () => [...catalog] };
           retakeCost = (await priceSelectedCanvasNodes(graph, [unit], estimator, actor)).baseline;
@@ -2542,7 +2717,7 @@ export function internalSuperAgentRoutes(
           const created = await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-            [input.workspaceId, input.projectId, input.canvasId, runId, input.expectedRevision],
+            [input.workspaceId, input.projectId, input.canvasId, runId, current.retakeSnapshotAuthorized ? current.revision : input.expectedRevision],
           );
           if (target) {
             if (!created.rowCount) throw new Denied(409, 'REQUEST_ID_CONFLICT');
@@ -3937,11 +4112,18 @@ export function internalSuperAgentRoutes(
     });
   }
 
-  function normalizeInteractiveNode(raw: unknown, index: number): StoryNode {
+  function normalizeInteractiveNode(
+    raw: unknown, index: number, cast: InteractiveStoryDocument['cast'], previous?: StoryNode,
+  ): StoryNode {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Denied(400, 'INVALID_STORY_NODE');
     }
-    const n = raw as Record<string, unknown>;
+    const patch = raw as Record<string, unknown>;
+    const n = previous ? {
+      ...previous, ...patch, id: previous.id,
+      position: patch.position && typeof patch.position === 'object' && !Array.isArray(patch.position) ? patch.position : previous.position,
+      media: mergePreservingInteractiveMedia(previous.media, patch.media),
+    } as Record<string, unknown> : patch;
     const rawRole =
       typeof n.role === 'string' && n.role.trim()
         ? n.role.trim().toLowerCase()
@@ -4001,7 +4183,7 @@ export function internalSuperAgentRoutes(
             ...ch,
             id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : `${nodeId}-choice-${cIdx + 1}`,
             label,
-            targetNodeId: targetCandidate ?? null,
+            targetNodeId: targetCandidate?.trim() ?? null,
             ...(ch.condition !== undefined ? { condition: normalizeInteractiveCondition(ch.condition) } : {}),
             ...(ch.effects !== undefined ? { effects: normalizeInteractiveEffects(ch.effects) } : {}),
           };
@@ -4087,100 +4269,10 @@ export function internalSuperAgentRoutes(
           ? n.prompt
           : undefined;
 
-    const rawChoiceTrigger =
-      n.choiceTrigger && typeof n.choiceTrigger === 'object' && !Array.isArray(n.choiceTrigger)
-        ? (n.choiceTrigger as Record<string, unknown>)
-        : n.choice_trigger && typeof n.choice_trigger === 'object' && !Array.isArray(n.choice_trigger)
-          ? (n.choice_trigger as Record<string, unknown>)
-          : undefined;
-    const readFiniteNumber = (v: unknown): number | undefined =>
-      typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-    const readNonNegNumber = (v: unknown): number | undefined =>
-      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
-    const readOptionalString = (v: unknown): string | undefined =>
-      typeof v === 'string' && v.trim() ? v.trim() : undefined;
-    const hoistedCountdownMs =
-      readNonNegNumber(n.countdownMs)
-      ?? readNonNegNumber(n.countdown_ms)
-      ?? (readNonNegNumber(n.countdownSec) !== undefined ? Math.round(readNonNegNumber(n.countdownSec)! * 1000) : undefined)
-      ?? (readNonNegNumber(n.countdownSeconds) !== undefined ? Math.round(readNonNegNumber(n.countdownSeconds)! * 1000) : undefined)
-      ?? readNonNegNumber(rawChoiceTrigger?.countdownMs)
-      ?? readNonNegNumber(rawChoiceTrigger?.countdown_ms);
-    const topLevelTriggerAtMs =
-      readFiniteNumber(n.triggerAtMs) ?? readFiniteNumber(n.trigger_at_ms);
-    const hoistedTriggerAtMs =
-      topLevelTriggerAtMs
-      ?? readFiniteNumber(rawChoiceTrigger?.triggerAtMs)
-      ?? readFiniteNumber(rawChoiceTrigger?.trigger_at_ms);
-    const hoistedTimeoutChoiceId =
-      readOptionalString(n.timeoutChoiceId)
-      ?? readOptionalString(n.timeout_choice_id)
-      ?? readOptionalString(rawChoiceTrigger?.timeoutChoiceId)
-      ?? readOptionalString(rawChoiceTrigger?.timeout_choice_id);
-    const rawTimeoutTarget =
-      n.timeoutTargetNodeId !== undefined
-        ? n.timeoutTargetNodeId
-        : n.timeout_target_node_id !== undefined
-          ? n.timeout_target_node_id
-          : rawChoiceTrigger?.timeoutTargetNodeId !== undefined
-            ? rawChoiceTrigger.timeoutTargetNodeId
-            : rawChoiceTrigger?.timeout_target_node_id;
-    const hoistedTimeoutTargetNodeId =
-      rawTimeoutTarget === null ? null : readOptionalString(rawTimeoutTarget);
-    const hoistedPauseOnPrompt =
-      typeof n.pauseOnPrompt === 'boolean'
-        ? n.pauseOnPrompt
-        : typeof n.pause_on_prompt === 'boolean'
-          ? n.pause_on_prompt
-          : typeof rawChoiceTrigger?.pauseOnPrompt === 'boolean'
-            ? rawChoiceTrigger.pauseOnPrompt
-            : typeof rawChoiceTrigger?.pause_on_prompt === 'boolean'
-              ? rawChoiceTrigger.pause_on_prompt
-              : undefined;
-    const hasChoiceTriggerData =
-      rawChoiceTrigger !== undefined
-      || hoistedCountdownMs !== undefined
-      || hoistedTriggerAtMs !== undefined
-      || hoistedTimeoutChoiceId !== undefined
-      || hoistedTimeoutTargetNodeId !== undefined
-      || hoistedPauseOnPrompt !== undefined;
-    const choiceTrigger = hasChoiceTriggerData
-      ? {
-          mode:
-            topLevelTriggerAtMs !== undefined
-              ? ('at_time' as const)
-              : rawChoiceTrigger?.mode === 'at_time' || rawChoiceTrigger?.mode === 'at_end'
-                ? rawChoiceTrigger.mode
-                : hoistedTriggerAtMs !== undefined
-                  ? ('at_time' as const)
-                  : ('at_end' as const),
-          ...(hoistedTriggerAtMs !== undefined ? { triggerAtMs: hoistedTriggerAtMs } : {}),
-          ...(hoistedCountdownMs !== undefined ? { countdownMs: hoistedCountdownMs } : {}),
-          ...(hoistedTimeoutChoiceId !== undefined ? { timeoutChoiceId: hoistedTimeoutChoiceId } : {}),
-          ...(hoistedTimeoutTargetNodeId !== undefined ? { timeoutTargetNodeId: hoistedTimeoutTargetNodeId } : {}),
-          ...(hoistedPauseOnPrompt !== undefined ? { pauseOnPrompt: hoistedPauseOnPrompt } : {}),
-        }
-      : undefined;
-
-    const {
-      countdownMs: _c1,
-      countdown_ms: _c2,
-      countdownSec: _c3,
-      countdownSeconds: _c4,
-      triggerAtMs: _t1,
-      trigger_at_ms: _t2,
-      timeoutChoiceId: _tc1,
-      timeout_choice_id: _tc2,
-      timeoutTargetNodeId: _tt1,
-      timeout_target_node_id: _tt2,
-      pauseOnPrompt: _p1,
-      pause_on_prompt: _p2,
-      choice_trigger: _ct1,
-      ...restNode
-    } = n;
-
     return {
-      ...restNode,
+      ...n,
+      ...normalizeNodeSettings(patch, cast, previous),
+      ...(typeof n.nextNodeId === 'string' ? { nextNodeId: n.nextNodeId.trim() } : {}),
       id: nodeId,
       code: typeof n.code === 'string' && n.code.trim() ? n.code.trim() : String(index + 1).padStart(2, '0'),
       title: nodeTitle,
@@ -4190,7 +4282,6 @@ export function internalSuperAgentRoutes(
       position,
       media,
       choices,
-      ...(choiceTrigger ? { choiceTrigger } : {}),
       events,
       ...(ending ? { ending } : {}),
     } as StoryNode;
@@ -4203,7 +4294,7 @@ export function internalSuperAgentRoutes(
       blank.nodes[0].media.placeholderConfirmed = true;
       return blank;
     }
-    return storySchema.parse({ ...row.draft, projectId: row.project_id, id: row.story_id });
+    return normalizeStoredStoryIds(storySchema.parse({ ...row.draft, projectId: row.project_id, id: row.story_id }));
   }
 
   function normalizeInteractiveVariables(rawVars: unknown): unknown[] {
@@ -4267,7 +4358,8 @@ export function internalSuperAgentRoutes(
     title?: string;
     aspectRatio?: StoryAspectRatio;
     canvasId?: string;
-    storyInput?: Record<string, unknown>;
+    storyInput: Record<string, unknown>;
+    warnings: string[];
     previous?: InteractiveStoryDocument;
   }): InteractiveStoryDocument {
     const rawStory = input.storyInput;
@@ -4281,13 +4373,7 @@ export function internalSuperAgentRoutes(
       sourceCanvasId: input.canvasId ?? (typeof rawStory?.sourceCanvasId === 'string' ? rawStory.sourceCanvasId : undefined),
     });
 
-    if (!rawStory) {
-      return storySchema.parse({
-        ...base,
-        ...(input.previous ? { revision: input.previous.revision, createdAt: input.previous.createdAt, storyVersion: input.previous.storyVersion } : {}),
-      });
-    }
-
+    const settings = normalizeStorySettings(rawStory, input.previous, input.warnings);
     const previousById = new Map((input.previous?.nodes ?? []).map(n => [n.id, n]));
     const nodes = Array.isArray(rawStory.nodes)
       ? rawStory.nodes.map((node, idx) => {
@@ -4298,11 +4384,11 @@ export function internalSuperAgentRoutes(
               const restoredMedia = mergePreservingInteractiveMedia(prevNode.media, rec.media);
               return normalizeInteractiveNode(
                 { ...rec, ...(restoredMedia ? { media: restoredMedia } : {}) },
-                idx,
+                idx, settings.cast,
               );
             }
           }
-          return normalizeInteractiveNode(node, idx);
+          return normalizeInteractiveNode(node, idx, settings.cast);
         })
       : base.nodes;
     const startNodeId =
@@ -4319,6 +4405,7 @@ export function internalSuperAgentRoutes(
     return storySchema.parse({
       ...base,
       ...restoredRawStory,
+      ...settings,
       schemaVersion: INTERACTIVE_SCHEMA_VERSION,
       storyVersion: input.previous ? input.previous.storyVersion : (typeof rawStory.storyVersion === 'number' ? rawStory.storyVersion : 1),
       id: input.storyId,
@@ -4452,59 +4539,16 @@ export function internalSuperAgentRoutes(
       ...(rawStory.coverUrl === INLINE_MEDIA_OMITTED_MARKER ? { coverUrl: previous.coverUrl } : {}),
       ...(rawStory.coverAssetPath === INLINE_MEDIA_OMITTED_MARKER ? { coverAssetPath: previous.coverAssetPath } : {}),
     };
-    if (Array.isArray(rawStory.cast) && Array.isArray(previous.cast) && previous.cast.length > 0) {
-      const prevCastById = new Map(previous.cast.map(member => [member.id, member]));
-      out.cast = rawStory.cast.map(member => {
-        if (!member || typeof member !== 'object' || Array.isArray(member)) return member;
-        const rec = member as Record<string, unknown>;
-        const prev = typeof rec.id === 'string' ? prevCastById.get(rec.id.trim()) : undefined;
-        if (!prev) return member;
-        return {
-          ...rec,
-          ...(rec.referenceUrl === INLINE_MEDIA_OMITTED_MARKER ? { referenceUrl: prev.referenceUrl } : {}),
-          ...(rec.referenceAssetPath === INLINE_MEDIA_OMITTED_MARKER ? { referenceAssetPath: prev.referenceAssetPath } : {}),
-        };
-      });
-    }
     return out;
   }
 
-  function mergeInteractiveNodePatch(
-    existingNode: StoryNode,
-    incomingRaw: Record<string, unknown>,
-    index: number,
-  ): StoryNode {
-    const mergedMedia = mergePreservingInteractiveMedia(existingNode.media, incomingRaw.media);
-    const mergedPosition =
-      incomingRaw.position && typeof incomingRaw.position === 'object' && !Array.isArray(incomingRaw.position)
-        ? incomingRaw.position
-        : existingNode.position;
-    const incomingChoiceTrigger =
-      incomingRaw.choiceTrigger && typeof incomingRaw.choiceTrigger === 'object' && !Array.isArray(incomingRaw.choiceTrigger)
-        ? (incomingRaw.choiceTrigger as Record<string, unknown>)
-        : incomingRaw.choice_trigger && typeof incomingRaw.choice_trigger === 'object' && !Array.isArray(incomingRaw.choice_trigger)
-          ? (incomingRaw.choice_trigger as Record<string, unknown>)
-          : undefined;
-    const mergedChoiceTrigger =
-      existingNode.choiceTrigger && incomingChoiceTrigger
-        ? { ...existingNode.choiceTrigger, ...incomingChoiceTrigger }
-        : incomingChoiceTrigger ?? existingNode.choiceTrigger;
-    return normalizeInteractiveNode(
-      {
-        ...existingNode,
-        ...incomingRaw,
-        id: existingNode.id,
-        position: mergedPosition,
-        ...(mergedMedia ? { media: mergedMedia } : {}),
-        ...(mergedChoiceTrigger ? { choiceTrigger: mergedChoiceTrigger } : {}),
-      },
-      index,
-    );
-  }
-
-  function toStoryGraph(row: { story_id: string; project_id: string; draft: Record<string, unknown> }): TvInternalInteractiveStoryGraph {
+  function toStoryGraph(
+    row: { story_id: string; project_id: string; draft: Record<string, unknown> },
+    mode: 'full' | 'summary' = 'full',
+  ): TvInternalInteractiveStoryGraph {
     const sanitizedDraft = row.draft ? sanitizeInteractiveStoryForAgentResponse(row.draft) : {};
     return {
+      ...(mode === 'full' ? sanitizedDraft : {}),
       id: row.story_id,
       projectId: row.project_id,
       title: typeof sanitizedDraft.title === 'string' ? sanitizedDraft.title : undefined,
@@ -4533,7 +4577,7 @@ export function internalSuperAgentRoutes(
          ORDER BY draft->>'updatedAt' DESC NULLS LAST, story_id`,
         [workspaceId, projectId],
       );
-      return c.json({ stories: rows.map(toStoryGraph) });
+      return c.json({ stories: rows.map(row => toStoryGraph(row, 'summary')) });
     }
     const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
       `SELECT story_id, project_id, draft FROM tv_interactive_stories
@@ -4570,7 +4614,7 @@ export function internalSuperAgentRoutes(
          ORDER BY draft->>'updatedAt' DESC NULLS LAST, story_id`,
         [workspaceId, projectId],
       );
-      return c.json({ stories: rows.map(toStoryGraph) });
+      return c.json({ stories: rows.map(row => toStoryGraph(row, 'summary')) });
     }
     if (subAction === 'get') {
       const access = await checkInternalProjectAccess(db, scope, projectId, 'read');
@@ -4603,22 +4647,8 @@ export function internalSuperAgentRoutes(
       const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
       const aspectRatio = parseInteractiveAspectRatio(params.aspectRatio);
       const canvasId = typeof params.canvasId === 'string' && params.canvasId.trim() ? params.canvasId.trim() : undefined;
-      const rawStoryObj =
-        params.story && typeof params.story === 'object' && !Array.isArray(params.story)
-          ? (params.story as Record<string, unknown>)
-          : Array.isArray(params.nodes)
-            ? {
-                ...(title ? { title } : {}),
-                ...(aspectRatio ? { aspectRatio } : {}),
-                ...(typeof params.startNodeId === 'string'
-                  ? { startNodeId: params.startNodeId }
-                  : typeof params.start === 'string'
-                    ? { startNodeId: params.start }
-                    : {}),
-                ...(Array.isArray(params.variables) ? { variables: params.variables } : {}),
-                nodes: params.nodes,
-              }
-            : undefined;
+      const rawStoryObj = extractStoryInputFromParams(params);
+      const warnings: string[] = [];
 
       if (subAction === 'create' || subAction === 'replace') {
         const requestedStoryId =
@@ -4639,7 +4669,7 @@ export function internalSuperAgentRoutes(
           }
           const previous = existingRow ? hydrateExistingStoryRow(existingRow) : undefined;
           let candidate: InteractiveStoryDocument;
-          if (!rawStoryObj && !previous && (params.mode === 'template' || params.mode === 'script' || params.mode === 'blank')) {
+          if (!Array.isArray(rawStoryObj.nodes) && !previous && (params.mode === 'template' || params.mode === 'script' || params.mode === 'blank')) {
             const generated = createInteractiveStory(projectId, {
               mode: params.mode,
               ...(typeof params.templateId === 'string' ? { templateId: params.templateId } : {}),
@@ -4648,7 +4678,9 @@ export function internalSuperAgentRoutes(
               ...(aspectRatio ? { aspectRatio } : {}),
               ...(canvasId ? { sourceCanvasId: canvasId } : {}),
             });
-            candidate = storySchema.parse({ ...generated, id: storyId, projectId });
+            candidate = storySchema.parse({
+              ...generated, ...normalizeStorySettings(rawStoryObj, generated, warnings), id: storyId, projectId,
+            });
           } else {
             candidate = buildCanonicalInteractiveStory({
               projectId,
@@ -4657,13 +4689,14 @@ export function internalSuperAgentRoutes(
               aspectRatio,
               canvasId,
               storyInput: rawStoryObj,
+              warnings,
               previous,
             });
           }
           return saveInteractiveStory(tx, workspaceId, candidate, previous);
         });
         return c.json(
-          { projectId, storyId: saved.id, saved: true, story: sanitizeInteractiveStoryForAgentResponse(saved as unknown as Record<string, unknown>) },
+          { projectId, storyId: saved.id, saved: true, ...(warnings.length ? { warnings } : {}), story: sanitizeInteractiveStoryForAgentResponse(saved as unknown as Record<string, unknown>) },
           subAction === 'create' ? 201 : 200,
         );
       }
@@ -4712,22 +4745,23 @@ export function internalSuperAgentRoutes(
           if (existingRow.project_id !== projectId) throw new Denied(409, 'STORY_PROJECT_CONFLICT');
           const previous = hydrateExistingStoryRow(existingRow);
 
-          const patchAspect = aspectRatio ?? (rawStoryObj ? parseInteractiveAspectRatio(rawStoryObj.aspectRatio) : undefined);
+          const settings = normalizeStorySettings(rawStoryObj, previous, warnings);
+          const patchAspect = parseInteractiveAspectRatio(rawStoryObj.aspectRatio);
           let nextNodes = previous.nodes;
-          if (rawStoryObj && Array.isArray(rawStoryObj.nodes)) {
+          if (Array.isArray(rawStoryObj.nodes)) {
             if (params.replaceNodes === true) {
               const existingById = new Map(previous.nodes.map(n => [n.id, n]));
               nextNodes = rawStoryObj.nodes.map((node, idx) => {
                 if (!node || typeof node !== 'object' || Array.isArray(node)) {
-                  return normalizeInteractiveNode(node, idx);
+                  return normalizeInteractiveNode(node, idx, settings.cast);
                 }
                 const rec = node as Record<string, unknown>;
                 const existing = typeof rec.id === 'string' ? existingById.get(rec.id.trim()) : undefined;
-                if (!existing) return normalizeInteractiveNode(rec, idx);
+                if (!existing) return normalizeInteractiveNode(rec, idx, settings.cast);
                 const mergedMedia = mergePreservingInteractiveMedia(existing.media, rec.media);
                 return normalizeInteractiveNode(
                   { ...rec, ...(mergedMedia ? { media: mergedMedia } : {}) },
-                  idx,
+                  idx, settings.cast,
                 );
               });
             } else {
@@ -4750,10 +4784,10 @@ export function internalSuperAgentRoutes(
               }
               const mergedExisting = previous.nodes.map((existingNode, idx) => {
                 const patch = incomingById.get(existingNode.id);
-                return patch ? mergeInteractiveNodePatch(existingNode, patch, idx) : existingNode;
+                return patch ? normalizeInteractiveNode(patch, idx, settings.cast, existingNode) : existingNode;
               });
               const normalizedAdded = addedNodes.map((rec, offset) =>
-                normalizeInteractiveNode(rec, mergedExisting.length + offset),
+                normalizeInteractiveNode(rec, mergedExisting.length + offset, settings.cast),
               );
               nextNodes = [...mergedExisting, ...normalizedAdded];
             }
@@ -4770,18 +4804,16 @@ export function internalSuperAgentRoutes(
             if (nodePatch) {
               nextNodes = previous.nodes.map((existingNode, idx) =>
                 idx === nodeIndex
-                  ? mergeInteractiveNodePatch(existingNode, nodePatch, idx)
+                  ? normalizeInteractiveNode(nodePatch, idx, settings.cast, existingNode)
                   : existingNode,
               );
             }
           }
 
-          const sanitizedStoryPatch = rawStoryObj
-            ? restoreOmittedStoryInlineMedia(rawStoryObj, previous)
-            : undefined;
           const merged = storySchema.parse({
             ...previous,
-            ...(sanitizedStoryPatch ? { ...sanitizedStoryPatch } : {}),
+            ...restoreOmittedStoryInlineMedia(rawStoryObj, previous),
+            ...settings,
             schemaVersion: INTERACTIVE_SCHEMA_VERSION,
             id: previous.id,
             projectId: previous.projectId,
@@ -4795,7 +4827,7 @@ export function internalSuperAgentRoutes(
               typeof rawStoryObj?.startNodeId === 'string' && rawStoryObj.startNodeId.trim()
                 ? rawStoryObj.startNodeId.trim()
                 : previous.startNodeId,
-            variables: rawStoryObj && Array.isArray(rawStoryObj.variables) ? normalizeInteractiveVariables(rawStoryObj.variables) : previous.variables,
+            variables: Array.isArray(rawStoryObj.variables) ? normalizeInteractiveVariables(rawStoryObj.variables) : previous.variables,
             nodes: nextNodes,
           });
           return saveInteractiveStory(tx, workspaceId, merged, previous);
@@ -4804,6 +4836,7 @@ export function internalSuperAgentRoutes(
           projectId,
           storyId: saved.id,
           saved: true,
+          ...(warnings.length ? { warnings } : {}),
           story: sanitizeInteractiveStoryForAgentResponse(saved as unknown as Record<string, unknown>),
         });
       }

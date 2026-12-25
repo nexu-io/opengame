@@ -119,6 +119,10 @@ test('extractCloudShellTags pulls only allow-listed cloud meta and boot scripts'
     <meta name="description" content="ignore me">
     <script>window.__OM_IP_COUNTRY__="US";</script>
     <script>window.__OM_SOURCE_PRODUCT__="opengame";</script>
+    <script type="application/json" id="__OPENMOTION_OBSERVABILITY__">{"environment":"test"}</script>
+    <script type="application/json" id="__OM_IP_COUNTRY__">"US"</script>
+    <script type="application/json" id="__OM_SOURCE_PRODUCT__">"opengame"</script>
+    <script type="application/json" id="untrusted">{}</script>
     <script>alert("untrusted");</script>
     <meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">
     <meta name="openmotion-auth" content="guest" data-one-tap="1" data-embedded-auth="0">
@@ -127,7 +131,7 @@ test('extractCloudShellTags pulls only allow-listed cloud meta and boot scripts'
   </head><body></body></html>`;
 
   const tags = extractCloudShellTags(html);
-  assert.equal(tags.length, 6);
+  assert.equal(tags.length, 9);
   assert.ok(tags.some(t => t.includes('name="openmotion-runtime"')));
   assert.ok(tags.some(t => t.includes('name="openmotion-auth"')));
   assert.ok(tags.some(t => t.includes('name="cloud-features"')));

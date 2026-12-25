@@ -8,7 +8,7 @@ import {
   resolveMcpToolTimeoutMs,
   runWithMcpToolTimeout,
 } from './tool-timeout.ts';
-import { activeSignupGrant, SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel } from '../../shared/signup-grant.ts';
+import { activeSignupGrant, SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel, signupGrantUpgradeUrl } from '../../shared/signup-grant.ts';
 import type { GenerationJob } from '../../shared/gateway.ts';
 import { publishApprovalMcpResult } from '../../shared/mcp-publish-approval.ts';
 import type { PublishApprovals } from '../../shared/publish-approval.ts';
@@ -1768,7 +1768,7 @@ export class McpToolDispatcher {
       });
     }
     const isMcp = auth.entry === 'mcp';
-    const pricingUrl = () => new URL('/pricing', this.config.OPENDESIGN_CONSOLE_URL).href;
+    const pricingUrl = () => signupGrantUpgradeUrl(this.config.OPENDESIGN_CONSOLE_URL);
     const result = await this.ports.assets.handleAssetsUse(auth, args, {
       compatAlias,
       entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : auth.entry === 'web' ? 'studio' : 'unknown',

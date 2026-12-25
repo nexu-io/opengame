@@ -204,7 +204,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
     ? t('{brands} brands · {works} works', { brands: series.length, works: series.reduce((total, group) => total + group.items.length, 0) })
     : count != null ? t('{count} templates', { count }) : null;
 
-  return <ExploreShelf<TemplateCollection | 'all'> title="Motion templates" categoriesLabel="Template categories" categories={categories} selected={collection ?? 'all'}
+  return <ExploreShelf<TemplateCollection | 'all'> title="Motion templates" pinFilters={maxItems == null} categoriesLabel="Template categories" categories={categories} selected={collection ?? 'all'}
     renderCategory={value => value === 'all' && totalCount != null ? <>{t('All')}<span className="om-filter-pill-count" aria-hidden="true">{formatNumber(totalCount)}</span></>
       : value === 'top-100-brands' ? <TopBrandsLabel /> : undefined}
     onCategory={value => selectCollection(value === 'all' ? null : value, value === 'builtin' ? 'editable' : value === 'top-100-brands' ? 'brand' : 'uses')}

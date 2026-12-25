@@ -70,6 +70,7 @@ test('packaged onboarding prepares and publishes real cards from the allowlist w
   const directory = await mkdtemp(path.join(tmpdir(), 'om-packaged-onboarding-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const runtimeFiles = new Set(['package.json', 'template-library.ts', 'hyperframes.ts',
+    'shared/motion-starter-projects.ts', 'shared/motion-starter-projects.json',
     'shared/export-spec.ts', 'shared/runtime-env.ts', 'shared/mcp-template-recommendations.ts', 'shared/onboarding-templates.ts', 'shared/kernel-mode.ts', 'shared/tool-input-error.ts', ...onboardingSourceFiles,
     'scripts/inline-onboarding.mjs', 'shared/inline-onboarding-renderer.ts', 'scripts/runtime-assets.mjs', 'scripts/onboarding-catalog.ts',
     'shared/template-config.ts', 'shared/template-config.json']);

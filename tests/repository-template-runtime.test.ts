@@ -10,12 +10,15 @@ import { mediaKey, mediaOrigin } from '../shared/repository-media.ts';
 import { TemplateCatalog } from '../prism-templates.ts';
 import { templateRecipe } from '../template-catalog.ts';
 import { authoredTemplateGuide } from '../shared/template-guide.ts';
-import { repositoryCatalogRoot, readRepositoryFile } from '../shared/repository-template-catalog.ts';
+import { lfsPointer, maxLfsAssetBytes, repositoryCatalogRoot, readRepositoryFile } from '../shared/repository-template-catalog.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { transport } from './http.ts';
 import { templatePrompt } from '../shared/integration.ts';
 import { templatePrompts } from '../shared/template-prompts.ts';
 import { templates as builtinTemplates } from '../template-library.ts';
+import { motionStarterProjects } from '../shared/motion-starter-projects.ts';
+import { getBuiltinTemplateSource } from '../src/services/builtin-template-source.ts';
+import { motionCards } from '../studio/src/super-agent/motionStarterCards.ts';
 
 process.env.APP_TEMPLATE_SOURCE = 'repository';
 const appRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -239,5 +242,50 @@ test('LFS fallback rejects mismatched pointers, URLs and corrupt or oversized do
   for (const payload of [Buffer.alloc(bytes.length), Buffer.alloc(bytes.length + 1)]) {
     const client = new TemplateCatalog(f.work, { source: 'repository', repositoryRoot: f.root, fetch: async () => new Response(payload) });
     await assert.rejects(client.sourceFile(f.id, file.path), /校验失败|exceeds/);
+  }
+});
+
+test('Motion shortcuts resolve to editable projects with matching canvas dimensions', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'motion-starters-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const catalog = new TemplateCatalog(root, { source: 'repository' });
+  for (const card of motionCards) {
+    const project = await catalog.get(card.projectTemplate!.id);
+    if (project.kind === 'prism') {
+      assert.ok(project.hasHtmlProject, project.id);
+      const directory = path.join(root, project.id);
+      // Source-only CI has LFS pointers. Check their identities offline and
+      // exercise the normal copy path for every available project file.
+      const files = [];
+      for (const file of project.files ?? []) {
+        if (file.path.startsWith('assets/lfs/')) {
+          const pointer = lfsPointer(await readRepositoryFile(repositoryCatalogRoot, project.id + '/source/' + file.path, maxLfsAssetBytes));
+          if (pointer) {
+            assert.deepEqual(pointer, { bytes: file.bytes, sha256: file.sha256 }, file.path);
+            continue;
+          }
+        }
+        files.push(file);
+      }
+      await catalog.copy({ ...project, files }, directory, appRoot);
+      const html = await readFile(path.join(directory, 'index.html'), 'utf8');
+      assert.match(html, /data-composition-id/, project.id);
+      continue;
+    }
+    const directory = path.join(root, project.id);
+    await catalog.copy(project, directory, appRoot);
+    const html = await readFile(path.join(directory, 'index.html'), 'utf8');
+    const portrait = card.motionScene === 'social';
+    assert.ok(html.includes(portrait ? 'data-width="1080"' : 'data-width="1920"'), project.id);
+    assert.ok(html.includes(portrait ? 'data-height="1920"' : 'data-height="1080"'), project.id);
+    assert.ok(html.includes(`data-duration="${project.duration}"`), project.id);
+    assert.equal(card.motionOptions?.motionDuration, `${project.duration}s`);
+    const cloud = await getBuiltinTemplateSource(project.id);
+    assert.ok(cloud?.hasHtmlProject, project.id);
+    assert.equal(cloud.metadata.ratio, card.motionOptions?.motionAspect);
+  }
+  // Retired starters must remain available to existing drafts.
+  for (const project of motionStarterProjects) {
+    assert.ok((await getBuiltinTemplateSource(project.id))?.hasHtmlProject, project.id);
   }
 });

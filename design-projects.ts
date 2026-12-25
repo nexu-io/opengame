@@ -51,8 +51,8 @@ import {
 import { DesignDeployService, designDeployFor } from './gateway/design-deploy.ts';
 import { getCloudTrackingBridge } from './gateway/cloud-tracking-context.ts';
 import { runTrackedDesignExport } from './gateway/design-export-tracking.ts';
-import { designScenarioToV2WorkType } from './shared/cloud-tracking-bridge.ts';
-export { designScenarioToV2WorkType };
+import { designScenarioToV2WorkSubCategory, designScenarioToV2WorkType } from './shared/cloud-tracking-bridge.ts';
+export { designScenarioToV2WorkSubCategory, designScenarioToV2WorkType };
 import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gateway/publish-approval.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { uuidForRequest } from './gateway/request-uuid.ts';
@@ -2055,7 +2055,7 @@ export class DesignProjects {
       if (bridge) {
         void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
           workId: stored.id,
-          workType: designScenarioToV2WorkType(stored.scenario),
+          workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
           studio: 'design',
           createMode: template ? 'template' : bridge.actor.caller === 'own_agent' ? 'brief' : 'blank',
           ...(template ? { templateId: template.id } : {}),
@@ -2132,7 +2132,7 @@ export class DesignProjects {
       if (bridge) {
         void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
           workId: stored.id,
-          workType: designScenarioToV2WorkType(stored.scenario),
+          workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
           studio: 'design',
           createMode: 'remix',
           sourceWorkId: source.id,
@@ -4153,7 +4153,7 @@ export class DesignProjects {
         if (bridge) {
           void Promise.resolve(bridge.hooks.onWorkUsableReached(bridge.actor, {
             workId: stored.id,
-            workType: designScenarioToV2WorkType(stored.scenario),
+            workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
             studio: 'design',
             dedupKey: `design:${revision}`.slice(0, 200),
             verification: 'preview_verified',
@@ -4253,7 +4253,7 @@ export class DesignProjects {
     if (bridge) {
       void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
         workId: stored.id,
-        workType: designScenarioToV2WorkType(stored.scenario),
+        workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
         studio: 'design',
         createMode: 'import',
         ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),

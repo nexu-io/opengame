@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { isSha256Hex, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { boundedMediaBody, cmsUrl } from '../../shared/repository-media.ts';
 import { maxLfsAssetBytes } from '../../shared/repository-template-catalog.ts';
-import { BUILTIN_TEMPLATES, mimeTypeForPath, validateTemplateId } from './catalog-service.ts';
+import { projectDefinitions } from './builtin-template-source.ts';
+import { mimeTypeForPath, validateTemplateId } from './catalog-service.ts';
 import type { PreparedCatalogFile, PreparedCatalogTemplate } from './catalog-template-source.ts';
 
 export type { PreparedCatalogFile, PreparedCatalogTemplate };
@@ -13,6 +14,7 @@ export type PrismEnvironment = 'dev' | 'prod';
 
 const resourceId = '1500c9af-186b-457f-b74d-a58113f657d8';
 const maxPublicationBytes = 64 * 1024 * 1024;
+const maxLocaleEnvelopeOverheadBytes = 16 * 1024;
 const localeName = z.string().max(63).regex(/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/);
 const cmsFile = z.string().transform(cmsUrl);
 const optionalFile = cmsFile.nullish();
@@ -51,11 +53,24 @@ const identity = z.object({
   generation: z.number().int().positive(), defaultLocale: localeName,
 });
 const manifestSchema = identity.extend({
-  manifestVersion: z.literal('v4'), mainUrl: z.string(), contentPublicationId: z.string().refine(isUuid),
+  manifestVersion: z.literal('v4'),
+  localeVersion: z.literal('v1').optional(),
+  versionRevision: z.number().int().positive().optional(),
+  schemaId: z.string().refine(isUuid).optional(),
+  schemaVersion: z.number().int().positive().optional(),
+  mainUrl: z.string(), contentPublicationId: z.string().refine(isUuid),
   contents: z.array(z.object({
     locale: localeName, contentUrl: z.string(), byteLength: z.number().int().positive().max(maxPublicationBytes),
     sha256: z.string().refine(isSha256Hex),
   })).min(1).max(64),
+});
+const localeEnvelopeSchema = identity.extend({
+  localeVersion: z.literal('v1'),
+  versionRevision: z.number().int().positive().optional(),
+  schemaId: z.string().refine(isUuid).optional(),
+  schemaVersion: z.number().int().positive().optional(),
+  locale: localeName,
+  content: z.unknown(),
 });
 const publication = identity.extend({
   mainVersion: z.literal('v2').optional(),
@@ -63,6 +78,62 @@ const publication = identity.extend({
     templates: z.array(entry), brands: z.array(z.object({ name: z.string().min(1), logoUrl: cmsFile })).default([]),
   })),
 });
+
+type PrismManifest = z.infer<typeof manifestSchema>;
+type PrismManifestEntry = PrismManifest['contents'][number];
+type EnvelopeSourceIdentity = { publicationId: string; generation: number };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseLocalePayload(
+  body: Buffer,
+  manifest: PrismManifest,
+  entry: PrismManifestEntry,
+  sharedEnvelopeSource: { value?: EnvelopeSourceIdentity },
+): unknown {
+  const parsed: unknown = JSON.parse(body.toString('utf8'));
+  if (manifest.localeVersion !== undefined || (isPlainObject(parsed) && Object.hasOwn(parsed, 'localeVersion'))) {
+    const envelope = localeEnvelopeSchema.parse(parsed);
+    assert(isPlainObject(parsed) && Object.hasOwn(parsed, 'content'), 'Prism locale envelope missing content');
+    assert.equal(envelope.resourceId, manifest.resourceId, 'Prism locale resource mismatch');
+    assert.equal(envelope.environment, manifest.environment, 'Prism locale environment mismatch');
+    assert.equal(envelope.channel, manifest.channel, 'Prism locale channel mismatch');
+    assert.equal(envelope.versionId, manifest.versionId, 'Prism locale versionId mismatch');
+    assert.equal(envelope.version, manifest.version, 'Prism locale version mismatch');
+    assert.equal(envelope.defaultLocale, manifest.defaultLocale, 'Prism locale defaultLocale mismatch');
+    if (manifest.versionRevision !== undefined) {
+      assert.equal(envelope.versionRevision, manifest.versionRevision, 'Prism locale versionRevision mismatch');
+    }
+    if (manifest.schemaId !== undefined) {
+      assert.equal(envelope.schemaId, manifest.schemaId, 'Prism locale schemaId mismatch');
+    }
+    if (manifest.schemaVersion !== undefined) {
+      assert.equal(envelope.schemaVersion, manifest.schemaVersion, 'Prism locale schemaVersion mismatch');
+    }
+    assert.equal(envelope.locale, entry.locale, 'Prism locale mismatch');
+    // Rollback manifests advance channel generation/publicationId while pointing to immutable version files
+    // written under an earlier publication of the exact same (versionId, version, versionRevision) snapshot.
+    if (envelope.generation === manifest.generation) {
+      assert.equal(envelope.publicationId, manifest.publicationId, 'Prism locale publication mismatch');
+    } else {
+      assert(envelope.generation < manifest.generation, 'Prism locale generation mismatch');
+      assert.notEqual(envelope.publicationId, manifest.publicationId, 'Prism locale generation mismatch');
+    }
+    const existingSource = sharedEnvelopeSource.value;
+    if (existingSource) {
+      assert.equal(envelope.publicationId, existingSource.publicationId, 'Prism locale publication mismatch across locales');
+      assert.equal(envelope.generation, existingSource.generation, 'Prism locale generation mismatch across locales');
+    } else {
+      sharedEnvelopeSource.value = { publicationId: envelope.publicationId, generation: envelope.generation };
+    }
+    return envelope.content;
+  }
+  assert.equal(body.length, entry.byteLength, 'Prism locale length mismatch');
+  assert.equal(createHash('sha256').update(body).digest('hex'), entry.sha256, 'Prism locale SHA-256 mismatch');
+  return parsed;
+}
 
 function projectFiles(template: z.infer<typeof entry>): PreparedCatalogFile[] {
   const paths = new Set<string>();
@@ -87,7 +158,7 @@ type LocaleEntry = Pick<z.infer<typeof entry>, 'original' | 'motionDocumentUrl' 
 export function parsePrismMotionPublication(value: unknown, environment: PrismEnvironment): PreparedCatalogTemplate[] {
   const data = publication.parse(value);
   assert.equal(data.environment, environment, 'Unexpected Prism environment');
-  const builtinIds = new Set(BUILTIN_TEMPLATES.map(template => template.id));
+  const builtinIds = new Set(projectDefinitions.map(template => template.id.toLowerCase()));
   const primary = data.content[data.defaultLocale];
   assert(primary?.templates.length, 'Missing default locale templates');
   const localesById = new Map<string, Record<string, LocaleEntry>>();
@@ -153,14 +224,40 @@ async function readPublication(
 
     if (cached?.[0]?.catalogVersion === `prism:${environment}:${manifest.publicationId}`) return cached;
     const content: Record<string, unknown> = {};
+    const sharedEnvelopeSource: { value?: EnvelopeSourceIdentity } = {};
+    let downloadedBytes = 0;
     const pending = manifest.contents.values();
     async function readLocales() {
       for (const entry of pending) {
+        const localeLimit = Math.min(maxPublicationBytes, entry.byteLength + maxLocaleEnvelopeOverheadBytes);
+        assert(maxPublicationBytes - downloadedBytes > 0, 'Prism publication exceeds maximum bytes');
         const response = await fetchImpl(origin + entry.contentUrl, options);
-        const body = await boundedMediaBody(response, entry.byteLength);
-        assert.equal(body.length, entry.byteLength, 'Prism locale length mismatch');
-        assert.equal(createHash('sha256').update(body).digest('hex'), entry.sha256, 'Prism locale SHA-256 mismatch');
-        content[entry.locale] = JSON.parse(body.toString('utf8'));
+        const remainingBytes = maxPublicationBytes - downloadedBytes;
+        if (remainingBytes <= 0) {
+          await response.body?.cancel().catch(() => undefined);
+          assert.fail('Prism publication exceeds maximum bytes');
+        }
+        let prevLocaleBytes = 0;
+        let body: Buffer;
+        try {
+          body = await boundedMediaBody(response, Math.min(localeLimit, remainingBytes), {
+            signal: options.signal,
+            onProgress: localeDownloaded => {
+              downloadedBytes += localeDownloaded - prevLocaleBytes;
+              prevLocaleBytes = localeDownloaded;
+              if (downloadedBytes > maxPublicationBytes) {
+                const error = new Error('Prism publication exceeds maximum bytes');
+                controller.abort(error);
+                throw error;
+              }
+            },
+          });
+        } catch (error) {
+          await response.body?.cancel(error).catch(() => undefined);
+          throw error;
+        }
+        assert(downloadedBytes <= maxPublicationBytes, 'Prism publication exceeds maximum bytes');
+        content[entry.locale] = parseLocalePayload(body, manifest, entry, sharedEnvelopeSource);
       }
     }
     await Promise.all(Array.from({ length: Math.min(4, manifest.contents.length) }, readLocales));

@@ -728,11 +728,13 @@ describe('formatConsumerChatError and interrupted session error banner', () => {
     const css = fs.readFileSync(path.resolve(__dirname, './superAgent.css'), 'utf8');
     const leftHeadRule = css.match(/\.om-super-agent\[data-viewer-open\]:not\(\[data-viewer-expanded\]\)\s*>\s*\.om-sa-center-slot\s+\.om-sa-stream-head\s*\{[^}]*\}/)?.[0] ?? '';
     const rightBarRule = css.match(/\.om-super-agent\[data-viewer-open\]:not\(\[data-viewer-expanded\]\)\s*>\s*\.om-sa-viewer-slot\s+\.om-sa-viewer-tabs-bar\s*\{[^}]*\}/)?.[0] ?? '';
+    const resizerRule = css.match(/\.om-sa-resizer\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(resizerRule).toContain('background: var(--sa-divider)');
     expect(leftHeadRule).toContain('min-height: 44px');
-    expect(leftHeadRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
+    expect(leftHeadRule).toContain('border-bottom: 1px solid var(--sa-divider)');
     expect(rightBarRule).toContain('min-height: 44px');
     expect(leftHeadRule).toContain('background: var(--motion-bg)');
     expect(rightBarRule).toContain('background: light-dark(var(--motion-panel), var(--motion-bg))');
-    expect(rightBarRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
+    expect(rightBarRule).toContain('border-bottom: 1px solid var(--sa-divider)');
   });
 });

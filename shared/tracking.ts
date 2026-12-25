@@ -1,9 +1,9 @@
 import { assetImportError, toolFailureFields } from '../tracking/tool-fields.ts';
 export { trackingError } from '../tracking/tool-fields.ts';
 import path from 'node:path';
-import { readFileSync, watch } from 'node:fs';
+import { readFileSync, statSync, watch } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { createTracker, slug, uuid } from '../tracking/core.ts';
+import { createTracker, slug, uuid, validField } from '../tracking/core.ts';
 import type { Entry } from '../tracking/core.ts';
 import {
   createNodeTracking,
@@ -20,7 +20,59 @@ import { VERSION } from './version.ts';
 import { APP_COMMIT } from './build-info.ts';
 import { resolveProviderSetupEntry } from './workspace-url.ts';
 import type { HostContext } from '../tracking/host.ts';
-import { runtimeEnv } from './runtime-env.ts';
+import { runtimeEnv, type EnvSource } from './runtime-env.ts';
+import { accountDirectory } from './account-directory.ts';
+
+type StoredAccountConfig = {
+  profiles?: {
+    prod?: {
+      controlKey?: unknown;
+      controlKeyId?: unknown;
+      runtimeKey?: unknown;
+      pendingLogin?: unknown;
+      user?: { id?: unknown };
+    };
+  };
+};
+
+/**
+ * Resolves the signed-in OpenDesign account's confirmed `amr_user_id` from the workspace's
+ * account credentials file, caching by `mtimeMs` so batch sends avoid redundant JSON parses
+ * and immediately reflect sign-in or sign-out transitions.
+ */
+export function createSignedInAccountIdResolver(directory: string, env: EnvSource = runtimeEnv.source): () => string | undefined {
+  let cachedPath: string | undefined;
+  let cachedMtimeMs = -1;
+  let cachedUserId: string | undefined;
+  return () => {
+    try {
+      const configPath = path.join(accountDirectory(directory, env), 'credentials', 'config.json');
+      const stats = statSync(configPath);
+      if (configPath === cachedPath && stats.mtimeMs === cachedMtimeMs) {
+        return cachedUserId;
+      }
+      const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as StoredAccountConfig;
+      const profile = parsed?.profiles?.prod;
+      const rawId = profile?.user?.id;
+      const signedIn = Boolean(
+        typeof profile?.controlKey === 'string' && profile.controlKey
+        && typeof profile?.controlKeyId === 'string' && profile.controlKeyId
+        && typeof profile?.runtimeKey === 'string' && profile.runtimeKey
+        && !profile.pendingLogin
+        && validField('code', rawId),
+      );
+      cachedPath = configPath;
+      cachedMtimeMs = stats.mtimeMs;
+      cachedUserId = signedIn ? (rawId as string) : undefined;
+      return cachedUserId;
+    } catch {
+      cachedPath = undefined;
+      cachedMtimeMs = -1;
+      cachedUserId = undefined;
+      return undefined;
+    }
+  };
+}
 
 export type OmTracking = ReturnType<typeof createTracker<typeof omEvents>>;
 export function trackingLockReason() {
@@ -124,12 +176,17 @@ export async function createAppTracking(directory: string, entrypoint: Entry): P
     const tracert = resolveTracertConfig(process.env);
     if (!posthog && !tracert) return disabled();
     const primary = posthog ?? tracert!;
+    const resolveSignedInUserId = createSignedInAccountIdResolver(directory);
     const tracking = createNodeTracking({ registry: omEvents, entrypoint, enabled: true,
       identity: await loadIdentity(path.join(directory, 'tracking')), appVersion: VERSION, appCommit: APP_COMMIT,
       source: () => {
         try { return JSON.parse(readFileSync(path.join(directory, 'tracking/identity.json'), 'utf8')).utm_source; }
         catch { return null; }
       }, device: loadDeviceIdentity,
+      resolveEventIdentity: () => {
+        const userId = resolveSignedInUserId();
+        return userId ? { user_id: userId } : undefined;
+      },
       ...(posthog ? { host: posthog.url.href, token: posthog.token, geoip: posthog.geoip } : {}),
       ...(tracert ? { tracert: { endpoint: tracert.url.href, spmA: tracert.spmA } } : {}),
       isEnabled: () => !trackingLocked() && trackingPreference(directory),

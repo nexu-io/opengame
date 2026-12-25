@@ -1,4 +1,4 @@
-import { buildLoginUrl, useAccountSummary } from './AccountSettings';
+import { buildLoginUrl, getHostedAccountState, useAccountSummary } from './AccountSettings';
 import { navigateToHostedLogin } from './accountLogin';
 import { clearAuthReturnExpectation } from './authRecoveryStore';
 import { useRef, useCallback } from 'react';
@@ -69,6 +69,7 @@ export function WorkspaceGoogleOneTap({
   return (
     <MotionGoogleOneTap
       account={account}
+      readAccountState={getHostedAccountState}
       accountError={error}
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}

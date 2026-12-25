@@ -52,6 +52,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     await act(async () => {
       root.unmount();
     });
+    window.sessionStorage.removeItem(`tv:receipt:ws-tv-1:proj-tv-1:${QUOTE_ID}`);
     container.remove();
     vi.restoreAllMocks();
     setHostedSubscriptionAccount(null);
@@ -75,29 +76,36 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     const render = async (retakeCap: string) => {
       await act(async () => {
         root.render(<I18nProvider initialLocale="en">
-          <TvStageQuoteCard card={makeCard({ retakeCap, canConfirmInChat: false })} />
+          <TvStageQuoteCard card={makeCard({ retakeCap, canConfirmInChat: false })} isLatest />
         </I18nProvider>);
       });
-      return container.querySelector('.om-sa-approval-summary')?.textContent;
+      return container.querySelector('.om-sa-tv-cost')?.textContent;
     };
-    expect(await render('365')).toContain('Base estimate of 2,352 credits, plus up to 365 credits for retakes.');
+    expect(await render('365')).toContain('Retakes may cost up to 365 extra credits.');
     for (const cap of ['0', '', 'invalid']) {
-      expect(await render(cap)).toBe('Base estimate of 2,352 credits. Open the TV canvas to review the full node list and confirm.');
+      const summary = await render(cap);
+      expect(summary).toContain('Estimate: 2,352 credits');
+      expect(summary).not.toMatch(/retake|%/i);
     }
   });
 
   it('keeps the refreshed quote through timeline updates and only runs the new price on explicit approval', async () => {
     const freshId = 'e'.repeat(128);
     const confirmCalls: string[] = [];
+    let freshBatch = '';
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.endsWith('/quotes/' + freshId) && confirmCalls.length) {
+        return json({ quote_id: freshId, batch_id: freshBatch, project_id: 'proj-tv-1', baseline_cost: '4600' });
+      }
       if (init?.method === 'GET' && url.includes('/quotes/')) return new Response('', { status: 404 });
       if (url.endsWith('/canvases/canvas-tv-1')) return json({ revision: '19', graph: { nodes: [
         { id: 'char_luli', type: 'image', data: { status: 'idle' } },
         { id: 'char_suyao', type: 'image', data: { status: 'idle' } },
       ] } });
       if (init?.method === 'POST' && url.endsWith('/quote-confirmations')) {
+        freshBatch = JSON.parse(String(init.body)).batchId;
         return json({
           ...JSON.parse(String(init.body)), quoteId: freshId, baselineCost: '4600', retakeCap: '788',
           pricedNodeIds: ['char_luli', 'char_suyao'], totalCanvasNodeCount: 6, remainingUnfinishedNodeCount: 0,
@@ -121,16 +129,26 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     await act(async () => { button('Refresh quote')!.click(); });
     await renderTurn();
     expect(container.textContent).toContain('4,600 credits');
-    expect(container.textContent).toContain('788 credits separate retake reserve');
+    expect(container.textContent).toContain('788 extra credits');
     expect(container.textContent).not.toContain('2,352');
     expect(container.textContent).not.toContain('Other nodes will wait');
     expect(confirmCalls).toEqual([]);
     await act(async () => { button('Confirm & run')!.click(); });
     await renderTurn();
     expect(confirmCalls).toEqual([`/api/opentv/projects/proj-tv-1/quote-confirmations/${freshId}/confirm`]);
-    expect(container.textContent).toContain('All remaining workflow nodes on this canvas are now running or completed.');
+    expect(container.textContent).toContain('Quote confirmed');
     expect(button('Confirm & run')).toBeUndefined();
     expect(button('Continue remaining nodes')).toBeUndefined();
+
+    await act(async () => root.unmount());
+    resetTvQuoteConfirmationCacheForTest();
+    root = createRoot(container);
+    await renderTurn();
+    expect(container.querySelector('summary')?.textContent).toContain('4,600 credits');
+    expect(container.querySelector('[data-tv-quote-state="confirmed"]')).toBeTruthy();
+    expect(button('Confirm & run')).toBeUndefined();
+    expect(button('Continue remaining nodes')).toBeUndefined();
+    expect(confirmCalls).toHaveLength(1);
   });
 
   it('never asks for confirmation on a quote already covered at parse time', async () => {
@@ -178,6 +196,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
 
     await act(async () => {
       confirmBtn!.click();
+      confirmBtn!.click();
     });
 
     expect(fetchSpy).toHaveBeenCalledWith(
@@ -187,6 +206,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
         credentials: 'include',
       }),
     );
+    expect(fetchSpy.mock.calls.filter(([url]) => String(url).endsWith('/confirm'))).toHaveLength(1);
     expect(onFocus).toHaveBeenCalledWith({
       projectId: 'proj-tv-1',
       canvasId: 'canvas-tv-1',
@@ -194,7 +214,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       artifactId: 'art-tv-1',
     });
     expect(container.querySelector('.om-sa-tv-quote')?.getAttribute('data-tv-quote-state')).toBe('confirmed');
-    expect(container.textContent).toContain('TV canvas stage running');
+    expect(container.textContent).toContain('Quote confirmed');
   });
 
   it('syncs already-confirmed status on mount via GET /api/opentv/quotes/:quoteId', async () => {
@@ -524,7 +544,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(refreshMock).toHaveBeenCalledWith(true);
   });
 
-  it('displays human-readable node labels, partial-stage scope ratio, and offers one-click continuation after confirming a partial stage', async () => {
+  it('keeps named deliverables in a confirmed quote and only continues a partial stage on user request', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ quote_id: QUOTE_ID }), { status: 200 }),
     );
@@ -550,11 +570,10 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       );
     });
 
-    expect(container.textContent).toContain('Partial stage · 1/10 nodes');
-    expect(container.textContent).toContain('Included nodes (1): 主角三视图 · 侦探林夜');
-    expect(container.querySelector('.om-sa-approval-pre')?.textContent).toBe('主角三视图 · 侦探林夜');
-    expect(container.textContent).toContain('Confirmed 1 of 10 nodes (0 credits)');
-    expect(container.textContent).toContain('9 remaining workflow nodes have not started yet');
+    expect(container.querySelector('summary')?.textContent).toContain('Quote confirmed');
+    expect(container.querySelector('.om-sa-tv-items')?.textContent).toBe('主角三视图 · 侦探林夜');
+    expect(container.textContent).toContain('Estimate: 0 credits');
+    expect(onContinue).not.toHaveBeenCalled();
 
     const continueBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Continue remaining nodes'),
@@ -587,8 +606,8 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
         </I18nProvider>,
       );
     });
-    expect(container.textContent).toContain('Base estimate 364 credits');
-    expect(container.textContent).toContain('+ up to 20% / 72 credits separate retake reserve');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('364 credits');
+    expect(container.textContent).toContain('Retakes may cost up to 72 extra credits.');
     expect(container.textContent).not.toContain('includes up to');
 
     await act(async () => {
@@ -599,10 +618,11 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       );
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('本阶段基础预计 364 积分');
-    expect(container.textContent).toContain('另预留最高 20% / 72 积分重拍额度');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('364 积分');
+    expect(container.textContent).toContain('重拍另计，最多 72 积分');
     expect(container.textContent).not.toContain('含最高');
 
+    expect(container.textContent).toContain('后续生成需另行确认');
     const remainingFinalCard = makeCard({
       baselineCost: '364',
       retakeCap: '72',
@@ -620,10 +640,11 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       );
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('剩余全部 2/10 个节点基础预计消耗 364 积分');
-    expect(container.textContent).toContain('另预留最高 20% / 72 积分重拍额度');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('364 积分');
+    expect(container.textContent).toContain('重拍另计，最多 72 积分');
     expect(container.textContent).not.toContain('含最高');
 
+    expect(container.textContent).not.toContain('后续生成需另行确认');
     const zeroRetakeCard = makeCard({
       baselineCost: '0',
       retakeCap: '0',
@@ -641,7 +662,45 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       );
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('基础预计消耗 0 积分（另预留最高 20% 重拍额度）');
-    expect(container.textContent).not.toContain('含最高');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('0 积分');
+    expect(container.textContent).not.toContain('重拍');
+  });
+
+  it('keeps paused quotes recoverable and adjustment drafts free of payment or chat sends', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 404 }));
+    const adjust = vi.fn();
+    const send = vi.fn();
+    await act(async () => root.render(<I18nProvider initialLocale="en">
+      <TvStageQuoteCard card={makeCard({ pricedNodeLabels: { char_luli: 'Luli', char_suyao: 'Suyao' } })} isLatest onAdjustTvQuote={adjust} onContinueTvWorkflow={send} />
+    </I18nProvider>));
+    const click = (name: string) => act(async () => {
+      [...container.querySelectorAll('button')].find(b => b.textContent?.includes(name))!.click();
+    });
+    await click('Adjust plan');
+    await click('Quote only');
+    expect(adjust.mock.calls[1][0]).toContain('Luli');
+    await click('Generate later');
+    expect(container.querySelector('[data-tv-quote-state="paused"]')).toBeTruthy();
+    expect(container.querySelector('[data-primary]')).toBeNull();
+    await click('Review quote');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('2,352 credits');
+    expect(adjust).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    expect(fetchSpy.mock.calls.filter(([url, init]) => String(url).includes('/opentv/') && init?.method === 'POST')).toEqual([]);
+  });
+
+  it('never offers an unverified quote for payment, even while a failed status check is retried', async () => {
+    let checks = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      if (!String(url).includes('/quotes/')) return new Response('', { status: 404 });
+      return ++checks === 1 ? new Response('', { status: 503 }) : Response.json({ quote_id: QUOTE_ID });
+    });
+    await act(async () => root.render(<I18nProvider initialLocale="en">
+      <TvStageQuoteCard card={makeCard()} isLatest />
+    </I18nProvider>));
+    expect(container.querySelector('[data-primary]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-approval-actions button')!.click());
+    expect(container.querySelector('[data-tv-quote-state="confirmed"]')).toBeTruthy();
+    expect(fetchSpy.mock.calls.filter(([url, init]) => String(url).includes('/opentv/') && init?.method === 'POST')).toEqual([]);
   });
 });

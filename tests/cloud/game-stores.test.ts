@@ -29,7 +29,7 @@ test('PostgreSQL game store: games per person, exactly-once receipts and one del
       await a.place({ id: gameId, title: 'Mine' }, '/unused');
       await theirs.place({ id: gameId, title: 'Theirs' }, '/unused');
       await assert.rejects(b.place({ id: gameId, title: 'Again' }, '/unused'), 'a game is placed once');
-      const ownerFields = { visibility: 'private', ownerName: owner.userId, ownerAvatarUrl: null, isOwner: true };
+      const ownerFields = { visibility: 'private', ownerUserId: owner.userId, ownerName: owner.userId, ownerAvatarUrl: null, isOwner: true };
       assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Mine', ...ownerFields });
       assert.deepEqual(await b.ids(), [gameId]);
       assert.deepEqual(await createPgGameStores(handle.db).ownersOf(gameId),

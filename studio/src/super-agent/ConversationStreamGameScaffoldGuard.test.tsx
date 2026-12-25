@@ -4,6 +4,8 @@
 // - Explicit template remixes still pre-scaffold (built-in Game templates even when signed out;
 //   external Game, Design, and Motion templates gated on engineReadyForScaffold).
 // - Failed external Game template sends clean up the draft and suppress game_create_result.
+import { isTemplateCatalogRequest } from './motionComposer.test-utils';
+import { registerMotionMediaTests } from './motionMedia.test-utils';
 import { act, useState } from 'react';
 import { $getRoot, getNearestEditorFromDOMNode } from 'lexical';
 import { createRoot, type Root } from 'react-dom/client';
@@ -833,6 +835,72 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
       initialArtifact: { kind: 'design-project', projectId: 'dproj-tpl-1' },
       overrideAttachments: [{ id: 'logo' }, { kind: 'design-template', id: 'velar-luxury-real-estate' }, { kind: 'design-project' }],
     });
+
+    const hyperOS = renderForSubmit({
+      requestedMode: 'motion',
+      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+      engine: 'codex',
+      onSendResult: true,
+    });
+    await flush();
+    const starters = () => container!.querySelector('.om-sa-prompt-starters')?.textContent;
+    expect(container!.querySelector('.om-sa-prompt-starters, .om-sa-inspire-btn')).toBeNull();
+    const tabs = container!.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab');
+    expect(tabs).toHaveLength(5);
+    const mediaLabel = () => container!.querySelector('.om-sa-motion-media-add')?.textContent;
+    const guidance = () => container!.querySelector('.om-sa-example-text')?.textContent;
+    expect(mediaLabel()).toBe('');
+    expect(guidance()).toMatch(/^Describe the video you want to generate/);
+    expect([...tabs].every(tab => tab.getAttribute('aria-pressed') === 'false')).toBe(true);
+    await act(async () => { tabs[0].click(); });
+    expect(guidance()).toMatch(/^Show the core feature in three steps\./);
+    expect(container!.querySelector('.om-sa-template-sweep')).toBeNull();
+    expect(mediaLabel()).toBe('Upload product');
+    expect(tabs[0].getAttribute('aria-pressed')).toBe('true');
+    expect(starters()).toContain('Feature demo');
+    expect(starters()).toContain('Product features');
+    await act(async () => { tabs[0].click(); });
+    expect(tabs[0].getAttribute('aria-pressed')).toBe('false');
+    expect(guidance()).toMatch(/^Describe the video you want to generate/);
+    expect(container!.querySelector('.om-sa-template-sweep')).toBeNull();
+    expect(container!.querySelector('.om-sa-prompt-starters, .om-sa-inspire-btn')).toBeNull();
+    expect(tabs[1].textContent).toContain('Product launch');
+    expect(tabs[2].textContent).toContain('Social promo');
+    await act(async () => { tabs[3].click(); });
+    expect(mediaLabel()).toBe('Upload logo');
+    await act(async () => { tabs[4].click(); });
+    expect(mediaLabel()).toBe('');
+    await act(async () => { tabs[1].click(); });
+    expect(mediaLabel()).toBe('Upload product');
+    const launch = container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!;
+    expect(launch.textContent).toContain('Launch film');
+    await act(async () => { launch.click(); });
+    await flush();
+    await act(async () => { tabs[2].click(); });
+    expect(mediaLabel()).toBe('Upload media');
+    expect(container!.querySelector('.om-sa-prompt-starter-card')?.textContent).toContain('App promo');
+    expect(container!.querySelector('.om-sa-template-chip')?.textContent).toContain('HyperOS');
+    expect(motionCreates).toHaveLength(2);
+    await clickSend();
+    expect(motionCreates[2].templateId).toBe('motion-d8eea6d9-b25b-4727-823d-d102070ea694');
+    expect(hyperOS.sends[0].text).toContain('Move from material close-ups');
+    expect(hyperOS.sends[0].meta?.hiddenInstructions).not.toContain('visual style, layout, pacing, transitions');
+    expect(hyperOS.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project' });
+
+    const promo = renderForSubmit({
+      requestedMode: 'motion',
+      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+      engine: 'codex', onSendResult: true,
+    });
+    await flush();
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!.click());
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
+    expect(container!.querySelector('.om-sa-prompt-starters')).toBeNull();
+    expect(container!.querySelector('.om-sa-template-chip')?.textContent).toContain('Bolt Skills');
+    await clickSend();
+    expect(motionCreates[3].templateId).toBe('motion-664184d9-593e-4984-b473-701248b69cfe');
+    expect(promo.sends[0].text).toContain('Save team guidelines as a skill');
   } finally {
     createDesignSpy.mockRestore();
   }
@@ -971,6 +1039,33 @@ it('keeps the playable built-in template remix copy on disk when onSend fails so
   expect(sends[0].meta?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: remixedId });
 });
 
+it.each([true, false])('remixes a Motion gallery card with its detailed brief and original reference (editable=%s)', async editable => {
+  const id = editable ? 'gallery-project' : 'gallery-reference';
+  const card = { id, kind: 'prism', title: 'Sample launch', hasHtmlProject: editable, uses: ['Product launch'], tags: [],
+    description: 'Show a specific phone.', styleDescription: 'Start on a glass close-up.' };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => isTemplateCatalogRequest(input)
+    ? Response.json({ next: null, items: [card], total: 1 })
+    : Response.json({ games: [], items: [], counts: {} })));
+  setCachedCloudDisklessMode(true);
+  try {
+    const { sends } = renderForSubmit({
+      requestedMode: 'motion', engine: 'codex', onSendResult: true,
+      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    });
+    await flush();
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-showcase-card')!.click());
+    expect(sends).toHaveLength(0);
+    await clickSend();
+    expect(sends[0].text).toBe('Show a specific phone.\n\nStart on a glass close-up.');
+    expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ kind: 'motion-template', id })]);
+    expect(sends[0].meta?.hiddenInstructions).not.toContain('visual style, layout, pacing, transitions');
+    expect(sends[0].meta?.hiddenInstructions).not.toContain('original score');
+    expect(sends[0].meta?.hiddenInstructions).toContain(`templateId="${id}"`);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
 it('in the cloud, sends briefs, community remixes and Motion templates to the Agent without creating a project first', async () => {
   const posts: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1007,6 +1102,14 @@ it('in the cloud, sends briefs, community remixes and Motion templates to the Ag
     await clickSend();
     expect(motion.sends).toHaveLength(1);
     expect(motion.sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ kind: 'motion-template', id: 'kinetic-launch' })]);
+    const promo = renderForSubmit({ requestedMode: 'motion', agents, engine: 'codex', onSendResult: true });
+    await flush();
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!.click());
+    await clickSend();
+    expect(promo.sends[0].text).toContain('Save team guidelines as a skill');
+    expect(promo.sends[0].meta?.hiddenInstructions).toContain('motion-664184d9-593e-4984-b473-701248b69cfe');
+    expect(promo.sends[0].meta?.hiddenInstructions).not.toContain('visual style, layout, pacing, transitions');
     expect(posts.filter(url => /\/(games|projects)\/?$/.test(url))).toEqual([]);
   } finally {
     setCachedCloudDisklessMode(null);
@@ -1127,8 +1230,12 @@ it('seeds motion composer aspect ratio and 5s duration from a Skill handoff and 
   });
 
   const motionTrigger = container?.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger');
-  expect(motionTrigger?.textContent).toContain('9:16');
-  expect(motionTrigger?.textContent).toContain('5s');
+  expect(motionTrigger?.textContent).toBe('Parameter settings');
+  expect(motionTrigger?.hasAttribute('title')).toBe(false);
+  act(() => motionTrigger!.click());
+  const selected = document.querySelectorAll('.om-sa-motion-settings .om-sa-popover-pill[aria-pressed="true"]');
+  expect([...selected].map(button => button.textContent)).toEqual(['9:16', '5s', '30fps']);
+  act(() => motionTrigger!.click());
 
   await clickSend();
   expect(sends).toHaveLength(1);
@@ -1303,6 +1410,15 @@ it('unlocks the new composer scope when it switches away from a pending game sca
   expect(sends).toHaveLength(1);
   expect(sends[0].text).toContain('Make a second neon remix');
 });
+
+export type MediaTestHarness = {
+  renderForSubmit: typeof renderForSubmit;
+  clickSend: typeof clickSend;
+  flush: typeof flush;
+  getContainer: () => HTMLDivElement;
+};
+
+registerMotionMediaTests({ renderForSubmit, clickSend, flush, getContainer: () => container! });
 
 it('distinguishes confirming the displayed duration from leaving it untouched when sending the same motion brief', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));

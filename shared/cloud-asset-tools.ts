@@ -5,6 +5,7 @@ import { brandKitToolArguments } from './brand-kit-tool.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from './asset-limits.ts';
 import { transcriptToolArguments, transcriptToolDescription } from './transcript-tool.ts';
 import { scenarioToolArguments, scenarioToolDescription } from './scenario-runs.ts';
+import { mediaStudioContextSchemaProperties } from './template-attribution.ts';
 
 const id = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
 const object = <T extends Record<string, unknown>>(properties: T, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -26,6 +27,7 @@ export const assetLibraryTool = {
     capabilityId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,80}$', description: 'generate only: optional capability from openmotion_capability_discover; the cloud applies the same input rules as the local app.' }, capabilityOptions: { type: 'object', additionalProperties: true },
     references: { type: 'array', items: generationReference, description: 'Pinned image versions in prompt order, up to the selected model maxInputImages from the live catalog (references are never silently dropped). For video generation, use first_frame alone, first_frame followed by last_frame when supported, or reference for each ordinary reference image.' }, conversationId: id,
     changes: object({ name: { type: 'string', minLength: 1, maxLength: 200 }, trashed: { type: 'boolean' }, currentVersionId: id }),
+    ...mediaStudioContextSchemaProperties,
   }, ['action']),
     anyOf: [
       { properties: { action: { enum: ['generate'] }, modality: { enum: ['video'] } }, required: ['modality'] },

@@ -6,8 +6,8 @@ End-to-end dramatic breakdown and original-asset adaptation methodology (active 
 
 ## 1. Cloud reference input boundary
 
-- **Supported inputs:** User-uploaded local MP4 video files, direct public `.mp4` / media URLs, story outlines/scripts, or previously persisted adaptation sources.
-- **Public platform links:** Submit the link once through the TV importer. If unavailable or restricted, state that no footage was analyzed and request an authorized MP4 upload in the same conversation. Never scrape or bypass platform controls.
+- **Supported inputs:** Uploaded video files, story outlines, scripts and previously saved adaptations.
+- **Missing video:** If the user provides only a URL, ask for the local video file in the same conversation. Keep their adaptation requirements. Do not download, preview or pass the URL as story text.
 - **Conversation:** For a background job, acknowledge once and end the turn. The chat card tracks progress. Read status once on a follow-up if the result is needed. Resume the saved analysis for an existing source. Wait for the actual result before describing it. Explain the central conflict, relationships and turning point, distinguishing uncertain details from evidence. Offer distinct adaptation directions or take free-form changes. Apply choices the user already made without asking again. Show the resulting script and shot plan for revision, then build the editable canvas after approval. Keep the same source and version throughout. Confirm each paid production stage separately.
 
 - **Written sources:** When adapting an existing story into a short drama, use its text as the source. Do not create a template project or rewrite the source before analysis.

@@ -1,3 +1,4 @@
+import { ExploreYearEndArcadeHero } from './ExploreYearEndArcadeHero';
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -179,14 +180,15 @@ it('keeps home without the retired Black Friday hero or grid card before 2026-12
   expect(onModelHub).toHaveBeenNthCalledWith(2, 'gpt-image-2-6');
 });
 
-it('lets teammates preview the Year-End arcade hero before launch via ?preview=yearend-hero', async () => {
+it('starts with models in the Year-End preview via ?preview=yearend-hero', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(YEAR_END_HERO_STARTS_AT - 6 * 3600_000);
   window.history.replaceState(null, '', '/explore?preview=yearend-hero');
   renderExplore();
   await waitForHome();
 
-  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+  expect(container.querySelector('.om-home-landing > :first-child')?.classList.contains('om-home-row-studios-section')).toBe(true);
   expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
   expect(heroRow()).toBeNull();
   const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
@@ -198,13 +200,14 @@ it('lets teammates preview the Year-End arcade hero before launch via ?preview=y
   expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
 });
 
-it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 00:00 and retires it at 2027-01-01 00:00 +08:00', async () => {
+it('starts with models during the Year-End campaign and restores the regular layout on expiry', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(YEAR_END_HERO_ENDS_AT - 1000);
   renderExplore();
   await waitForHome();
 
-  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+  expect(container.querySelector('.om-home-landing > :first-child')?.classList.contains('om-home-row-studios-section')).toBe(true);
   expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
   expect(heroRow()).toBeNull();
   const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
@@ -215,18 +218,32 @@ it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 
   const yearEndGridCta = yearEndGridCard?.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
   expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
 
-  await act(async () => { vi.advanceTimersByTime(1000); });
+  await act(async () => { vi.advanceTimersByTime(60_000); });
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
   expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
   expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
   expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
 });
 
+function renderArcadeHero() {
+  const onBuildGameInSuperAgent = vi.fn();
+  const onOpenGameStudio = vi.fn();
+  act(() => root.render(
+    <I18nProvider initialLocale="zh-CN">
+      <WorkspaceChromeContext.Provider value={chrome}>
+        <main className="om-explore">
+          <ExploreYearEndArcadeHero active onStartGame={onBuildGameInSuperAgent} onOpenGameStudio={onOpenGameStudio} />
+        </main>
+      </WorkspaceChromeContext.Provider>
+    </I18nProvider>
+  ));
+  return { onBuildGameInSuperAgent, onOpenGameStudio };
+}
+
 it('cycles Year-End perk headlines on CRT click and hands off non-empty prompts to Game Super Agent', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(YEAR_END_HERO_STARTS_AT);
-  const { onBuildGameInSuperAgent } = renderExplore();
-  await waitForHome();
+  const { onBuildGameInSuperAgent } = renderArcadeHero();
 
   const hero = container.querySelector<HTMLElement>('[data-arcade-hero="yearend-purple"]')!;
   const crtScreen = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
@@ -260,8 +277,7 @@ it('cycles Year-End perk headlines on CRT click and hands off non-empty prompts 
 it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, and reveals lightweight starter idea chips with a Game Studio link', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(YEAR_END_HERO_STARTS_AT);
-  const { onBuildGameInSuperAgent, onOpenGameStudio } = renderExplore();
-  await waitForHome();
+  const { onBuildGameInSuperAgent, onOpenGameStudio } = renderArcadeHero();
 
   const input = container.querySelector<HTMLInputElement>('[data-arcade-hero="yearend-purple"] input[type="text"]')!;
   const form = container.querySelector<HTMLFormElement>('[data-arcade-hero="yearend-purple"] form')!;
@@ -599,8 +615,7 @@ it('restores focus to hero prompt when non-input floating dock controls own focu
     dispatchEvent: () => false,
   }));
   try {
-  renderExplore();
-  await waitForHome();
+  renderArcadeHero();
 
   const hero = container.querySelector<HTMLElement>('[data-arcade-hero="yearend-purple"]')!;
   const heroInput = hero.querySelector<HTMLInputElement>('input[type="text"]')!;

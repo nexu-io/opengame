@@ -1896,5 +1896,11 @@
   "Loading project…": "Carregando projeto…",
   "Close Settings to continue": "Feche as Configurações para continuar",
   "Waiting for project to finish loading": "Aguardando o carregamento completo do projeto",
-  "Busy with an active operation": "Há uma operação em andamento"
+  "Busy with an active operation": "Há uma operação em andamento",
+  "Top up credits to continue MCP generation": "Recarregue créditos para continuar a geração MCP",
+  "Upgrade to Plus or above for multimodal MCP": "Faça upgrade para Plus ou superior para MCP multimodal",
+  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "Seu saldo ou cota do OpenDesign acabou durante uma solicitação de mídia MCP. Recarregue ou faça upgrade do plano e tente novamente no seu Agente.",
+  "Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.": "Seu plano atual não inclui este modelo multimodal. Faça upgrade para Plus ou superior e tente novamente no seu Agente.",
+  "Sign in to top up or upgrade": "Entre para recarregar ou fazer upgrade",
+  "Sign in to upgrade": "Entre para fazer upgrade"
 }

@@ -6,7 +6,9 @@ import {
   INTERNAL_SERVICE_TOKEN_HEADER,
   type TvCanvasGraphDocument,
 } from '../../../../../packages/opentv-contracts/index.ts';
+import { createPlaySession, stepPlaySession } from '../../../../../packages/opentv-shared/interactive-engine.ts';
 import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
+import { normalizeNodeSettings, normalizeStorySettings } from './internal-interactive-normalize.ts';
 import { defaultEstimateNodeCredits, internalSuperAgentRoutes, preserveServerNodeOutputs } from './internal.ts';
 import {
   canonicalQuoteNodeScope,
@@ -2995,6 +2997,83 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       timeoutTargetNodeId: persistedNodesBefore[1].id,
       pauseOnPrompt: true,
     });
+
+    async function call(subAction: string, params: Record<string, unknown> = {}) {
+      const response = await app.request('/projects/p-int/interactive', {
+        method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+        body: JSON.stringify({ workspaceId: 'ws-1', memberId: 'm-1', subAction, params: { storyId: 'cast-test', ...params } }),
+      });
+      const result = await response.json();
+      assert.ok(response.ok, JSON.stringify(result));
+      return result;
+    }
+    await call('create', {
+      storyId: 'padded-ids', startNodeId: ' a ', cast: [{ id: ' hero ', name: 'Ada' }],
+      nodes: [
+        { id: ' a ', characterIds: [' hero '], choices: [{ id: ' c1 ', label: 'Go', targetNodeId: ' b ' }],
+          choiceTrigger: { mode: 'at_end', countdownMs: 1000, timeoutChoiceId: ' c1 ', timeoutTargetNodeId: ' b ' } },
+        { id: ' b ', role: 'ending' },
+      ],
+    });
+    const saved = await call('get', { storyId: 'padded-ids' });
+    const opening = saved.nodes[0];
+    assert.equal(saved.startNodeId, 'a');
+    assert.equal(opening.id, 'a');
+    assert.equal(saved.cast[0].id, 'hero');
+    assert.deepEqual(opening.characterIds, ['hero']);
+    assert.equal(opening.choices[0].id, 'c1');
+    assert.equal(opening.choices[0].targetNodeId, 'b');
+    assert.equal(opening.choiceTrigger.timeoutChoiceId, 'c1');
+    assert.equal(opening.choiceTrigger.timeoutTargetNodeId, 'b');
+    const playable = storySchema.parse(saved);
+    const started = createPlaySession(playable, { autoStart: true });
+    const ready = stepPlaySession(playable, started, { type: 'clip_end' }).state;
+    assert.equal(stepPlaySession(playable, ready, { type: 'timeout' }).state.currentNodeId, 'b');
+
+    // A partial edit must not carry an old, unnormalized destination into the next revision.
+    const legacy = stories.get('padded-ids')!;
+    const legacyNodes = storySchema.parse(legacy.draft).nodes;
+    legacyNodes[0].choices[0].targetNodeId = ' b ';
+    legacy.draft.nodes = legacyNodes;
+    await call('update', { storyId: 'padded-ids', title: 'New title' });
+    assert.equal((await call('get', { storyId: 'padded-ids' })).nodes[0].choices[0].targetNodeId, 'b');
+
+    const created = await call('create', {
+      aspectRatio: '9:16', default_branch_mode: 'character_walk', style: 'anime_2d', generateAudio: false,
+      characters: [{ name: 'Ada', bio: 'Pilot', portrait: 'https://example.test/portrait' },
+        { id: 'char-1', name: 'Ben', assetPath: 'https://example.test/img', imageUrl: 'data:image/svg+xml,invalid' }],
+      nodes: [{ id: 'a', characters: ['ada', { name: 'Ada' }, { id: 'char-1' }],
+        countdownMs: 3000, countdownSec: 7, timeoutChoice: 'go', choices: [{ id: 'go', label: 'Go', target: 'b' }] },
+        { id: 'b', role: 'ending' }],
+    });
+    assert.deepEqual(created.story.cast, [{ id: 'char-2', name: 'Ada', description: 'Pilot' }, { id: 'char-1', name: 'Ben' }]);
+    assert.ok(created.warnings.length >= 2);
+    assert.deepEqual(created.story.nodes[0].characterIds, ['char-2', 'char-1']);
+    assert.equal(created.story.nodes[0].choiceTrigger.countdownMs, 3000);
+    await call('update', { characterList: [{ name: 'Ben' }, { name: ' ADA ', reference_url: 'data:image/png;base64,' + 'A'.repeat(600) }] });
+    await call('update', { visualStyle: 'ink and wash', defaultDurationSec: 8 });
+    await call('update', { story: { production: { defaultDurationSec: 61, imageModel: 'custom' } },
+      nodes: [{ id: 'a', choice_trigger: { countdown_sec: 5 } }] });
+    const full = await call('get');
+    assert.deepEqual(full.cast.map((member: { id: string }) => member.id), ['char-1', 'char-2']);
+    assert.equal(full.cast[1].referenceUrl, '[inline-media-omitted]');
+    assert.equal(full.defaultBranchMode, 'character_walk');
+    assert.equal(full.aspectRatio, '9:16');
+    assert.deepEqual(full.variables, []);
+    assert.deepEqual(full.production, { stylePreset: 'anime_2d', stylePrompt: 'ink and wash',
+      generateAudio: false, defaultDurationSec: 8, imageModel: 'custom' });
+    assert.deepEqual(full.nodes[0].choiceTrigger, { mode: 'at_end', countdownMs: 5000, timeoutChoiceId: 'go' });
+    const brief = (await call('list')).stories.find((story: { id: string }) => story.id === 'cast-test');
+    for (const key of ['cast', 'production', 'variables', 'aspectRatio', 'defaultBranchMode']) assert.ok(!(key in brief));
+    const patch = async (node: Record<string, unknown>) => (await call('update', { nodeId: 'a', node })).story.nodes[0];
+    assert.equal((await patch({ countdownMs: -2 })).choiceTrigger.countdownMs, 5000);
+    assert.equal((await patch({ countdownSeconds: 0 })).choiceTrigger.countdownMs, undefined);
+    assert.equal((await patch({ choiceTrigger: { countdownSec: 4 } })).choiceTrigger.countdownMs, 4000);
+    assert.equal((await patch({ choiceTrigger: { countdownMs: null } })).choiceTrigger.countdownMs, undefined);
+    assert.deepEqual((await patch({ cast_ids: null })).characterIds, []);
+    assert.equal((await patch({ choiceTrigger: null })).choiceTrigger, undefined);
+    assert.equal((await call('update', { production: { imageModel: null } })).story.production.imageModel, undefined);
+    assert.equal((await call('update', { production: null })).story.production, undefined);
   });
 
   it('OPEND-8875: POST /canvases instantiating built-in workflow templates adapts models & TTS voices against live catalog', async () => {
@@ -3907,3 +3986,27 @@ it('keeps the confirmed duration and reservation when a repaired produce retake 
     assert.equal(row.data.errorMessage, row.error_message);
     assert.equal(row.data.durationSec, 5);
   });
+
+it('clears both timeout destinations when disabling a countdown', () => {
+  const previous = createBlankStory({ projectId: 'p' }).nodes[0];
+  previous.choiceTrigger = { mode: 'at_time', triggerAtMs: 10, countdownMs: 500, timeoutChoiceId: 'old', timeoutTargetNodeId: 'gone' };
+  for (const patch of [{ countdownSec: 0 }, { choiceTrigger: { countdownMs: null } }]) {
+    assert.deepEqual(normalizeNodeSettings(patch, [], previous).choiceTrigger, { mode: 'at_time', triggerAtMs: 10 });
+  }
+});
+
+it('preserves both characters and reserves future explicit ids when a cast id repeats', () => {
+  const cast = [
+    { id: 'lead', name: 'Ada', description: 'Pilot', referenceAssetPath: 'a.png' },
+    { id: 'lead', name: 'Ben', description: 'Chef', referenceAssetPath: 'b.png' },
+    { id: 'char-1', name: 'Cam' },
+  ];
+  const warnings: string[] = [];
+  const normalized = normalizeStorySettings({ cast }, undefined, warnings).cast!;
+  assert.deepEqual(normalized.map(m => m.id), ['lead', 'char-2', 'char-1']);
+  assert.deepEqual(normalized.map(({ name, description, referenceAssetPath }) => [name, description, referenceAssetPath]),
+    cast.map(m => [m.name, m.description, m.referenceAssetPath]));
+  assert.match(warnings.join(' '), /duplicate.*lead.*char-2/i);
+  assert.deepEqual(normalizeNodeSettings({ characters: ['lead', 'Ben'] }, normalized).characterIds, ['lead', 'char-2']);
+  assert.deepEqual(normalizeStorySettings({ cast }, { ...createBlankStory({ projectId: 'p' }), cast: normalized }, []).cast, normalized);
+});

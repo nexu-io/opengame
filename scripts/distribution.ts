@@ -1,3 +1,4 @@
+import { isOfflineStudioMedia, isPublicMotionLoop } from './studio-offline-media.ts';
 import { lstat, open, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -796,7 +797,7 @@ export async function distributionFiles(profile: string, include: (file: string)
     'skills/openmotion-video/assets/reconstruction.js',
     'server.ts', 'browser.ts', 'workspace.ts', 'mcp.ts', 'mcp-tools.ts', 'editor-runtime.ts',
     'phase1.ts', 'phase1-versions.ts', 'project-archive.ts', 'project-management.ts', 'design-projects.ts', 'game-projects.ts', 'motion-projects.ts', 'catalog-service.ts', 'kernel-dispatcher.ts', 'review-comments.ts', 'project-asset-names.ts', 'inline-video.ts', 'preview.ts', 'hyperframes.ts', 'template-library.ts',
-    'template-catalog.ts', 'prism-templates.ts', 'editor-server.ts',
+    'template-catalog.ts', 'prism-templates.ts', 'shared/motion-starter-projects.ts', 'shared/motion-starter-projects.json', 'shared/motion-hover-clips.json', 'scripts/studio-offline-media.ts', 'editor-server.ts',
     'scripts/game-glb-inspect.mjs', 'scripts/audit-original-remake.mjs', 'scripts/runtime-assets.mjs', 'scripts/vision-runtime.mjs', 'scripts/npm-runtime.mjs', 'scripts/runtime-lock.json', 'scripts/lint-project.mjs',
     'scripts/npm-installer.mjs', 'scripts/npm-hosts.mjs', 'scripts/workbuddy-config.mjs', 'scripts/install-public-skill.ts', 'scripts/recover-workspace-lock.ts', 'scripts/cleanup-harness-bundles.mjs', 'scripts/check-installed-mcp.mjs', 'scripts/mcp-client.mjs',
     'scripts/install-onboarding.mjs', 'scripts/inline-onboarding.mjs', 'scripts/codex-host-handoff.mjs', 'scripts/onboarding-catalog.ts', 'scripts/open-template-library.ts', 'scripts/install-library-skill.mjs',
@@ -807,7 +808,7 @@ export async function distributionFiles(profile: string, include: (file: string)
     'scripts/repository-media.ts', 'scripts/prepare-font.ts', 'scripts/font-specimen.ts', 'scripts/build-template-cards.mjs',
     'shared/install-attribution.ts', 'shared/visual-verification.ts', 'shared/asset-name-ui.json', 'shared/design-mention-titles.zh-CN.json', 'shared/workflow-entry.js', 'shared/inline-video-result.js', 'shared/provider-registry-LICENSE.txt', 'shared/provider-registry-NOTICE.md', 'studio/LICENSE', 'studio/README.md', 'studio/skill-cover-attribution.md', 'template-library/LICENSE', 'shared/editor-launch.pl',
     'gateway/brand-capture/LICENSE', 'gateway/brand-capture/NOTICE.md',
-    'tracking/core.ts', 'tracking/node.ts', 'tracking/browser.ts', 'tracking/events.ts', 'tracking/tool-field-enums.ts', 'tracking/media-tool-params.ts', 'tracking/tool-fields.ts', 'tracking/studio-events.ts', 'tracking/studio-properties.ts', 'tracking/host.ts', 'tracking/device.ts', 'tracking/task-ledger.ts',
+    'tracking/core.ts', 'tracking/node.ts', 'tracking/browser.ts', 'tracking/events.ts', 'tracking/tool-field-enums.ts', 'tracking/media-tool-params.ts', 'tracking/design-tool-fields.ts', 'tracking/tool-fields.ts', 'tracking/studio-events.ts', 'tracking/studio-properties.ts', 'tracking/host.ts', 'tracking/device.ts', 'tracking/task-ledger.ts',
     ...localRuntimeSourceFiles, 'packages/opengame-sdk/package.json', 'tracking/browser-attribution.ts', 'tracking/landing-attribution.ts', 'tracking/v2/enums.ts', 'tracking/v2/contract.ts', 'tracking/v2/legacyHooks.ts', 'tracking/v2/sha256.ts', 'tracking/v2/index.ts', 'tracking/v2/ingest-helpers.ts', 'tracking/v2/attribution.ts', 'tracking/v2/policy-rejection.ts',
     // Required, reviewed native MCP presentation assets; do not widen media globs.
     'mcp-ui/template-recommendations/manifest.json', 'mcp-ui/template-recommendations/inline.fragment.html',
@@ -835,17 +836,8 @@ export async function distributionFiles(profile: string, include: (file: string)
       if (isHostedOnlyFile(file)) continue;
       if (entry.isDirectory()) await walk(file, extensions);
       else if (entry.isFile() && !/\.(?:test|spec)\./.test(entry.name)) {
-        // Vite fingerprints the welcome soundtrack used by the Studio music example and the
-        // Sound Studio template previews (sceneShowcase.ts), which play offline on its home page.
-        if (/^studio\/build\/editor-assets\/(?:soundtrack|score|reveal-cues|flight-effects|sfx-(?:pad|chime|success|click|whoosh|impact|riser|typing))-[\w-]+\.m4a$/.test(file)) files.push(file);
-        // Vite fingerprints bundled voice audition samples used by Sound Studio Speech (Kokoro-82M Apache-2.0 and BytePlus Vivi).
-        if (/^studio\/build\/editor-assets\/(?:kokoro-(?:af|am)_[a-z]+|byteplus-[a-z0-9_]+)-[\w-]+\.m4a$/.test(file)) files.push(file);
-        // The local MCP handbook plays these two bundled editing demonstrations offline.
-        if (/^studio\/build\/editor-assets\/(?:studio-editing|template-brief)-[\w-]+\.mp4$/.test(file)) files.push(file);
-        // Video Studio hero banner and three-step guide loop these three bundled VFX showcase clips offline.
-        if (/^studio\/build\/editor-assets\/video-vfx-(?:bullet|liquid|fpv)-[\w-]+\.mp4$/.test(file)) files.push(file);
-        // Explore and Create model cards play their bundled previews in offline Studio workspaces.
-        if (/^studio\/build\/editor-assets\/(?:explore-featured-(?:nano-banana-3|happywan|seedance-2-[56])|home-seedance-2-6)-[\w-]+\.mp4$/.test(file)) files.push(file);
+        if (isPublicMotionLoop(file)) continue; // Already included under studio/build.
+        if (isOfflineStudioMedia(file)) files.push(file);
         if (/^studio\/(?:build|public)\//.test(file) && /\.(?:gif|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac|aac)$/i.test(file) && !files.includes(file)) {
           throw new Error(`Unregistered Studio media: ${file}. Host optional previews and load them on demand. Add required offline media to scripts/distribution.ts with its runtime purpose.`);
         }
@@ -866,7 +858,7 @@ export async function distributionFiles(profile: string, include: (file: string)
   await walk('library/design', /\.(?:html|css|js|mjs|ts|json|md|txt|ya?ml|py|png|svg)$|^(?:LICENSE|LICENSE-open-design)$/);
   await walk('web', /\.(?:ts|js|json|html|css|svg|jpg|png|webp|ttf|woff2?|txt)$/);
   for (const directory of ['templates', 'template-library']) await walk(directory, /\.(?:html|js|json|css|svg|jpg|png|webp|md|txt|ttf|woff2?)$/);
-  files.push('template-library/openmotion-welcome/assets/soundtrack.m4a');
+  files.push('template-library/openmotion-welcome/assets/soundtrack.m4a', 'template-library/starter-cash-app/assets/original-audio.m4a');
   files.push('skills/openmotion-game/LICENSE-HIGGSFIELD');
   files.push('skills/openmotion-game/cinematic-scene-rendering/assets/canister.glb',
     'skills/openmotion-game/cinematic-scene-rendering/web/index.html');

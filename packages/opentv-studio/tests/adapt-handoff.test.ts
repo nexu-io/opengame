@@ -2,6 +2,7 @@ import { tvRoute } from '../../../shared/tv-route.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { detectReference } from '../web/src/components/home/homeAdapt.ts';
 import { prepareAdaptation, type AdaptationIntent } from '../web/src/components/home/adaptHandoff.ts';
 import { buildSuperAgentMessage } from '../web/src/components/home/superAgentHandoff.ts';
 import { adaptationTarget } from '../web/src/router/paths.ts';
@@ -17,8 +18,20 @@ const intent: AdaptationIntent = {
 const noUpload = async () => assert.fail('No video should be uploaded');
 
 describe('embedded drama adaptation', () => {
-  it('preserves links and stories and only marks explicitly selected adaptations', async () => {
-    const prompt = 'Adapt this: https://www.bilibili.com/video/BV1vLtj65EvB?x=123\nChange the ending.';
+  it('does not switch into cloud adaptation or hand off a pasted video URL', async () => {
+    for (const url of ['https://www.bilibili.com/video/BV1vLtj65EvB', 'https://cdn.example.com/video.mp4']) {
+      const prompt = 'Adapt this: ' + url;
+      const ref = detectReference(prompt, [], 'upload');
+      assert.equal(ref.auto, false);
+      assert.equal(ref.link, null);
+      assert.equal(detectReference(prompt, [], 'platform').auto, true);
+      await assert.rejects(prepareAdaptation(intent, prompt, [], noUpload), /Select one source/);
+    }
+    assert.equal(detectReference('', [new File(['movie'], 'test.mp4', { type: 'video/mp4' })], 'upload').auto, true);
+  });
+
+  it('preserves stories and only marks explicitly selected adaptations', async () => {
+    const prompt = 'A stranger returned to town with the missing letter. Change the ending.';
     const prepared = await prepareAdaptation(intent, prompt, [], noUpload);
     const message = buildSuperAgentMessage({ ...prepared, intent: 'adapt_drama', autoSend: true });
     assert.equal(message.prompt, intent.introduction + '\n' + prompt);

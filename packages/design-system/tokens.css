@@ -348,6 +348,7 @@
   --motion-video-overlay: #101010bf;
   --motion-video-ink: #171717;
   --motion-selected: #7652b5;
+  --motion-stage-glass: rgb(255 255 255 / 60%);
   --motion-glass: rgba(250, 250, 250, 0.66);
   --motion-scrim: rgba(255, 255, 255, 0.6);
   --motion-scrim-solid: #ffffff;
@@ -525,6 +526,7 @@
   --motion-video-overlay: #101010bf;
   --motion-video-ink: #171717;
   --motion-selected: #b79ae8;
+  --motion-stage-glass: rgb(13 13 15 / 60%);
   --motion-glass: rgba(39, 40, 42, 0.96);
   --motion-scrim: rgba(6, 7, 8, 0.72);
   --motion-scrim-solid: #0c0d0e;
@@ -703,6 +705,7 @@
     --motion-video-overlay: #101010bf;
     --motion-video-ink: #171717;
     --motion-selected: #b79ae8;
+    --motion-stage-glass: rgb(13 13 15 / 60%);
     --motion-glass: rgba(39, 40, 42, 0.96);
     --motion-scrim: rgba(6, 7, 8, 0.72);
     --motion-scrim-solid: #0c0d0e;

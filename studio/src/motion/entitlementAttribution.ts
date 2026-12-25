@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
+import {
+  buildTemplateAttributionContext,
+  isTemplateAttributionExpired,
+  parseTemplateAttributionContext,
+  TEMPLATE_ATTRIBUTION_STORAGE_KEY,
+  type TemplateAttributionContext,
+} from '../../../shared/template-attribution';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { EntitlementHookId, ProviderSetupEntry } from '../../../tracking/events.ts';
+import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
+import type { CloudSummaryApiResponse } from './cloudAccountTypes';
+import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { gatewayRequest } from './gatewayClient';
 import { newTrackingId, reportEntitlementRefresh, settingsEntryFrom, type AttributionModality } from './pageTracking';
 import type { Fields } from './reporting';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from './trackingContext';
 import { notifyProvidersChanged } from './useProviderDirectory';
+import { safeSessionStorage } from '../utils/safeStorage';
 
 type AttributionKind = 'sign_in' | 'subscription';
 export type AttributionContext = {
@@ -15,6 +26,11 @@ export type AttributionContext = {
   entryFrom?: ProviderSetupEntry;
   gameId?: string;
   templateId?: string;
+  hubId?: string;
+  skillId?: string;
+  subGate?: string;
+  placementId?: string;
+  campaignId?: string;
 };
 export type EntryAttribution = {
   hookId: EntitlementHookId;
@@ -24,55 +40,161 @@ export type EntryAttribution = {
   entryFrom?: ProviderSetupEntry;
   gameId?: string;
   templateId?: string;
+  hubId?: string;
+  skillId?: string;
+  subGate?: string;
+  placementId?: string;
+  campaignId?: string;
 };
 export type ConsumedAttribution = EntryAttribution;
 type PendingAttribution = EntryAttribution & { expiresAt: number };
-type ActiveTemplateAttribution = { gameId?: string; templateId?: string; expiresAt: number };
+export type ActiveTemplateIds = {
+  gameId?: string;
+  templateId?: string;
+  hubId?: string;
+  skillId?: string;
+};
 const PENDING_TTL_MS = 5 * 60 * 1000;
-const ACTIVE_TEMPLATE_TTL_MS = 30 * 60 * 1000;
 const RESOURCE_ID_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
-const validResourceId = (value?: string) => value && RESOURCE_ID_PATTERN.test(value) ? sanitizeV2EntityId(value) : undefined;
+const PLACEMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const validResourceId = (value?: string | null) => value && RESOURCE_ID_PATTERN.test(value) ? sanitizeV2EntityId(value) : undefined;
+const validPlacementId = (value?: string | null) => value && PLACEMENT_ID_PATTERN.test(value) ? value : undefined;
 const pendingByKind = new Map<AttributionKind, PendingAttribution>();
-let activeTemplateAttribution: ActiveTemplateAttribution | null = null;
+let activeTemplateAttribution: TemplateAttributionContext | null = null;
 
-/** Remembers the most recently engaged Game or Motion template so subsequent Settings/Pricing upgrades preserve its origin. */
-export function rememberActiveTemplateAttribution(context: { gameId?: string; templateId?: string }) {
-  const gameId = validResourceId(context.gameId);
-  const templateId = validResourceId(context.templateId);
-  if (!gameId && !templateId) return;
-  activeTemplateAttribution = {
-    ...(gameId ? { gameId } : {}),
-    ...(templateId ? { templateId } : {}),
-    expiresAt: Date.now() + ACTIVE_TEMPLATE_TTL_MS,
+function writeStoredTemplateAttribution(context: TemplateAttributionContext | null) {
+  const storage = safeSessionStorage();
+  if (!storage) return;
+  try {
+    if (!context) {
+      storage.removeItem(TEMPLATE_ATTRIBUTION_STORAGE_KEY);
+    } else {
+      storage.setItem(TEMPLATE_ATTRIBUTION_STORAGE_KEY, JSON.stringify(context));
+    }
+  } catch {
+    // fail-open: keep in-memory attribution when sessionStorage quota or access is blocked
+  }
+}
+
+function readStoredTemplateAttribution(now = Date.now()): TemplateAttributionContext | null {
+  const storage = safeSessionStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(TEMPLATE_ATTRIBUTION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = parseTemplateAttributionContext(JSON.parse(raw), now);
+    if (!parsed) {
+      storage.removeItem(TEMPLATE_ATTRIBUTION_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    // fail-open: ignore malformed or unreadable sessionStorage attribution payload
+    return null;
+  }
+}
+
+/**
+ * Remembers the most recently engaged Game, Motion template, Model Hub, or Skill so
+ * multi-hop upgrades preserve its origin across navigation and reloads (24h TTL).
+ */
+export function rememberActiveTemplateAttribution(context: {
+  gameId?: string;
+  templateId?: string;
+  hubId?: string;
+  skillId?: string;
+  hookOrigin?: string;
+}) {
+  const built = buildTemplateAttributionContext({
+    gameId: validResourceId(context.gameId),
+    templateId: validResourceId(context.templateId),
+    hubId: validResourceId(context.hubId),
+    skillId: validResourceId(context.skillId),
+    hookOrigin: validResourceId(context.hookOrigin),
+  });
+  if (!built) return;
+  activeTemplateAttribution = built;
+  writeStoredTemplateAttribution(built);
+}
+
+/** Reads the full non-expired TemplateAttributionContext (memory + sessionStorage, 24h TTL). */
+export function readActiveTemplateAttributionContext(now = Date.now()): TemplateAttributionContext | null {
+  if (activeTemplateAttribution) {
+    if (isTemplateAttributionExpired(activeTemplateAttribution, now)) {
+      activeTemplateAttribution = null;
+      writeStoredTemplateAttribution(null);
+      return null;
+    }
+    return { ...activeTemplateAttribution };
+  }
+  const restored = readStoredTemplateAttribution(now);
+  if (restored) {
+    activeTemplateAttribution = restored;
+    return { ...restored };
+  }
+  return null;
+}
+
+/** Reads the most recent non-expired template, game, hub, or skill attribution IDs, if any. */
+export function readActiveTemplateAttribution(now = Date.now()): ActiveTemplateIds | null {
+  const ctx = readActiveTemplateAttributionContext(now);
+  if (!ctx) return null;
+  return {
+    ...(ctx.gameId ? { gameId: ctx.gameId } : {}),
+    ...(ctx.templateId ? { templateId: ctx.templateId } : {}),
+    ...(ctx.hubId ? { hubId: ctx.hubId } : {}),
+    ...(ctx.skillId ? { skillId: ctx.skillId } : {}),
   };
 }
 
-/** Reads the most recent non-expired Game or Motion template engagement context, if any. */
-export function readActiveTemplateAttribution(): { gameId?: string; templateId?: string } | null {
-  if (!activeTemplateAttribution) return null;
-  if (activeTemplateAttribution.expiresAt <= Date.now()) {
-    activeTemplateAttribution = null;
-    return null;
-  }
-  const { gameId, templateId } = activeTemplateAttribution;
-  return { ...(gameId ? { gameId } : {}), ...(templateId ? { templateId } : {}) };
-}
-
-/** Resolves explicit template attribution before falling back to the most recent template engagement. */
-export function resolveTemplateAttribution(context?: Pick<AttributionContext, 'gameId' | 'templateId'> | null) {
+/** Resolves explicit template/hub/skill attribution before falling back to the active session context. */
+export function resolveTemplateAttribution(
+  context?: Pick<AttributionContext, 'gameId' | 'templateId' | 'hubId' | 'skillId'> | null,
+): ActiveTemplateIds | null {
   const gameId = validResourceId(context?.gameId);
   const templateId = validResourceId(context?.templateId);
-  return gameId || templateId ? { gameId, templateId } : readActiveTemplateAttribution();
+  const hubId = validResourceId(context?.hubId);
+  const skillId = validResourceId(context?.skillId);
+  if (gameId || templateId || hubId || skillId) {
+    return {
+      ...(gameId ? { gameId } : {}),
+      ...(templateId ? { templateId } : {}),
+      ...(hubId ? { hubId } : {}),
+      ...(skillId ? { skillId } : {}),
+    };
+  }
+  return readActiveTemplateAttribution();
 }
 
-export function templateTrackingIds(context?: Pick<AttributionContext, 'gameId' | 'templateId'> | null) {
+export function templateTrackingIds(context?: Pick<AttributionContext, 'gameId' | 'templateId' | 'hubId' | 'skillId'> | null) {
   const attribution = resolveTemplateAttribution(context);
   return { work_id: attribution?.gameId, template_id: attribution?.templateId };
 }
 
-/** Clears remembered template attribution (useful in tests and explicit resets). */
+/** Clears remembered template attribution in memory and sessionStorage (anti-pollution guard). */
 export function clearActiveTemplateAttribution() {
   activeTemplateAttribution = null;
+  writeStoredTemplateAttribution(null);
+}
+
+/**
+ * Synchronizes active template attribution when creating or switching projects:
+ * keeps template origin for template-derived projects and clears immediately for blank/unrelated projects.
+ */
+export function syncTemplateAttributionForProject(
+  project?: { templateId?: string | null; gameId?: string | null; remixOf?: string | null; hookOrigin?: string | null } | null,
+) {
+  const templateId = validResourceId(project?.templateId ?? project?.remixOf);
+  const gameId = validResourceId(project?.gameId);
+  if (templateId || gameId) {
+    rememberActiveTemplateAttribution({
+      ...(templateId ? { templateId } : {}),
+      ...(gameId ? { gameId } : {}),
+      ...(project?.hookOrigin ? { hookOrigin: project.hookOrigin } : {}),
+    });
+    return;
+  }
+  clearActiveTemplateAttribution();
 }
 
 /** Carries a touchpoint's hook_id, entry_id and scene context across in-app navigation into Settings sign-in or subscription POST. */
@@ -84,6 +206,11 @@ export function setPendingAttribution(
 ) {
   const gameId = validResourceId(context?.gameId);
   const templateId = validResourceId(context?.templateId);
+  const hubId = validResourceId(context?.hubId);
+  const skillId = validResourceId(context?.skillId);
+  const subGate = validResourceId(context?.subGate);
+  const placementId = validPlacementId(context?.placementId);
+  const campaignId = validResourceId(context?.campaignId);
   pendingByKind.set(kind, {
     hookId,
     entryId,
@@ -92,13 +219,16 @@ export function setPendingAttribution(
     ...(context?.entryFrom ? { entryFrom: context.entryFrom } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
+    ...(hubId ? { hubId } : {}),
+    ...(skillId ? { skillId } : {}),
+    ...(subGate ? { subGate } : {}),
+    ...(placementId ? { placementId } : {}),
+    ...(campaignId ? { campaignId } : {}),
     expiresAt: Date.now() + PENDING_TTL_MS,
   });
 }
 
-export function peekPendingAttribution(kind: AttributionKind): EntryAttribution | null {
-  const entry = pendingByKind.get(kind);
-  if (!entry || entry.expiresAt <= Date.now()) return null;
+function toEntryAttribution(entry: PendingAttribution): EntryAttribution {
   return {
     hookId: entry.hookId,
     entryId: entry.entryId,
@@ -107,7 +237,18 @@ export function peekPendingAttribution(kind: AttributionKind): EntryAttribution 
     ...(entry.entryFrom ? { entryFrom: entry.entryFrom } : {}),
     ...(entry.gameId ? { gameId: entry.gameId } : {}),
     ...(entry.templateId ? { templateId: entry.templateId } : {}),
+    ...(entry.hubId ? { hubId: entry.hubId } : {}),
+    ...(entry.skillId ? { skillId: entry.skillId } : {}),
+    ...(entry.subGate ? { subGate: entry.subGate } : {}),
+    ...(entry.placementId ? { placementId: entry.placementId } : {}),
+    ...(entry.campaignId ? { campaignId: entry.campaignId } : {}),
   };
+}
+
+export function peekPendingAttribution(kind: AttributionKind): EntryAttribution | null {
+  const entry = pendingByKind.get(kind);
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  return toEntryAttribution(entry);
 }
 
 export function consumePendingAttribution(
@@ -117,17 +258,7 @@ export function consumePendingAttribution(
 ): EntryAttribution {
   const entry = pendingByKind.get(kind);
   pendingByKind.delete(kind);
-  if (entry && entry.expiresAt > Date.now()) {
-    return {
-      hookId: entry.hookId,
-      entryId: entry.entryId,
-      ...(entry.studioId ? { studioId: entry.studioId } : {}),
-      ...(entry.modality ? { modality: entry.modality } : {}),
-      ...(entry.entryFrom ? { entryFrom: entry.entryFrom } : {}),
-      ...(entry.gameId ? { gameId: entry.gameId } : {}),
-      ...(entry.templateId ? { templateId: entry.templateId } : {}),
-    };
-  }
+  if (entry && entry.expiresAt > Date.now()) return toEntryAttribution(entry);
   return { hookId: fallbackHookId, entryId: fallbackEntryId || newTrackingId() };
 }
 
@@ -140,7 +271,16 @@ export function resolveSettingsAttribution(attribution: EntryAttribution): Entry
         ? 'design'
         : undefined
   );
-  const { gameId, templateId } = resolveTemplateAttribution(attribution) ?? {};
+  const placementId = validPlacementId(attribution.placementId);
+  const hasExplicitTemplateContext = Boolean(
+    validResourceId(attribution.gameId)
+    || validResourceId(attribution.templateId)
+    || validResourceId(attribution.hubId)
+    || validResourceId(attribution.skillId),
+  );
+  // Skip sessionStorage active template fallback when an explicit placementId (e.g. MCP recovery) is supplied.
+  const { gameId, templateId, hubId, skillId } =
+    placementId && !hasExplicitTemplateContext ? {} : (resolveTemplateAttribution(attribution) ?? {});
   return {
     hookId: attribution.hookId,
     entryId: attribution.entryId,
@@ -149,6 +289,11 @@ export function resolveSettingsAttribution(attribution: EntryAttribution): Entry
     ...(entryFrom ? { entryFrom } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
+    ...(hubId ? { hubId } : {}),
+    ...(skillId ? { skillId } : {}),
+    ...(attribution.subGate ? { subGate: attribution.subGate } : {}),
+    ...(placementId ? { placementId } : {}),
+    ...(attribution.campaignId ? { campaignId: attribution.campaignId } : {}),
   };
 }
 
@@ -169,8 +314,17 @@ export function evaluateEntitlementRefresh(
   return { billingOk, planChanged };
 }
 
+async function readCheckoutAccount(refresh: boolean): Promise<AccountSummary | undefined> {
+  const cloud = getCachedCloudDisklessMode()
+    || (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode());
+  if (!cloud) return gatewayRequest<AccountSummary>(refresh ? 'settings/account?refresh=true' : 'settings/account');
+  if (isKnownCloudGuest()) return undefined;
+  const raw = await gatewayRequest<CloudSummaryApiResponse>(refresh ? 'account/summary?refresh=true' : 'account/summary');
+  return normalizeAccountSummary(raw);
+}
+
 export function captureCurrentPlan(): Promise<string | undefined> {
-  return gatewayRequest<AccountSummary>('settings/account')
+  return readCheckoutAccount(false)
     .then(summary => readAccountPlan(summary))
     .catch(() => undefined);
 }
@@ -189,7 +343,7 @@ export function refreshEntitlementAfterCheckout(
     ...(context?.modality ? { modality: context.modality } : {}),
     ...(context?.entryFrom ? { entry_from: context.entryFrom } : {}),
   };
-  return Promise.all([prevPlanPromise, gatewayRequest<AccountSummary>('settings/account?refresh=true')])
+  return Promise.all([prevPlanPromise, readCheckoutAccount(true)])
     .then(([prevPlan, updated]) => {
       const { billingOk, planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
       reportEntitlementRefresh(trackingPage, hookId, entryId, billingOk ? 'success' : 'failure', planChanged, extra);

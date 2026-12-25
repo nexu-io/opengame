@@ -1,5 +1,7 @@
 {
   "zh-CN": {
+    "Signing out…": "正在退出…",
+    "Sign-out failed. Please try again.": "退出没成功，请重试",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "暂时无法验证登录状态。你的会话与草稿已保留，请稍后重试。",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "登录状态已过期，未保存的草稿已保留，请重新登录后继续。",
     "Your session has expired. Sign in again to continue.": "登录状态已过期，请重新登录后继续。",
@@ -73,6 +75,8 @@
     "Free starter credits for new accounts": "新账号可获免费初始积分"
   },
   "ja": {
+    "Signing out…": "ログアウト中…",
+    "Sign-out failed. Please try again.": "ログアウトできませんでした。もう一度お試しください。",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "ログイン状態を一時的に確認できません。セッションと下書きは保持されています。しばらくしてから再試行してください。",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "セッションの有効期限が切れました。未保存の下書きは保持されています。続行するには再度サインインしてください。",
     "Your session has expired. Sign in again to continue.": "セッションの有効期限が切れました。続行するには再度サインインしてください。",
@@ -146,6 +150,8 @@
     "Free starter credits for new accounts": "新規アカウントに無料クレジットを付与"
   },
   "ko": {
+    "Signing out…": "로그아웃 중…",
+    "Sign-out failed. Please try again.": "로그아웃하지 못했습니다. 다시 시도해 주세요.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "일시적으로 로그인 상태를 확인할 수 없습니다. 세션과 초안은 보존되어 있으니 잠시 후 다시 시도하세요.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "세션이 만료되었습니다. 저장되지 않은 초안은 보존되어 있습니다. 계속하려면 다시 로그인하세요.",
     "Your session has expired. Sign in again to continue.": "세션이 만료되었습니다. 계속하려면 다시 로그인하세요.",
@@ -219,6 +225,8 @@
     "Free starter credits for new accounts": "신규 계정에 무료 크레딧 제공"
   },
   "de": {
+    "Signing out…": "Abmeldung läuft…",
+    "Sign-out failed. Please try again.": "Abmeldung fehlgeschlagen. Bitte versuche es erneut.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Dein Anmeldestatus konnte vorübergehend nicht überprüft werden. Sitzung und Entwürfe bleiben erhalten – bitte versuche es gleich erneut.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "Deine Sitzung ist abgelaufen. Dein ungespeicherter Entwurf bleibt erhalten – melde dich erneut an, um fortzufahren.",
     "Your session has expired. Sign in again to continue.": "Deine Sitzung ist abgelaufen. Melde dich erneut an, um fortzufahren.",
@@ -292,6 +300,8 @@
     "Free starter credits for new accounts": "Kostenloses Startguthaben für neue Konten"
   },
   "fr": {
+    "Signing out…": "Déconnexion en cours…",
+    "Sign-out failed. Please try again.": "La déconnexion a échoué. Veuillez réessayer.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossible de vérifier votre connexion pour le moment. Votre session et vos brouillons sont conservés — veuillez réessayer dans un instant.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "Votre session a expiré. Votre brouillon non enregistré est conservé — reconnectez-vous pour continuer.",
     "Your session has expired. Sign in again to continue.": "Votre session a expiré. Reconnectez-vous pour continuer.",
@@ -365,6 +375,8 @@
     "Free starter credits for new accounts": "Crédits de départ gratuits pour les nouveaux comptes"
   },
   "ru": {
+    "Signing out…": "Выход…",
+    "Sign-out failed. Please try again.": "Не удалось выйти. Повторите попытку.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Временно не удаётся проверить статус входа. Ваша сессия и черновики сохранены — повторите попытку чуть позже.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "Сессия истекла. Несохранённый черновик сохранён — войдите снова, чтобы продолжить.",
     "Your session has expired. Sign in again to continue.": "Сессия истекла. Войдите снова, чтобы продолжить.",
@@ -438,6 +450,8 @@
     "Free starter credits for new accounts": "Бесплатные стартовые кредиты для новых аккаунтов"
   },
   "es": {
+    "Signing out…": "Cerrando sesión…",
+    "Sign-out failed. Please try again.": "No se pudo cerrar sesión. Vuelve a intentarlo.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "No se puede verificar tu estado de inicio de sesión temporalmente. Tu sesión y borradores se conservan; inténtalo de nuevo en unos momentos.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "Tu sesión ha caducado. Tu borrador sin guardar se ha conservado; vuelve a iniciar sesión para continuar.",
     "Your session has expired. Sign in again to continue.": "Tu sesión ha caducado. Vuelve a iniciar sesión para continuar.",
@@ -511,6 +525,8 @@
     "Free starter credits for new accounts": "Créditos iniciales gratis para cuentas nuevas"
   },
   "pt-BR": {
+    "Signing out…": "Saindo…",
+    "Sign-out failed. Please try again.": "Não foi possível sair. Tente novamente.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Não foi possível verificar seu status de login temporariamente. Sua sessão e seus rascunhos foram preservados — tente novamente em instantes.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "Sua sessão expirou. Seu rascunho não salvo foi preservado — faça login novamente para continuar.",
     "Your session has expired. Sign in again to continue.": "Sua sessão expirou. Faça login novamente para continuar.",
@@ -584,6 +600,8 @@
     "Free starter credits for new accounts": "Créditos iniciais gratuitos para novas contas"
   },
   "it": {
+    "Signing out…": "Disconnessione…",
+    "Sign-out failed. Please try again.": "Disconnessione non riuscita. Riprova.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossibile verificare temporaneamente lo stato di accesso. La sessione e le bozze sono state conservate — riprova tra poco.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "La sessione è scaduta. La bozza non salvata è stata conservata — accedi di nuovo per continuare.",
     "Your session has expired. Sign in again to continue.": "La sessione è scaduta. Accedi di nuovo per continuare.",
@@ -657,6 +675,8 @@
     "Free starter credits for new accounts": "Crediti iniziali gratuiti per i nuovi account"
   },
   "tr": {
+    "Signing out…": "Çıkış yapılıyor…",
+    "Sign-out failed. Please try again.": "Çıkış yapılamadı. Lütfen tekrar deneyin.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Oturum durumunuz geçici olarak doğrulanamıyor. Oturumunuz ve taslaklarınız korundu — lütfen biraz sonra yeniden deneyin.",
     "Your session has expired. Your unsaved draft is preserved — sign in again to continue.": "Oturumunuzun süresi doldu. Kaydedilmemiş taslağınız korundu — devam etmek için yeniden giriş yapın.",
     "Your session has expired. Sign in again to continue.": "Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın.",

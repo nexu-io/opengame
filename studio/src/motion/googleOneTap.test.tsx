@@ -22,6 +22,7 @@ import {
   persistOneTapLandingAttribution,
   resetOneTapStateForTests,
   retryMotionOneTap,
+  syncOneTapAnchorPosition,
   suppressOneTapAfterConfirmedLogout,
   type GoogleAccountsIdInitializeConfig,
   type GooglePromptMomentNotification,
@@ -61,7 +62,19 @@ function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
 }
 
+it('masks the separate provider anchor only on documents with embedded sign-in', () => {
+  const anchor = syncOneTapAnchorPosition(false)!;
+  expect(anchor.hasAttribute('data-clarity-mask')).toBe(false);
+  document.head.insertAdjacentHTML('beforeend', '<meta name="openmotion-auth" data-embedded-auth="1">');
+  expect(syncOneTapAnchorPosition(false)?.getAttribute('data-clarity-mask')).toBe('true');
+});
+
 beforeEach(() => {
+  // Node broadcasts across Vitest threads. Only sibling tabs in this test should share logout events.
+  const browser = crypto.randomUUID();
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super(browser + ':' + name); }
+  });
   setCachedCloudDisklessMode(true);
   vi.useFakeTimers();
   tracked.length = 0;
@@ -143,6 +156,7 @@ it('prefetches the challenge and fixed GIS URL at once, prompts 2000ms after pag
   let promptListener: ((n: GooglePromptMomentNotification) => void) | undefined;
 
   const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/auth/session') return Response.json({ authenticated: false });
     if (url === '/auth/one-tap/challenge') {
       return Response.json({
         challengeId: 'otc_web_1',
@@ -534,6 +548,7 @@ it('reports onetap_login_failed and invokes onError without clearing drafts when
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (url === '/auth/session') return Response.json({ authenticated: false });
       if (url === '/auth/one-tap/challenge') {
         return Response.json({
           challengeId: 'otc_ban',
@@ -681,6 +696,7 @@ it('degrades silently on pre-display challenge failure, shows localized failure 
       accountSummaryFetches += 1;
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    if (url === '/auth/session') return Response.json({ authenticated: false });
     if (url === '/auth/one-tap/challenge') {
       challengeSeq += 1;
       if (challengeSeq === 1) {
@@ -907,6 +923,7 @@ it('supports cross-tab logout cancellation and in-place retry with a fresh chall
 
   let failFirstExchange = true;
   const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/auth/session') return Response.json({ authenticated: false });
     if (url === '/auth/one-tap/challenge') {
       challengeSeq += 1;
       return Response.json({
@@ -1230,6 +1247,7 @@ it('Round 4 Fix 3: One Tap never mints od_device_id or forwards v2 touch cookies
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === '/auth/session') return Response.json({ authenticated: false });
           if (url === '/auth/one-tap/challenge') {
             return Response.json({
               challengeId: `otc_${mode}`,
@@ -1303,7 +1321,9 @@ it.each(['free', 'go'])('keeps a %s account on its authoring page after One Tap'
     initialize: value => { config = value; },
     prompt: vi.fn(), cancel: vi.fn(), disableAutoSelect: vi.fn(),
   } } };
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/auth/one-tap/challenge'
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/auth/session'
+    ? Response.json({ authenticated: false })
+    : url === '/auth/one-tap/challenge'
     ? Response.json({ challengeId: 'fixture', nonce: 'fixture-nonce', clientId: 'fixture-client' })
     : Response.json({ authenticated: true, user: { appUserId: 'fixture-user' }, activeWorkspaceId: 'fixture-workspace', planTier: tier })));
   mountOneTap({ stayOnPage: true, refreshAccount, navigateToPricing });
@@ -1357,6 +1377,7 @@ it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonu
     cancel: vi.fn(),
   } } };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/auth/session') return Response.json({ authenticated: false });
     if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'signup', nonce: 'signup-nonce', clientId: 'client' });
     if (url === '/auth/one-tap') return Response.json({ authenticated: true, user: { appUserId: 'signup-user' }, planTier: 'free' });
     throw new Error('Unexpected One Tap fixture request');

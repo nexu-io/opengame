@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { NON_ENGLISH_LOCALES } from '../i18n/manifest';
+import { translate } from '../i18n/messages';
 import { bundledGames } from '../motion/game/gameCatalog';
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
   HOME_PLACEHOLDER_IDS,
   getHomePlaceholderPrompts,
+  getMotionProductPromotion,
+  getMotionSceneTabs,
   getStudioPromptStarters,
   getStudioRandomInspirations,
   pickNextRandomInspiration,
@@ -98,6 +101,61 @@ describe('studioPromptStarters', () => {
     for (const card of gameCards) {
       expect(card.gameTemplateId).toBeTruthy();
       expect(bundledIds.has(card.gameTemplateId!)).toBe(true);
+    }
+  });
+
+  it('pairs the Motion launch prompt with its editable HyperOS project and original duration', () => {
+    const launch = getStudioPromptStarters('motion', 'zh-CN').find(card => card.motionScene === 'launch')!;
+    expect(launch.label).toBe('新品发布');
+    expect(launch.projectTemplate).toEqual({
+      kind: 'motion-template', id: 'motion-d8eea6d9-b25b-4727-823d-d102070ea694', title: 'HyperOS 官网界面动效 1',
+    });
+    expect(launch.prompt).toContain('从材质特写进入手机界面');
+    expect(launch.motionOptions).toMatchObject({ motionAspect: '16:9', motionDuration: '47.2s', motionFps: '30fps' });
+    expect(launch.preview?.video).toContain('e33f62926a154934');
+  });
+
+  it('uses local posters for the default Motion promotion and every scene', () => {
+    const promo = getMotionProductPromotion(key => key);
+    for (const card of [promo, ...getStudioPromptStarters('motion', 'en')]) {
+      expect(card.coverUrl).toMatch(/^(?:\/|data:image\/)/);
+    }
+  });
+
+  it('binds four unique project starters per scene with matching portrait media and settings', () => {
+    for (const [locale, orientation] of [['zh-CN', '竖屏'], ['en', 'vertical']]) {
+      const cards = getStudioPromptStarters('motion', locale);
+      expect(cards).toHaveLength(20);
+      expect(new Set(cards.map(card => card.projectTemplate?.id)).size).toBe(20);
+      for (const { scene } of getMotionSceneTabs(locale)) {
+        const group = cards.filter(card => card.motionScene === scene);
+        expect(group).toHaveLength(4);
+        for (const card of group) {
+          expect(card.projectTemplate?.kind).toBe('motion-template');
+          const fourFive = ['图标变形', '大字排版', 'Icon morph', 'Big type'].includes(card.label);
+          expect(card.motionOptions?.motionAspect).toBe(scene === 'social' ? '9:16' : fourFive ? '4:5' : '16:9');
+          expect(card.preview?.aspect).toBe(scene === 'social' ? 'portrait' : fourFive ? '4:5' : 'landscape');
+          expect(card.preview?.video).toBeTruthy();
+          if (scene === 'social') {
+            expect(card.prompt).toContain(orientation);
+            expect(new Set(card.filmFrames).size).toBe(3);
+            expect(card.filmFrames?.[2]).toBe(card.coverUrl);
+            for (const frame of card.filmFrames!) {
+              expect(frame).toContain('/motion-starters/' + card.projectTemplate!.id);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('fills detailed Motion briefs with scene direction and timing', () => {
+    const promo = getMotionProductPromotion(key => translate('zh-CN', key));
+    expect(promo.prompt).toContain('54 秒的 16:9 产品宣传片');
+    expect(promo.prompt).toContain('选择方案和添加批注');
+    for (const card of getStudioPromptStarters('motion', 'zh-CN')) {
+      expect(card.prompt.length).toBeGreaterThan(30);
+      expect(card.prompt).not.toContain('参考这个模板');
     }
   });
 

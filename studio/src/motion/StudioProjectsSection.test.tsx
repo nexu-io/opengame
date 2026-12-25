@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesignProject } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { clearPrivateSwrCache, setPrivateSwrIdentity } from './swrCache';
 import {
   DesignProjectsGrid,
@@ -76,6 +77,9 @@ describe('StudioProjectsSection visibility filtering & workspace-switch cache cl
     container.remove();
     clearPrivateSwrCache();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    setCachedCloudDisklessMode(null);
   });
 
   it('filters team-shared vs private Design projects accurately and shows Team badge in team workspaces', async () => {
@@ -117,6 +121,49 @@ describe('StudioProjectsSection visibility filtering & workspace-switch cache cl
     await renderFilter('private');
     expect(container.textContent).toContain('Private Exploration');
     expect(container.textContent).not.toContain('Team Landing Page');
+  });
+
+  it('keeps polling HEAD after 404 while an enqueued Motion thumbnail is still rendering', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    setCachedCloudDisklessMode(true);
+    vi.stubGlobal('IntersectionObserver', undefined);
+    let callIndex = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      callIndex += 1;
+      if (callIndex === 1) return new Response(null, { status: 202 });
+      if (callIndex === 2) return new Response(null, { status: 404 });
+      return new Response(null, { status: 200 });
+    });
+    const motionData: MyMotionProjects = {
+      projects: [{
+        id: 'm-thumb-retry',
+        title: 'Render Pending',
+        revision: 'rev-1',
+        createdAt: 1_700_000_000_000,
+      }],
+      error: false,
+      retry: () => {},
+      refresh: () => {},
+    };
+
+    await act(async () => {
+      root.render(<MotionProjectsGrid data={motionData} query="" sort="newest" viewMode="grid" />);
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0]?.[1]).toMatchObject({ method: 'GET' });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[1]?.[1]).toMatchObject({ method: 'HEAD' });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(container.querySelector('img.om-asset-motion-thumb')).not.toBeNull();
   });
 
   it('clears cached Design projects synchronously on workspace switch and ignores late responses from the previous workspace', async () => {

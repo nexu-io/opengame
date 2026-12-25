@@ -22,6 +22,7 @@ import type {
   V2TurnFailureCode,
   V2TurnFailureStage,
   V2UsableVerification,
+  V2WorkSubCategory,
   V2WorkType,
   V2WorkspaceType,
 } from '../tracking/v2/enums.ts';
@@ -43,6 +44,7 @@ export interface CloudTrackingBridgeActor {
 export interface CloudBridgeWorkCreatedEvent {
   readonly workId: string;
   readonly workType: V2WorkType;
+  readonly workSubCategory?: V2WorkSubCategory;
   readonly studio: V2Studio;
   readonly createMode: V2CreateMode;
   readonly templateId?: string;
@@ -57,6 +59,7 @@ export interface CloudBridgeWorkCreatedEvent {
 export interface CloudBridgeWorkUsableEvent {
   readonly workId: string;
   readonly workType: V2WorkType;
+  readonly workSubCategory?: V2WorkSubCategory;
   readonly studio: V2Studio;
   readonly dedupKey: string;
   readonly verification: V2UsableVerification;
@@ -96,6 +99,8 @@ export interface CloudBridgeTurnFinishedEvent {
   readonly chatId: string;
   readonly workId?: string;
   readonly workType: V2WorkType;
+  /** Authoritative work sub-category for cold-archive offline `turn_labeled` enrichment only (never emitted on `turn_finished`). */
+  readonly workSubCategory?: V2WorkSubCategory;
   readonly studio: V2Studio;
   readonly turnIndex: number;
   readonly outcome: V2Outcome;
@@ -239,4 +244,38 @@ export function designScenarioToV2WorkType(scenario: string | null | undefined):
     return 'prototype';
   }
   return 'design';
+}
+
+/** Maps a Design Studio task/scenario identifier to its canonical OpenDesign Tracking v2 `work_sub_category`. */
+export function designScenarioToV2WorkSubCategory(scenario: string | null | undefined): V2WorkSubCategory {
+  const normalized = (scenario ?? '').trim().toLowerCase().replace(/_/g, '-');
+  switch (normalized) {
+    case 'prototype':
+      return 'prototype';
+    case 'mobile-app':
+      return 'mobile_app';
+    case 'deck':
+    case 'slides':
+    case 'ppt':
+    case 'presentation':
+      return 'deck';
+    case 'document':
+      return 'document';
+    case 'web-clone':
+      return 'web_clone';
+    case 'website':
+      return 'landing_page';
+    case 'live-artifact':
+      return 'live_artifact';
+    case 'webgl':
+      return 'webgl';
+    case 'image':
+    case 'image-design':
+      return 'image_design';
+    case 'poster':
+    case 'banner':
+      return 'poster_banner';
+    default:
+      return 'other';
+  }
 }

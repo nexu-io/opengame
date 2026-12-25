@@ -10,7 +10,7 @@ import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, wor
 import { cloudEnabled, cloudScope, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
-import { assetItem, cloudAssetId, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import { assetItem, cloudAssetId, refreshExpiringTimelineAssets, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, signTimelineAssets, upload, type AssetRow } from './cloudAssets';
 import {
   exportTvAssetToWorkspaceLibrary,
   importWorkspaceAssetToProject,
@@ -22,7 +22,7 @@ import { apiFetch, apiUrl } from './transport';
 import { extractApiErrorCode, extractApiErrorMessage } from './apiError';
 import { ApiError, JobCancelledError, pollJob } from './job-poll';
 export { ApiError, JobCancelledError };
-import { buildAssetUrl } from '@shared/asset-urls';
+import { buildAssetUrl, isExpiredSignedAssetUrl } from '@shared/asset-urls';
 import { canUsePersonalSummary } from '@shared/workspace-billing';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
 import type {
@@ -253,6 +253,16 @@ export const api = {
     return promise;
   },
   renewMedia: (projectId: string, id: string) => signAssets(request, projectId, [id], true),
+  signTimelineAssets: (
+    projectId: string,
+    clips: ReadonlyArray<Pick<import('@shared/types').EditorTimelineClip, 'assetPath' | 'sourceProjectId'>>,
+    refresh = false,
+  ) => (isCloud() ? signTimelineAssets(request, projectId, clips, refresh) : Promise.resolve()),
+  refreshExpiringTimelineAssets: (
+    projectId: string,
+    clips: ReadonlyArray<Pick<import('@shared/types').EditorTimelineClip, 'assetPath' | 'sourceProjectId'>>,
+    options?: { leadTimeMs?: number; failedKeys?: Set<string> },
+  ) => (isCloud() ? refreshExpiringTimelineAssets(request, projectId, clips, options) : Promise.resolve()),
   async getHealth(): Promise<HealthResponse> {
     return request<HealthResponse>('/health');
   },
@@ -684,7 +694,14 @@ export const api = {
       if (owner && ref.relativePath && !/^(https?:|data:|blob:)/.test(ref.relativePath)) {
         const resolved = signedUrl(owner, ref.relativePath);
         if (resolved) return resolved;
-        if ('url' in ref && typeof ref.url === 'string' && ref.url.startsWith('https://')) return ref.url;
+        if (
+          'url' in ref
+          && typeof ref.url === 'string'
+          && ref.url.startsWith('https://')
+          && !isExpiredSignedAssetUrl(ref.url)
+        ) {
+          return ref.url;
+        }
         return '';
       }
     }

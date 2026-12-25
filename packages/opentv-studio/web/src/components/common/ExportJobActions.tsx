@@ -6,18 +6,9 @@ import { api, JobCancelledError } from '../../api/client';
 import { canvasKey, useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import type { StitchOptions } from '../../api/stitch-options';
-import type { TranslationDict } from '../../i18n';
+import { exportStage, fetchBoundedDownloadBlob, MAX_IN_MEMORY_BLOB_BYTES } from './exportStageUtils';
 
-export function exportStage(job: WorkflowJob | undefined, copy: TranslationDict['exportTask']) {
-  if (!job) return copy.preparing;
-  if (job.status === 'queued') return copy.queued;
-  if (job.kind === 'export') return job.progress > 1 ? copy.packing + ' · ' + job.progress + '%' : copy.packing;
-  if (job.progress >= 95) return copy.finalizing;
-  if (job.progress >= 85) return copy.captions;
-  if (job.progress >= 75) return copy.combining;
-  if (job.progress >= 30) return copy.encoding;
-  return copy.preparing;
-}
+export { exportStage, fetchBoundedDownloadBlob, MAX_IN_MEMORY_BLOB_BYTES };
 
 function isCrossOriginHttpUrl(url: string): boolean {
   if (!/^https?:\/\//i.test(url)) return false;
@@ -57,11 +48,7 @@ export function downloadExport(
     triggerAnchorDownload(url, filename);
     return;
   }
-  void fetch(url)
-    .then(res => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.blob();
-    })
+  void fetchBoundedDownloadBlob(url)
     .then(blob => {
       const objectUrl = URL.createObjectURL(blob);
       triggerAnchorDownload(objectUrl, filename);

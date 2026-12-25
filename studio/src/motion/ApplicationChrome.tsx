@@ -13,7 +13,7 @@ import { Menu, MenuItem, MenuSeparator, MenuSubmenu, MenuRadioGroup, MenuRadioIt
 import { Tooltip } from '../components/ui/Tooltip';
 import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
-import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
+import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
 import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
 import { buildTeamConsoleUrl } from './teamInvite';
@@ -21,10 +21,15 @@ import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
-import { repositorySupportLinks } from './githubRepository';
-import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
+import { GitHubMark } from '../../../packages/design-system/react/GitHubMark';
+import { OPENDESIGN_GITHUB_REPOSITORY, repositorySupportLinks } from './githubRepository';
+import { openDesignLocalizedUrl, routerUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
+import { isSigningOut, useSigningOut } from './hostedSignout';
+import { mergedSignoutEnabled } from './odSessionChannel';
 import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
@@ -90,6 +95,45 @@ export function workspaceSwitchExitHref(href: string): string | null {
   }
 }
 
+/**
+ * Read and consume a one-shot `?workspaceId=<id>` handoff parameter on top-level
+ * Studio entry routes (e.g. from AMR's workspace invite landing page, OPEND-8687)
+ * so already-signed-in Studio sessions switch to the newly joined workspace cleanly.
+ */
+export function readWorkspaceHandoffTarget(
+  href: string,
+): { requestedWorkspaceId: string; cleanHref: string } | null {
+  try {
+    const url = new URL(href, 'http://localhost');
+    const raw = url.searchParams.get('workspaceId')?.trim() ?? '';
+    if (!raw || raw.length > 128) return null;
+    const internalPath = (url.pathname.replace(/^\/studio(?=\/|$)/, '') || '/').replace(/\/+$/, '') || '/';
+    const normalizedForExit = new URL(`${internalPath}${url.search}${url.hash}`, url.origin).href;
+    const embed = url.searchParams.get('embed');
+    if (
+      internalPath === '/oauth' ||
+      internalPath.startsWith('/oauth/') ||
+      internalPath === '/opentv-app' ||
+      internalPath.startsWith('/opentv-app/') ||
+      embed === '1' ||
+      embed === 'studio' ||
+      workspaceSwitchExitHref(normalizedForExit) !== null
+    ) {
+      return null;
+    }
+    url.searchParams.delete('workspaceId');
+    return {
+      requestedWorkspaceId: raw,
+      cleanHref: `${url.pathname}${url.search}${url.hash}`,
+    };
+  } catch {
+    // fail-open: malformed URL cannot carry a valid workspace handoff parameter.
+    return null;
+  }
+}
+
+let activeWorkspaceHandoffKey: string | null = null;
+
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
 /** Plans with nothing above them: the account menu shows no upgrade for these. Legacy `go max` / `go_max` count as Max. */
@@ -114,14 +158,17 @@ export function ApplicationAccountMenu({
   settings,
   openSettings,
   trackingPage,
+  sessionLinks = false,
   variant = 'header',
 }: {
   settings: SettingsSection | null;
   openSettings: (section: SettingsSection) => void;
   trackingPage?: CreativePage;
+  sessionLinks?: boolean;
   variant?: 'header' | 'sidebar';
 }) {
   const { t, locale, setLocale } = useI18n();
+  const routerHref = sessionLinks ? routerUrl(locale) : null;
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
@@ -197,11 +244,16 @@ export function ApplicationAccountMenu({
   }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
+  const merged = mergedSignoutEnabled();
+  const signingOut = useSigningOut();
+  const toast = useToast();
   async function signOut() {
+    if (isSigningOut()) return;
     try {
       await signOutHostedAccount({ account });
     } catch {
-      openSettings('account');
+      if (merged) toast.showToast(t('Sign-out failed. Please try again.'), 'error');
+      else openSettings('account');
     }
   }
 
@@ -231,10 +283,10 @@ export function ApplicationAccountMenu({
       notifyProvidersChanged();
     })();
   }, [signedIn, activeWorkspace?.id]);
-  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
-    if (!workspaceId || workspaceId === activeWorkspace?.id) return;
-    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
-    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+  const performWorkspaceSwitch = async (
+    workspaceId: string,
+    options: { expectedWorkspaceId?: string; isHandoff?: boolean } = {},
+  ) => {
     manualSwitchInFlightRef.current = true;
     try {
       // Single authoritative session write with CAS guard against concurrent cross-tab switches
@@ -246,7 +298,7 @@ export function ApplicationAccountMenu({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspaceId,
-          ...(activeWorkspace?.id ? { expectedWorkspaceId: activeWorkspace.id } : {}),
+          ...(options.expectedWorkspaceId ? { expectedWorkspaceId: options.expectedWorkspaceId } : {}),
         }),
       });
       if (res.status === 409) {
@@ -266,8 +318,9 @@ export function ApplicationAccountMenu({
       }
       if (!res.ok) {
         // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
+        // For URL handoff (?workspaceId=...), fail open quietly without looping.
         manualSwitchInFlightRef.current = false;
-        void refresh(true, true);
+        if (!options.isHandoff) void refresh(true, true);
         return;
       }
       const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
@@ -284,6 +337,9 @@ export function ApplicationAccountMenu({
       if (nextWorkspace) {
         lastObservedWorkspaceIdRef.current = nextWorkspace.id;
         syncHostedActiveWorkspace(nextWorkspace);
+        if (options.isHandoff && !workspaces.some(w => w.id === nextWorkspace.id)) {
+          void refresh(true, true);
+        }
       }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
@@ -292,6 +348,37 @@ export function ApplicationAccountMenu({
     } finally {
       manualSwitchInFlightRef.current = false;
     }
+  };
+  const performWorkspaceSwitchRef = useRef(performWorkspaceSwitch);
+  performWorkspaceSwitchRef.current = performWorkspaceSwitch;
+  useEffect(() => {
+    if (!signedIn || !activeWorkspace?.id || typeof window === 'undefined') return;
+    const handoff = readWorkspaceHandoffTarget(window.location.href);
+    if (!handoff) return;
+    const { requestedWorkspaceId, cleanHref } = handoff;
+    // Strip ?workspaceId immediately so reloads never re-trigger and sibling chrome mounts see it consumed.
+    window.history.replaceState(window.history.state, '', cleanHref);
+    if (
+      activeWorkspace.id === requestedWorkspaceId ||
+      activeWorkspace.externalWorkspaceId === requestedWorkspaceId
+    ) {
+      return;
+    }
+    const handoffKey = `${account?.userId ?? ''}:${requestedWorkspaceId}`;
+    if (activeWorkspaceHandoffKey === handoffKey) return;
+    activeWorkspaceHandoffKey = handoffKey;
+    void performWorkspaceSwitchRef.current(requestedWorkspaceId, {
+      expectedWorkspaceId: activeWorkspace.id,
+      isHandoff: true,
+    }).finally(() => {
+      if (activeWorkspaceHandoffKey === handoffKey) activeWorkspaceHandoffKey = null;
+    });
+  }, [signedIn, account?.userId, activeWorkspace?.id, activeWorkspace?.externalWorkspaceId]);
+  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
+    if (!workspaceId || workspaceId === activeWorkspace?.id) return;
+    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
+    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+    await performWorkspaceSwitch(workspaceId, { expectedWorkspaceId: activeWorkspace?.id });
   };
   const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {
     trackV2ElementClicked({
@@ -340,7 +427,7 @@ export function ApplicationAccountMenu({
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
         openSettings('subscription');
-      }}><span className="om-menu-label"><RiUser3Line size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RiArrowRightSLine className="om-menu-external" size={14} /></span></MenuItem>
+      }}><span className="om-menu-label"><RiUser3Line size={16} /><span className={balanceStyles.identity}><strong data-clarity-mask="true">{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RiArrowRightSLine className="om-menu-external" size={14} /></span></MenuItem>
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
@@ -373,16 +460,39 @@ export function ApplicationAccountMenu({
               detail={activeWorkspace?.name ?? workspaces[0]?.name}
             >
               <MenuRadioGroup value={activeWorkspace?.id ?? workspaces[0]?.id ?? ''}>
-                {workspaces.map(ws => (
-                  <MenuRadioItem
-                    key={ws.id}
-                    value={ws.id}
-                    closeOnClick
-                    onClick={() => void switchWorkspace(ws.id)}
-                  >
-                    {ws.name}
-                  </MenuRadioItem>
-                ))}
+                {workspaces.map(ws => {
+                  const typeLabel = ws.workspaceType === 'team' ? t('Team') : ws.workspaceType === 'personal' ? t('Personal') : null;
+                  const roleLabel = ws.role === 'owner'
+                    ? t('Owner')
+                    : ws.role === 'admin'
+                      ? t('Admin')
+                      : ws.role === 'viewer'
+                        ? t('Viewer')
+                        : ws.role === 'editor'
+                          ? t('Member')
+                          : null;
+                  const meta = [typeLabel, roleLabel].filter(Boolean).join(' · ');
+                  return (
+                    <MenuRadioItem
+                      key={ws.id}
+                      value={ws.id}
+                      closeOnClick
+                      onClick={() => void switchWorkspace(ws.id)}
+                    >
+                      <span className={balanceStyles.workspaceMenuRow}>
+                        <span className={balanceStyles.workspaceMenuName}>{ws.name}</span>
+                        {meta && (
+                          <span
+                            data-testid={`workspace-menu-meta-${ws.id}`}
+                            className={balanceStyles.workspaceMenuMeta}
+                          >
+                            {meta}
+                          </span>
+                        )}
+                      </span>
+                    </MenuRadioItem>
+                  );
+                })}
               </MenuRadioGroup>
               <MenuSeparator />
               <MenuItem onClick={() => openTeamConsole('create')}>
@@ -440,6 +550,20 @@ export function ApplicationAccountMenu({
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
+      {routerHref && <MenuItem
+        render={<a href={routerHref} target="_blank" rel="noopener noreferrer" />}
+        onClick={event => {
+          trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'router' });
+          if (desktopApp) {
+            event.preventDefault();
+            void openExternalUrl(routerHref);
+          }
+        }}
+      ><span className="om-menu-label">{t('Router')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
+      {sessionLinks && <MenuItem
+        render={<a href={OPENDESIGN_GITHUB_REPOSITORY} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'github_link', nav_target: 'external' })}
+      ><span className="om-menu-label"><GitHubMark />GitHub<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
       <MenuItem
         render={<a href={openDesignLocalizedUrl(locale, '/updates/')} target="_blank" rel="noopener noreferrer" />}
       ><span className="om-menu-label"><RiHistoryLine size={16} />{t("What's new")}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>
@@ -461,7 +585,9 @@ export function ApplicationAccountMenu({
       {account?.authMode === 'oidc' && signedIn && (
         <>
           <MenuSeparator />
-          <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RiLoginBoxLine size={16} style={{ transform: 'scaleX(-1)' }} />{t('Sign out')}</span></MenuItem>
+          <MenuItem closeOnClick={!merged} disabled={signingOut} aria-busy={signingOut} onClick={() => void signOut()}>
+            <span className="om-menu-label"><RiLoginBoxLine size={16} style={{ transform: 'scaleX(-1)' }} />{signingOut ? t('Signing out…') : t('Sign out')}</span>
+          </MenuItem>
         </>
       )}
     </>
@@ -512,32 +638,36 @@ export function ApplicationAccountMenu({
 
     if (showGuestAvatar) {
       return (
-        <Button
-          variant="plain"
-          type="button"
-          className="om-nav-item om-account-trigger om-app-sidebar-guest-btn"
-          aria-label={t('Sign in')}
-          title={t('Sign in')}
-          onClick={() => {
-            trackV2ElementClicked({
-              ...v2RouteFields,
-              area: 'sidebar',
-              element: 'sign_in',
-              hook_id: 'header_signin',
-              nav_target: 'account',
-            });
-            if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'sidebar', element: 'sign_in' });
-            void startDirectAccountSignIn('header_signin', () => openSettings('account'));
-          }}
-        >
-          <span className="om-avatar" aria-hidden="true">
-            {avatarGlyph}
-          </span>
-        </Button>
+        <>
+          <StudioToastViewport {...toast} />
+          <Button
+            variant="plain"
+            type="button"
+            className="om-nav-item om-account-trigger om-app-sidebar-guest-btn"
+            aria-label={t('Sign in')}
+            title={t('Sign in')}
+            onClick={() => {
+              trackV2ElementClicked({
+                ...v2RouteFields,
+                area: 'sidebar',
+                element: 'sign_in',
+                hook_id: 'header_signin',
+                nav_target: 'account',
+              });
+              if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'sidebar', element: 'sign_in' });
+              void startDirectAccountSignIn('header_signin', () => openSettings('account'));
+            }}
+          >
+            <span className="om-avatar" aria-hidden="true">
+              {avatarGlyph}
+            </span>
+          </Button>
+        </>
       );
     }
 
-    return (
+    return (<>
+      <StudioToastViewport {...toast} />
       <Menu
         modal={false}
         side="top"
@@ -558,7 +688,7 @@ export function ApplicationAccountMenu({
               {avatarGlyph}
             </span>
             <span className="om-app-sidebar-account-copy">
-              <strong>{userName}</strong>
+              <strong data-clarity-mask="true">{userName}</strong>
               {planText && <small>{planText}</small>}
             </span>
             <RiMore2Line size={14} className="om-app-sidebar-account-chevron" />
@@ -567,7 +697,7 @@ export function ApplicationAccountMenu({
       >
         {menuBody}
       </Menu>
-    );
+    </>);
   }
 
   // Not signed in: the avatar becomes the sign-in call to action. While the account loads the avatar stays, so it never flashes.
@@ -575,7 +705,10 @@ export function ApplicationAccountMenu({
   const headerTooltip = signedIn && share !== null
     ? `${t('Plan quota')} · ${t('Remaining')} ${Math.round(share * 100)}%`
     : t('Account menu');
-  return <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
+  return <>
+    <StudioToastViewport {...toast} />
+    <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
       {menuBody}
-    </Menu>;
+    </Menu>
+  </>;
 }

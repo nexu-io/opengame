@@ -121,7 +121,12 @@ describe('GameFeedFramePool', () => {
         expect(params.get('warm')).toBe('1');
         expect(params.has('rev')).toBe(false);
         expect(params.get('templatePublicationId')).toBe(publication ?? null);
-        const frame = new URL(container.querySelector('iframe')!.src);
+        const element = container.querySelector('iframe')!;
+        const frame = new URL(element.src);
+        expect(frame.origin).toBe(window.location.origin);
+        expect(element.getAttribute('sandbox')?.split(/\s+/).sort()).toEqual([
+          'allow-forms', 'allow-modals', 'allow-pointer-lock', 'allow-popups', 'allow-scripts',
+        ]);
         expect(frame.href).toBe(hint.href);
         expect(frame.pathname).toContain('/~t/om_gpt_public/');
         expect(frame.searchParams.get('rev')).toBe('server-revision');
@@ -807,6 +812,11 @@ describe('GameFeedFramePool', () => {
     // Programmatic focus + top-level window blur (tab/app switch, DevTools, OS dialog)
     // leaves document.hasFocus() === false and must NOT dismiss the loading indicators.
     const iframe = slot().querySelector<HTMLIFrameElement>('iframe')!;
+    expect(new URL(iframe.src).origin).toBe(new URL(externalTennis.external!.url).origin);
+    expect(new URL(iframe.src).origin).not.toBe(window.location.origin);
+    expect(iframe.getAttribute('sandbox')?.split(/\s+/).sort()).toEqual([
+      'allow-pointer-lock', 'allow-popups', 'allow-same-origin', 'allow-scripts',
+    ]);
     iframe.focus();
     const hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     await act(async () => {

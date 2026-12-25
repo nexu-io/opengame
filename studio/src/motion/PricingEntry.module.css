@@ -175,3 +175,10 @@
     padding: 0 var(--motion-space-6);
   }
 }
+
+/* A split viewer can fit the full action even when the pane is under 640px. */
+@container (min-width: 420px) {
+  :global(.om-session-actions) .trigger:not(.sidebar) .label {
+    display: inline;
+  }
+}

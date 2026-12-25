@@ -20,6 +20,7 @@ export interface CloudWebLensPublicConfig {
   readonly monitor?: {
     readonly dsn: string;
     readonly tracesSampleRate?: number;
+    readonly errorSampleRate?: number;
   };
 }
 
@@ -134,10 +135,14 @@ export function readCloudAnalyticsConfig(
   const webSentryTracesSampleRate = parseBoundedRate(
     firstNonEmpty(env.WEB_SENTRY_TRACES_SAMPLE_RATE, env.LENS_WEB_SENTRY_TRACES_SAMPLE_RATE),
   );
+  const webSentryErrorSampleRate = parseBoundedRate(
+    firstNonEmpty(env.WEB_SENTRY_ERROR_SAMPLE_RATE, env.LENS_WEB_SENTRY_ERROR_SAMPLE_RATE),
+  );
   const monitor = webSentryDsn
     ? {
         dsn: webSentryDsn,
-        ...(webSentryTracesSampleRate !== undefined && { tracesSampleRate: webSentryTracesSampleRate }),
+        tracesSampleRate: webSentryTracesSampleRate ?? 0,
+        ...(webSentryErrorSampleRate !== undefined && { errorSampleRate: webSentryErrorSampleRate }),
       }
     : undefined;
 

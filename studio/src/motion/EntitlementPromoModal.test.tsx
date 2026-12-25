@@ -364,7 +364,7 @@ it('routes cloud mode="upgrade" CTA through /auth/upgrade-handoff with attributi
     expect(handoff.searchParams.get('od_origin')).toBe(currentProductId());
     expect(handoff.searchParams.get('od_entry_source')).toBe('studio_free_gate');
     expect(handoff.searchParams.get('od_entry_id')).toBe(attributedEntryId(entryId));
-    expect(handoff.searchParams.get('od_placement_id')).toBe('gui__studio__game__image');
+    expect(handoff.searchParams.get('od_placement_id')).toBe('gui__studio__game__image__tpl_tpl-1');
     expect(handoff.searchParams.get('game_id')).toBe('gold-miner');
     expect(handoff.searchParams.get('template_id')).toBe('tpl-1');
     expect(handoff.searchParams.get('studioReturnPage')).toBe('/explore');

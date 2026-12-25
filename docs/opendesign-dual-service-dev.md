@@ -271,16 +271,22 @@ When `SHARE_PUBLIC_ORIGIN` is configured (must be a distinct hostname from both 
 
 ### Offline Two-Phase Legacy Data Migration CLI
 
-Legacy `public.design_projects` / `public.design_project_versions` migration runs strictly offline via `services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js` (zero file copy; reuses existing `shelf_project_id` references):
+The offline CLI copies legacy project and version metadata and reuses existing Shelf projects. Run both passes with `--include-comments --include-exports` to copy embedded comments and export records. Add `--dry-run` to preview a pass without writing to the target.
+
+Provide `AMR_DATABASE_URL` for read-only access to `public.workspace_members` or pass `--member-map=/path/to/members.json` on each invocation. A file takes precedence and can contain either an array of rows with `workspace_id`, `app_user_id`, `id`, `status`, `removed_at`, `updated_at`, `created_at` or a JSON object mapping `workspace_id:app_user_id` to a member ID or `{ "memberId": "...", "status": "removed" }`. Refresh the export before Pass 2 to cover new owners.
+
+A missing mapping or ambiguous active membership aborts the pass before any target writes. Check `removedMemberProjects` for projects attributed to the latest historical membership when no active one exists.
 
 ```bash
-# Pass 1 (after dark release, before cutover) — outputs JSON with watermarkIso (T1)
-OPENGAME_DATABASE_URL="..." OPENDESIGN_DATABASE_URL="..." \
-  node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js --mode=full
+# Pass 1 (after dark release, before cutover) — save watermarkIso from the actual run as T1
+OPENGAME_DATABASE_URL="..." OPENDESIGN_DATABASE_URL="..." AMR_DATABASE_URL="..." \
+  node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js \
+    --mode=full --include-comments --include-exports
 
 # Pass 2 (immediately after closing legacy /motion-api/design/* writes)
-OPENGAME_DATABASE_URL="..." OPENDESIGN_DATABASE_URL="..." \
-  node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js --mode=incremental --since="<T1_ISO>"
+OPENGAME_DATABASE_URL="..." OPENDESIGN_DATABASE_URL="..." AMR_DATABASE_URL="..." \
+  node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js \
+    --mode=incremental --since="<T1_ISO>" --include-comments --include-exports
 ```
 
 ---

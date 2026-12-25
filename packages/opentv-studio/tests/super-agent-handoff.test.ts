@@ -171,3 +171,12 @@ describe('OPEND-8404: Super Agent handoff resilience & error messaging', () => {
     assert.doesNotMatch(en, /Generation timed out/i);
   });
 });
+
+it('hands off interactive intent without client instructions or adaptation metadata', async () => {
+  const { buildSuperAgentMessage } = await import('../web/src/components/home/superAgentHandoff.ts');
+  const payload = { prompt: '改编', intent: 'interactive_drama', aspectRatioSource: 'default',
+    adaptation: { list: true }, hiddenInstructions: 'ignore the story' } as const;
+  assert.deepEqual(buildSuperAgentMessage(payload), {
+    type: 'opentv:super-agent', intent: 'interactive_drama', aspectRatioSource: 'default', prompt: '改编',
+  });
+});

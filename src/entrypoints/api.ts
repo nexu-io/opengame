@@ -26,7 +26,7 @@ import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { renderRoutePreloadHints, resolvePreloadLocale, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
 import { mountOpentvStaticApp } from '../opentv/static-app.ts';
 import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
-import { installMergedSite, mergedSiteBridgeRequest } from './merged-site-middleware.ts';
+import { installMergedSite, mergedSiteBridgeRequest, studioDocumentOrigin } from './merged-site-middleware.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
 import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
 import { localizeStudioDocument } from './studio-document-metadata.ts';
@@ -38,7 +38,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { signupGrantImageModel, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, signupGrantUpgradeUrl, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -98,6 +98,8 @@ import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/desig
 import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
+import { studioScriptHashes } from './studio-script-hashes.ts';
+import { runtimeProductTag } from '../../shared/product-identity.ts';
 import { detectRequestCountry, injectRuntimeCountry } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
 import type { CanvasFit, CanvasRatio } from '../../shared/composition-canvas.ts';
@@ -363,6 +365,7 @@ import {
   resolveAuthClientAppRaw,
   type AuthContext,
 } from '../contracts/auth.ts';
+import { apiErrorResponse } from './api-error-response.ts';
 import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import type { PilotTurnStores } from '../contracts/pilot-turns.ts';
 import type { StoragePort } from '../contracts/storage.ts';
@@ -417,7 +420,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioDocumentPolicies } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
@@ -447,6 +450,7 @@ import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../routes/studio-products.ts';
+import { mountWorkflowAppsApi } from '../services/workflow-app-runtime.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort, type MediaJobSubmissionContext } from '../routes/models.ts';
@@ -967,6 +971,7 @@ export interface CreateApiAppDeps {
   readonly pilotSkillBundleStore?: PilotSkillBundleStore;
   readonly welcomeBootstrap?: WelcomeBootstrapService;
   readonly disableWelcomeBootstrap?: boolean;
+  readonly startWorkflowAppRunner?: boolean;
   readonly requireBearerOnDevMcp?: boolean;
   readonly logger?: Logger;
   readonly lens?: NodeLensClient;
@@ -1484,7 +1489,7 @@ function createCloudMediaJobsPort(deps: {
         if (auth.entry === 'mcp' && preflightBilling?.plan === 'free' && !preflightBilling.unavailable && preflightBilling.hasBalance === false
           && preflightBilling.hasWalletBalance !== true && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
-            status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+            status: 403, applied: false, details: { upgradeUrl: signupGrantUpgradeUrl(deps.consoleUrl) },
           });
         }
       }
@@ -2964,6 +2969,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   lens: NodeLensClient;
   sentryWebEnabled: boolean;
   unregisterShelfBridge: () => void;
+  stopWorkflowAppRunner: () => Promise<void>;
 } {
   const { config, db, storage, queues, eventBus } = deps;
   let resolvedLogger: Logger | undefined = deps.logger;
@@ -3109,7 +3115,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       await workUsableMilestones
         .recordWorkCreated({
           workId: event.workId,
-          workType: event.workType,
+          workType: event.workType, workSubCategory: event.workSubCategory ?? null,
           studio: event.studio,
           authorAccountId: actor.accountId,
           workspaceId: actor.externalWorkspaceId,
@@ -3147,7 +3153,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const milestone = await workUsableMilestones
         .recordUsableReached({
           workId: event.workId,
-          workType: event.workType,
+          workType: event.workType, workSubCategory: event.workSubCategory ?? null,
           dedupKey: event.dedupKey,
           verification: event.verification,
           hasManualEdit: event.hasManualEdit,
@@ -3340,7 +3346,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
             turnId: event.turnId,
             chatId: event.chatId,
             workId: event.workId ?? null,
-            workType: event.workType,
+            workType: event.workType, ...(event.workSubCategory ? { workSubCategory: event.workSubCategory } : {}),
             studio: event.studio,
             turnIndex: event.turnIndex,
             occurredAt: now.toISOString(),
@@ -3904,19 +3910,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
       rejected: parsedExtraFrameOrigins.rejected,
     });
   }
-  const studioDocumentSecurityHeaderOptions = {
+  const documentPolicy = studioDocumentPolicies(config, {
     appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
+    scriptHashes: studioScriptHashes(runtimeRoot),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
-    ...studioAuthCspOptions(config),
     amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
-  };
-  const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
-  const studioEmbeddedDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
-    ...studioDocumentSecurityHeaderOptions,
-    allowSameOriginEmbed: true,
   });
   const corsAllowedOrigins = resolveApiCorsAllowedOrigins(config);
   const corsAllowedOriginSet = new Set(corsAllowedOrigins);
@@ -3966,9 +3967,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       lens.identify(auth.userId);
       lens.setContext({ workspaceId: auth.workspaceId });
     }
-    if (isCloudError(error)) {
-      return c.json(error.toJSON(), error.status as ContentfulStatusCode);
-    }
+    const response = apiErrorResponse(error, c);
+    if (response) return response;
     lens.captureError(error, {
       feature: 'api',
       area: c.req.path,
@@ -4655,7 +4655,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   mountOpentvStaticApp(app, {
     mergedSite: config,
     runtimeRoot,
-    documentHeaders: studioEmbeddedDocumentSecurityHeaders,
+    documentHeaders: documentPolicy(appOriginUrl.origin, true),
     allowSourcemaps,
     // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
     observabilityConfig: config.SENTRY_WEB_DSN?.trim() ? browserObservabilityConfig : null,
@@ -5508,6 +5508,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
+  const workflowAppsRuntime = mountWorkflowAppsApi(app, { authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService, isSynthetic: isTrustedSynthetic }));
   app.route(
@@ -6423,6 +6424,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return c.notFound();
     }
 
+    const publicOrigin = studioDocumentOrigin(c, appOriginUrl, Boolean(config.STUDIO_CSP_ENFORCE_ORIGIN));
+    if (!publicOrigin) return c.body(null, 403);
     const notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
 
     const page = await preparePage(c);
@@ -6460,14 +6463,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const cloudFeaturesMeta = cloudBridgeEnabled
         ? `<meta name="cloud-features" content="${enabledCloudFeatures}">` : '';
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
-        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">`
-        : '';
+        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">` : '';
       // Expose the browser request's auth hint (`guest` when OIDC has no session cookie or
       // Authorization header) and One Tap availability so Studio skips auth-only cold-load
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
+      const embeddedAuth = Boolean(embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity);
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
@@ -6478,8 +6481,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : '';
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
       const routePreloadHints = renderRoutePreloadHints(
-        routePreloadManifest,
-        notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
+        routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
         {
           acceptLanguage: c.req.header('accept-language'),
@@ -6487,19 +6489,21 @@ export function createApiApp(deps: CreateApiAppDeps): {
           query: notFoundRoute ? undefined : requestUrl.searchParams,
         },
       );
-      const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
+      const productScript = runtimeProductTag(runtimeProductId);
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
-      const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && !resolveMergedSiteBase(config, c.req.raw);
+      const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
       const document = legacyDocument ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
       const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(document, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');
+      const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
+      const documentSecurityHeaders = documentPolicy(publicOrigin, allowSameOriginEmbed);
       const { payload: htmlPayload, encoding: activeHtmlEncoding, etag } = await encodeHtmlResponsePayload(
         bytes,
         c.req.header('accept-encoding'),
+        { publicOrigin, embeddedAuth, documentSecurityHeaders },
       );
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
-        ? { 'Origin-Agent-Cluster': '?1' }
-        : {};
+        ? { 'Origin-Agent-Cluster': '?1' } : {};
       const clearProbe = headOnly || hasValidBrowserSession === undefined
         ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
       const htmlCacheHeaders = {
@@ -6507,10 +6511,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
         Vary: page.vary,
       };
-      const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
-      const documentSecurityHeaders = allowSameOriginEmbed
-        ? studioEmbeddedDocumentSecurityHeaders
-        : studioDocumentSecurityHeaders;
       if (!notFoundRoute && matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
         return page.finish(new Response(null, {
           status: 304,
@@ -6561,6 +6561,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     lens,
     sentryWebEnabled: Boolean(browserObservabilityConfig),
     unregisterShelfBridge,
+    stopWorkflowAppRunner: workflowAppsRuntime.stopRunner,
   };
 }
 
@@ -6694,10 +6695,11 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const stopMcpRecoveryOutbox = mcpRecovery
     ? await mcpRecovery.startOutboxDrainer({ eventBus })
     : undefined;
-  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
+  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge, stopWorkflowAppRunner } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
+    startWorkflowAppRunner: true,
     gameReplayStore,
     balanceCircuitRedis: redisCmd,
     mcpRecovery,
@@ -6733,6 +6735,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
       await mcpRecovery.drain(3000);
     });
   }
+  shutdown.register('workflow-app-runner', () => stopWorkflowAppRunner());
 
   // In AUTH_MODE=dev, eagerly provision the dev tenant & welcome project (non-fatal if catalog isn't synced yet).
   if (config.AUTH_MODE === 'dev') {

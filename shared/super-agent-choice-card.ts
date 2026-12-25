@@ -1,3 +1,4 @@
+import { parseTvInteractiveSelection } from './tv-interactive-handoff.ts';
 import type { TurnContextClarification } from './agent-turn-context.ts';
 
 export type SuperAgentInteractionTrack = 'direct' | 'creative-align';
@@ -68,6 +69,10 @@ export function hasReferenceUrl(text: string): boolean {
   return typeof text === 'string' && REFERENCE_URL_RE.test(text);
 }
 
+export function canAlignTvPrompt(prompt: string, hiddenInstructions?: string): boolean {
+  return !!prompt.trim() && !hasReferenceUrl(prompt) && !!parseTvInteractiveSelection(hiddenInstructions);
+}
+
 const CREATIVE_ALIGN_MODES = new Set(['game', 'design', 'website', 'deck', 'document', 'motion']);
 const CREATIVE_ALIGN_INTENTS = new Set(['game', 'design', 'website', 'slides', 'video']);
 
@@ -85,6 +90,7 @@ export type ResolveTurnTrackInput = {
   resolvedIntent?: string;
   mode?: string;
   promptText: string;
+  hiddenInstructions?: string;
   hasOriginalRemakeIntent?: boolean;
 };
 
@@ -135,7 +141,8 @@ export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): Resolv
   if (input.isCoding) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'coding_mode' };
   }
-  if (input.mode && !CREATIVE_ALIGN_MODES.has(input.mode)) {
+  const interactiveTv = input.mode === 'tv' && canAlignTvPrompt(input.promptText, input.hiddenInstructions);
+  if (input.mode && !CREATIVE_ALIGN_MODES.has(input.mode) && !interactiveTv) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'ineligible_mode' };
   }
   if (

@@ -1278,52 +1278,46 @@ function isEndingScene(scene: TvInternalInteractiveScene): boolean {
   return scene.role === 'ending' || Boolean(scene.ending);
 }
 
+function isCanonicalId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id === id.trim();
+}
+
 function collectSceneTransitions(scene: TvInternalInteractiveScene): OutgoingTransition[] {
   const out: OutgoingTransition[] = [];
   if (Array.isArray(scene.choices)) {
     for (const choice of scene.choices) {
-      if (choice && typeof choice.targetNodeId === 'string' && choice.targetNodeId.trim()) {
-        out.push({ targetId: choice.targetNodeId.trim(), kind: 'choice', choiceId: choice.id });
-      } else if (choice) {
-        out.push({ targetId: '', kind: 'choice', choiceId: choice.id });
-      }
+      if (choice) out.push({ targetId: choice.targetNodeId ?? '', kind: 'choice', choiceId: choice.id });
     }
   }
-  if (typeof scene.nextNodeId === 'string' && scene.nextNodeId.trim()) {
-    out.push({ targetId: scene.nextNodeId.trim(), kind: 'next' });
+  if (typeof scene.nextNodeId === 'string' && scene.nextNodeId) {
+    out.push({ targetId: scene.nextNodeId, kind: 'next' });
   }
-  const directTimeoutTarget = typeof scene.timeoutTargetNodeId === 'string' ? scene.timeoutTargetNodeId.trim() : '';
-  if (directTimeoutTarget) {
-    out.push({ targetId: directTimeoutTarget, kind: 'timeout' });
-  }
-  const triggerTimeoutTarget = typeof scene.choiceTrigger?.timeoutTargetNodeId === 'string'
-    ? scene.choiceTrigger.timeoutTargetNodeId.trim()
-    : '';
-  if (triggerTimeoutTarget && triggerTimeoutTarget !== directTimeoutTarget) {
-    out.push({ targetId: triggerTimeoutTarget, kind: 'timeout', choiceId: scene.choiceTrigger?.timeoutChoiceId });
+  const timer = scene.choiceTrigger;
+  if ((timer?.countdownMs ?? 0) > 0 && timer?.timeoutTargetNodeId) {
+    out.push({ targetId: timer.timeoutTargetNodeId, kind: 'timeout', choiceId: timer.timeoutChoiceId });
   }
   if (Array.isArray(scene.events)) {
     for (const ev of scene.events) {
       if (!ev || typeof ev !== 'object') continue;
       for (const targetKey of ['targetNodeId', 'successTargetNodeId', 'failTargetNodeId'] as const) {
         const target = ev[targetKey];
-        if (typeof target === 'string' && target.trim()) {
-          out.push({ targetId: target.trim(), kind: 'event', choiceId: ev.id });
+        if (typeof target === 'string' && target) {
+          out.push({ targetId: target, kind: 'event', choiceId: ev.id });
         }
       }
-      if (typeof ev.hotspot?.targetNodeId === 'string' && ev.hotspot.targetNodeId.trim()) {
-        out.push({ targetId: ev.hotspot.targetNodeId.trim(), kind: 'event', choiceId: ev.id });
+      if (typeof ev.hotspot?.targetNodeId === 'string' && ev.hotspot.targetNodeId) {
+        out.push({ targetId: ev.hotspot.targetNodeId, kind: 'event', choiceId: ev.id });
       }
-      if (typeof ev.qte?.successTargetNodeId === 'string' && ev.qte.successTargetNodeId.trim()) {
-        out.push({ targetId: ev.qte.successTargetNodeId.trim(), kind: 'event', choiceId: ev.id });
+      if (typeof ev.qte?.successTargetNodeId === 'string' && ev.qte.successTargetNodeId) {
+        out.push({ targetId: ev.qte.successTargetNodeId, kind: 'event', choiceId: ev.id });
       }
-      if (typeof ev.qte?.failTargetNodeId === 'string' && ev.qte.failTargetNodeId.trim()) {
-        out.push({ targetId: ev.qte.failTargetNodeId.trim(), kind: 'event', choiceId: ev.id });
+      if (typeof ev.qte?.failTargetNodeId === 'string' && ev.qte.failTargetNodeId) {
+        out.push({ targetId: ev.qte.failTargetNodeId, kind: 'event', choiceId: ev.id });
       }
       if (Array.isArray(ev.branches)) {
         for (const branch of ev.branches) {
-          if (branch && typeof branch.targetNodeId === 'string' && branch.targetNodeId.trim()) {
-            out.push({ targetId: branch.targetNodeId.trim(), kind: 'event', choiceId: branch.id ?? ev.id });
+          if (branch && typeof branch.targetNodeId === 'string' && branch.targetNodeId) {
+            out.push({ targetId: branch.targetNodeId, kind: 'event', choiceId: branch.id ?? ev.id });
           }
         }
       }
@@ -1341,14 +1335,30 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
   const issues: TvAuditIssue[] = [];
   const scenes = Array.isArray(story?.nodes) ? story.nodes : [];
   const sceneById = new Map<string, TvInternalInteractiveScene>();
+  const castIds = new Set<string>();
+  for (const member of story?.cast ?? []) {
+    if (!isCanonicalId(member.id)) {
+      issues.push({
+        code: 'invalid_cast_id', severity: 'error', message: 'A character has an empty or untrimmed id.',
+        fixHint: 'Use a non-empty character id without surrounding whitespace.',
+      });
+      continue;
+    }
+    if (castIds.has(member.id)) issues.push({
+      code: 'duplicate_cast_id', severity: 'error',
+      message: `Multiple characters share the id "${member.id}".`,
+      fixHint: 'Give each character a unique id and update the affected scenes.',
+    });
+    castIds.add(member.id);
+  }
 
   // 1. Index scenes and flag duplicates.
   for (const scene of scenes) {
-    if (!scene || typeof scene.id !== 'string' || !scene.id.trim()) {
+    if (!scene || !isCanonicalId(scene.id)) {
       issues.push({
         code: 'invalid_scene_id',
         severity: 'error',
-        message: 'Interactive story contains a scene with a missing or empty id.',
+        message: 'Interactive story contains a scene with a missing, empty or untrimmed id.',
         fixHint: 'Assign every scene a unique non-empty id.',
       });
       continue;
@@ -1367,7 +1377,7 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
   }
 
   // 2. Check start scene.
-  const startId = str(story?.startNodeId);
+  const startId = story?.startNodeId;
   const hasValidStart = Boolean(startId && sceneById.has(startId));
   if (!hasValidStart) {
     issues.push({
@@ -1388,6 +1398,51 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
   for (const scene of sceneById.values()) {
     if (isEndingScene(scene)) {
       endingIds.push(scene.id);
+    }
+    for (const choice of scene.choices ?? []) {
+      if (!isCanonicalId(choice.id)) issues.push({
+        code: 'invalid_choice_id', severity: 'error', nodeId: scene.id,
+        message: 'A choice has an empty or untrimmed id.',
+        fixHint: 'Use a non-empty choice id without surrounding whitespace.',
+      });
+    }
+    const timer = scene.choiceTrigger;
+    if (timer && (timer.countdownMs ?? 0) > 0) {
+      const choice = timer.timeoutChoiceId && scene.choices?.find(item => item.id === timer.timeoutChoiceId);
+      // Only visible decisions start a countdown. A hidden, locked choice may never appear.
+      if (timer.timeoutChoiceId && !choice) {
+        issues.push({
+          code: 'invalid_timeout_choice', severity: 'error', nodeId: scene.id, choiceId: timer.timeoutChoiceId,
+          message: 'The timeout choice does not exist in this scene.',
+          fixHint: 'Select a timeoutChoiceId from this scene’s choices.',
+        });
+      } else if ((!choice || choice.condition) && !timer.timeoutTargetNodeId) {
+        issues.push({
+          code: 'missing_timeout_target', severity: 'error', nodeId: scene.id,
+          message: 'The countdown has no guaranteed destination.',
+          fixHint: 'Provide an unconditional timeout choice or set timeoutTargetNodeId as a fallback.',
+        });
+      } else if (!scene.choices?.some(item => !item.condition || item.lockedMode !== 'hidden')) {
+        issues.push({
+          code: 'countdown_without_choices', severity: 'error', nodeId: scene.id,
+          message: 'The countdown needs at least one visible choice.',
+          fixHint: 'Keep a choice visible even when locked, or disable the countdown and use nextNodeId.',
+        });
+      }
+    } else if ([timer?.timeoutChoiceId, timer?.timeoutTargetNodeId].some(id => id != null && id !== id.trim())) {
+      // Disabled destinations need not resolve, but stored IDs must still be canonical.
+      issues.push({
+        code: 'invalid_timeout_id', severity: 'error', nodeId: scene.id,
+        message: 'A disabled timer contains an untrimmed destination id.',
+        fixHint: 'Remove surrounding whitespace from timeoutChoiceId and timeoutTargetNodeId.',
+      });
+    }
+    for (const id of scene.characterIds ?? []) {
+      if (!castIds.has(id)) issues.push({
+        code: 'invalid_character_ref', severity: 'error', nodeId: scene.id,
+        message: `Character "${id}" is missing from the cast.`,
+        fixHint: 'Use a character ID from the story cast.',
+      });
     }
     const transitions = collectSceneTransitions(scene);
     const targets: string[] = [];

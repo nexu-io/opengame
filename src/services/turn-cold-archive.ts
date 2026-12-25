@@ -10,6 +10,7 @@ import type {
   V2Studio,
   V2TurnFailureCode,
   V2TurnFailureStage,
+  V2WorkSubCategory,
   V2WorkType,
   V2WorkspaceType,
 } from '../../tracking/v2/enums.ts';
@@ -39,6 +40,7 @@ export interface TurnColdArchiveRecord {
   anon_session_key: string;
   work_id: string | null;
   work_type: V2WorkType;
+  work_sub_category?: V2WorkSubCategory;
   studio: V2Studio;
   turn_index: number;
   occurred_at: string;
@@ -65,6 +67,7 @@ export interface TurnColdArchiveWriterInput {
   chatId: string;
   workId?: string | null;
   workType: V2WorkType;
+  workSubCategory?: V2WorkSubCategory | null;
   studio: V2Studio;
   turnIndex: number;
   occurredAt: string;
@@ -270,6 +273,7 @@ export class TurnColdArchiveService {
       anon_session_key: deriveAnonymousSessionKey(input.chatId, input.accountId, this.salt),
       work_id: input.workId ?? null,
       work_type: input.workType,
+      ...(input.workSubCategory ? { work_sub_category: input.workSubCategory } : {}),
       studio: input.studio,
       turn_index: input.turnIndex,
       occurred_at: validOccurred.toISOString(),

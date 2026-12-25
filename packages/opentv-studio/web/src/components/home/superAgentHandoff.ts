@@ -1,14 +1,14 @@
+import type { TvSuperAgentLaunchOptions } from '../../../../../opentv-contracts/index.ts';
 import { isStudioEmbed } from '../../utils/studioEmbed.ts';
 
 export type SuperAgentExecutionMode = 'auto' | 'plan' | 'canvas';
 export type SuperAgentPermissionMode = 'on-request' | 'auto';
 
-export interface SuperAgentHandoffPayload {
+export interface SuperAgentHandoffPayload extends TvSuperAgentLaunchOptions {
   handoffId?: string;
   prompt: string;
   title?: string;
   autoSend?: boolean;
-  intent?: 'adapt_drama';
   adaptation?: { analysisId?: string; runId?: string; blobSha256?: string; list?: boolean };
   projectId?: string;
   canvasId?: string;
@@ -65,11 +65,17 @@ export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): Super
     msg.intent = payload.intent;
     if (payload.adaptation) msg.adaptation = payload.adaptation;
   }
+  if (payload.intent === 'interactive_drama') msg.intent = payload.intent;
+  if (payload.aspectRatioSource === 'default' || payload.aspectRatioSource === 'explicit') {
+    msg.aspectRatioSource = payload.aspectRatioSource;
+  }
   if (typeof payload.autoSend === 'boolean') msg.autoSend = payload.autoSend;
   if (payload.projectId) msg.projectId = payload.projectId;
   if (payload.canvasId) msg.canvasId = payload.canvasId;
   if (payload.files?.length) msg.files = payload.files;
-  if (payload.aspectRatio) msg.aspectRatio = payload.aspectRatio;
+  if (payload.aspectRatio && (payload.intent !== 'interactive_drama' || payload.aspectRatio === '9:16' || payload.aspectRatio === '16:9')) {
+    msg.aspectRatio = payload.aspectRatio;
+  }
   if (payload.executionMode) msg.executionMode = payload.executionMode;
   if (payload.permissionMode) msg.permissionMode = payload.permissionMode;
   if (payload.modelId) msg.modelId = payload.modelId;

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { apiUrl } from '../../../shared/api-paths';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchesTracePropagationTargets } from '@sentry/core';
 import {
@@ -69,6 +70,37 @@ describe('@openmotion/observability/browser', () => {
     delete (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY];
   });
 
+  it('keeps request paths across span and envelope formats', () => {
+    const { sdk } = createFakeSdk();
+    const on = vi.fn();
+    vi.mocked(sdk.init).mockReturnValueOnce({ on } as unknown as ReturnType<typeof sdk.init>);
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
+    const options = vi.mocked(sdk.init).mock.calls[0][0]!;
+    const beforeSpan = options.beforeSendSpan as unknown as (span: Record<string, unknown>) => unknown;
+    const url = 'https://app.example.test/catalog?code=fixtureQuery#fragment';
+    const attrs = { 'url.full': url, 'url.query': 'code=fixtureQuery', 'url.fragment': 'fragment', 'http.url': url };
+    const raw = { name: 'GET ' + url, description: url, attributes: attrs, links: [{ attributes: attrs }] };
+    const span = beforeSpan(raw);
+    expect(span).toMatchObject({ name: 'GET /catalog', description: '/catalog', attributes: { 'url.full': '/catalog' } });
+    expect(JSON.stringify(span)).not.toMatch(/fixtureQuery|fragment/);
+    expect(raw.attributes['url.full']).toBe(url);
+    const ignored = { attributes: { 'url.full': '/auth/session' } };
+    expect(beforeSpan(ignored)).toBeNull();
+    const envelope = [
+      { trace: { transaction: url } },
+      [
+        [{ type: 'span', item_count: 2 }, { items: [{ ...ignored }, { name: url, attributes: { 'url.query': { value: 'fixtureQuery' } } }] }],
+        [{ type: 'event' }, { request: { url, query_string: 'code=fixtureQuery' }, extra: { url }, contexts: { trace: { data: attrs } } }],
+        [{ type: 'transaction' }, { transaction: url, spans: [{ data: attrs }], breadcrumbs: [{ data: { from: url, to: url } }] }],
+        [{ type: 'metric' }, { items: [{ attributes: { 'url.full': { value: url } } }] }],
+      ],
+    ];
+    on.mock.calls.find(([event]) => event === 'beforeEnvelope')![1](envelope);
+    expect(JSON.stringify(envelope)).not.toMatch(/fixtureQuery|fragment|auth\/session/);
+    expect(JSON.stringify(envelope)).toContain('"item_count":1');
+    expect(JSON.stringify(envelope)).toContain('"value":"/catalog"');
+  });
+
   it.each([false, true])('omits trace headers on storage redirect routes (custom targets: %s)', custom => {
     const { sdk, getOptions } = createFakeSdk();
     const origin = window.location.origin;
@@ -83,6 +115,10 @@ describe('@openmotion/observability/browser', () => {
         (url.origin === origin && matchesTracePropagationTargets(url.pathname, targets));
     }
     for (const path of [
+      ...['email-flow/start', 'email-flow/verify', 'email-flow/complete', 'sign-in/email', 'get-session']
+        .map(path => new URL('api/auth/' + path, origin).pathname),
+      '/auth/session', '/studio/_api/game/auth/session',
+      'https://services.example.test/api/auth/account/resolve', 'https://services.example.test/api/auth/list-sessions',
       '/api/projects/p/preview/assets/soundtrack.m4a?original=1',
       '/api/projects/p/sprite-sheet/0/video.mp4', '/api/projects/p/thumbnail?time=1',
       '/api/projects/p/image-thumbnail/assets/image.webp', '/api/projects/p/renders/file/export.mp4',
@@ -94,6 +130,7 @@ describe('@openmotion/observability/browser', () => {
     for (const path of [
       '/motion-api/projects', '/api/projects/p/waveform/assets/soundtrack.m4a',
       '/api/projects/p/file-source?path=assets/soundtrack.m4a', '/motion-api/preview/open',
+      apiUrl('catalog?next=/auth/session'), apiUrl('projects/auth/files'), apiUrl('catalog#/auth/session'),
       '/api/render/j/progress', '/motion-api/templates/t/clone',
     ]) expect(propagates(path), path).toBe(true);
     expect(propagates('https://services.example.test/health')).toBe(custom);
@@ -288,6 +325,56 @@ describe('@openmotion/observability/browser', () => {
     }
   });
 
+  it('samples non-fatal errors before Lens session quota so dropped events never starve fatal render crashes', async () => {
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    let capturedOptions: Record<string, unknown> | undefined;
+    vi.mocked(sdk.init).mockImplementation((opts) => {
+      capturedOptions = opts as Record<string, unknown>;
+      return {
+        sendEvent,
+        getOptions: () => opts,
+      } as unknown as ReturnType<typeof sdk.init>;
+    });
+    expect(
+      initBrowserObservability({
+        sdk,
+        config: {
+          dsn: TEST_DSN,
+          environment: 'production',
+          tracesSampleRate: 0,
+          errorSampleRate: 0.1,
+        },
+      }),
+    ).toBe(true);
+
+    const options = capturedOptions!;
+    expect(options.sampleRate).toBe(1);
+    const beforeSend = options.beforeSend as (event: Record<string, unknown>, hint?: unknown) => unknown;
+
+    // 20 sampled-out non-fatal errors (Math.random >= 0.1) drop BEFORE charging Lens's 15-error quota
+    const highRandom = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        expect(beforeSend({ message: `dropped-non-fatal-${i}` }, {})).toBeNull();
+      }
+      // Fatal render crash still captures at 100% even when Math.random >= 0.1 and after 20 sampled-out errors
+      captureStudioRenderCrash(new Error('fatal'), 'RouteErrorBoundary');
+      await Promise.resolve();
+      expect(sendEvent).toHaveBeenCalledTimes(1);
+    } finally {
+      highRandom.mockRestore();
+    }
+
+    // Surviving non-fatal error (Math.random < 0.1) still passes and gets scrubbed
+    const lowRandom = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      expect(beforeSend({ message: 'kept-non-fatal' }, {})).not.toBeNull();
+    } finally {
+      lowRandom.mockRestore();
+    }
+  });
+
   it('fails closed cleanly if the lazy Sentry SDK chunk fails to load', async () => {
     (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY] = {
       dsn: TEST_DSN,
@@ -330,7 +417,9 @@ describe('@openmotion/observability/browser', () => {
     expect(options.sendDefaultPii).toBe(false);
     expect(options.propagateTraceparent).toBe(true);
     expect(options.tracesSampleRate).toBe(0.02);
-    expect(options.sampleRate).toBe(0.25);
+    // SDK sampleRate stays 1 when errorSampleRate > 0 because sampling runs in beforeSend
+    // ahead of Lens's per-session quota check (preventing Sentry v11 quota burn and double-sampling).
+    expect(options.sampleRate).toBe(1);
     expect(sdk.browserTracingIntegration).toHaveBeenCalledWith(
       expect.objectContaining({
         shouldCreateSpanForRequest: expect.any(Function),
@@ -379,6 +468,7 @@ describe('@openmotion/observability/browser', () => {
     // First-party Studio stacks, ErrorBoundary failures, and wrapped exception chains must never be dropped as noise.
     const studioFrame = { filename: 'https://apps.open-design.ai/editor-assets/index-abc12345.js', lineno: 42, colno: 17 };
     const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+    const samplePassSpy = vi.spyOn(Math, 'random').mockReturnValue(0.05);
     let keptCount = 0;
     try {
       expect(beforeSend({
@@ -442,10 +532,14 @@ describe('@openmotion/observability/browser', () => {
     expect(preservedFrame).toMatchObject({ lineno: 42, colno: 17 });
 
     // Remaining allowed events hit the tightened 15-event per-session cap; next event is dropped.
-    for (let i = 0; i < DEFAULT_MAX_ERRORS_PER_SESSION - keptCount; i++) {
-      expect(beforeSend({ message: `err-${i}` })).not.toBeNull();
+    try {
+      for (let i = 0; i < DEFAULT_MAX_ERRORS_PER_SESSION - keptCount; i++) {
+        expect(beforeSend({ message: `err-${i}` })).not.toBeNull();
+      }
+      expect(beforeSend({ message: 'err-over-cap' })).toBeNull();
+    } finally {
+      samplePassSpy.mockRestore();
     }
-    expect(beforeSend({ message: 'err-over-cap' })).toBeNull();
 
     // beforeBreadcrumb drops Sentry ingest URLs
     const beforeBreadcrumb = options.beforeBreadcrumb as (

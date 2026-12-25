@@ -3,6 +3,7 @@
 // other page reporters. Destinations are catalogue ids only; prompts, example copy and model labels never leave the browser.
 import type { GameCard } from '../../../shared/game-contract';
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import type { ResolvedV2RouteContext } from '../router/V2RouteContext';
 import type { V2Page } from '../../../tracking/v2/enums.ts';
 import type { StudioDestination } from './creativeStudios';
 import type { YearEndFields } from './yearEndTracking';
@@ -67,15 +68,17 @@ export function reportCreativeClick(
   element: Click['element'],
   target: CreativeTarget = {},
   attribution?: { hookId?: Click['hook_id']; entryId?: string; hook_id?: Click['hook_id']; entry_id?: string; gameId?: string; templateId?: string },
-  options?: { v2Only?: boolean },
+  options?: { v2Only?: boolean; rail?: ResolvedV2RouteContext; position?: number },
 ) {
   const hookId = attribution?.hook_id ?? attribution?.hookId;
   const entryId = attribution?.entry_id ?? attribution?.entryId;
   const { model_id: modelId } = modelFields(target.model);
   const option = target.client ?? target.skill ?? target.slide ?? modelId?.replace(/\//g, '-') ?? target.scene ?? target.collection ?? target.community ?? target.medium ?? target.studio;
-  trackV2ElementClicked({
-    page: creativePageV2(page), area, element,
-    position: target.position,
+  const rail = options?.rail;
+  if (!rail?.suppressed) trackV2ElementClicked({
+    page: rail?.page ?? creativePageV2(page), ...(rail?.scene && { scene: rail.scene }),
+    area: rail ? 'workspace_rail' : area, element,
+    position: options?.position ?? target.position,
     option_value: sanitizeSnakeEnum(option), nav_target: sanitizeSnakeEnum(target.navTarget),
     template_id: sanitizeV2EntityId(target.template ?? attribution?.templateId), work_id: sanitizeV2EntityId(attribution?.gameId),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),

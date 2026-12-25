@@ -8,9 +8,9 @@ import { browserCanvas, browserNode, restoreFailureDetails } from '../../failure
 import { readCanvas } from '../../db/index.ts';
 import type { Media } from '../../pilot/media.ts';
 import { redis } from '../../runtime.ts';
-import type { MediaJob } from '../../workers/media/jobs.ts';
+import { stitchProgressKey, type MediaJob } from '../../workers/media/jobs.ts';
 import { transport, type Transport } from '../../workers/gen/queue.ts';
-import { signed, stores } from '../assets/media.ts';
+import { resolveAssetLookupCandidates, signed, stores } from '../assets/media.ts';
 import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './bind-asset.ts';
 import { applyNodeMutationWithDownstreamStale, publishCanvasUpdated } from './canvas-mutations.ts';
 import { body, checkTvProjectAccess, router, transaction, tvProjectReadableSql } from './common.ts';
@@ -441,18 +441,34 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       return c.json({ error: 'No generated video clips available to stitch.' }, 400);
     }
 
-    const lookupIds = [...new Set([...plan.clips, ...plan.audio])];
+    const lookupIds = [...new Set([...plan.clips, ...plan.audio].flatMap(resolveAssetLookupCandidates))];
     const assetRows = await db.query<{ asset_id: string }>(
       `SELECT asset_id FROM tv_project_assets
        WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[])`,
       [actor.workspaceId, projectId, lookupIds],
     );
     const existingSet = new Set(assetRows.rows.map(r => r.asset_id));
-    const missingClips = plan.clips.filter(id => !existingSet.has(id));
+    const resolveCanonicalAssetId = (rawId: string): string | null => {
+      for (const candidate of resolveAssetLookupCandidates(rawId)) {
+        if (existingSet.has(candidate)) return candidate;
+      }
+      return null;
+    };
+    const missingClips = plan.clips.filter(id => !resolveCanonicalAssetId(id));
     if (missingClips.length) {
       return c.json({ error: 'Some referenced video assets are not stored in this cloud project.', missingAssets: missingClips }, 404);
     }
-    const validAudioTracks = plan.audioTracks.filter(track => existingSet.has(track.assetId));
+    const resolvedClips = plan.clips.map(id => resolveCanonicalAssetId(id)!);
+    const resolvedClipConfigs = plan.clipConfigs.map(cfg => ({
+      ...cfg,
+      assetId: resolveCanonicalAssetId(cfg.assetId)!,
+    }));
+    const validAudioTracks = plan.audioTracks
+      .map(track => {
+        const canonical = resolveCanonicalAssetId(track.assetId);
+        return canonical ? { ...track, assetId: canonical } : null;
+      })
+      .filter((track): track is NonNullable<typeof track> => track !== null);
     const validAudio = [...new Set(validAudioTracks.map(track => track.assetId))];
 
     const queue = getStitchQueue();
@@ -491,8 +507,8 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       jobId,
       canvasId,
       ...(hasEditorTarget ? { nodeId: input.nodeId, runId, orderSeq: '1', writeToCanvas: true } : { standaloneExport: true }),
-      clips: plan.clips,
-      clipConfigs: plan.clipConfigs,
+      clips: resolvedClips,
+      clipConfigs: resolvedClipConfigs,
       audio: validAudio,
       audioTracks: validAudioTracks,
       subtitles: plan.subtitles,
@@ -621,6 +637,24 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     }
 
     const isRunning = row.status === 'running' || row.status === 'cancelling';
+    let progress = isRunning ? 12 : 10;
+    let stage: string | undefined;
+    if (isRunning) {
+      try {
+        const rawProgress = await getBus()?.client?.get(stitchProgressKey(actor.workspaceId, jobId));
+        if (typeof rawProgress === 'string' && rawProgress.trim()) {
+          const parsed = JSON.parse(rawProgress) as { progress?: unknown; stage?: unknown };
+          if (typeof parsed.progress === 'number' && Number.isFinite(parsed.progress)) {
+            progress = Math.max(1, Math.min(99, Math.round(parsed.progress)));
+          }
+          if (typeof parsed.stage === 'string' && parsed.stage.trim()) {
+            stage = parsed.stage.trim();
+          }
+        }
+      } catch {
+        // fail-open: fall back to initial running progress when Redis progress snapshot is unavailable.
+      }
+    }
     return c.json({
       job: {
         id: jobId,
@@ -629,7 +663,8 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         nodeId,
         kind: 'stitch',
         status: isRunning ? 'running' : 'queued',
-        progress: isRunning ? 50 : 10,
+        progress,
+        ...(stage ? { message: stage } : {}),
         cancellable: row.status !== 'cancelling',
         startedAt,
       },

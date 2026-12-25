@@ -1413,8 +1413,8 @@
   min-width: 0;
 }
 
-.om-design-template-section > nav .om-design-scene-tabs {
-  flex-wrap: wrap;
+.om-design-template-section > nav {
+  min-width: 0;
 }
 
 .om-design-template-search {

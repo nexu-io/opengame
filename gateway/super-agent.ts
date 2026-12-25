@@ -18,16 +18,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { DesignError, designProjectsFor, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
+import { DesignError, designProjectsFor, designScenarioToV2WorkSubCategory, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import {
-  buildVisualVerifyToolResult,
-  DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
-  extractDegradedVisualErrorFields,
-  isVisualVerifyTool,
+  buildVisualVerifyToolResult, DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
+  extractDegradedVisualErrorFields, isVisualVerifyTool,
 } from '../shared/visual-verification.ts';
+import { resolveSuperAgentFeedbackDesignScenario, resolveSuperAgentTurnDesignScenario, resolveSuperAgentTurnV2WorkSubCategory }
+  from './super-agent-design-scenario.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
 import {
@@ -124,7 +124,7 @@ import {
 } from '../shared/agent-runtimes.ts';
 import { findCapability, type CapabilityDefinition } from '../shared/capability-registry.ts';
 import type { GenerationJob, Modality } from '../shared/gateway.ts';
-import { composerTurnOptions, renderComposerOptions, TURN_CONTEXT_MAX_OPTIONS, TURN_CONTEXT_MAX_OPTION_LENGTH } from '../shared/agent-turn-context.ts';
+import { appendTurnComposerOptions, explicitTurnModel, TURN_CONTEXT_MAX_OPTIONS, TURN_CONTEXT_MAX_OPTION_LENGTH } from '../shared/agent-turn-context.ts';
 import { COMPOSER_OPTION_PRECEDENCE } from '../shared/super-agent-business-instructions.ts';
 import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
 import { parseDryRunFlag } from '../shared/tool-input-error.ts';
@@ -536,6 +536,7 @@ interface ActiveSuperAgentChat {
   touchedMotionIds?: Set<string>;
   deliveredMotionIds?: Set<string>;
   mutatedMotionIds?: Set<string>;
+  motionPreviewRevisions?: Map<string, string>;
   writtenGameCodeIds?: Set<string>;
   /** Games whose files were delivered in an earlier turn but could not be validated yet (OPEND-6782). */
   revalidateGameIds?: Set<string>;
@@ -4185,8 +4186,7 @@ export class SuperAgentConversations {
   ): Promise<SuperAgentChat> {
     // A malformed message fails before a conversation is written.
     validateTurnInput(turn);
-    const turnRequestsDefaultModel = typeof turn.model === 'string' && turn.model.trim() === 'default';
-    const createInput = turnRequestsDefaultModel && input.model !== undefined ? { ...input, model: undefined } : input;
+    const createInput = turn.model?.trim() === 'default' && input.model !== undefined ? { ...input, model: undefined } : input;
     const created = await this.create(createInput);
     try {
       return await this.start(created.id, turn, runtime);
@@ -4275,9 +4275,7 @@ export class SuperAgentConversations {
       ...(workingDir ? { workingDir } : {}),
       ...(runtimeId ? { runtimeId } : {}),
       engine,
-      ...(typeof input.model === 'string' && input.model.trim() && input.model.trim() !== 'default'
-        ? { model: input.model.trim().slice(0, 300) }
-        : {}),
+      ...(explicitTurnModel(input.model) ? { model: explicitTurnModel(input.model) } : {}),
       permissionMode,
       ...(initialInteractionTrack ? { interactionTrack: initialInteractionTrack } : {}),
       ...(initialSupportsChoiceCard !== undefined ? { supportsChoiceCard: initialSupportsChoiceCard } : {}),
@@ -6510,6 +6508,7 @@ export class SuperAgentConversations {
         isCoding: chat.intent === 'coding' || effectiveInput.mode === 'coding',
         resolvedIntent: chat.intent,
         mode: effectiveInput.mode,
+        hiddenInstructions: effectiveHiddenInstructions,
         promptText: effectiveInput.text,
       });
       const turnClarification = resolveTurnContextClarification(resolvedTrack);
@@ -8125,10 +8124,7 @@ export class SuperAgentConversations {
     if (!isCoding && input.mode && !sanitizedTags?.some(tag => tag.kind === 'mode')) {
       taskDirectiveParts.push(`Entry mode (default hint): ${input.mode}`);
     }
-    if (sanitizedTags?.length) {
-      const renderedOptions = renderComposerOptions(composerTurnOptions({ mode: input.mode, contextTags: sanitizedTags }));
-      if (renderedOptions) taskDirectiveParts.push(renderedOptions);
-    }
+    appendTurnComposerOptions(taskDirectiveParts, { mode: input.mode, contextTags: sanitizedTags });
     if (!isCoding && cwd && (!active.runtimeId || active.runtimeId === LOCAL_DIRECT_RUNTIME_ID)) {
       taskDirectiveParts.push(`Task project directory: ${cwd}`);
     }
@@ -9380,7 +9376,7 @@ export class SuperAgentConversations {
             const revisionKey = detail.revision || detail.versionId || 'delivered';
             void Promise.resolve(bridge.hooks.onWorkUsableReached(deliveryActor, {
               workId: project.projectId,
-              workType: designScenarioToV2WorkType(detail.scenario),
+              workType: designScenarioToV2WorkType(detail.scenario), workSubCategory: designScenarioToV2WorkSubCategory(detail.scenario),
               studio: 'design',
               dedupKey: `design:${revisionKey}`.slice(0, 200),
               verification: 'preview_verified',
@@ -12263,6 +12259,17 @@ export class SuperAgentConversations {
     const isCloudPilotTurn = active.runtimeId === PILOT_RUNTIME_ID
       || active.chat.runtimeId === PILOT_RUNTIME_ID
       || Boolean(active.pilotGrant);
+    // Pilot can return the preview as a nested artifact or as a flat project result.
+    // A successful handoff must match the content we actually edited in this turn.
+    if (isCloudPilotTurn && (name === 'opendesign_present' || name === 'openmotion_present_artifact' || name === 'openmotion_open_preview')
+      && (value.artifact?.kind === 'motion-project' || (args.studio === 'motion' && args.target === 'artifact') || name === 'openmotion_open_preview')) {
+      const projectId = value.artifact?.projectId ?? value.projectId;
+      const revision = value.artifact?.revision ?? value.revision;
+      const draft = active.chat.artifacts.find(item => item.kind === 'motion-project' && item.projectId === projectId);
+      if (!draft || draft.presentedAt !== undefined || !revision || draft.revision !== revision
+        || active.motionPreviewRevisions?.get(projectId) !== revision) return draft;
+      return this.presentChatArtifact(active, draft);
+    }
     const builtCanvas = isCloudPilotTurn && name === 'opendesign_studio_action'
       ? builtAdaptationCanvas(value) : undefined;
     if (builtCanvas || (
@@ -12509,28 +12516,12 @@ export class SuperAgentConversations {
       }
     }
 
-    if (
-      (name === 'openmotion_create_project' || (name === 'opendesign_project_write' && args.studio === 'motion' && args.action === 'create'))
-      && value.projectId
-    ) {
-      active.touchedMotionIds ??= new Set();
-      active.touchedMotionIds.add(value.projectId);
-      return this.presentChatArtifact(active, {
-        id: `motion:${value.projectId}`,
-        kind: 'motion-project',
-        title: value.project?.title || (typeof args.title === 'string' ? args.title : 'Motion Project'),
-        subtitle: 'Motion Studio',
-        projectId: value.projectId,
-        sessionId: value.sessionId,
-        revision: value.revision,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
+    const creatingMotion = name === 'openmotion_create_project'
+      || (name === 'opendesign_project_write' && args.studio === 'motion' && args.action === 'create');
     if (
       (
-        name === 'openmotion_edit_project'
+        creatingMotion
+        || name === 'openmotion_edit_project'
         || name === 'openmotion_restore_version'
         || name === 'openmotion_open_preview'
         || (name === 'opendesign_file_write' && args.studio === 'motion')
@@ -12553,21 +12544,28 @@ export class SuperAgentConversations {
         (active.mutatedMotionIds ??= new Set()).add(value.projectId);
         active.pilotDelivery?.candidates.set(artifactId, value.revision);
       }
+      const existing = active.chat.artifacts.find(item => item.id === artifactId);
+      if (isCloudPilotTurn && name === 'opendesign_file_write'
+        && isMotionContentEdit(value, args, active.motionPreviewRevisions?.get(value.projectId), true)) {
+        (active.motionPreviewRevisions ??= new Map()).set(value.projectId, value.revision);
+      }
       const artifactDraft: SuperAgentArtifact = {
         id: artifactId,
         kind: 'motion-project',
-        title: value.project?.title || projectMeta?.title || 'Motion Project',
+        title: value.project?.title || (creatingMotion && typeof args.title === 'string' && args.title)
+          || projectMeta?.title || existing?.title || 'Motion Project',
         subtitle: 'Motion Studio',
         projectId: value.projectId,
-        sessionId: value.sessionId || session?.id,
+        sessionId: value.sessionId || session?.id || existing?.sessionId,
         revision: value.revision,
         createdAt: now,
         updatedAt: now,
       };
-      if (name === 'openmotion_open_preview' || name === 'opendesign_present' || !active.presentedArtifactIds?.has(artifactId)) {
+      if (!isCloudPilotTurn && (creatingMotion || name === 'openmotion_open_preview'
+        || name === 'opendesign_present' || !active.presentedArtifactIds?.has(artifactId))) {
         return this.presentChatArtifact(active, artifactDraft);
       }
-      const stored = this.upsertTurnArtifact(active, artifactDraft, true);
+      const stored = this.upsertTurnArtifact(active, artifactDraft, !isCloudPilotTurn);
       this.syncProjectDir(active.chat);
       await this.persist(active, true);
       return stored;
@@ -13706,12 +13704,7 @@ export class SuperAgentConversations {
           ? Math.max(0, Math.round(firstAssistant.createdAt - active.turnStartedAt))
           : undefined;
       const isWorkModified =
-        turnChangedFileCount > 0 ||
-        (active.mutatedGameIds?.size ?? 0) > 0 ||
-        (active.mutatedDesignIds?.size ?? 0) > 0 ||
-        (active.mutatedMotionIds?.size ?? 0) > 0 ||
-        (active.writtenGameCodeIds?.size ?? 0) > 0 ||
-        (active.wroteGameFilesIds?.size ?? 0) > 0;
+        turnChangedFileCount > 0 || (active.mutatedGameIds?.size ?? 0) > 0 || (active.mutatedDesignIds?.size ?? 0) > 0 || (active.mutatedMotionIds?.size ?? 0) > 0 || (active.writtenGameCodeIds?.size ?? 0) > 0 || (active.wroteGameFilesIds?.size ?? 0) > 0;
       const isWorkUsableBeforeTurn = Boolean(active.v2IsWorkUsableBeforeTurn);
       const isUsableAfterTurn = Boolean(
         gameReadyAfterTurn ||
@@ -13721,6 +13714,7 @@ export class SuperAgentConversations {
       );
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
+      const v2WorkSubCategory = await resolveSuperAgentTurnV2WorkSubCategory({ latestGameId, latestMotionId, touchedDesignIds: active.touchedDesignIds, artifacts: active.chat.artifacts, messages: active.chat.messages, turnUserMessageId: active.turnUserMessageId, safeIntent: rawIntent ?? safeIntent, lookupStoredProject: id => designProjectsFor(this.store.directory).get(id) });
       const assistantReplyText = capturedTurnMessages
         .filter(m => m.role === 'assistant' && m.text?.trim())
         .map(m => m.text!.trim())
@@ -13736,7 +13730,7 @@ export class SuperAgentConversations {
         turnId,
         chatId: active.chat.id,
         ...(workId ? { workId } : {}),
-        workType,
+        workType, ...(v2WorkSubCategory ? { workSubCategory: v2WorkSubCategory } : {}),
         studio,
         turnIndex,
         outcome: v2Outcome,
@@ -13770,7 +13764,7 @@ export class SuperAgentConversations {
         engine: safeEngine,
         ...(safeModelId ? { model_id: safeModelId } : {}),
         permission_mode: this.resolveEffectivePermissionMode(active) === 'auto' ? 'auto' : 'on-request',
-        intent: safeIntent,
+        intent: safeIntent, ...(await resolveSuperAgentTurnDesignScenario({ touchedDesignIds: active.touchedDesignIds, artifacts: active.chat.artifacts, messages: active.chat.messages, turnUserMessageId: active.turnUserMessageId, safeIntent, lookupStoredProject: id => designProjectsFor(this.store.directory).get(id) })),
         outcome: turnOutcome,
         duration_ms: Math.min(86_400_000, active.chat.lastTurnDurationMs ?? 0),
         tool_call_count: turnToolCallCount,
@@ -14194,7 +14188,7 @@ export class SuperAgentConversations {
             runtime_kind: superAgentRuntimeKind(chat?.runtimeId),
             engine: safeEngine,
             ...(safeModelId ? { model_id: safeModelId } : {}),
-            intent: safeIntent,
+            intent: safeIntent, ...resolveSuperAgentFeedbackDesignScenario({ rawTurnId: turnId, messages: chat?.messages, artifacts: chat?.artifacts, activeTurnUserMessageId: chatId ? this.active.get(chatId)?.turnUserMessageId : undefined, inferredScene, safeIntent }),
             feedback_scene: inferredScene,
             action: resolvedAction,
             rating: nextRating,

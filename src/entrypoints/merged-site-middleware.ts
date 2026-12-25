@@ -6,11 +6,13 @@
  */
 import { internalStudioPath, mergedStudioPath } from '../../shared/merged-studio-path.ts';
 import { normalizeHostForOrigin, resolveIncomingRequestHost } from '../infra/request-host.ts';
+import type { HttpBindings } from '@hono/node-server';
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { fromPublic, isAuthPath, type PublicBase } from '../../shared/public-base.ts';
 import {
   MERGED_SITE_KEEP_LOCATION_HEADER,
+  directApplicationHost,
   isPassthroughGateway,
   legacyLogoutBase,
   mergedSiteOrigins,
@@ -143,6 +145,14 @@ function acceptsLogoutOrigin(request: Request, base: PublicBase, multiple: boole
   const selected = new URL(base.origin);
   const host = request.headers.get('host');
   return host !== null && normalizeHostForOrigin(host, selected) === selected.host;
+}
+
+/** A missing merged base alone does not identify the application listener in scoped mode. */
+export function studioDocumentOrigin(c: Context, app: URL, scoped: boolean): string | null {
+  const base: PublicBase | undefined = c.get('mergedSiteBase');
+  if (base) return base.origin;
+  const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
+  return !scoped || directApplicationHost(c.req.raw, app.host, incoming) ? app.origin : null;
 }
 
 export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandler {

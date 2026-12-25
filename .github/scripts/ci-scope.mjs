@@ -286,6 +286,7 @@ const windowsShimFiles = new Set([
   'shared/workspace-page-name.ts',
   'shared/workspace-url.ts',
   'tracking/core.ts',
+  'tracking/design-tool-fields.ts',
   'tracking/host.ts',
   'tracking/media-tool-params.ts',
   'tracking/tool-field-enums.ts',

@@ -9,9 +9,13 @@ import { transport } from './http.ts';
 const [root, mode] = process.argv.slice(2);
 assert(root && ['test', 'stable', 'local'].includes(mode));
 for (const key of ['APP_TELEMETRY', 'DO_NOT_TRACK', 'APP_POSTHOG_HOST', 'APP_POSTHOG_KEY', 'APP_POSTHOG_TOKEN']) delete process.env[key];
-process.env.APP_POSTHOG_HOST = 'https://us.i.posthog.com';
-process.env.APP_POSTHOG_KEY = 'phc_test_fixture';
-process.env.APP_TRACKING_ENV = 'test'; process.env.APP_TRACKING_TEST_RUN_ID = crypto.randomUUID();
+Object.assign(process.env, {
+  APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+  APP_POSTHOG_KEY: 'phc_test_fixture',
+  APP_TRACERT_SPM_A: '3',
+  APP_TRACKING_ENV: 'test',
+  APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+});
 const directory = await mkdtemp(path.join(tmpdir(), 'motion-tracking-package-'));
 process.env.APP_DATA_DIR = directory;
 const load = (file: string) => import(pathToFileURL(path.join(root, file)).href);

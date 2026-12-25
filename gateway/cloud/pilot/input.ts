@@ -7,6 +7,7 @@
  * paths that do not exist in the Pilot sandbox.
  */
 import type { PilotSessionGame, PilotTurn } from './sessions.ts';
+import { parseTvInteractiveSelection } from '../../../shared/tv-interactive-handoff.ts';
 import { CloudTurnError } from './models.ts';
 import { gamePublishPath, taptapPublishInstructions } from '../../../shared/taptap-publish.ts';
 import {
@@ -296,7 +297,16 @@ export function tightenMediaPolicyForTv(
 /** The composer options the user sent with this turn's message (genre, style, layout and the like). */
 export function turnOptions(turn: PilotTurn): SuperAgentContextTag[] {
   const message = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
-  return composerTurnOptions(message);
+  const options = composerTurnOptions(message);
+  const selection = message?.mode === 'tv' && parseTvInteractiveSelection(message.hiddenInstructions);
+  if (!selection) return options;
+
+  // An entry point is a default, not a request to start a project. Prefer the composer's own ratio tag.
+  options.unshift({ kind: 'param', optionKey: 'tvScenario', label: 'interactive-drama', source: 'default' });
+  if (selection.aspectRatio && !options.some(tag => tag.optionKey === 'tvAspectRatio')) {
+    options.push({ kind: 'param', optionKey: 'tvAspectRatio', label: selection.aspectRatio, source: selection.aspectRatioSource ?? 'default' });
+  }
+  return options;
 }
 
 /** One conversation project as the turn context lists it; `game` is its card, when it could be read. */

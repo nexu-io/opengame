@@ -388,7 +388,7 @@
   margin-bottom: var(--motion-space-4);
 }
 
-.om-sa-creation-settings .om-sa-mode-menu-head {
+:is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-mode-menu-head {
   flex: 0 0 auto;
   min-height: var(--motion-space-24);
   padding: 0;
@@ -425,7 +425,7 @@
   border-inline-start: 1px solid var(--motion-border-subtle);
 }
 
-.om-sa-creation-settings .om-sa-param-field-head {
+:is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-param-field-head {
   min-height: var(--motion-space-20);
 }
 
@@ -469,7 +469,7 @@
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
-.om-sa-creation-settings .om-sa-ratio-pills .om-sa-popover-pill {
+:is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-ratio-pills .om-sa-popover-pill {
   display: grid;
   grid-template-rows: var(--motion-space-16) auto;
   justify-items: center;

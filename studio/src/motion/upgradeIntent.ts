@@ -26,7 +26,22 @@ import { openPlansDialogWith } from './upgradeRouting';
  */
 
 export type UpgradeIntentReason = 'agent_media_sign_in' | 'upgrade_sign_in_retry';
-export type UpgradeIntentAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string };
+export type UpgradeIntentAttribution = {
+  hookId: EntitlementHookId;
+  entryId: string;
+  studioId?: string;
+  modality?: MonetizationModality;
+  gameId?: string;
+  templateId?: string;
+  hubId?: string;
+  skillId?: string;
+  subGate?: string;
+  placementId?: string;
+  campaignId?: string;
+  billing?: 'plan' | 'recharge';
+  recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+  billingCycle?: 'monthly' | 'yearly';
+};
 type StoredIntent = { attribution: UpgradeIntentAttribution; reason: UpgradeIntentReason; savedAt: number };
 
 const STORAGE_KEY = 'opengame.upgradeIntent.v1';
@@ -151,8 +166,10 @@ export function resumeUpgradeIntent(): Promise<boolean> {
       if (!intent) return false;
       if (account.billingUnavailable) return false; // keep the note: the plan is unknown, a later sign-in event may know it
       const entitlement = planMediaEntitlement(account.plan);
-      if (entitlement === 'included') { clearUpgradeIntent(); return false; }
-      if (entitlement !== 'not-included') return false; // plan not known yet: keep the note for a later read
+      if (intent.attribution.billing !== 'recharge') {
+        if (entitlement === 'included') { clearUpgradeIntent(); return false; }
+        if (entitlement !== 'not-included') return false; // plan not known yet: keep the note for a later read
+      }
       await openPlansDialogWith(intent.attribution);
       if (accountGeneration !== generation) return false;
       // Consumed only once the dialog opened; a newer note saved meanwhile stays.

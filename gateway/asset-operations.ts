@@ -10,6 +10,7 @@ import type { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary } from './asset-library.ts';
 import { preflightAssetCapabilityGenerate } from './capability-center.ts';
 import { balanceLowTopupForJob, busyQueueGuidanceForJob, codexRecoveryHandoffForJob, type McpChannel } from './media-use.ts';
+import { pickMediaAttributionFields, resolveMediaStudioContext } from './media-studio-context.ts';
 import {
   classifyRejectionError,
   extractRequestReferenceMeta,
@@ -97,7 +98,17 @@ function toCompactWaitJob(gateway: ModelGateway, job: GenerationJob, now: number
 export async function waitForGenerationJobs(
   store: WorkspaceStore,
   gateway: ModelGateway,
-  args: { jobIds?: unknown; waitMs?: unknown; mode?: unknown; waitMode?: unknown; projectId?: unknown },
+  args: {
+    jobIds?: unknown;
+    waitMs?: unknown;
+    mode?: unknown;
+    waitMode?: unknown;
+    projectId?: unknown;
+    studioId?: unknown;
+    gameId?: unknown;
+    templateId?: unknown;
+    hubId?: unknown;
+  },
   options: {
     requireLibrary?: boolean;
     channel?: 'gui' | 'mcp';
@@ -238,10 +249,15 @@ export async function waitForGenerationJobs(
   if (channel !== 'gui' && summary.failed.length > 0) {
     const failedJobs = jobs.filter(job => job.state === 'failed');
     for (const failedJob of failedJobs) {
+      const studioContext = resolveMediaStudioContext(store, args, {
+        ...(failedJob.projectId ? { projectId: failedJob.projectId } : {}),
+        defaultStudioId: failedJob.projectId ? 'motion' : 'assets',
+      });
       const handoffOptions = {
         channel,
         mcpChannel,
-        studioId: (failedJob.projectId ? 'motion' : 'assets') as 'motion' | 'assets',
+        studioId: studioContext.studioId,
+        ...pickMediaAttributionFields(studioContext),
         directory: (store.workspaceStore ?? store).directory,
         tracking: options.tracking,
         host: options.host,
@@ -373,10 +389,15 @@ export async function assetOperation(
     if (args.action === 'resume') return { job: await gateway.resume(job.id, args.requestId) };
     if (args.action === 'retry_save') return { job: await gateway.retrySave(job.id) };
     if (args.action === 'cancel') return { job: await gateway.cancel(job.id, { source: channel === 'gui' ? 'studio' : 'mcp' }) };
+    const studioContext = resolveMediaStudioContext(store, args, {
+      ...(job.projectId ? { projectId: job.projectId } : {}),
+      defaultStudioId: job.projectId ? 'motion' : 'assets',
+    });
     const handoffOptions = {
       channel,
       mcpChannel,
-      studioId: 'assets' as const,
+      studioId: studioContext.studioId,
+      ...pickMediaAttributionFields(studioContext),
       directory: (store.workspaceStore ?? store).directory,
       tracking,
       host,

@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import { internalStudioPath, mergedStudioPath } from '../../shared/merged-studio-path.ts';
 import { isNotFoundSpaPath, isSpaRoutePath } from '../../shared/spa-routes.ts';
 import {
-  configuredMergedSiteBase, MERGED_SITE_ORIGIN_HEADER, resolveMergedSiteBase, type MergedSiteConfig,
+  configuredMergedSiteBase, directApplicationHost, resolveMergedSiteBase, type MergedSiteConfig,
 } from '../infra/merged-site.ts';
 
 const legacyHost = 'apps.open-design.ai';
@@ -55,17 +55,6 @@ export function isDocumentNavigation(request: Request): boolean {
     acceptsHtml(headers.get('accept') ?? '');
 }
 
-function directLegacyHost(request: Request, incoming?: IncomingMessage): boolean {
-  if (request.headers.get('host') !== legacyHost) return false;
-  if (incoming?.rawHeaders) {
-    const hosts = incoming.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === 'host');
-    if (hosts.length !== 1) return false;
-  }
-  const forwarded = request.headers.get('x-forwarded-host');
-  return !request.headers.has(MERGED_SITE_ORIGIN_HEADER) &&
-    (forwarded === null || forwarded === legacyHost);
-}
-
 function safePath(path: string): boolean {
   if (!path.startsWith('/') || path.includes('//') || extname(path)) return false;
   try {
@@ -90,7 +79,7 @@ export function legacyPageTarget(config: MergedSiteConfig, request: Request, inc
   if (!config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_GATEWAY_HOST ||
       new URL(config.APP_PUBLIC_ORIGIN).origin !== 'https://' + legacyHost ||
       configuredMergedSiteBase(config, studioOrigin)?.pagePrefix !== '/studio' ||
-      !directLegacyHost(request, incoming) || resolveMergedSiteBase(config, request) || !isDocumentNavigation(request)) return null;
+      !directApplicationHost(request, legacyHost, incoming) || resolveMergedSiteBase(config, request) || !isDocumentNavigation(request)) return null;
 
   const url = new URL(request.url);
   const raw = incoming?.url ?? url.href.slice(url.origin.length);

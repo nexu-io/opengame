@@ -108,7 +108,7 @@ it('renders clean English news sources in HomeNews and Explore community cards w
     replaceCommunityItems(legacyRemote);
     act(() => root.render(
       <div>
-        <NewsColumn onOpen={() => {}} />
+        <NewsColumn onOpen={() => {}} onViewAll={() => {}} />
         <GameCommunityExploreSection onOpen={() => {}} />
       </div>,
     ));

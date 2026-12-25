@@ -195,7 +195,7 @@ export function selectSnapshotAutoPresentation(params: {
   newIds: readonly string[];
   prevPendingVisualSet: ReadonlySet<string>;
   playingWhileWaiting: boolean;
-  isPendingCloudGameArtifact: boolean;
+  blockActiveAutoOpen: boolean;
   isStudioProjectViewerOpen: boolean;
   userDismissedViewer: boolean;
   pendingPublicTrialIds: ReadonlyMap<string, SuperAgentArtifact>;
@@ -216,7 +216,7 @@ export function selectSnapshotAutoPresentation(params: {
     newIds,
     prevPendingVisualSet,
     playingWhileWaiting,
-    isPendingCloudGameArtifact,
+    blockActiveAutoOpen,
     isStudioProjectViewerOpen,
     userDismissedViewer,
     pendingPublicTrialIds,
@@ -254,7 +254,7 @@ export function selectSnapshotAutoPresentation(params: {
   const shouldPresentActive = Boolean(
     !playingWhileWaiting
     && activeArtifact
-    && !isPendingCloudGameArtifact
+    && !blockActiveAutoOpen
     && !pendingPublicTrialIds.has(activeArtifact.id)
     && activeArtifact.kind !== 'workspace-file'
     && (

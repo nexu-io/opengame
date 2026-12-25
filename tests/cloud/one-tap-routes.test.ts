@@ -1,3 +1,4 @@
+import { checkExplicitSessions } from './one-tap-session-fixtures.ts';
 import { pricingFixture, registerPricingTicketTests } from './pricing-ticket-fixtures.ts';
 import { createPosthogSink, makeBrowserEvent } from './one-tap-tracking-fixtures.ts';
 import assert from 'node:assert/strict';
@@ -551,7 +552,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestEnDest.origin, 'https://open-design.ai');
     assert.equal(guestEnDest.searchParams.get('game_id'), 'runner');
     assert.equal(guestEnDest.searchParams.get('template_id'), 'original');
-    assert.equal(guestEnDest.pathname, '/pricing');
+    assert.equal(guestEnDest.pathname, '/pricing/');
     assert.equal(guestEnDest.searchParams.get('od_entry_id'), 'guest-1');
     assert.equal(guestEnDest.searchParams.get('od_campaign_id'), 'qa_camp_02');
     assert.equal(guestEnDest.searchParams.get('utm_source'), 'qa_test');
@@ -564,17 +565,17 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestZhPricing.status, 302);
     const guestZhDest = new URL(guestZhPricing.headers.get('location')!);
     assert.equal(guestZhDest.origin, 'https://open-design.ai');
-    assert.equal(guestZhDest.pathname, '/zh/pricing');
+    assert.equal(guestZhDest.pathname, '/zh/pricing/');
     assert.equal(guestZhDest.searchParams.get('od_entry_id'), 'guest-zh-1');
 
-    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing', '/fr/pricing/']) {
       const guestLocalePricing = await app.request(
         `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-loc-1`,
       );
       assert.equal(guestLocalePricing.status, 302);
       const guestLocaleDest = new URL(guestLocalePricing.headers.get('location')!);
       assert.equal(guestLocaleDest.origin, 'https://open-design.ai');
-      assert.equal(guestLocaleDest.pathname, localePath);
+      assert.equal(guestLocaleDest.pathname, localePath.replace(/\/?$/, '/'));
       assert.equal(guestLocaleDest.searchParams.get('od_entry_id'), 'guest-loc-1');
     }
 
@@ -667,9 +668,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
 
   it('binds subscription tickets to the selected AMR workspace in each configured cloud environment', async () => {
     for (const environment of [
-      { api: 'https://lane.amr-api.example', console: 'https://lane.console.example' },
-      { api: 'https://test.amr-api.example', console: 'https://test.console.example/cloud' },
-      { api: AMR_API_URL, console: 'https://open-design.ai/cloud' },
+      { api: 'https://lane.amr-api.example', console: 'https://lane.console.example', pricingSuffix: '' },
+      { api: 'https://test.amr-api.example', console: 'https://test.console.example/cloud', pricingSuffix: '' },
+      { api: AMR_API_URL, console: 'https://open-design.ai/cloud', pricingSuffix: '/' },
     ]) {
       const config = makeConfig({
         APP_PRODUCT: 'opengame',
@@ -839,7 +840,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           const guest = await app.request(link);
           assert.equal(guest.status, 302);
           const location = new URL(guest.headers.get('location')!);
-          assert.equal(location.pathname, pathname);
+          assert.equal(location.pathname, pathname + environment.pricingSuffix);
           assert.equal(location.searchParams.has('studioReturnPage'), false);
         }
         const before = attempts;
@@ -913,7 +914,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const fallback = createAuthRoutes({ config, store, cache });
       const guestPricing = await fallback.request('/auth/upgrade-handoff?targetPath=%2Fpricing');
       assert.equal(guestPricing.status, 302);
-      assert.equal(guestPricing.headers.get('location'), new URL('/pricing', environment.console).href);
+      assert.equal(guestPricing.headers.get('location'), new URL('/pricing' + environment.pricingSuffix, environment.console).href);
       for (const path of [request, '/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', '/auth/upgrade-handoff?targetPath=%2Fpricing']) {
         const unavailable = await fallback.request(path, { headers });
         assert.equal(unavailable.status, 503);
@@ -1017,7 +1018,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guest.status, 302);
     const guestDest = new URL(guest.headers.get('location')!);
     assert.equal(guestDest.origin, 'https://open-design.ai');
-    assert.equal(guestDest.pathname, '/pricing');
+    assert.equal(guestDest.pathname, '/pricing/');
     assert.equal(guestDest.searchParams.get('od_placement_id'), 'gui__studio__header__all');
     assert.equal(guestDest.searchParams.get('od_entry_source'), 'header_pricing');
 
@@ -1415,6 +1416,24 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(tab1Ok.status, 200);
     const sessionToken = extractCookieValue(tab1Ok.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
 
+    // Another tab has signed in since the automatic prompt started.
+    const activeHeaders = {
+      Origin: PUBLIC_ORIGIN, 'content-type': 'application/json',
+      Cookie: `${SESSION_COOKIE_NAME}=${sessionToken}; ${sharedJarCookie}`,
+    };
+    for (const path of ['/auth/one-tap/challenge', '/auth/one-tap']) {
+      const res = await app.request(path, {
+        method: 'POST',
+        headers: activeHeaders,
+        body: JSON.stringify(path.endsWith('challenge')
+          ? { attemptId: 'signed-in-tab' }
+          : { challengeId: tab2Challenge.challengeId, idToken: 'good_token' }),
+      });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { code: 'SESSION_ACTIVE' });
+      assert.equal(extractCookieValue(res.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    }
+
     // Logout clears om_session and every om_onetap_ctx* cookie
     const logoutRes = await app.request('/auth/logout', {
       method: 'POST',
@@ -1428,6 +1447,12 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.ok(logoutCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`) && c.includes('Max-Age=0')));
     assert.ok(logoutCookies.some((c) => c.startsWith(`${tab2CookieName}=`) && c.includes('Max-Age=0')));
     assert.ok(logoutCookies.some((c) => c.startsWith(`${ONETAP_CTX_COOKIE_NAME}=`) && c.includes('Max-Age=0')));
+
+    // A revoked cookie must not block a new login.
+    const afterLogout = await app.request('/auth/one-tap/challenge', {
+      method: 'POST', headers: activeHeaders, body: JSON.stringify({ attemptId: 'after-logout' }),
+    });
+    assert.equal(afterLogout.status, 200);
   });
 
   it('maps authoritative AMR membershipTier: null to free and attributes One Tap events to the server-resolved user in the PostHog sender', async () => {
@@ -2854,7 +2879,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(fallbackPricing.status, 302);
       assert.equal(
         fallbackPricing.headers.get('location'),
-        'https://open-design.ai/pricing?od_origin=openmotion&od_entry_id=no-amr-1',
+        'https://open-design.ai/pricing/?od_origin=openmotion&od_entry_id=no-amr-1',
       );
 
       const fallbackDashboard = await noAmrApp.request(
@@ -3070,59 +3095,5 @@ it('retains the explicit GIS context until confirmation, cancels an unconfirmed 
     AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'a'.repeat(32),
     OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32),
   });
-  const store = new InMemoryAuthStore();
-  const cache = new InMemoryAuthCache();
-  let attempt = 0;
-  const amrIdentity = new AmrIdentityClient({
-    apiUrl: AMR_API_URL, internalToken: INTERNAL_TOKEN,
-    oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL, oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
-    cache,
-    fetcher: async input => {
-      const pathname = new URL(String(input)).pathname;
-      if (pathname.endsWith('/challenge')) return Response.json({
-        challengeId: `fixture-${++attempt}`, nonce: 'fixture-nonce', clientId: 'fixture-client', expiresAt: new Date(Date.now() + 300_000).toISOString(),
-      });
-      if (pathname.endsWith('/exchange')) return Response.json({
-        ok: true, authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
-        name: 'Fixture', image: null, isNewUser: false, planTier: 'free',
-      });
-      if (pathname.includes('/api/internal/identity/')) return Response.json({
-        active: true, status: 'active', authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
-        name: 'Fixture', image: null, workspace: { workspaceId: 'ws_fixture', workspaceName: 'Fixture', workspaceType: 'personal', workspaceMemberId: 'wm_fixture', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
-      });
-      return new Response(null, { status: 404 });
-    },
-  });
-  const pilot = new AmrPilotAuthClient({
-    baseUrl: AMR_API_URL, serviceToken: 'fixture-service',
-    fetch: async () => Response.json({ actor: 'actor_fixture', workspace: 'ws_fixture', status: 'active' }),
-  });
-  const app = createAuthRoutes({ config, store, cache, amrIdentity, amrPilotAuth: pilot });
-  const post = (path: string, body: object, cookie = '', challengeId?: string) =>
-    app.request(path, { method: 'POST', headers: {
-      Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: cookie,
-      ...(challengeId ? { 'x-one-tap-challenge': challengeId } : {}),
-    }, body: JSON.stringify(body) });
-
-  for (const terminal of ['cancel', 'finish'] as const) {
-    const challenge = await post('/auth/one-tap/challenge', { explicit: true });
-    assert.equal(challenge.status, 200);
-    const { challengeId } = await challenge.json() as { challengeId: string };
-    const name = oneTapChallengeCookieName(challengeId);
-    const value = extractCookieValue(challenge.headers.getSetCookie(), name)!;
-    const exchange = await post('/auth/one-tap', { challengeId, idToken: 'fixture-token' }, `${name}=${value}`);
-    assert.equal(exchange.status, 200);
-    const issuedContext = exchange.headers.getSetCookie().find(header => header.startsWith(name + '='));
-    assert.ok(issuedContext && !issuedContext.includes('Max-Age=0'), 'Explicit context survives exchange until account confirmation');
-    const session = extractCookieValue(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
-    const cookie = `${name}=${value}; ${SESSION_COOKIE_NAME}=${session}`;
-    assert.equal((await post(`/auth/one-tap/${terminal}`, {}, cookie, challengeId)).status, 204);
-    if (terminal === 'finish') {
-      // Stale modal cleanup must not revoke a session whose confirmation completed.
-      assert.equal((await post('/auth/one-tap/cancel', {}, cookie, challengeId)).status, 204);
-    }
-    const probe = await app.request('/auth/session', { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session}` } });
-    const status = await probe.json() as { authenticated: boolean };
-    assert.equal(status.authenticated, terminal === 'finish');
-  }
+  await checkExplicitSessions(config, extractCookieValue);
 });

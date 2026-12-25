@@ -10,6 +10,7 @@ import type { Storage } from '../storage/index.ts';
 import type { MediaJob } from '../workers/media/jobs.ts';
 import { assets } from './assets/index.ts';
 import { formatAttachmentDisposition, listAssets, stores } from './assets/media.ts';
+import { canvases } from './projects/canvases.ts';
 import { projects } from './projects/index.ts';
 
 function createActorApp() {
@@ -348,8 +349,8 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
       if (text.includes('SELECT j.status, j.node_id AS "nodeId"') && text.includes('FROM tv_jobs j')) {
         return { rows: [pollRow], rowCount: 1 };
       }
-      if (text.includes('SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text FROM tv_project_assets')) {
-        return { rows: [{ blob_sha256: 'd'.repeat(64), remote_cdn_url: null, size_bytes: '42000' }], rowCount: 1 };
+      if (text.includes('a.blob_sha256, a.remote_cdn_url, b.size_bytes::text') && text.includes('FROM tv_project_assets')) {
+        return { rows: [{ asset_id: createdJobId, blob_sha256: 'd'.repeat(64), remote_cdn_url: null, size_bytes: '42000' }], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
     },
@@ -429,16 +430,17 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
   assert.equal(runningBody.job.finishedAt, undefined);
   assert.equal(runningBody.job.cancellable, true);
 
-  // Failed stitch includes startedAt, finishedAt, cancellable: false, and persisted errorMessage
+  // Failed stitch includes startedAt, finishedAt, cancellable: false, and structured errorCode without leaking raw diagnostics
   pollRow = { status: 'failed', nodeId: 'editor-1', createdAt: '2026-12-23T09:00:00.000Z', errorMessage: 'FFmpeg failed' };
   const failedRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(submitBody.jobId)}`);
   assert.equal(failedRes.status, 200);
-  const failedBody = (await failedRes.json()) as { job: { status: string; startedAt?: string; finishedAt?: string; cancellable?: boolean; error?: string } };
+  const failedBody = (await failedRes.json()) as { job: { status: string; startedAt?: string; finishedAt?: string; cancellable?: boolean; error?: string; errorCode?: string } };
   assert.equal(failedBody.job.status, 'error');
   assert.equal(failedBody.job.startedAt, '2026-12-23T09:00:00.000Z');
   assert.ok(typeof failedBody.job.finishedAt === 'string' && failedBody.job.finishedAt.length > 0);
   assert.equal(failedBody.job.cancellable, false);
-  assert.equal(failedBody.job.error, 'FFmpeg failed');
+  assert.equal(failedBody.job.errorCode, 'MEDIA_STITCH_FAILED');
+  assert.equal(failedBody.job.error, undefined);
 
   // Workbench EditorTimelineState audio tracks ('audio-vo', 'audio-bgm', 'audio-sfx') must not be dropped on /stitch
   const tlRes = await app.request('/projects/p1/canvases/c1/stitch', {
@@ -462,6 +464,122 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
     assert.deepEqual(lastQueued.data.clips, [clipA]);
     assert.deepEqual(lastQueued.data.audio, [audioA]);
   }
+});
+
+test('OPEND-8763: stitch preserves remote/ template prefixes and reads staged Redis progress with 12% initial running fallback', async () => {
+  const remoteClip = 'remote/v-template-shot-1.mp4';
+  const remoteBgm = 'remote/a-template-bgm.mp3';
+  const queuedJobs: Array<{ name: string; data: MediaJob }> = [];
+  let createdJobId = '';
+  const redisStore = new Map<string, string>();
+
+  const client = {
+    async query(sql: string, params?: unknown[]) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (text.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+        return { rows: [{ owner_member_id: 'mem_test', visibility: 'team' }], rowCount: 1 };
+      }
+      if (text.includes('SELECT graph, node_positions AS "nodePositions", revision::text FROM tv_canvases')) {
+        return {
+          rows: [{ graph: { nodes: [], edges: [] }, nodePositions: {}, revision: '7' }],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('SELECT asset_id FROM tv_project_assets')) {
+        const requested = (params?.[2] as string[]) ?? [];
+        const available = [remoteClip, remoteBgm].filter(id => requested.includes(id));
+        return { rows: available.map(asset_id => ({ asset_id })), rowCount: available.length };
+      }
+      if (text.startsWith('INSERT INTO tv_dag_runs')) {
+        return { rows: [{ createdAt: '2026-12-24T10:00:00.000Z' }], rowCount: 1 };
+      }
+      if (text.startsWith('INSERT INTO tv_jobs')) {
+        createdJobId = String(params?.[1] ?? '');
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.includes('SELECT j.status, j.node_id AS "nodeId"') && text.includes('FROM tv_jobs j')) {
+        return {
+          rows: [{ status: 'running', nodeId: 'editor-1', createdAt: '2026-12-24T10:00:00.000Z', errorMessage: null }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+  const db = {
+    async connect() {
+      return client;
+    },
+    query: client.query.bind(client),
+  } as unknown as Pool;
+
+  const mockBus = {
+    client: {
+      async get(key: string) {
+        return redisStore.get(key) ?? null;
+      },
+      async publish() {
+        return 0;
+      },
+    },
+  } as unknown as Parameters<typeof canvases>[1] extends infer O ? O extends { bus?: infer B } ? B : never : never;
+
+  const app = createActorApp();
+  app.route(
+    '/projects',
+    canvases(db, {
+      bus: mockBus,
+      stitchQueue: {
+        async add(name, data) {
+          queuedJobs.push({ name, data });
+        },
+      },
+    }),
+  );
+
+  // 1. Template assets under remote/... must not be stripped to bare filenames (which caused 404)
+  const submitRes = await app.request('/projects/p1/canvases/c1/stitch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nodeId: 'editor-1',
+      timeline: {
+        clips: [
+          { track: 'video', assetPath: remoteClip, startSec: 0 },
+          { track: 'audio-bgm', assetPath: remoteBgm, startSec: 0 },
+        ],
+      },
+    }),
+  });
+  assert.equal(submitRes.status, 202);
+  assert.equal(queuedJobs.length, 1);
+  if (queuedJobs[0].data.kind === 'stitch') {
+    assert.deepEqual(queuedJobs[0].data.clips, [remoteClip]);
+    assert.deepEqual(queuedJobs[0].data.audio, [remoteBgm]);
+  }
+
+  // 2. Running stitch with no Redis snapshot yet starts at 12% (not 50%) so monotonic frontend progress never stalls
+  const initialPoll = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(createdJobId)}`);
+  assert.equal(initialPoll.status, 200);
+  const initialBody = (await initialPoll.json()) as { job: { status: string; progress: number; message?: string } };
+  assert.equal(initialBody.job.status, 'running');
+  assert.equal(initialBody.job.progress, 12);
+
+  // 3. Staged progress persisted by worker-media in Redis is reflected immediately on poll
+  const progressKey = `tv:stitch:progress:ws_test:${createdJobId}`;
+  redisStore.set(progressKey, JSON.stringify({ stage: 'encoding', progress: 40 }));
+  const encodingPoll = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(createdJobId)}`);
+  const encodingBody = (await encodingPoll.json()) as { job: { progress: number; message?: string } };
+  assert.equal(encodingBody.job.progress, 40);
+  assert.equal(encodingBody.job.message, 'encoding');
+
+  redisStore.set(progressKey, JSON.stringify({ stage: 'uploading', progress: 85 }));
+  const uploadPoll = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(createdJobId)}`);
+  const uploadBody = (await uploadPoll.json()) as { job: { progress: number; message?: string } };
+  assert.equal(uploadBody.job.progress, 85);
+  assert.equal(uploadBody.job.message, 'uploading');
 });
 
 test('OPEND-8388: DELETE /projects/:id cleans up non-cascading FK children before deleting project', async () => {

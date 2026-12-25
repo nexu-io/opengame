@@ -19,7 +19,9 @@ const serviceScripts = [
 
 // These clips and posters belong to the hosted entitlement modal. Both Studio
 // trees contain the same public assets after Vite copies its public directory.
-const isHostedStudioMedia = file => /^studio\/(?:build|public)\/editor-assets\/epm-[^/]+\.(?:webp|jpg|webm|mp4)$/.test(file);
+// Motion hover excerpts only accelerate the hosted catalog. Installed clients play the source video.
+const isHostedStudioMedia = file => /^studio\/(?:build|public)\/motion-hover\/[a-f0-9]{16}\.mp4$/.test(file)
+  || /^studio\/(?:build|public)\/editor-assets\/epm-[^/]+\.(?:webp|jpg|webm|mp4)$/.test(file);
 
 const hostedHostContracts = new Set([
   'shared/connect-script-protocol.ts', 'shared/desktop-auth-handoff.ts', 'shared/desktop-builtin-rules.ts',

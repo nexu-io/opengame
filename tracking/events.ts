@@ -1,5 +1,5 @@
 import {
-  assetImportErrorCodes, connectorCauseCodes, exportInterruptionReasons, exportSystemErrorCodes, renderFailureReasons, verifyFailureReasons,
+  assetImportErrorCodes, connectorCauseCodes, designScenarioIds, exportInterruptionReasons, exportSystemErrorCodes, renderFailureReasons, verifyFailureReasons,
   exportFailureCodes,
   exportFailureStages,
   mediaGenerationAccountPlans,
@@ -419,6 +419,7 @@ export const omEvents = {
   super_agent_turn_result: { producers: ['worker'], fields: {
     runtime_kind: superAgentRuntimeKinds, engine: 'slug', model_id: 'model_id',
     permission_mode: ['on-request', 'auto'], intent: superAgentIntents,
+    design_scenario: designScenarioIds,
     outcome: ['completed', 'failed', 'cancelled'], duration_ms: 'integer',
     tool_call_count: 'integer', approval_count: 'integer', artifact_count: 'integer', changed_file_count: 'integer',
     turn_artifact_count: 'integer', game_ready_after_turn: 'boolean',
@@ -444,7 +445,7 @@ export const omEvents = {
   // Committed per-turn thumbs up/down feedback. Closed reason tags only; raw notes never leave the machine.
   super_agent_turn_feedback: { producers: ['worker'], fields: {
     runtime_kind: superAgentRuntimeKinds, engine: 'slug', model_id: 'model_id',
-    intent: superAgentIntents, feedback_scene: ['game', 'general'],
+    intent: superAgentIntents, design_scenario: designScenarioIds, feedback_scene: ['game', 'general'],
     action: ['rate', 'update_reason', 'clear'],
     rating: ['positive', 'negative', 'none'],
     previous_rating: ['positive', 'negative', 'none'],

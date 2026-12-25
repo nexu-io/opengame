@@ -1,3 +1,5 @@
+import type { MentionMenuCategory } from './mentionCategories';
+export { mapResourceTabToMentionCategory, type MentionMenuCategory } from './mentionCategories';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
@@ -35,7 +37,6 @@ import {
   resourceDisplayTitle,
   resourceKey,
   resourceKindLabel,
-  type ResourceCategoryTab,
 } from './ResourcePickerDialog';
 import { fetchSuperAgentWorkspaceFiles, fetchWorkspaceResources } from './superAgentClient';
 import { isMediaArtifact, mediaArtifactAttachment } from './assetPresentation';
@@ -43,42 +44,15 @@ import type { ComposerSubmenuKind } from './useComposerResources';
 import { ComposerSubmenu } from './ComposerSubmenu';
 import { RiArrowLeftLine, RiArrowRightSLine, RiCheckLine, RiCloseLine, RiSearchLine } from 'open-design-ui/icons';
 
-export type MentionMenuCategory =
-  | 'all'
-  | 'file'
-  | 'chat'
-  | 'asset'
-  | 'brand-kit'
-  | 'template'
-  | 'skills'
-  | 'projects'
-  | 'model';
-
-export function mapResourceTabToMentionCategory(tab: ResourceCategoryTab): MentionMenuCategory {
-  switch (tab) {
-    case 'motion-template':
-    case 'design-template':
-      return 'template';
-    case 'workflow':
-    case 'skills':
-      return 'skills';
-    case 'asset':
-      return 'asset';
-    case 'brand-kit':
-      return 'brand-kit';
-    case 'projects':
-      return 'projects';
-    case 'model':
-      return 'model';
-    default:
-      return 'all';
-  }
-}
-
 export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 
 type AttachmentView = 'attachments' | 'workspace' | 'motion-attachments' | 'motion-workspace' | 'brand-kits';
 export type ComposerMentionMenuSource = 'at' | 'plus' | 'slash' | 'design-attachments' | AttachmentView;
+
+export function anchorsToAttachmentButton(source: ComposerMentionMenuSource) {
+  return source === 'design-attachments' || source === 'motion-attachments'
+    || source === 'motion-workspace' || source === 'brand-kits';
+}
 
 export type ComposerMentionMenuHandle = {
   move: (delta: -1 | 1) => void;
@@ -469,6 +443,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   );
   const portalContainer = useStudioPortalContainer();
   const isDesignMenu = source === 'design-attachments';
+  const buttonAnchored = anchorsToAttachmentButton(source);
   const [submenu, setSubmenu] = useState<ComposerSubmenuKind | null>(null);
   const isAttachmentMenu = source === 'attachments' || source === 'motion-attachments' || isDesignMenu;
   // Searching the flyout must not reset the highlighted parent action.
@@ -1038,10 +1013,10 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         <BasePopover.Positioner
           anchor={flyout ? undefined : anchorRef}
           positionMethod="fixed"
-          side={flyout ? 'right' : isDesignMenu ? 'bottom' : 'top'}
+          side={flyout ? 'right' : buttonAnchored ? 'bottom' : 'top'}
           align="start"
           sideOffset={flyout ? 12 : 8}
-          alignOffset={flyout ? -7 : isDesignMenu
+          alignOffset={flyout ? -7 : buttonAnchored
             ? ({ anchor }) => window.matchMedia('(max-width: 30rem)').matches ? -anchor.width : 0
             : 0}
           collisionPadding={12}

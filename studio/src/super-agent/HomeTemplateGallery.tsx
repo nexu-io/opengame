@@ -1,9 +1,12 @@
+import { CategoryStrip } from '../motion/CategoryStrip';
+import { stageFilterBar } from '../utils/stageFilterBar';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { DesignTemplateSummary } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
+import { applyGameGalleryDisplayPolicy } from '../../../shared/template-display-policy';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { SearchInput } from '../components/ui/SearchInput';
@@ -54,11 +57,12 @@ type Filter = 'recommended' | Category;
 const extra = new Set<Category>(['document', 'webgl']);
 const batch = 24;
 
-// A fixed two-row selection from Explore's “Play Hot Games, Remix in 1 Click” rail.
-// The live gallery is paginated and its first page does not contain all of these picks.
+// A fixed two-row landscape (16:9 / 4:3 safe) selection blending top-converting official anchors
+// with fresh, high-craft English key art across distinct genres. Keeps home cards free of cropped
+// portrait covers, low-visual screenshots, and locale-mismatched artwork.
 const featuredGameIds = [
-  'plants-vs-zombies', 'fire-water-duo', 'big-hero-squad', 'dream-kitchen-chef',
-  'hoop-dunk-master', 'gold-miner', 'fruit-slash-frenzy', 'billiards-3d-pro',
+  'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
+  'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
 ] as const;
 
 const featuredGames = featuredGameIds.flatMap(id => {
@@ -418,8 +422,9 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
     if (id === 'game') {
       const list = !browseGames
         ? selectRecommendedGames(featuredGames, games.page.games, cloud, size)
-        : cloud ? games.page.games : [...communityGames, ...localGames].filter(game =>
-          matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
+        : cloud ? games.page.games
+          : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
+              matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
         count: list.length, pending: games.pending && list.length === 0,
         retry: games.error && list.length === 0 ? games.fetchPage : undefined,
@@ -568,13 +573,15 @@ export function HomeTemplateGallery(props: GalleryProps) {
         }
         choose(nextFilter);
       }}>
-        <div className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
-          <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
-            <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
-            {available.filter(item => !extra.has(item.id) || item.id === selected).map(item => (
-              <Tab key={item.id} value={item.id} data-tab-id={item.id}>{title(item)}</Tab>
-            ))}
-          </TabsList>
+        <div ref={stageFilterBar} className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
+          <CategoryStrip label="Template filters" selection={selected} plainArrows>
+            <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
+              <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
+              {available.filter(item => !extra.has(item.id) || item.id === selected).map(item => (
+                <Tab key={item.id} value={item.id} data-tab-id={item.id}>{title(item)}</Tab>
+              ))}
+            </TabsList>
+          </CategoryStrip>
         </div>
         <TabPanel value={selected} className="om-home-template-panel">
           {groups.map(({ id, label, grid, count, pending, retry }) => (

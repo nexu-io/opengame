@@ -1,3 +1,4 @@
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { apiPath } from '../../../shared/public-base';
 /**
  * Pure parser, validator, and same-origin confirmation client for TV Studio
@@ -28,6 +29,7 @@ export interface TvStageQuoteCardData {
   batchId: string;
   stage?: string;
   baselineCost: string;
+  fullEstimate?: string;
   retakeCap: string;
   retakeCapPercent?: number;
   nodeId?: string;
@@ -505,10 +507,28 @@ export function extractTurnTvStageQuotes(
   user?: SuperAgentMessage,
 ): TvStageQuoteCardData[] {
   const byScope = new Map<string, TvStageQuoteCardData>();
+  const estimates = new Map<string, { cost: string; ids: Set<string> }>();
   let breakdown: TvStageQuoteCardData[] = [];
   for (const item of workItems) {
     const parsed = parseTvStageQuoteFromToolEvent(item.toolEvent, artifacts, executedQuoteIds);
     if (!parsed) {
+      // An estimate is context only. Never convert one into an actionable quote.
+      const event = item.toolEvent;
+      if (event?.status === 'completed' && event.outputPreview?.includes('"estimateOnly"')
+        && ['opendesign_studio_action', 'stage_produce'].includes(normalizeToolName(event.tool))) {
+        try {
+          const result = asRecord(JSON.parse(event.outputPreview));
+          const quote = asRecord(result?.quote);
+          const cost = readValidString(quote?.baselineCost, TV_NON_NEGATIVE_INT_RE);
+          const ids = readValidIdList(quote?.pricedNodeIds);
+          const project = extractProjectIdFromInput(event.inputPreview);
+          if (result?.studio === 'tv' && result.action === 'stage_produce' && result.dryRun === true
+            && result.estimateOnly === true && result.confirmationRequired === false && project
+            && quote && !quote.nodeId && !quote.nodeIds && cost && ids && new Set(ids).size === quote.totalCanvasNodeCount) {
+            estimates.set(JSON.stringify([project, quote.canvasId, quote.expectedRevision]), { cost, ids: new Set(ids) });
+          }
+        } catch { /* Clipped estimates are not reliable totals. */ }
+      }
       if (item.toolEvent && ['opendesign_studio_action', 'stage_produce', 'adapt_drama'].includes(normalizeToolName(item.toolEvent.tool))) {
         breakdown = [];
       }
@@ -528,7 +548,13 @@ export function extractTurnTvStageQuotes(
     byScope.delete(key);
     byScope.set(key, full);
   }
-  return [...byScope.values()];
+  return [...byScope.values()].map(card => {
+    const estimate = estimates.get(JSON.stringify([card.projectId, card.canvasId, card.expectedRevision]));
+    return estimate && isPartialTvStageQuote(card) && estimate.ids.size === card.totalCanvasNodeCount
+      && card.pricedNodeIds.length && card.pricedNodeIds.every(id => estimate.ids.has(id))
+      && BigInt(estimate.cost) >= BigInt(card.baselineCost)
+      ? { ...card, fullEstimate: estimate.cost } : card;
+  });
 }
 
 /**
@@ -579,7 +605,7 @@ export function resetTvQuoteConfirmationCacheForTest(): void {
 export type TvQuoteLiveCanvasInspection =
   | { kind: 'all_covered'; activeNodeIds: string[]; completedNodeIds: string[]; liveRevision?: string }
   | { kind: 'revision_stale'; activeNodeIds: string[]; completedNodeIds: string[]; liveRevision: string }
-  | { kind: 'ready'; activeNodeIds: string[]; completedNodeIds: string[]; liveRevision?: string }
+  | { kind: 'ready'; labels?: Record<string, string>; activeNodeIds: string[]; completedNodeIds: string[]; liveRevision?: string }
   | { kind: 'unknown' };
 
 const BILLABLE_CANVAS_NODE_TYPES = new Set(['image', 'video', 'audio', 'text', 'script']);
@@ -689,13 +715,62 @@ export async function inspectTvStageQuoteLiveState(
     }
   }
 
-  if (matchedCount > 0 && unfinishedCount === 0) {
+  if (matchedCount > 0 && matchedCount === targetIds.length && unfinishedCount === 0) {
     return { kind: 'all_covered', activeNodeIds, completedNodeIds, liveRevision };
   }
   if (card.expectedRevision && liveRevision && liveRevision !== card.expectedRevision) {
     return { kind: 'revision_stale', activeNodeIds, completedNodeIds, liveRevision };
   }
-  return { kind: 'ready', activeNodeIds, completedNodeIds, liveRevision };
+  const labels: Record<string, string> = {};
+  if (liveRevision === card.expectedRevision) {
+    for (const id of targetIds) {
+      const label = asRecord(byId.get(id)?.data)?.label;
+      if (typeof label === 'string' && label.trim() && label.trim() !== id) labels[id] = label.trim().slice(0, 80);
+    }
+  }
+  return { kind: 'ready', activeNodeIds, completedNodeIds, liveRevision,
+    ...(Object.keys(labels).length ? { labels } : {}) };
+}
+
+function getQuote(id: string, workspace: string, request: typeof fetch, signal?: AbortSignal) {
+  return request(apiPath(`/api/opentv/quotes/${encodeURIComponent(id)}`), {
+    method: 'GET', credentials: 'include', headers: { [TV_WORKSPACE_HEADER]: workspace },
+    ...(signal ? { signal } : {}),
+  });
+}
+
+// A refresh issues a new ID without editing the original chat message. Store a lookup
+// reference only in this tab. Never restore a payable request from browser storage.
+function receiptKey(workspace: string, card: TvStageQuoteCardData) {
+  return `tv:receipt:${workspace}:${card.projectId}:${card.quoteId}`;
+}
+
+export function rememberTvQuoteRefresh(workspace: string, original: TvStageQuoteCardData, confirmed: TvStageQuoteCardData) {
+  if (original.quoteId === confirmed.quoteId) return;
+  const { quoteId, batchId, retakeCap, remainingUnfinishedNodeCount } = confirmed;
+  try {
+    writeStorage('session', receiptKey(workspace, original), JSON.stringify({ quoteId, batchId, retakeCap, remainingUnfinishedNodeCount }));
+  } catch { /* A disabled storage area must not interrupt a successful confirmation. */ }
+}
+
+export async function readTvQuoteRefresh(workspace: string, original: TvStageQuoteCardData) {
+  let ref: Record<string, unknown> | null;
+  try {
+    ref = asRecord(JSON.parse(readStorage('session', receiptKey(workspace, original)) ?? 'null'));
+  } catch { return null; }
+  const id = readValidString(ref?.quoteId, TV_QUOTE_ID_RE);
+  if (!id || !ref || !readValidTvWorkspaceId(workspace)) return null;
+  try {
+    const response = await getQuote(id, workspace, fetch);
+    const row = response.ok && asRecord(await response.json());
+    if (!row || row.project_id !== original.projectId || row.quote_id !== id || row.batch_id !== ref.batchId) return 'unknown';
+    const baselineCost = readValidString(row.baseline_cost, TV_NON_NEGATIVE_INT_RE);
+    if (!baselineCost) return 'unknown';
+    return { ...original, quoteId: id, baselineCost, fullEstimate: undefined,
+      remainingUnfinishedNodeCount: readValidNonNegativeInt(ref.remainingUnfinishedNodeCount),
+      retakeCap: readValidString(ref.retakeCap, TV_NON_NEGATIVE_INT_RE) ?? '0',
+      alreadyExecutedInChat: true, canConfirmInChat: false };
+  } catch { return 'unknown'; }
 }
 
 /** Checks server-side quote confirmation status via `GET /api/opentv/quotes/:quoteId`. */
@@ -718,12 +793,7 @@ export async function fetchTvQuoteConfirmationStatus(
 
   const runRequest = async (): Promise<'confirmed' | 'unconfirmed' | 'unknown'> => {
     try {
-      const response = await fetchImpl(apiPath(`/api/opentv/quotes/${encodeURIComponent(quoteId)}`), {
-        method: 'GET',
-        credentials: 'include',
-        headers: { [TV_WORKSPACE_HEADER]: validWorkspaceId },
-        ...(useSharedCache ? {} : { signal }),
-      });
+      const response = await getQuote(quoteId, validWorkspaceId, fetchImpl, useSharedCache ? undefined : signal);
       if (response.status === 200) {
         if (useSharedCache) confirmedTvQuoteKeys.add(cacheKey);
         return 'confirmed';
@@ -943,6 +1013,7 @@ export async function refreshTvStageQuote(
         quoteId,
         expectedRevision,
         batchId,
+        fullEstimate: undefined,
         baselineCost,
         retakeCap,
         ...(rawNodeId && !rawNodeIds ? { nodeId: rawNodeId, nodeIds: undefined } : {}),

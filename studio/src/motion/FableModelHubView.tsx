@@ -22,7 +22,7 @@ import {
   pricingLinkTargetProps,
   useBlackFridayActive,
 } from './campaignAttribution';
-import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
+import { rememberActiveTemplateAttribution, setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportHubClick } from './exploreTracking';
 import { GameMasonry } from './game/GameMasonry';
 import { coverUrl, isTopEarningGame } from './game/gameCatalogRuntime';
@@ -191,9 +191,8 @@ export function FableModelHubView({
   ), [games, selectedCategory, normalizedQuery, locale, t]);
 
   useEffect(() => {
-    setSelectedCategory('all');
-    setQuery('');
-    setSpotlightIndex(0);
+    setSelectedCategory('all'); setQuery(''); setSpotlightIndex(0);
+    rememberActiveTemplateAttribution({ hubId: hub.id, hookOrigin: 'model_hub' });
   }, [hub.id]);
 
   const handleCopyHubUrl = async () => {
@@ -231,14 +230,14 @@ export function FableModelHubView({
     const clickedId = newTrackingId();
     trackHub(area, 'sign_in', { hookId: 'model_hub_signin', entryId: clickedId });
     const openAccountSettings = () => {
-      setPendingAttribution('sign_in', 'model_hub_signin', clickedId);
+      setPendingAttribution('sign_in', 'model_hub_signin', clickedId, { studioId: 'game', hubId: hub.id });
       onSettings('account');
     };
     if (hostedWeb) {
       const attempt: { retryTimer?: number } = {};
       hostedSignInAttempt.current = attempt;
       setStartingHostedSignIn(true);
-      void startAccountLogin({ hookId: 'model_hub_signin', entryId: clickedId })
+      void startAccountLogin({ hookId: 'model_hub_signin', entryId: clickedId, studioId: 'game', hubId: hub.id })
         .then(() => {
           if (hostedSignInAttempt.current !== attempt) return;
           // The navigation was requested, not necessarily committed. Keep the
@@ -259,11 +258,11 @@ export function FableModelHubView({
   const openSubscriptionUpgrade = (area: 'hub_hero' | 'hub_availability') => {
     const clickedId = newTrackingId();
     markPlansCheckoutReturn(clickedId);
-    void openPlansDialogWith({ hookId: 'model_hub_upgrade', entryId: clickedId, studioId: 'game', modality: 'all' }).then(
+    void openPlansDialogWith({ hookId: 'model_hub_upgrade', entryId: clickedId, studioId: 'game', modality: 'all', hubId: hub.id }).then(
       () => trackHub(area, 'view_plans', { hookId: 'model_hub_upgrade', entryId: clickedId, destination: 'amr_plans' }),
       () => {
         trackHub(area, 'view_plans', { hookId: 'model_hub_upgrade', entryId: clickedId });
-        setPendingAttribution('subscription', 'model_hub_upgrade', clickedId);
+        setPendingAttribution('subscription', 'model_hub_upgrade', clickedId, { studioId: 'game', modality: 'all', hubId: hub.id });
         onSettings('subscription');
       },
     );
@@ -296,8 +295,7 @@ export function FableModelHubView({
         pageName: 'model_hub',
         studioId: 'game',
         modality: 'all',
-        hookId: 'model_hub_upgrade',
-        entryId: clickedId,
+        hookId: 'model_hub_upgrade', entryId: clickedId, hubId: hub.id, subGate: 'hero',
         onRecovered: () => {
           launchBuildWithFable();
         },
@@ -355,21 +353,16 @@ export function FableModelHubView({
     if (spotlightCount < 2) return;
     setSpotlightIndex(prev => (prev + delta + spotlightCount) % spotlightCount);
   };
-  const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', activeBfEntryId, {
-    studioId: 'game',
-    modality: 'all',
-  });
+  const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', activeBfEntryId, { studioId: 'game', modality: 'all', hubId: hub.id });
   // The pill opens the console plans dialog; a guest signs in first and the dialog follows.
   const claimBfOffer = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     const clickedId = activeBfEntryId;
     markBfPillCheckoutReturn(clickedId);
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId, {
-      studioId: 'game',
-      modality: 'all',
-      persistAuthContext: true,
+      studioId: 'game', modality: 'all', hubId: hub.id, persistAuthContext: true,
     });
     routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, {
-      context: { studioId: 'game', modality: 'all' },
+      context: { studioId: 'game', modality: 'all', hubId: hub.id },
       report: destination => trackHub('hub_header', 'claim_offer', {
         hookId: 'model_hub_bf_pill',
         entryId: clickedId,
@@ -384,13 +377,12 @@ export function FableModelHubView({
     <main
       className="om-explore om-model-hub-page om-fable-hub-page"
       onKeyDown={event => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-          event.preventDefault();
-          searchRef.current?.focus();
-        }
+        if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+        event.preventDefault();
+        searchRef.current?.focus();
       }}
     >
-      <div className="om-gallery-sticky-header">
+      <div className="om-fable-toolbar-row">
         <header className="om-gallery-header">
           <div className="om-gallery-wordmark">
             <BackToExploreButton

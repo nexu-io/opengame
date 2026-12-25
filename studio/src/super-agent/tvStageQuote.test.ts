@@ -724,3 +724,29 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     }
   });
 });
+
+it('attaches only a matching full estimate as context and never offers it for confirmation', () => {
+  const event = makeQuoteEvent();
+  const raw = JSON.parse(event.outputPreview!);
+  const message = (result: unknown): SuperAgentMessage => ({
+    id: 'm', role: 'tool', text: '', createdAt: 1, toolEvent: { ...event, outputPreview: JSON.stringify(result) },
+  });
+  const stage = message({ ...raw, quote: { ...raw.quote, totalCanvasNodeCount: 3 } });
+  const estimate = (override = {}) => message({ ...raw, estimateOnly: true, confirmationRequired: false,
+    quote: { ...raw.quote, quoteId: QUOTE_ID_B, nodeIds: undefined, baselineCost: '9000',
+      pricedNodeIds: [...raw.quote.pricedNodeIds, 'v'], totalCanvasNodeCount: 3, ...override } });
+  const cards = (items: SuperAgentMessage[]) => extractTurnTvStageQuotes(items, [TV_ARTIFACT], new Set());
+  expect(cards([estimate()])).toEqual([]);
+  expect(cards([stage, estimate()])).toMatchObject([{ quoteId: QUOTE_ID_A, fullEstimate: '9000', baselineCost: '2352' }]);
+  for (const mismatch of [{ canvasId: 'other' }, { expectedRevision: '12' }, { nodeId: 'v' }, { totalCanvasNodeCount: 10 }]) {
+    expect(cards([estimate(mismatch), stage])[0].fullEstimate).toBeUndefined();
+  }
+});
+
+it('does not call a partly missing selection covered and only uses names from the matching revision', async () => {
+  const card = parseTvStageQuoteFromToolEvent(makeQuoteEvent(), [TV_ARTIFACT])!;
+  const inspect = (revision: string) => inspectTvStageQuoteLiveState(card, 'ws-123', async () =>
+    Response.json({ revision, graph: { nodes: [{ id: 'char_luli', type: 'image', data: { status: 'done', label: 'Reference' } }] } }));
+  expect(await inspect('15')).toMatchObject({ kind: 'ready', labels: { char_luli: 'Reference' } });
+  expect(await inspect('16')).toMatchObject({ kind: 'revision_stale' });
+});

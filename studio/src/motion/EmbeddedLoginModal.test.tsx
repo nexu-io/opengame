@@ -6,6 +6,9 @@ import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import type { UseMotionGoogleOneTapOptions } from './googleOneTap';
 import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 
+const stopRecording = vi.hoisted(() => vi.fn());
+vi.mock('./exploreClarity', () => ({ stopExploreClarityForSignIn: stopRecording }));
+
 const confirmed = vi.hoisted(() => vi.fn(async () => ({ state: 'signed-in' })));
 vi.mock('./AccountSettings', () => ({
   probeHostedAccountAfterSignIn: confirmed,
@@ -31,6 +34,7 @@ beforeEach(() => {
     return Response.json({ authenticated: true });
   });
   vi.stubGlobal('fetch', fetcher);
+  stopRecording.mockReset().mockReturnValue(true);
   confirmed.mockClear();
   google.mockClear();
 });
@@ -61,6 +65,43 @@ async function fill(name: 'email' | 'password' | 'otp' | 'name', value: string) 
 async function submit() {
   await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
 }
+
+it('stops recording before showing the dialog or loading the first field', async () => {
+  const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+  const fields: number[] = [];
+  stopRecording.mockImplementation(() => fields.push(host.querySelectorAll('input').length));
+  try {
+    await render({ open: false });
+    expect(stopRecording).not.toHaveBeenCalled();
+    await render();
+    expect(fields).toEqual([0]);
+    expect(stopRecording).toHaveBeenCalledBefore(show);
+    expect(stopRecording).toHaveBeenCalledBefore(fetcher);
+    await fill('email', 'fixture@example.test');
+    await submit();
+    await fill('password', 'fixture-password');
+    expect(host.querySelector('.om-auth-account span')?.closest('[data-clarity-mask]')).toBeTruthy();
+    expect(host.querySelector('dialog')?.hasAttribute('data-clarity-mask')).toBe(true);
+  } finally {
+    stopRecording.mockReset();
+    show.mockRestore();
+  }
+});
+
+it('offers hosted sign-in without starting a form if recording could not stop', async () => {
+  stopRecording.mockReturnValue(false);
+  await render();
+  expect(host.querySelector('dialog [role="alert"]')).toBeTruthy();
+  expect(host.querySelector('dialog')?.textContent).toContain('Continue on OpenDesign');
+  expect(host.querySelector('input')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('excludes the dialog itself when padding or backdrop clicks target it directly', async () => {
+  await render();
+  const dialog = host.querySelector('dialog');
+  expect(dialog?.matches('[data-studio-auth-private][data-tracert-ignore][data-tracert-mask]')).toBe(true);
+});
 
 it('confirms the server session, restores the draft, and never invokes a saved send callback', async () => {
   const onCompleted = vi.fn();

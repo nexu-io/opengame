@@ -93,7 +93,7 @@ data:
   SENTRY_WEB_DSN: ""
   SENTRY_ENVIRONMENT: "production"
   SENTRY_RELEASE: ""
-  SENTRY_TRACES_SAMPLE_RATE: "0.02"
+  SENTRY_TRACES_SAMPLE_RATE: "0"
   SENTRY_ERROR_SAMPLE_RATE: ""
 
   # Backend OTLP/HTTP trace export -> Tempo via refly-observability OTel Collector (empty = disabled)

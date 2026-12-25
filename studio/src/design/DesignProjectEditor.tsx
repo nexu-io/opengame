@@ -1,3 +1,4 @@
+import { presenterScript } from './presenterScript';
 import { DesignDeployPopover } from './DesignDeployPopover';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -137,8 +138,7 @@ export function buildPresenterPopupHtml(title: string, rawUrl: string, speakerNo
   const safeTotal = Math.max(1, Math.floor(total));
   const safeTitle = escapeHtml(title);
   const safeUrl = escapeHtml(publicUrl(rawUrl));
-  const safeNotesJson = escapeInlineJson(speakerNotes);
-  const safeBridgeToken = escapeInlineJson(bridgeToken ?? null);
+  const data = escapeInlineJson({ notes: speakerNotes, total: safeTotal, token: bridgeToken ?? null });
   return `<!doctype html><html><head><title>${safeTitle} — Presenter</title>
 <link rel="stylesheet" href="${escapeHtml(publicUrl('/design-system/ui.css'))}" />
 <style>body{margin:0;background:var(--motion-bg);color:var(--motion-text);font-family:var(--motion-font-sans);display:grid;grid-template-columns:2fr 1fr;height:100vh}
@@ -147,17 +147,10 @@ iframe{width:100%;height:100%;border:0;background:var(--motion-canvas)}aside{dis
 .notes{flex:1;overflow:auto;line-height:1.6;color:var(--motion-muted);white-space:pre-wrap;font-size:15px}</style></head>
 <body data-motion-ui><iframe id="deck" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" src="${safeUrl}"></iframe>
 <aside><div class="row"><strong id="counter">1 / ${safeTotal}</strong><span id="timer" style="margin-left:auto;font-variant-numeric:tabular-nums">00:00</span></div>
-<div class="row"><button onclick="go(cur-1)">Prev</button><button onclick="go(cur+1)">Next</button><button onclick="reset()">Reset timer</button></div>
+<div class="row"><button id="prev">Prev</button><button id="next">Next</button><button id="reset">Reset timer</button></div>
 <div class="notes" id="notes"></div></aside>
-<script id="om-presenter-notes" type="application/json">${safeNotesJson}</script>
-<script>const notes=JSON.parse(document.getElementById('om-presenter-notes').textContent||'[]');let cur=0,sec=0;const f=document.getElementById('deck');const token=${safeBridgeToken};
-function configureDeck(){if(token)f.contentWindow.postMessage({type:'om:design-deck-mode',token,enabled:true,singlePage:true},'*');}
-f.addEventListener('load',configureDeck);
-window.addEventListener('message',e=>{if(e.source===f.contentWindow&&e.data?.type==='om:design-deck-ready'&&e.data.token===token)configureDeck();});
-function render(){document.getElementById('counter').textContent=(cur+1)+' / ${safeTotal}';document.getElementById('notes').textContent=notes[cur]||'No speaker notes for this slide.';}
-function go(i){cur=Math.max(0,Math.min(${safeTotal - 1},i));f.contentWindow.postMessage({type:'od:slide',action:'go',index:cur},'*');render();}
-function reset(){sec=0;}setInterval(()=>{sec++;document.getElementById('timer').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');},1000);
-window.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key===' ')go(cur+1);if(e.key==='ArrowLeft')go(cur-1);});render();</script></body></html>`;
+<script id="om-presenter" type="application/json">${data}</script>
+<script>${presenterScript}</script></body></html>`;
 }
 
 /** Convert pointer client coordinates into the overlay's unscaled local layout coordinate space. */
