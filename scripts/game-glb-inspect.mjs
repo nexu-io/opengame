@@ -15,11 +15,53 @@ export function inspectGlb(bytes) {
     offset += 8 + length;
   }
   if (!doc) throw Error('Missing GLB JSON chunk');
+  function checkRange(offset, length, limit) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 ||
+        !Number.isSafeInteger(limit) || length > limit - offset) throw Error('Truncated animation accessor');
+  }
+  function checkStorage(range, fallback = false) {
+    const buffer = Number.isSafeInteger(range.buffer) && doc.buffers?.[range.buffer];
+    if (!buffer) throw Error('Invalid animation buffer');
+    checkRange(range.byteOffset ?? 0, range.byteLength, buffer.byteLength);
+    if (buffer.uri === undefined && !fallback) {
+      if (range.buffer !== 0 || !binary) throw Error('Animation requires an embedded buffer');
+      checkRange(range.byteOffset ?? 0, range.byteLength, binary.length);
+    }
+  }
+  function checkView(index, offset, count, width) {
+    const view = Number.isSafeInteger(index) && doc.bufferViews?.[index];
+    if (!view) throw Error('Invalid animation buffer view');
+    const stride = view.byteStride ?? width;
+    if (!Number.isSafeInteger(stride) || stride < width) throw Error('Invalid animation stride');
+    checkRange(offset ?? 0, (count - 1) * stride + width, view.byteLength);
+    const source = view.extensions?.EXT_meshopt_compression ?? view.extensions?.KHR_meshopt_compression;
+    checkStorage(view, Boolean(source) && view.buffer !== 0);
+    if (source) checkStorage(source);
+    return view;
+  }
   function times(index) {
     const accessor = doc.accessors[index];
-    if (accessor.componentType !== 5126 || accessor.type !== 'SCALAR' || accessor.sparse) throw Error('Unsupported animation time accessor');
-    const view = doc.bufferViews[accessor.bufferView];
-    if (!binary || view.buffer !== 0) throw Error('Animation requires an embedded buffer');
+    if (accessor.componentType !== 5126 || accessor.type !== 'SCALAR') throw Error('Unsupported animation time accessor');
+    const { count, sparse } = accessor;
+    if (!Number.isSafeInteger(count) || count < 1) throw Error('Unsupported animation time accessor');
+    const view = accessor.bufferView === undefined && sparse
+      ? undefined : checkView(accessor.bufferView, accessor.byteOffset, count, 4);
+    if (sparse) {
+      const width = new Map([[5121, 1], [5123, 2], [5125, 4]]).get(sparse.indices?.componentType);
+      if (!width || !Number.isSafeInteger(sparse.count) || sparse.count < 1 || sparse.count > count)
+        throw Error('Invalid sparse animation input');
+      checkView(sparse.indices.bufferView, sparse.indices.byteOffset, sparse.count, width);
+      checkView(sparse.values?.bufferView, sparse.values?.byteOffset, sparse.count, 4);
+    }
+    if (sparse || view.buffer !== 0 || doc.buffers[0].uri !== undefined) {
+      // Animation input bounds are required by glTF and include sparse changes.
+      // They also describe compressed timelines without decoding their storage.
+      if ([accessor.min, accessor.max].every(bound => Array.isArray(bound) && bound.length === 1 && Number.isFinite(bound[0]))) {
+        const first = Math.fround(accessor.min[0]), last = Math.fround(accessor.max[0]);
+        if (Number.isFinite(first) && Number.isFinite(last) && first >= 0 && (count === 1 ? last === first : last > first)) return [first, last];
+      }
+      throw Error('Unsupported animation time accessor');
+    }
     const start = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0), stride = view.byteStride ?? 4;
     const result = [];
     for (let i = 0; i < accessor.count; i++) {
