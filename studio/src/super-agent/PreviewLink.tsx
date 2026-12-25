@@ -14,8 +14,10 @@ export const PreviewLinkContext = createContext<{
   rootId?: string;
   rootKey?: string;
   tvProjectId?: string;
+  tvWorkspaceId?: string;
   resolvePath?: (path: string) => string;
   onNotify?: (message: string, tone: 'error') => void;
+  onOpenMediaArtifact?: (artifact: SuperAgentArtifact, gallery?: readonly SuperAgentArtifact[]) => void;
 }>({});
 
 type Target = { href: string; file?: LocalPreviewFile };
@@ -59,7 +61,9 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
     target = { href: assetMediaUrl(libraryRef.assetId, libraryRef.versionId), file: { kind: 'library-asset', assetId: libraryRef.assetId, versionId: libraryRef.versionId } };
   } else if (isLocalPath && (chatId || rootId)) {
     const key = path.startsWith('/') || windowsDrive ? undefined : artifact?.rootKey || rootKey;
-    const bareTvRef = !key && tvProjectId ? parseBareTvAssetPath(path) : null;
+    const bareTvRef = !key && tvProjectId
+      ? (parseBareTvAssetPath(path) ?? (filePath ? parseBareTvAssetPath(filePath) : null))
+      : null;
     if (bareTvRef && tvProjectId) {
       target = { href: buildTvProjectAssetFileUrl(tvProjectId, bareTvRef.assetKey) };
     } else {

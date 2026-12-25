@@ -11,6 +11,7 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
+import { apiPath, readPublicBase } from '../../../shared/public-base';
 import { gameResourceUrl } from '../gameHostBoundary/api';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
@@ -23,9 +24,22 @@ const LIGHTBOX_ZOOM_MIN = 0.25;
 const LIGHTBOX_ZOOM_MAX = 3;
 const LIGHTBOX_ZOOM_STEP = 0.25;
 
+const PRESERVED_SERVICE_API_RE = /^\/api\/(?:opentv|design)(?:\/|$)/i;
+
 export function normalizeMediaUrl(raw?: string | null): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
+  if (PRESERVED_SERVICE_API_RE.test(trimmed)) {
+    return gameResourceUrl(apiPath(trimmed)) || null;
+  }
+  const activeApiPrefix = readPublicBase()?.apiPrefix;
+  if (
+    activeApiPrefix
+    && trimmed.startsWith(activeApiPrefix)
+    && PRESERVED_SERVICE_API_RE.test(trimmed.slice(activeApiPrefix.length))
+  ) {
+    return gameResourceUrl(apiPath(trimmed)) || null;
+  }
   return gameResourceUrl(trimmed.replace(/^\/api\//, '/motion-api/')) || null;
 }
 

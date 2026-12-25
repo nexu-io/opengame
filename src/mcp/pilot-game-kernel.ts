@@ -250,7 +250,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_read',
-    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=list lists mounted conversation design projects, action=get with projectId returns mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions. TV: action=list lists projects, action=get returns <=250B compact summary or 1-hop neighborhood with nodeId, action=outputs returns generated node media URLs and error states.',
+    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=list lists mounted conversation design projects, action=get with projectId returns mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions. TV: action=list lists projects, action=get returns <=250B compact summary or 1-hop neighborhood with nodeId, action=outputs returns generated node media URLs and error states. Pass studio="tv", projectId and output assetId to opendesign_present.',
     ['canvasId', 'nodeId', 'sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
     { action: ['get', 'list', 'versions', 'outputs'] },
     { studios: ['game', 'design', 'motion', 'tv'], projectIdRequired: false },
@@ -396,13 +396,16 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_present',
-    'Read-only host presentation adapter for Studio right-pane previews and workspace surfaces. target=artifact with studio+projectId (game, design, motion, or tv; optional canvasId or storyId for tv) or assetId(+versionId) returns a live preview handoff and artifact payload; target=workspace_surface with surface=explore|templates|providers opens workspace discovery or sign-in/upgrade cards (pass entry with surface=providers).',
+    'Read-only Studio previews. For TV canvas media including stitched videos, use target="artifact", studio="tv", projectId and assetId from opendesign_project_read(action="outputs"), optionally canvasId. For a whole project use target="artifact" with studio+projectId (optional canvasId or storyId for TV). For workspace library assets use assetId(+versionId) alone. target=workspace_surface with surface=explore|templates|providers opens workspace discovery or sign-in/upgrade cards (pass entry with surface=providers).',
     ['canvasId', 'storyId', 'sessionId', 'assetId', 'versionId', 'animation', 'surface', 'entry', 'presentation', 'embedded', 'expectedRevision', 'expectedVersionId'],
     { target: ['artifact', 'workspace_surface'] },
     {
       studios: ['game', 'design', 'motion', 'tv'],
       includeProjectId: true,
       projectIdRequired: false,
+      extraProperties: {
+        assetId: { type: 'string', minLength: 1, maxLength: 1024, description: 'Workspace asset UUID or TV output ID, relative path or filename.' },
+      },
       requiredExtra: ['studio_optional'],
     },
   ),

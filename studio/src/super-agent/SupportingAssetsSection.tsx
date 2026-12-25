@@ -28,7 +28,7 @@ import {
 } from './ArtifactDeliverableCard';
 import { LiveMediaFailureGateButton } from './LiveMediaFailureGateButton';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
-import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
+import { formatAudioClock, normalizeMediaUrl, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
   formatLiveMediaElapsed,
   formatLiveMediaStageLabel,
@@ -320,7 +320,9 @@ function VisualAssetCard({
   const is3d = artifact.kind === 'asset-3d';
   const isVideo = artifact.kind === 'asset-video';
   const isImage = artifact.kind === 'asset-image';
-  const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
+  const resolvedUrl = normalizeMediaUrl(artifact.url) ?? undefined;
+  const rawMediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
+  const mediaDownloadUrl = rawMediaDownloadUrl ? (normalizeMediaUrl(rawMediaDownloadUrl) ?? undefined) : undefined;
   const { downloadBusy, handleDownload } = useSupportingAssetDownload(
     artifact, mediaDownloadUrl, downloadExtFor(artifact.kind), onNotify,
   );
@@ -346,7 +348,7 @@ function VisualAssetCard({
   }, [is3d, nearViewport]);
 
   const { thumbnailUrl: modelThumbUrl, loading: modelThumbLoading } = useModelThumbnail(
-    is3d ? artifact.url : undefined,
+    is3d ? resolvedUrl : undefined,
     is3d && nearViewport,
   );
 
@@ -374,8 +376,8 @@ function VisualAssetCard({
   ].filter(Boolean).join(' · ');
 
   const rawPosterSrc = isImage
-    ? artifact.url
-    : (is3d && !modelThumbLoading && !modelThumbUrl ? artifact.previewUrl : undefined);
+    ? resolvedUrl
+    : (is3d && !modelThumbLoading && !modelThumbUrl ? (normalizeMediaUrl(artifact.previewUrl) ?? undefined) : undefined);
 
   const posterSrc = !thumbFailed ? rawPosterSrc : undefined;
 
@@ -504,10 +506,10 @@ function VisualAssetCard({
             </>
           ) : retryingLiveThumb ? (
             <Skeleton className="om-sa-visual-skeleton" />
-          ) : isVideo && artifact.url ? (
+          ) : isVideo && resolvedUrl ? (
             <>
               <div className="om-sa-visual-video-frame">
-                <VideoFrameThumbnail src={artifact.url} fallbackLabel={t('Video')} />
+                <VideoFrameThumbnail src={resolvedUrl} fallbackLabel={t('Video')} />
               </div>
               <span className="om-sa-visual-video-play" aria-hidden="true">
                 <RiPlayFill size={16} />
@@ -708,7 +710,9 @@ function AudioAssetRow({
   const { t } = useI18n();
   const [downloadBusy, setDownloadBusy] = useState(false);
 
-  const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
+  const resolvedUrl = normalizeMediaUrl(artifact.url) ?? undefined;
+  const rawMediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
+  const mediaDownloadUrl = rawMediaDownloadUrl ? (normalizeMediaUrl(rawMediaDownloadUrl) ?? undefined) : undefined;
   const audioKind = resolveArtifactAudioKind(artifact);
   const kindKey = audioKindLabelKey(audioKind);
   const modelDetail = formatArtifactSubDetail((artifact.subtitle ?? '').trim(), t);
@@ -723,7 +727,7 @@ function AudioAssetRow({
 
   const audio = useInlineAudioPlayer({
     artifactId: artifact.id,
-    enabled: Boolean(artifact.url),
+    enabled: Boolean(resolvedUrl),
     initialDuration: artifact.durationSec,
     autoPlay,
     onFallbackOpen: () => onOpenArtifactId(artifact.id),
@@ -731,7 +735,7 @@ function AudioAssetRow({
 
   const handleSeek = (event: MouseEvent<HTMLButtonElement>) => {
     const el = audio.ref.current;
-    if (!el || !artifact.url) return;
+    if (!el || !resolvedUrl) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const frac = rect.width > 0 ? Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) : 0;
     const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : audio.duration;
@@ -778,10 +782,10 @@ function AudioAssetRow({
       data-audio-kind={audioKind}
       data-playing={audio.playing || undefined}
     >
-      {artifact.url && (
+      {resolvedUrl && (
         <audio
           ref={audio.ref}
-          src={artifact.url}
+          src={resolvedUrl}
           preload="metadata"
           {...audio.audioProps}
         />
@@ -986,7 +990,9 @@ export function SupportingAssetLightbox({
 }: SupportingAssetLightboxProps) {
   const { t } = useI18n();
   const portalContainer = useStudioPortalContainer();
-  const mediaDownloadUrl = artifact?.downloadUrl || (artifact?.url ? appendDownloadParam(artifact.url) : undefined);
+  const resolvedUrl = normalizeMediaUrl(artifact?.url) ?? undefined;
+  const rawMediaDownloadUrl = artifact?.downloadUrl || (artifact?.url ? appendDownloadParam(artifact.url) : undefined);
+  const mediaDownloadUrl = rawMediaDownloadUrl ? (normalizeMediaUrl(rawMediaDownloadUrl) ?? undefined) : undefined;
   const { downloadBusy, handleDownload } = useSupportingAssetDownload(
     artifact, mediaDownloadUrl, artifact ? downloadExtFor(artifact.kind) : 'png', onNotify,
   );
@@ -1146,9 +1152,9 @@ export function SupportingAssetLightbox({
           <div
             className={`om-sa-lightbox-stage${artifact.kind === 'asset-3d' ? ' om-sa-lightbox-stage--3d' : artifact.kind === 'asset-audio' ? ' om-sa-lightbox-stage--audio' : ''}`}
           >
-            {artifact.kind === 'asset-3d' && artifact.url ? (
+            {artifact.kind === 'asset-3d' && resolvedUrl ? (
               <ModelAssetPreview
-                src={artifact.url}
+                src={resolvedUrl}
                 title={artifact.title}
                 animation={artifact.animation}
                 active
@@ -1166,11 +1172,11 @@ export function SupportingAssetLightbox({
                 onNotify={onNotify}
                 onOpenInAssets={onOpenInAssets}
               />
-            ) : artifact.kind === 'asset-video' && artifact.url ? (
+            ) : artifact.kind === 'asset-video' && resolvedUrl ? (
               <video
                 key={artifact.id}
                 className="om-sa-lightbox-video"
-                src={artifact.url}
+                src={resolvedUrl}
                 controls
                 autoPlay
                 playsInline
@@ -1179,7 +1185,7 @@ export function SupportingAssetLightbox({
               <img
                 key={artifact.id}
                 className={`om-sa-lightbox-img${artifact.transparent ? ' motion-color-checkerboard' : ''}`}
-                src={artifact.url}
+                src={resolvedUrl}
                 alt={artifact.title}
               />
             )}

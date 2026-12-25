@@ -1,5 +1,5 @@
 import { OPENTV_API_PREFIX, OPENTV_WORKSPACE_HEADER } from '../../../packages/opentv-contracts';
-import { apiPath } from '../../../shared/public-base';
+import { apiPath, readPublicBase } from '../../../shared/public-base';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import {
   buildTvCanvasArtifactUrl,
@@ -172,6 +172,17 @@ export function parseBareTvAssetPath(rawPath: string): ParsedBareTvAssetPath | n
   return { assetKey: filename, filename, kind };
 }
 
+function stripOpenTvApiBasePrefix(pathname: string): string {
+  const activeApiPrefix = readPublicBase()?.apiPrefix;
+  if (activeApiPrefix) {
+    const expectedPrefix = `${activeApiPrefix.toLowerCase()}${OPENTV_API_PREFIX}/`;
+    if (pathname.toLowerCase().startsWith(expectedPrefix)) {
+      return pathname.slice(activeApiPrefix.length);
+    }
+  }
+  return pathname.replace(/^\/studio(?:\/_api\/site)?(?=\/api\/opentv\/)/i, '');
+}
+
 /**
  * Parses explicit OpenTV project asset API URLs:
  * - `/api/opentv/assets/:projectId/:assetKey(/file|/thumb)?`
@@ -183,8 +194,8 @@ export function parseExplicitTvAssetUrl(
   pathname: string,
   searchParams?: URLSearchParams,
 ): ParsedExplicitTvAssetUrl | null {
-  const normalizedPath = pathname.replace(/^\/studio(?=\/api\/opentv\/)/i, '');
-  if (!normalizedPath.startsWith(`${OPENTV_API_PREFIX}/`)) return null;
+  const normalizedPath = stripOpenTvApiBasePrefix(pathname);
+  if (!normalizedPath.toLowerCase().startsWith(`${OPENTV_API_PREFIX}/`)) return null;
   const workspaceId = readValidTvWorkspaceId(searchParams?.get('workspaceId'));
 
   let projectId: string | undefined;
@@ -236,6 +247,36 @@ export function parseExplicitTvAssetUrl(
     ...(workspaceId ? { workspaceId } : {}),
     ...(inferredKind ? { inferredKind } : {}),
   };
+}
+
+/**
+ * Parses a root-relative or same-origin OpenTV project asset URL (including merged-site
+ * `/studio/_api/site/api/opentv/...` and single-prefix `/studio/api/opentv/...` forms).
+ * Rejects foreign origins (including signed S3 URLs).
+ */
+export function parseExplicitTvAssetArtifactUrl(rawUrl?: string | null): ParsedExplicitTvAssetUrl | null {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) {
+    try {
+      const parsed = new URL(trimmed, 'http://studio.local');
+      return parseExplicitTvAssetUrl(parsed.pathname, parsed.searchParams);
+    } catch {
+      return null;
+    }
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    const currentOrigin = typeof window !== 'undefined' ? window.location?.origin : undefined;
+    const baseOrigin = readPublicBase()?.origin;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.origin !== currentOrigin && parsed.origin !== baseOrigin) return null;
+      return parseExplicitTvAssetUrl(parsed.pathname, parsed.searchParams);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**

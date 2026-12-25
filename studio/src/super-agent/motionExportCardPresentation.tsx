@@ -1,11 +1,10 @@
 import { Button } from 'open-design-ui/button';
-import { LEGACY_API_PREFIX } from '../../../shared/api-paths';
 import { motionExportOrderTimestampMs } from '../../../shared/export-spec';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
-import { gameResourceUrl } from '../gameHostBoundary/api';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { normalizeMediaUrl } from './MediaPreviewLightbox';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import type { MotionExportVersionMeta } from './assetPresentation';
 
@@ -19,7 +18,7 @@ export function resolveDeliverableStageVideoUrl(
   if (thumbUrl || (artifact.kind !== 'motion-export' && artifact.kind !== 'asset-video')) return null;
   const url = artifact.kind === 'motion-export'
     ? resolveMotionExportPlayUrl(artifact, cloud)
-    : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, `${LEGACY_API_PREFIX}/`));
+    : normalizeMediaUrl(artifact.url || artifact.downloadUrl);
   return url || null;
 }
 

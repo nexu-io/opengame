@@ -101,6 +101,7 @@ import {
   collectTvAssetProjectCandidates,
   inferTvMediaArtifactKind,
   parseBareTvAssetPath,
+  parseExplicitTvAssetArtifactUrl,
   parseExplicitTvAssetUrl,
   parseSingleTvCanvasTargetsKey,
   resolveTvProjectAssetMedia,
@@ -1024,6 +1025,9 @@ export function SuperAgentWorkspace({
   const pendingDesignOpenRef = useRef<{ chatId: string; artifactId: string } | null>(null);
   const pendingTvOpenRef = useRef<{ chatId: string; projectId: string; artifactId?: string } | null>(null);
   const [resolvedTvCanvasByProject, setResolvedTvCanvasByProject] = useState<Record<string, string>>({});
+  const [resolvedTvMediaByArtifactId, setResolvedTvMediaByArtifactId] = useState<
+    Record<string, { url: string; downloadUrl: string }>
+  >({});
   const explicitTvCanvasProjectRef = useRef<Set<string>>(new Set());
   const syncedTvActiveCanvasRef = useRef<Set<string>>(new Set());
   const latestSnapshot = useRef<SuperAgentChat | null>(initialCachedChat);
@@ -1127,10 +1131,18 @@ export function SuperAgentWorkspace({
   ) ?? undefined;
   const activeTvWorkspaceIdRef = useRef(activeTvWorkspaceId);
   activeTvWorkspaceIdRef.current = activeTvWorkspaceId;
-  const resolvedChatArtifacts = useMemo(
-    () => applyResolvedTvCanvasUrls(chatArtifacts.artifacts, resolvedTvCanvasByProject),
-    [chatArtifacts.artifacts, resolvedTvCanvasByProject],
-  );
+  const resolvedChatArtifacts = useMemo(() => {
+    const withCanvas = applyResolvedTvCanvasUrls(chatArtifacts.artifacts, resolvedTvCanvasByProject);
+    if (Object.keys(resolvedTvMediaByArtifactId).length === 0) return withCanvas;
+    let changed = false;
+    const next = withCanvas.map(item => {
+      const override = resolvedTvMediaByArtifactId[item.id];
+      if (!override || (item.url === override.url && item.downloadUrl === override.downloadUrl)) return item;
+      changed = true;
+      return { ...item, url: override.url, downloadUrl: override.downloadUrl };
+    });
+    return changed ? next : withCanvas;
+  }, [chatArtifacts.artifacts, resolvedTvCanvasByProject, resolvedTvMediaByArtifactId]);
   const singleTvCanvasTargetsKey = useMemo(
     () => serializeSingleTvCanvasTargetsKey(chatArtifacts.artifacts, activeTvWorkspaceId),
     [chatArtifacts.artifacts, activeTvWorkspaceId],
@@ -1184,6 +1196,7 @@ export function SuperAgentWorkspace({
   } | null>(null);
   useEffect(() => {
     setInlineLightbox(null);
+    setResolvedTvMediaByArtifactId({});
   }, [chatId, active]);
   const [pendingDeployArtifactId, setPendingDeployArtifactId] = useState<string | null>(null);
   const [pendingCodeFile, setPendingCodeFile] = useState<{ artifactId: string; filePath: string; seq: number } | null>(null);
@@ -2749,7 +2762,7 @@ export function SuperAgentWorkspace({
     });
   }, []);
 
-  const openMediaArtifactInLightbox = useCallback((artifact: SuperAgentArtifact, pool?: readonly SuperAgentArtifact[]) => {
+  const showMediaArtifactInLightbox = useCallback((artifact: SuperAgentArtifact, pool?: readonly SuperAgentArtifact[]) => {
     const source = pool ?? viewerArtifactsRef.current;
     const isAudio = artifact.kind === 'asset-audio';
     const seen = new Set<string>();
@@ -2761,7 +2774,7 @@ export function SuperAgentWorkspace({
         : (item.kind === 'asset-image' || item.kind === 'asset-3d' || item.kind === 'asset-video');
       if (!sameGroup) continue;
       seen.add(item.id);
-      siblings.push(item);
+      siblings.push(item.id === artifact.id ? artifact : item);
     }
     if (!seen.has(artifact.id)) {
       siblings.unshift(artifact);
@@ -3226,7 +3239,7 @@ export function SuperAgentWorkspace({
     const now = Date.now();
     const presentResolved = (resolved: SuperAgentArtifact) => {
       registerLocalPreviewArtifact(resolved);
-      openMediaArtifactInLightbox(resolved, [...viewerArtifactsRef.current, resolved]);
+      showMediaArtifactInLightbox(resolved, [...viewerArtifactsRef.current, resolved]);
     };
     try {
       const response = await assetRequest<{ asset?: LibraryAsset }>({ action: 'get', assetId });
@@ -3302,7 +3315,7 @@ export function SuperAgentWorkspace({
 
     if (previewNavigationSeqRef.current !== seq) return;
     showToast(t('Could not preview resource'), 'error', 'feedback');
-  }, [openMediaArtifactInLightbox, registerLocalPreviewArtifact, resourcesCatalog?.items, showToast, t]);
+  }, [registerLocalPreviewArtifact, resourcesCatalog?.items, showMediaArtifactInLightbox, showToast, t]);
 
   const openTvProjectAssetByRef = useCallback(async (options: {
     candidates: readonly TvAssetProjectCandidate[];
@@ -3310,6 +3323,8 @@ export function SuperAgentWorkspace({
     filename: string;
     inferredKind?: TvMediaArtifactKind;
     label?: string;
+    artifactId?: string;
+    pool?: readonly SuperAgentArtifact[];
     explicit: boolean;
     onFallback?: () => void;
   }) => {
@@ -3345,33 +3360,80 @@ export function SuperAgentWorkspace({
       }
       if (previewNavigationSeqRef.current !== seq) return;
       const now = Date.now();
-      const artifact: SuperAgentArtifact = {
-        id: `tv-asset:${candidate.projectId}:${options.assetKey}`,
-        kind: kind ?? 'asset-video',
-        title: displayTitle,
-        subtitle: resolved.filename || baseName,
-        projectId: candidate.projectId,
-        url: resolved.url,
-        downloadUrl: resolved.downloadUrl,
-        createdAt: now,
-        updatedAt: now,
-        presentedAt: now,
-      };
-      registerLocalPreviewArtifact(artifact);
-      openMediaArtifactInLightbox(
+      const targetId = options.artifactId ?? `tv-asset:${candidate.projectId}:${options.assetKey}`;
+      const existingPersisted = options.artifactId
+        ? viewerArtifactsRef.current.find(item => item.id === options.artifactId)
+        : undefined;
+      const artifact: SuperAgentArtifact = existingPersisted
+        ? {
+            ...existingPersisted,
+            url: resolved.url,
+            downloadUrl: resolved.downloadUrl,
+          }
+        : {
+            id: targetId,
+            kind: kind ?? 'asset-video',
+            title: displayTitle,
+            subtitle: resolved.filename || baseName,
+            projectId: candidate.projectId,
+            url: resolved.url,
+            downloadUrl: resolved.downloadUrl,
+            createdAt: now,
+            updatedAt: now,
+            presentedAt: now,
+          };
+      if (existingPersisted) {
+        setResolvedTvMediaByArtifactId(prev => ({
+          ...prev,
+          [existingPersisted.id]: { url: resolved.url, downloadUrl: resolved.downloadUrl },
+        }));
+      } else {
+        registerLocalPreviewArtifact(artifact);
+      }
+      const basePool = options.pool ?? viewerArtifactsRef.current;
+      showMediaArtifactInLightbox(
         artifact,
-        [...viewerArtifactsRef.current.filter(item => item.id !== artifact.id), artifact],
+        [...basePool.filter(item => item.id !== artifact.id), artifact],
       );
       return;
     }
 
     if (previewNavigationSeqRef.current !== seq) return;
-    if (!options.explicit && options.onFallback) {
+    if (options.onFallback) {
       options.onFallback();
       return;
     }
     showToast(t('Could not preview resource'), 'error', 'feedback');
-  }, [openMediaArtifactInLightbox, registerLocalPreviewArtifact, showToast, t]);
+  }, [registerLocalPreviewArtifact, showMediaArtifactInLightbox, showToast, t]);
+
+  const openMediaArtifactInLightbox = useCallback((artifact: SuperAgentArtifact, pool?: readonly SuperAgentArtifact[]) => {
+    const tvRef = parseExplicitTvAssetArtifactUrl(artifact.url);
+    if (tvRef && isCloudFeatureEnabled('opentvCloud')) {
+      const knownCandidate = collectTvAssetProjectCandidates(
+        viewerArtifactsRef.current,
+        activeTabIdRef.current,
+        activeTvWorkspaceIdRef.current,
+      ).find(item => item.projectId === tvRef.projectId);
+      const workspaceId = tvRef.workspaceId ?? knownCandidate?.workspaceId ?? activeTvWorkspaceIdRef.current;
+      const artifactMediaKind: TvMediaArtifactKind | undefined =
+        artifact.kind === 'asset-video' || artifact.kind === 'asset-image' || artifact.kind === 'asset-audio'
+          ? artifact.kind
+          : undefined;
+      void openTvProjectAssetByRef({
+        candidates: [{ projectId: tvRef.projectId, ...(workspaceId ? { workspaceId } : {}) }],
+        assetKey: tvRef.assetKey,
+        filename: tvRef.assetKey,
+        inferredKind: tvRef.inferredKind ?? artifactMediaKind,
+        label: artifact.title,
+        artifactId: artifact.id,
+        pool,
+        explicit: false,
+        onFallback: () => showMediaArtifactInLightbox(artifact, pool),
+      });
+      return;
+    }
+    showMediaArtifactInLightbox(artifact, pool);
+  }, [openTvProjectAssetByRef, showMediaArtifactInLightbox]);
 
   const handleOpenFilePath = useCallback((rawPath: string, label?: string, rootKey?: string) => {
     const trimmed = rawPath.trim().replace(/^file:\/\//i, '');
@@ -3402,12 +3464,18 @@ export function SuperAgentWorkspace({
         activeTvWorkspaceIdRef.current,
       ).find(item => item.projectId === routed.projectId);
       const workspaceId = routed.workspaceId ?? knownCandidate?.workspaceId ?? activeTvWorkspaceIdRef.current;
+      const existingTvArtifact = viewerArtifacts.find(item => {
+        if (!isMediaArtifact(item.kind)) return false;
+        const parsed = parseExplicitTvAssetArtifactUrl(item.url);
+        return Boolean(parsed && parsed.projectId === routed.projectId && parsed.assetKey === routed.assetKey);
+      });
       void openTvProjectAssetByRef({
         candidates: [{ projectId: routed.projectId, ...(workspaceId ? { workspaceId } : {}) }],
         assetKey: routed.assetKey,
         filename: routed.assetKey,
         inferredKind: routed.inferredKind,
-        label,
+        label: label ?? existingTvArtifact?.title,
+        artifactId: existingTvArtifact?.id,
         explicit: true,
       });
       return;
@@ -3522,11 +3590,18 @@ export function SuperAgentWorkspace({
         activeTvWorkspaceIdRef.current,
       ).find(item => item.projectId === routed.projectId);
       const workspaceId = routed.workspaceId ?? knownCandidate?.workspaceId ?? activeTvWorkspaceIdRef.current;
+      const existingTvArtifact = viewerArtifacts.find(item => {
+        if (!isMediaArtifact(item.kind)) return false;
+        const parsed = parseExplicitTvAssetArtifactUrl(item.url);
+        return Boolean(parsed && parsed.projectId === routed.projectId && parsed.assetKey === routed.assetKey);
+      });
       await openTvProjectAssetByRef({
         candidates: [{ projectId: routed.projectId, ...(workspaceId ? { workspaceId } : {}) }],
         assetKey: routed.assetKey,
         filename: routed.assetKey,
         inferredKind: routed.inferredKind,
+        label: existingTvArtifact?.title,
+        artifactId: existingTvArtifact?.id,
         explicit: true,
       });
       return;
@@ -5206,6 +5281,7 @@ export function SuperAgentWorkspace({
             onResourcesUploaded={refreshResources}
             onAttachmentsChange={setAttachments}
             onOpenArtifactId={artifactId => void handleOpenArtifactId(artifactId)}
+            onOpenMediaArtifact={openMediaArtifactInLightbox}
             onFocusTvCanvasNodes={handleFocusTvCanvasNodes}
             onOpenChangedFile={handleOpenChangedFile}
             onPreviewAttachment={att => void handleOpenResource(att)}

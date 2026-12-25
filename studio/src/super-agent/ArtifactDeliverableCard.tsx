@@ -5,10 +5,11 @@ import { downloadGameFile } from './gameDownload';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
 import { Button } from 'open-design-ui/button';
-import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
+import { gameFetch } from '../gameHostBoundary/api';
 import { Slider } from 'open-design-ui/slider';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { OPENTV_WORKSPACE_HEADER } from '../../../packages/opentv-contracts';
 import {
   RiArrowDownSLine,
   RiArrowRightSLine,
@@ -37,7 +38,7 @@ import {
 } from '../../../shared/design-project';
 import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
 import { isPlayableAdArtifact, type SuperAgentArtifact } from '../../../shared/super-agent';
-import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
+import { isTvStudioArtifact, readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
 import type { WebPublishTargetKind } from '../../../shared/web-publish';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -68,7 +69,9 @@ import {
   exportCloudDesignAsBrowserPptx,
   exportCloudDesignAsPrintPdf,
 } from '../opendesign/cloudExportBridge';
-import { formatAudioClock, isInlineAudioArtifact, isLightboxMediaArtifact, MediaPreviewLightbox, resolveArtifactMediaUrl, useInlineAudioPlayer } from './MediaPreviewLightbox';
+import { formatAudioClock, isInlineAudioArtifact, isLightboxMediaArtifact, MediaPreviewLightbox, normalizeMediaUrl, resolveArtifactMediaUrl, useInlineAudioPlayer } from './MediaPreviewLightbox';
+import { PreviewLinkContext } from './PreviewLink';
+import { parseExplicitTvAssetArtifactUrl } from './tvCanvasCompanion';
 
 export type DeliverableTone = 'agent' | 'coding' | 'image' | 'video' | 'audio';
 
@@ -345,10 +348,11 @@ function resolveMediaDownloadUrl(artifact: SuperAgentArtifact, cloud = false): s
     return resolveMotionExportDownloadUrl(artifact, cloud);
   }
   if (artifact.kind === 'workspace-file' && artifact.downloadUrl) {
-    return artifact.downloadUrl;
+    return normalizeMediaUrl(artifact.downloadUrl) ?? undefined;
   }
   if (isMediaArtifact(artifact.kind)) {
-    return artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
+    const raw = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
+    return raw ? (normalizeMediaUrl(raw) ?? undefined) : undefined;
   }
   return undefined;
 }
@@ -372,13 +376,18 @@ export function appendDownloadParam(rawUrl: string): string {
       ? `${parsed.pathname}${parsed.search}${parsed.hash}`
       : parsed.href;
   } catch {
+    if (/[?&]download=/.test(rawUrl)) return rawUrl;
     return rawUrl.includes('?') ? `${rawUrl}&download=1` : `${rawUrl}?download=1`;
   }
 }
 
-export async function triggerFetchDownload(url: string, fallbackFilename: string): Promise<string> {
+export async function triggerFetchDownload(
+  url: string,
+  fallbackFilename: string,
+  init?: RequestInit,
+): Promise<string> {
   const root = gamePortalRoot();
-  const res = await gameFetch(url);
+  const res = init ? await gameFetch(url, init) : await gameFetch(url);
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
     try {
@@ -827,7 +836,7 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
   const candidates: string[] = [];
   const pushUnique = (raw?: string | null) => {
     if (!raw) return;
-    const normalized = gameResourceUrl(raw.trim().replace(/^\/api\//, '/motion-api/'));
+    const normalized = normalizeMediaUrl(raw);
     if (normalized && !candidates.includes(normalized)) {
       candidates.push(normalized);
     }
@@ -916,7 +925,13 @@ export function ArtifactDeliverableCard({
     ?? (unfinishedGame ? t('The Agent stopped before finishing this game.') : formatArtifactCardSubtitle(artifact, t));
   const cloud = useCloudDisklessMode();
   const opendesignCloudEnabled = useCloudFeatureEnabled('opendesignCloud') && cloud;
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud') && cloud;
+  const { tvWorkspaceId: contextTvWorkspaceId, onOpenMediaArtifact } = useContext(PreviewLinkContext);
   const { account: workspaceAccount } = useAccountSummary({ eager: false, enabled: false });
+  const activeTvWorkspaceId = readValidTvWorkspaceId(
+    workspaceAccount?.activeWorkspace?.externalWorkspaceId ?? workspaceAccount?.activeWorkspace?.id ?? null,
+  );
+  const tvAssetRef = parseExplicitTvAssetArtifactUrl(artifact.url);
   const isTeamWorkspaceAdmin =
     workspaceAccount?.activeWorkspace?.workspaceType === 'team' &&
     (workspaceAccount.activeWorkspace.role === 'owner' || workspaceAccount.activeWorkspace.role === 'admin');
@@ -941,12 +956,18 @@ export function ArtifactDeliverableCard({
     artifactId: artifact.id,
     enabled: inlineAudio,
     onFallbackOpen: () => onOpenArtifactId(artifact.id),
-    onPlaybackError: () => onNotify?.(t('Could not play audio'), 'error'),
+    onPlaybackError: () => {
+      if (tvAssetRef && opentvCloudEnabled && onOpenMediaArtifact) {
+        onOpenMediaArtifact(artifact, previewGallery);
+        return;
+      }
+      onNotify?.(t('Could not play audio'), 'error');
+    },
   });
 
   const handlePrimaryAction = () => {
     if (isDirectExportDownload && artifact.downloadUrl) {
-      void handleDirectDownload(artifact.downloadUrl, artifact.title);
+      void handleDirectDownload(normalizeMediaUrl(artifact.downloadUrl) ?? artifact.downloadUrl, artifact.title);
       return;
     }
     if (inlineAudio) {
@@ -954,6 +975,10 @@ export function ArtifactDeliverableCard({
       return;
     }
     if (lightboxMedia) {
+      if (tvAssetRef && opentvCloudEnabled && onOpenMediaArtifact) {
+        onOpenMediaArtifact(artifact, previewGallery);
+        return;
+      }
       setLightboxOpen(true);
       return;
     }
@@ -1242,11 +1267,11 @@ export function ArtifactDeliverableCard({
     }
   };
 
-  const handleDirectDownload = useCallback(async (url: string, fallbackName: string) => {
+  const handleDirectDownload = useCallback(async (url: string, fallbackName: string, init?: RequestInit) => {
     if (exportBusy) return;
     setExportBusy(true);
     try {
-      const filename = await triggerFetchDownload(url, fallbackName);
+      const filename = await triggerFetchDownload(url, fallbackName, init);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
       setExported(true);
     } catch (error) {
@@ -1259,9 +1284,14 @@ export function ArtifactDeliverableCard({
   const handleDownloadMediaArtifact = useCallback((target: SuperAgentArtifact) => {
     const url = resolveMediaDownloadUrl(target, cloud);
     if (!url) return;
+    const targetTvRef = parseExplicitTvAssetArtifactUrl(target.downloadUrl || target.url);
+    const tvWs = targetTvRef
+      ? (targetTvRef.workspaceId ?? contextTvWorkspaceId ?? activeTvWorkspaceId ?? undefined)
+      : undefined;
+    const init = tvWs ? { headers: { [OPENTV_WORKSPACE_HEADER]: tvWs } } : undefined;
     const ext = mediaDownloadExtension(target.kind);
-    void handleDirectDownload(url, `${safeFilenameSlug(target.title, target.id)}.${ext}`);
-  }, [cloud, handleDirectDownload]);
+    void handleDirectDownload(url, `${safeFilenameSlug(target.title, target.id)}.${ext}`, init);
+  }, [activeTvWorkspaceId, cloud, contextTvWorkspaceId, handleDirectDownload]);
 
   const mediaDownloadUrl = resolveMediaDownloadUrl(artifact, cloud);
 

@@ -1,16 +1,39 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OPENTV_WORKSPACE_HEADER } from '../../../packages/opentv-contracts';
+import { PUBLIC_BASE_META_NAME, resetPublicBaseCache } from '../../../shared/public-base';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import {
   buildTvProjectAssetFileUrl,
   collectTvAssetProjectCandidates,
   parseBareTvAssetPath,
+  parseExplicitTvAssetArtifactUrl,
   parseExplicitTvAssetUrl,
   resolveTvProjectAssetMedia,
 } from './tvCanvasCompanion';
 
+function installPublicBaseMeta(attrs: {
+  origin?: string;
+  pagePrefix?: string;
+  apiPrefix?: string;
+  authPrefix?: string;
+  assetPrefix?: string;
+}) {
+  document.querySelector(`meta[name="${PUBLIC_BASE_META_NAME}"]`)?.remove();
+  const meta = document.createElement('meta');
+  meta.setAttribute('name', PUBLIC_BASE_META_NAME);
+  meta.setAttribute('content', attrs.pagePrefix ?? '/studio');
+  meta.setAttribute('data-origin', attrs.origin ?? 'https://open-design.ai');
+  meta.setAttribute('data-api', attrs.apiPrefix ?? '/studio/_api/site');
+  meta.setAttribute('data-auth', attrs.authPrefix ?? '/studio/_api/game');
+  meta.setAttribute('data-assets', attrs.assetPrefix ?? '/studio-assets/game/build-1');
+  document.head.appendChild(meta);
+  resetPublicBaseCache();
+}
+
 afterEach(() => {
+  document.querySelector(`meta[name="${PUBLIC_BASE_META_NAME}"]`)?.remove();
+  resetPublicBaseCache();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -92,6 +115,64 @@ describe('tvCanvasCompanion OpenTV asset routing helpers', () => {
     expect(parseExplicitTvAssetUrl('/api/opentv/assets/adapt-studio/abc/file')).toBeNull();
     expect(parseExplicitTvAssetUrl('/api/opentv/projects/proj-1/assets/copy')).toBeNull();
     expect(parseExplicitTvAssetUrl('/api/opentv/projects/proj-1/assets/file', new URLSearchParams('path=../escape.mp4'))).toBeNull();
+  });
+
+  it('parses split-prefix merged-site (/studio/_api/site), single-prefix (/studio), and custom od-public-base OpenTV asset URLs', () => {
+    // Works even without <meta name="od-public-base"> loaded
+    expect(parseExplicitTvAssetUrl(
+      `/studio/_api/site/api/opentv/assets/proj-1/${mp4Uuid}.mp4/file`,
+      new URLSearchParams('workspaceId=ws-merged'),
+    )).toEqual({
+      projectId: 'proj-1',
+      assetKey: `${mp4Uuid}.mp4`,
+      workspaceId: 'ws-merged',
+      inferredKind: 'asset-video',
+    });
+    expect(parseExplicitTvAssetUrl(
+      '/studio/_api/site/api/opentv/projects/proj-2/assets/file',
+      new URLSearchParams(`path=${pngUuid}.png`),
+    )).toEqual({
+      projectId: 'proj-2',
+      assetKey: `${pngUuid}.png`,
+      inferredKind: 'asset-image',
+    });
+    expect(parseExplicitTvAssetUrl('/studio/_api/site/api/opentv/assets/uploads/init')).toBeNull();
+
+    // Active split-prefix od-public-base: buildTvProjectAssetFileUrl round-trips cleanly
+    installPublicBaseMeta({ apiPrefix: '/studio/_api/site' });
+    const builtUrl = buildTvProjectAssetFileUrl('proj-merged', `${mp4Uuid}.mp4`);
+    expect(builtUrl).toBe(`/studio/_api/site/api/opentv/assets/proj-merged/${mp4Uuid}.mp4/file`);
+    expect(parseExplicitTvAssetArtifactUrl(builtUrl)).toEqual({
+      projectId: 'proj-merged',
+      assetKey: `${mp4Uuid}.mp4`,
+      inferredKind: 'asset-video',
+    });
+    expect(parseExplicitTvAssetArtifactUrl(
+      `https://open-design.ai/studio/_api/site/api/opentv/assets/proj-merged/${mp4Uuid}.mp4/file?download=1&filename=ep2.mp4`,
+    )).toEqual({
+      projectId: 'proj-merged',
+      assetKey: `${mp4Uuid}.mp4`,
+      inferredKind: 'asset-video',
+    });
+    // Single-prefix URL still parses when split-prefix meta is active
+    expect(parseExplicitTvAssetArtifactUrl(`/studio/api/opentv/assets/proj-merged/${pngUuid}.png/file`)).toEqual({
+      projectId: 'proj-merged',
+      assetKey: `${pngUuid}.png`,
+      inferredKind: 'asset-image',
+    });
+    // Foreign origins (including signed S3 URLs) are rejected
+    expect(parseExplicitTvAssetArtifactUrl('https://s3.example/inline.mp4?sig=1')).toBeNull();
+    expect(parseExplicitTvAssetArtifactUrl(
+      `https://evil.example/studio/_api/site/api/opentv/assets/proj-merged/${mp4Uuid}.mp4/file`,
+    )).toBeNull();
+
+    // Custom active apiPrefix from od-public-base
+    installPublicBaseMeta({ apiPrefix: '/custom-gw/_api/site' });
+    expect(parseExplicitTvAssetUrl(`/custom-gw/_api/site/api/opentv/assets/proj-3/${mp3Uuid}.mp3/file`)).toEqual({
+      projectId: 'proj-3',
+      assetKey: `${mp3Uuid}.mp3`,
+      inferredKind: 'asset-audio',
+    });
   });
 
   it('collects TV Studio project candidates prioritizing the active TV artifact then recency', () => {

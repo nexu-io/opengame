@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NEW_VIEWER_TAB_ID, type SuperAgentArtifact } from '../../../shared/super-agent';
+import { PUBLIC_BASE_META_NAME, resetPublicBaseCache } from '../../../shared/public-base';
 import { I18nProvider } from '../i18n/I18n';
 import type { MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import * as diagnostics from '../motion/diagnostics';
@@ -205,6 +206,7 @@ type RenderViewerOptions = {
   localPreviewArtifactIds?: ReadonlySet<string>;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
   onOpenWebUrl?: (url: string) => void;
+  onOpenFilePath?: (filePath: string, label?: string, rootKey?: string) => void;
   onCloseTab?: (tabId: string) => void;
   onAttachBrowserAnnotation?: (attachment: any, sendImmediately?: boolean) => void;
   onModelCatalogAction?: (action: { query?: string } | { id: string }) => Promise<void>;
@@ -267,6 +269,7 @@ async function renderViewer(
         onCloseTab={merged?.onCloseTab ?? noop}
         onNewTab={() => setActiveTabId(NEW_VIEWER_TAB_ID)}
         onOpenWebUrl={merged?.onOpenWebUrl ?? noop}
+        onOpenFilePath={merged?.onOpenFilePath}
         onOpenArtifact={setActiveTabId}
         onModelCatalogAction={merged?.onModelCatalogAction ?? defaultCatalogAction}
         onOpenResource={noop}
@@ -2215,5 +2218,88 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
     });
     expect(container.querySelector('.om-sa-viewer-tabs-bar')).not.toBeNull();
     expect(container.querySelector('.om-sa-viewer-tabs-bar')?.textContent).toContain('houyi-shoots-the-suns.png');
+  });
+
+  it('normalizes OpenTV asset-video playback/download URLs and passes tvProjectId into workspace Markdown PreviewLinkContext under merged site', async () => {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', PUBLIC_BASE_META_NAME);
+    meta.setAttribute('content', '/studio');
+    meta.setAttribute('data-origin', 'https://open-design.ai');
+    meta.setAttribute('data-api', '/studio/_api/site');
+    meta.setAttribute('data-auth', '/studio/_api/game');
+    meta.setAttribute('data-assets', '/studio-assets/game/build-1');
+    document.head.appendChild(meta);
+    resetPublicBaseCache();
+
+    const assetKey = 'fed0f7b2-d02b-421a-8ce3-4907f99498e6.mp4';
+    const tvStudioTab: SuperAgentArtifact = {
+      id: 'tv:tv-proj-md:canvas-1',
+      kind: 'web',
+      title: 'Short Drama',
+      projectId: 'tv-proj-md',
+      url: '/opentv-app/projects/tv-proj-md/canvas/canvas-1?cloud=1&embed=studio&workspaceId=ws-drama-md',
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    const tvVideoArtifact: SuperAgentArtifact = {
+      id: `tv-asset:tv-proj-md:${assetKey}`,
+      kind: 'asset-video',
+      title: 'EP2 Final Cut',
+      projectId: 'tv-proj-md',
+      url: `/api/opentv/assets/tv-proj-md/${assetKey}/file`,
+      downloadUrl: `/api/opentv/assets/tv-proj-md/${assetKey}/file?download=1&filename=ep2.mp4`,
+      createdAt: 1001,
+      updatedAt: 1001,
+    };
+    const mdArtifact: SuperAgentArtifact = {
+      id: 'file:notes.md',
+      kind: 'workspace-file',
+      title: 'notes.md',
+      filePath: 'notes.md',
+      mimeType: 'text/markdown',
+      createdAt: 1002,
+      updatedAt: 1002,
+    };
+
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/super-agent/file-content')) {
+        return Response.json({
+          path: 'notes.md',
+          content: `Final cut: \`${assetKey}\``,
+          binary: false,
+          sizeBytes: 64,
+          mimeType: 'text/markdown',
+        });
+      }
+      return Response.json({ games: [] });
+    });
+
+    try {
+      // 1. OpenTV asset-video tab in ArtifactBrowserPane uses merged-site /studio/_api/site URLs
+      await renderViewer([tvStudioTab, tvVideoArtifact], tvVideoArtifact.id, { chatId: 'chat-tv-md' });
+      const video = container.querySelector<HTMLVideoElement>('video');
+      expect(video?.getAttribute('src')).toBe(`/studio/_api/site/api/opentv/assets/tv-proj-md/${assetKey}/file`);
+      const more = container.querySelector<HTMLButtonElement>('button[aria-label="Browser options"]')!;
+      await act(async () => more.click());
+      const downloadLink = document.querySelector<HTMLAnchorElement>('.om-sa-browser-menu a[download]');
+      expect(downloadLink?.getAttribute('href')).toBe(
+        `/studio/_api/site/api/opentv/assets/tv-proj-md/${assetKey}/file?download=1&filename=ep2.mp4`,
+      );
+
+      // 2. Workspace Markdown tab receives tvProjectId so bare UUID TV media chips get OpenTV hrefs
+      await renderViewer([tvStudioTab, mdArtifact], mdArtifact.id, {
+        chatId: 'chat-tv-md',
+        onOpenFilePath: vi.fn(),
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const chip = container.querySelector<HTMLAnchorElement>('.om-sa-markdown-doc a.om-sa-file-chip');
+      expect(chip?.getAttribute('href')).toBe(`/studio/_api/site/api/opentv/assets/tv-proj-md/${assetKey}/file`);
+    } finally {
+      document.querySelector(`meta[name="${PUBLIC_BASE_META_NAME}"]`)?.remove();
+      resetPublicBaseCache();
+    }
   });
 });

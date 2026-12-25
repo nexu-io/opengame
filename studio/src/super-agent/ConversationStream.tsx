@@ -333,6 +333,7 @@ export function ConversationStream({
   onResourcesUploaded,
   onAttachmentsChange,
   onOpenArtifactId,
+  onOpenMediaArtifact,
   onFocusTvCanvasNodes,
   onOpenChangedFile,
   onPreviewAttachment,
@@ -488,6 +489,7 @@ export function ConversationStream({
   onResourcesUploaded?: () => void;
   onAttachmentsChange: (next: SuperAgentResourceAttachment[]) => void;
   onOpenArtifactId: (artifactId: string) => void;
+  onOpenMediaArtifact?: (artifact: SuperAgentArtifact, gallery?: readonly SuperAgentArtifact[]) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
@@ -3720,6 +3722,7 @@ export function ConversationStream({
               activeViewerArtifactId={activeViewerArtifactId}
               failedExportIds={failedExportIds}
               onOpenArtifactId={onOpenArtifactId}
+              onOpenMediaArtifact={onOpenMediaArtifact}
               onFocusTvCanvasNodes={onFocusTvCanvasNodes}
               onAdjustTvQuote={request => {
                 applyDraftExample(request);

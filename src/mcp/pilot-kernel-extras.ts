@@ -5,6 +5,7 @@ import { designRoutes } from '../../shared/design-project.ts';
 import { resolveAcquireGameKitRequest } from '../../shared/game-runtime-kit.ts';
 import { normalizeGameKernelArgs } from '../../shared/opendesign-kernel-tools.ts';
 import { normalizeMotionKernelArgs, normalizePilotAssetReadArgs, normalizePilotAssetWriteArgs } from './pilot-kernel-arg-normalization.ts';
+import { isUuid } from '../../shared/project-validation.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import {
@@ -18,6 +19,7 @@ import { hasMinRole, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
 import { buildTvInteractiveEmbedPath, readValidTvInteractiveStoryId } from '../../shared/tv-studio-host.ts';
+import { presentTvAsset } from './pilot-tv-asset-present.ts';
 import { buildTvEmbedPath, summarizeTvCanvasRecord, tvActorFromAuth } from './pilot-tv-kernel.ts';
 import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
 
@@ -159,26 +161,41 @@ export async function handlePilotPresent(
   }
 
   const now = Date.now();
-  if (typeof input.assetId === 'string' && input.assetId.trim()) {
-    if (typeof input.projectId === 'string' && input.projectId.trim()) {
+  const projectId = typeof input.projectId === 'string' ? input.projectId.trim() || undefined : undefined;
+  const assetId = typeof input.assetId === 'string' ? input.assetId.trim() : undefined;
+  if (assetId === '') throw new ToolInputError('assetId cannot be blank.', 'assetId', 'invalid_format');
+  if (assetId && input.studio !== 'tv') {
+    if (projectId) {
       throw new ToolInputError(
-        'INVALID_COMBINATION: Pass either assetId or studio+projectId for target="artifact", not both. Example: opendesign_present(target="artifact", assetId="<assetId>").',
+        'INVALID_COMBINATION: Only TV canvas outputs accept both projectId and assetId. For workspace assets use opendesign_present(target="artifact", assetId="<assetId>").',
         'projectId',
         'invalid_combination',
       );
+    }
+    if (!isUuid(assetId)) {
+      throw new ToolInputError('Workspace assetId must be a UUID.', 'assetId', 'invalid_format');
     }
     requireScopes(ctx.auth, ['assets:read']);
     if (!ports.assets) {
       throw new CloudError('SERVICE_UNAVAILABLE', 'Asset library service is not wired', { status: 503, applied: false });
     }
-    const assetId = input.assetId.trim();
     const requestedVersionId = typeof input.versionId === 'string' && input.versionId.trim() ? input.versionId.trim() : undefined;
     const animation = typeof input.animation === 'string' && input.animation.trim() ? input.animation.trim() : undefined;
-    const detail = await ports.assets.handleAssetsUse(
-      ctx.auth,
-      { action: 'get', assetId, ...(requestedVersionId ? { versionId: requestedVersionId } : {}) },
-      { compatAlias: false, entrySurface: 'studio' },
-    );
+    let detail: Args;
+    try {
+      detail = await ports.assets.handleAssetsUse(
+        ctx.auth,
+        { action: 'get', assetId, ...(requestedVersionId ? { versionId: requestedVersionId } : {}) },
+        { compatAlias: false, entrySurface: 'studio' },
+      );
+    } catch (error) {
+      if (!isCloudError(error) || (error.code !== 'ASSET_NOT_FOUND' && error.status !== 404)) throw error;
+      throw new CloudError(
+        error.code,
+        `${error.message} If this is a TV Studio canvas/node output, call opendesign_present(target="artifact", studio="tv", projectId="<projectId>", assetId="${assetId}").`,
+        { status: error.status, applied: false, details: error.details, cause: error },
+      );
+    }
     const asset = isPlainRecord(detail.asset) ? detail.asset : undefined;
     const resolvedVersionId =
       requestedVersionId
@@ -226,9 +243,8 @@ export async function handlePilotPresent(
     };
   }
 
-  const projectId = typeof input.projectId === 'string' && input.projectId.trim() ? input.projectId.trim() : undefined;
   const sessionId = typeof input.sessionId === 'string' && input.sessionId.trim() ? input.sessionId.trim() : undefined;
-  if (!projectId && !sessionId) {
+  if (!projectId && !sessionId && !assetId) {
     throw new ToolInputError('projectId, sessionId, or assetId is required for target="artifact".', 'projectId', 'missing');
   }
 
@@ -248,6 +264,12 @@ export async function handlePilotPresent(
     }
     const requestedCanvasId = typeof input.canvasId === 'string' && input.canvasId.trim() ? input.canvasId.trim() : undefined;
     const rawRequestedStoryId = typeof input.storyId === 'string' && input.storyId.trim() ? input.storyId.trim() : undefined;
+    if (assetId) {
+      if (rawRequestedStoryId) {
+        throw new ToolInputError('INVALID_COMBINATION: Choose either a TV media assetId or a storyId.', 'storyId', 'invalid_combination');
+      }
+      return presentTvAsset(ports.pilotTv, tvActorFromAuth(ctx.auth), projectId, assetId, requestedCanvasId);
+    }
     const requestedStoryId = rawRequestedStoryId ? readValidTvInteractiveStoryId(rawRequestedStoryId) : undefined;
     if (rawRequestedStoryId && !requestedStoryId) {
       throw new ToolInputError(

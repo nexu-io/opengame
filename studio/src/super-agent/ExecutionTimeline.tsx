@@ -2443,6 +2443,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId = null,
   failedExportIds,
   onOpenArtifactId,
+  onOpenMediaArtifact,
   onFocusTvCanvasNodes,
   onContinueTvWorkflow,
   onAdjustTvQuote,
@@ -2485,6 +2486,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId?: string | null;
   failedExportIds?: ReadonlySet<string>;
   onOpenArtifactId: (artifactId: string) => void;
+  onOpenMediaArtifact?: (artifact: SuperAgentArtifact, gallery?: readonly SuperAgentArtifact[]) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
   onAdjustTvQuote?: (draft: string) => void;
   onContinueTvWorkflow?: (prompt: string, hiddenInstructions?: string) => void;
@@ -2685,10 +2687,18 @@ export function ExecutionTimeline({
         : '',
   ].filter(Boolean).join(' · ');
 
-  const primaryTvProjectId = collectTvAssetProjectCandidates(chat.artifacts, chat.activeArtifactId)[0]?.projectId;
+  const primaryTvCandidate = collectTvAssetProjectCandidates(chat.artifacts, chat.activeArtifactId)[0];
+  const primaryTvProjectId = primaryTvCandidate?.projectId;
+  const primaryTvWorkspaceId = primaryTvCandidate?.workspaceId;
 
   return (
-    <PreviewLinkContext.Provider value={{ chatId: chat.id, onNotify, ...(primaryTvProjectId ? { tvProjectId: primaryTvProjectId } : {}) }}>
+    <PreviewLinkContext.Provider value={{
+      chatId: chat.id,
+      onNotify,
+      ...(primaryTvProjectId ? { tvProjectId: primaryTvProjectId } : {}),
+      ...(primaryTvWorkspaceId ? { tvWorkspaceId: primaryTvWorkspaceId } : {}),
+      ...(onOpenMediaArtifact ? { onOpenMediaArtifact } : {}),
+    }}>
     <div className="om-sa-message-list">
       {turns.map((turn, idx) => {
         const isLastTurn = idx === turns.length - 1;

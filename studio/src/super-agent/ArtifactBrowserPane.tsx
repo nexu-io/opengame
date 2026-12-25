@@ -140,6 +140,9 @@ import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import type { CompanionScreenshotPayload } from '../opendesign/OpenDesignStudioSurface';
 import { PreviewLinkContext } from './PreviewLink';
+import { appendDownloadParam } from './ArtifactDeliverableCard';
+import { normalizeMediaUrl } from './MediaPreviewLightbox';
+import { collectTvAssetProjectCandidates } from './tvCanvasCompanion';
 
 type WebDevicePresetId = 'responsive' | 'desktop' | 'tablet' | 'mobile';
 
@@ -2497,6 +2500,8 @@ function WorkspaceFileArtifactView({
   artifact,
   chatId,
   workingDir,
+  tvProjectId,
+  tvWorkspaceId,
   reloadKey,
   onNotify,
   onOpenWebUrl,
@@ -2505,6 +2510,8 @@ function WorkspaceFileArtifactView({
   artifact: SuperAgentArtifact;
   chatId: string | null;
   workingDir?: string;
+  tvProjectId?: string;
+  tvWorkspaceId?: string;
   reloadKey: number;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenWebUrl?: (url: string) => void;
@@ -2597,7 +2604,9 @@ function WorkspaceFileArtifactView({
     params.set('path', path);
     return `${SUPER_AGENT_API}/file-content?${params}`;
   }, [previewUrl, isFileContentPreview]);
-  const downloadHref = previewKind ? previewUrl : gameResourceUrl(artifact.downloadUrl || previewUrl || artifact.url || '');
+  const downloadHref = previewKind
+    ? previewUrl
+    : (normalizeMediaUrl(artifact.downloadUrl || previewUrl || artifact.url) ?? undefined);
   // Save under the file's own name: the title may be the path a chat link showed, which the browser flattens to
   // `assets_name.png` (OPEND-6755).
   const downloadName = (data?.path || relPath).split(/[\\/]/).filter(Boolean).pop() || artifact.title;
@@ -2726,8 +2735,15 @@ function WorkspaceFileArtifactView({
           </div>
         ) : isMarkdown && !data?.binary && data?.content !== undefined && mdViewMode === 'preview' ? (
           <div className="om-sa-markdown-doc">
-            <PreviewLinkContext.Provider value={{ chatId, rootId: documentRootId, rootKey: documentRootKey,
-              resolvePath: path => resolveRelativeDocPath(data.path, path), onNotify }}>
+            <PreviewLinkContext.Provider value={{
+              chatId,
+              rootId: documentRootId,
+              rootKey: documentRootKey,
+              ...(tvProjectId ? { tvProjectId } : {}),
+              ...(tvWorkspaceId ? { tvWorkspaceId } : {}),
+              resolvePath: path => resolveRelativeDocPath(data.path, path),
+              onNotify,
+            }}>
             <SimpleMarkdown
               content={data.content}
               onCopyCode={textToCopy => void handleCopyText(textToCopy)}
@@ -3928,6 +3944,11 @@ export function ArtifactBrowserPane({
     ? () => onOpenInGameStudio(activeGameProjectId)
     : undefined;
 
+  const primaryTvCandidate = useMemo(
+    () => collectTvAssetProjectCandidates(openTabs, activeArtifact?.id)[0]
+      ?? collectTvAssetProjectCandidates(artifacts, activeArtifact?.id)[0],
+    [openTabs, artifacts, activeArtifact?.id],
+  );
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
     ? resolveViewerMediaUrl(activeArtifact) ?? undefined
     : undefined;
@@ -3936,8 +3957,8 @@ export function ArtifactBrowserPane({
     : undefined;
   const downloadHref = activeArtifact?.kind === 'motion-export'
     ? resolveMotionExportDownloadUrl(activeArtifact, cloud)
-    : activeArtifact?.downloadUrl != null ? gameResourceUrl(activeArtifact.downloadUrl)
-      : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
+    : activeArtifact?.downloadUrl != null ? (normalizeMediaUrl(activeArtifact.downloadUrl) ?? undefined)
+      : resolvedMediaUrl ? appendDownloadParam(resolvedMediaUrl) : undefined;
 
   // Keep the horizontal session tab bar visible when entering a game trial feed inside a chat
   // that already holds non-game artifacts so the user can always return to image/video/design tabs (OPEND-8471).
@@ -5813,6 +5834,8 @@ export function ArtifactBrowserPane({
             artifact={activeArtifact}
             chatId={chatId}
             workingDir={workingDir}
+            tvProjectId={primaryTvCandidate?.projectId}
+            tvWorkspaceId={primaryTvCandidate?.workspaceId}
             reloadKey={reloadKey}
             onNotify={onNotify}
             onOpenWebUrl={onOpenWebUrl}
