@@ -30,9 +30,32 @@ import { bundledMarketTrendsSnapshot, detectDefaultTrendRegion, type MarketTrend
 import { gamePreviewUrl } from './game/gamePreviewUrl';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
-import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import { useTemplateImpressions } from './useTemplateImpressions';
+import { V2_UUID_RE, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { send, slugField } from './reporting';
 import './homeLanding.css';
+
+function resolveHomeGameTemplateId(game: GameCard, workId: string | undefined): string | undefined {
+  if (game.source === 'mine') {
+    const root = game.rootTemplateId ?? game.remixOf;
+    return root && !V2_UUID_RE.test(root) ? sanitizeV2EntityId(root) : undefined;
+  }
+  return workId;
+}
+
+function trackLeaderboardPlayClick(game: GameCard, rank: number, tabId: string) {
+  const workId = sanitizeV2EntityId(game.id);
+  const templateId = resolveHomeGameTemplateId(game, workId);
+  trackV2ElementClicked({
+    page: 'explore',
+    area: 'game_leaderboard',
+    element: 'play',
+    ...(workId ? { work_id: workId } : {}),
+    ...(templateId ? { template_id: templateId } : {}),
+    position: rank,
+    option_value: tabId,
+  }, { studio: 'game' });
+}
 
 /** One screen on home: three rows of the four-column 4:3 card grid (with left-side 2x2 leaderboard on All). */
 const PAGE = 8;
@@ -370,15 +393,7 @@ function HomeGameLeaderboardCard({
                           data-rank={rank}
                           data-game-id={game.id}
                           onClick={() => {
-                            const workId = sanitizeV2EntityId(game.id);
-                            trackV2ElementClicked({
-                              page: 'explore',
-                              area: 'game_leaderboard',
-                              element: 'play',
-                              ...(workId ? { work_id: workId } : {}),
-                              position: rank,
-                              option_value: tab.id,
-                            }, { studio: 'game' });
+                            trackLeaderboardPlayClick(game, rank, tab.id);
                             onOpenGame(game.id);
                           }}
                         >
@@ -427,15 +442,7 @@ function HomeGameLeaderboardCard({
                           data-rank={rank}
                           data-game-id={game.id}
                           onClick={() => {
-                            const workId = sanitizeV2EntityId(game.id);
-                            trackV2ElementClicked({
-                              page: 'explore',
-                              area: 'game_leaderboard',
-                              element: 'play',
-                              ...(workId ? { work_id: workId } : {}),
-                              position: rank,
-                              option_value: tab.id,
-                            }, { studio: 'game' });
+                            trackLeaderboardPlayClick(game, rank, tab.id);
                             onOpenGame(game.id);
                           }}
                         >
@@ -556,7 +563,11 @@ export function HomeGameCard({
   }
 
   return (
-    <article ref={cardRef} className="om-gallery-card om-home-game-card">
+    <article
+      ref={cardRef}
+      className="om-gallery-card om-home-game-card"
+      data-template-id={game.source !== 'mine' ? game.id : undefined}
+    >
       <div className="om-gallery-card-media">
         <Button
           variant="plain"
@@ -659,6 +670,9 @@ export function HomeGameShelf({ active = true, leaderboardConfig, onOpenGame, on
     if (category === 'all') return games;
     return games.filter(game => resolveGameGenreId(game) === category);
   }, [games, category]);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const visibleGames = useMemo(() => matches.slice(0, limit), [matches, limit]);
+  const visibleGameIdsKey = useMemo(() => visibleGames.map(game => game.id).join('|'), [visibleGames]);
   const leaderboardEnabled = leaderboardConfig === undefined
     ? true
     : Boolean(leaderboardConfig && leaderboardConfig.enabled !== false);
@@ -670,6 +684,30 @@ export function HomeGameShelf({ active = true, leaderboardConfig, onOpenGame, on
       { viewKey: 'home_game_shelf', studio: 'game' },
     );
   }, [active, catalog, games.length]);
+  useTemplateImpressions(
+    gridRef,
+    visibleGameIdsKey,
+    active && Boolean(catalog) && visibleGames.length > 0,
+    category,
+    (id) => {
+      const index = visibleGames.findIndex(game => game.id === id);
+      const game = index >= 0 ? visibleGames[index] : undefined;
+      const workId = game ? sanitizeV2EntityId(game.id) : undefined;
+      const templateId = game ? resolveHomeGameTemplateId(game, workId) : undefined;
+      if (!templateId) return true;
+      const status = trackV2ElementViewed(
+        {
+          page: 'explore',
+          area: 'game_gallery',
+          element: 'card',
+          template_id: templateId,
+          position: index + 1,
+        },
+        { studio: 'game', workType: 'game' },
+      );
+      return status !== 'full';
+    },
+  );
 
   return <ExploreShelf<HomeGameCategoryId> title="Game templates" categoriesLabel="Game genres" categories={categories} selected={category}
     renderCategory={value => value === 'all' && catalog ? <>{t('All')}<span className="om-filter-pill-count" aria-hidden="true">{formatNumber(games.length)}</span></> : undefined}
@@ -694,12 +732,12 @@ export function HomeGameShelf({ active = true, leaderboardConfig, onOpenGame, on
       onOpenAll();
     }}>
     {catalog && <span className="sr-only" role="status">{t('{count} games', { count: matches.length })}</span>}
-    <div className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
+    <div ref={gridRef} className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
       {showLeaderboard && (
         <HomeGameLeaderboardCard active={active} catalog={catalog} leaderboardConfig={leaderboardConfig ?? undefined} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
       )}
       {!catalog && Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}
-      {matches.slice(0, limit).map((game, index) => (
+      {visibleGames.map((game, index) => (
         <HomeGameCard
           key={game.id}
           game={game}
@@ -713,11 +751,13 @@ export function HomeGameShelf({ active = true, leaderboardConfig, onOpenGame, on
               ...slugField('game_id', game.id),
             });
             const workId = sanitizeV2EntityId(game.id);
+            const templateId = resolveHomeGameTemplateId(game, workId);
             trackV2ElementClicked({
               page: 'explore',
               area: 'game_gallery',
               element: 'open_template',
               ...(workId ? { work_id: workId } : {}),
+              ...(templateId ? { template_id: templateId } : {}),
               position: index + 1,
             }, { studio: 'game' });
             onOpenGame(game.id);

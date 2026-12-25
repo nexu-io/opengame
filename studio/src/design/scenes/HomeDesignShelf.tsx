@@ -11,8 +11,9 @@ import { isCloudWebMode, openEntitlementModal, type EntitlementGateReason } from
 import { ExploreShelf } from '../../motion/ExploreShelf';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import { optionId, send } from '../../motion/reporting';
-import { trackV2ElementClicked } from '../../motion/trackingV2';
-import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../../motion/trackingV2';
+import { useTemplateImpressions } from '../../motion/useTemplateImpressions';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
 import { DesignApiError, designClient } from '../designClient';
@@ -42,6 +43,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   const [templates, setTemplates] = useState<DesignTemplateSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
   const sectionRef = useRef<HTMLElement | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
   const [nearView, setNearView] = useState(() => typeof IntersectionObserver === 'undefined');
 
   useEffect(() => {
@@ -89,6 +91,29 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   const categories: readonly (readonly [DesignScenarioId | 'all', string])[] = [['all', 'All'],
     ...SCENARIOS.map(id => [id, findDesignScenario(id)?.label ?? id] as const)];
   const items = templates ?? [];
+  const itemIdsKey = items.map(item => item.id).join('|');
+  useTemplateImpressions(
+    gridRef,
+    itemIdsKey,
+    active && !knownCloudGuest && items.length > 0,
+    `${scenario}:${itemIdsKey}`,
+    (id) => {
+      const index = items.findIndex(item => item.id === id);
+      const cleanId = index >= 0 ? sanitizeV2EntityId(id) : undefined;
+      if (!cleanId) return true;
+      const status = trackV2ElementViewed(
+        {
+          page: 'explore',
+          area: 'explore_feed',
+          element: 'card',
+          template_id: cleanId,
+          position: index + 1,
+        },
+        { studio: 'design', workType: 'design' },
+      );
+      return status !== 'full';
+    },
+  );
 
   if (knownCloudGuest) return null;
 
@@ -108,7 +133,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
       send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'category_select', studio_id: 'design', filter_group: 'uses', ...optionId(next) });
     }}
     action="All templates" onOpen={openAll}>
-    <div className="om-studio-template-grid">
+    <div ref={gridRef} className="om-studio-template-grid">
       {!templates && !failed && Array.from({ length: HOME_LIMIT }, (_, index) => <Skeleton key={index} />)}
       <HomeDesignCards active={active} items={items} onOpenProject={onOpenProject}
         onPreview={(template, index) => reportCreativeClick('explore', 'explore_feed', 'open_template',
@@ -205,7 +230,7 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
   return <>
     {items.map((template, index) => {
       const scene = findDesignScenario(template.scenario);
-      return <article key={template.id} className="om-gallery-card" data-design-template={template.id}>
+      return <article key={template.id} className="om-gallery-card" data-design-template={template.id} data-template-id={template.id}>
         <div className="om-gallery-card-media om-home-design-cover">
           <ScaledPreviewThumb key={template.previewUrl} active={active && previewIdx === null} brandedFallback playOnHover={false}
             src={template.previewUrl} title={template.title} />

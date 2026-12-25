@@ -856,7 +856,7 @@ export function GameStudio({
   const opened = rawOpened && isCloudMode && rawOpened === trialCard
     ? applyCloudInteractionPatches([rawOpened], cloudInteractions)[0]!
     : rawOpened;
-  const openedId = opened?.id, openedSource = opened?.source, openedRemixOf = opened?.remixOf;
+  const openedId = opened?.id, openedSource = opened?.source, openedRemixOf = opened?.rootTemplateId ?? opened?.remixOf;
   useEffect(() => { syncOpenedGameAttribution(openedId, openedSource, openedRemixOf); }, [openedId, openedSource, openedRemixOf]);
   useEffect(() => {
     if (

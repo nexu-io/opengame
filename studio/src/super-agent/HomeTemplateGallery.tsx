@@ -28,6 +28,7 @@ import { aspectRatioLabel } from '../motion/showcaseAspectRatio';
 import { mediaEditorDestination, type StudioDestination } from '../motion/studioDestinations';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
 import { useLoadMoreOnScroll } from '../motion/useLoadMoreOnScroll';
+import { useTemplateImpressions } from '../motion/useTemplateImpressions';
 import { useTemplatePlayback } from '../motion/useTemplatePlayback';
 import { newTrackingId } from '../motion/reporting';
 import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from '../motion/trackingV2';
@@ -161,6 +162,10 @@ function mapFilterToV2Category(filter: Filter): Parameters<typeof trackV2SearchF
   }
 }
 
+function mediaTemplateTrackingId(item: MediaTemplate): string {
+  return item.cinemaTemplate?.id ?? item.id;
+}
+
 function trackGalleryTemplateClick(category: Category, templateId: string | undefined, position: number) {
   const cleanId = sanitizeV2EntityId(templateId);
   trackV2ElementClicked(
@@ -238,9 +243,10 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
     return () => document.removeEventListener('visibilitychange', sync);
   }, []);
 
+  const trackingId = mediaTemplateTrackingId(item);
   const applyPrompt = () => {
     stopPlayback();
-    trackGalleryTemplateClick(kind, item.id, position);
+    trackGalleryTemplateClick(kind, trackingId, position);
     const options = item.optionsPatch;
     const model = kind === 'image' ? options?.imageModelId : options?.videoModelId;
     // A model hub denotes a family. Only concrete model IDs can be pinned in the editor URL.
@@ -261,6 +267,7 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
     <Button
       ref={setCard}
       variant="plain" type="button" className="om-home-template-card om-hub-showcase-card"
+      data-template-id={trackingId}
       aria-label={`${remix} · ${title}`}
       onPointerEnter={event => {
         if (event.pointerType !== 'mouse' || !video || !active) return;
@@ -321,6 +328,7 @@ function MotionCards({ active, items }: { active: boolean; items: GalleryTemplat
 
 type Group = {
   count: number;
+  ids: string[];
   grid: ReactNode;
   pending?: boolean;
   retry?: () => void;
@@ -383,12 +391,13 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       const list = !browseGames ? featuredGames : cloud ? games.page.games
         : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
             matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
+      const sliced = list.slice(0, size);
       return {
-        count: list.length, pending: games.pending,
+        count: list.length, ids: sliced.map(game => game.id), pending: games.pending,
         retry: games.error ? games.fetchPage : undefined,
         loadMore: cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div className="om-home-template-grid">
-          {list.slice(0, size).map((game, index) => (
+          {sliced.map((game, index) => (
             <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {
               trackGalleryTemplateClick('game', game.id, index + 1);
               onOpenGame(game.id);
@@ -400,28 +409,32 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
     if (id === 'image' || id === 'video') {
       const list = needle ? media[id].filter(item => matches(t(item.title), ...item.subtitle.map(label => t(label))))
         : id === 'video' && filter === 'recommended' ? media.featuredVideo : media[id];
+      const sliced = list.slice(0, size);
       return {
         count: list.length,
+        ids: sliced.map(mediaTemplateTrackingId),
         grid: <div className="om-home-template-grid">
-          {list.slice(0, size).map((item, index) => <PromptCard key={item.id} active={active} item={item} kind={id} position={index + 1} onNavigate={onNavigate} />)}
+          {sliced.map((item, index) => <PromptCard key={item.id} active={active} item={item} kind={id} position={index + 1} onNavigate={onNavigate} />)}
         </div>,
       };
     }
     if (id === 'motion') {
       const templates = motion.catalog ?? motion.firstPage?.items;
       const list = (templates ?? []).filter(item => matches(item.title, item.authorName, item.author, item.brand));
+      const sliced = list.slice(0, size);
       return {
-        count: list.length, pending: !templates && !motion.failed, retry: motion.failed ? motion.retry : undefined,
-        grid: <MotionCards active={enabled} items={list.slice(0, size)} />,
+        count: list.length, ids: sliced.map(item => item.id), pending: !templates && !motion.failed, retry: motion.failed ? motion.retry : undefined,
+        grid: <MotionCards active={enabled} items={sliced} />,
       };
     }
     const list = (designs ?? []).filter(item =>
       (item.scenario === id || (id === 'prototype' && item.scenario === 'web-clone')) && matches(item.title, ...item.tags));
+    const sliced = list.slice(0, size);
     return {
-      count: list.length, pending: !designs && !designError,
+      count: list.length, ids: sliced.map(item => item.id), pending: !designs && !designError,
       retry: designError ? () => setAttempt(n => n + 1) : undefined,
       grid: <div className="om-home-template-grid">
-        <HomeDesignCards active={active} items={list.slice(0, size)}
+        <HomeDesignCards active={active} items={sliced}
           onPreview={(template, index) => trackGalleryTemplateClick(id, template.id, index + 1)}
           onOpenProject={onOpenProject} />
       </div>,
@@ -435,6 +448,11 @@ export function HomeTemplateGallery(props: GalleryProps) {
   const { t } = useI18n();
   const titleId = useId();
   const [section, setSection] = useState<HTMLElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const setSectionNode = useCallback((el: HTMLElement | null) => {
+    sectionRef.current = el;
+    setSection(el);
+  }, []);
   const [heading, setHeading] = useState<HTMLDivElement | null>(null);
   // scrollIntoView rounds fractional offsets. A sliver of the heading must not unpin the next tab.
   const headingVisible = useNearViewport(heading, active, { rootSelector: '.om-sa-messages', rootMargin: '-1px 0px 0px' });
@@ -472,6 +490,38 @@ export function HomeTemplateGallery(props: GalleryProps) {
     .filter(item => item.count || item.pending || item.retry);
 
   const trimmedSearch = search.trim();
+  const visibleCards = useMemo(() => {
+    const byId = new Map<string, { category: Category; position: number }>();
+    for (const item of groups) {
+      item.ids.forEach((id, index) => {
+        if (!byId.has(id)) byId.set(id, { category: item.id, position: index + 1 });
+      });
+    }
+    return byId;
+  }, [groups]);
+  const visibleCardsKey = useMemo(() => [...visibleCards.keys()].join('|'), [visibleCards]);
+  useTemplateImpressions(
+    sectionRef,
+    visibleCardsKey,
+    active && started && visibleCards.size > 0,
+    `${selected}:${trimmedSearch}:${limit}`,
+    (id) => {
+      const meta = visibleCards.get(id);
+      const cleanId = meta ? sanitizeV2EntityId(id) : undefined;
+      if (!meta || !cleanId) return true;
+      const status = trackV2ElementViewed(
+        {
+          page: 'home',
+          area: 'template_library',
+          element: 'card',
+          template_id: cleanId,
+          position: meta.position,
+        },
+        { studio: mapCategoryToStudio(meta.category) },
+      );
+      return status !== 'full';
+    },
+  );
   const searchPending = groups.some(item => item.pending);
   const searchResultCount = groups.reduce((total, item) => total + item.count, 0);
   const searchStartedAtRef = useRef<number>(Date.now());
@@ -509,7 +559,7 @@ export function HomeTemplateGallery(props: GalleryProps) {
   const sentinel = useLoadMoreOnScroll(root, active && Boolean(hasMore), loadNext, [selected, search, limit, current?.count].join('/'));
 
   return (
-    <section ref={setSection} className="om-sa-home-templates" aria-labelledby={titleId}>
+    <section ref={setSectionNode} className="om-sa-home-templates" aria-labelledby={titleId}>
       <div className="om-home-template-heading" ref={setHeading}>
         <h3 id={titleId}>{t('Discover templates')}</h3>
         <SearchInput className="om-home-template-search" aria-label={t('Search templates')} placeholder={t('Search templates')}
