@@ -6,7 +6,7 @@ import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from '../motion/AccountSettings';
-import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import { EntitlementModalHost } from '../motion/EntitlementModalHost';
 import { markExternalCheckoutPending } from '../motion/entitlementModalBus';
 import { AgentSettings } from '../motion/AgentSettings';
@@ -483,6 +483,8 @@ function foregroundEvent(type: 'focus' | 'visibilitychange') {
 }
 
 it('refreshes the open picker after upgrade even inside the focus throttle window', async () => {
+  const modelPickerMenu = await import('../motion/ModelPickerMenu');
+  const openPricingSpy = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockReturnValue('https://console.example.invalid');
   let preview = true;
   const mock = installCloudFetchMock({ preview: () => preview });
   await act(async () => renderWorkspace({ active: true }));
@@ -491,14 +493,13 @@ it('refreshes the open picker after upgrade even inside the focus throttle windo
   const locked = () => document.querySelector<HTMLButtonElement>('[data-locked] [role="option"]');
   expect(locked()?.textContent).toContain('Model B');
   await act(async () => locked()!.click());
-  const recover = getMonetizationGateSnapshot()?.onRecovered;
-  closeMonetizationGate();
-  expect(recover).toBeTypeOf('function');
+  expect(getMonetizationGateSnapshot()).toBeNull();
+  expect(openPricingSpy).toHaveBeenCalledWith(expect.objectContaining({ recommendedPlan: 'plus', studioId: 'game' }));
   await open();
   await foregroundEvent('focus');
   const reads = mock.runtimeCalls();
   preview = false;
-  await act(async () => { await recover!(); });
+  await act(async () => { notifyRuntimesChanged(); });
   expect(mock.runtimeCalls()).toBe(reads + 1);
   expect(locked()).toBeNull();
   expect(document.querySelector('.om-sa-model-list')?.textContent).toContain('Model B');

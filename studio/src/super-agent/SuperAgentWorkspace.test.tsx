@@ -3075,6 +3075,8 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
 }
 
 it('finds a locked chat model and keeps the selected model and unsent draft when opening the upgrade gate', async () => {
+  const modelPickerMenu = await import('../motion/ModelPickerMenu');
+  const openPricingSpy = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockReturnValue('https://console.example.invalid');
   const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('../motion/monetization/monetizationGateBus');
   onTestFinished(closeMonetizationGate);
   const { saved, triggerName } = await renderCloudModelPicker('provider/b', { preview: () => true });
@@ -3090,7 +3092,8 @@ it('finds a locked chat model and keeps the selected model and unsent draft when
   expect(rows).toHaveLength(1);
   expect(rows[0].closest('[data-locked]')?.textContent).toContain('Model C');
   await act(async () => rows[0].click());
-  expect(getMonetizationGateSnapshot()).toMatchObject({ requiredPlan: 'pro', hookId: 'model_picker_upgrade' });
+  expect(getMonetizationGateSnapshot()).toBeNull();
+  expect(openPricingSpy).toHaveBeenCalledWith(expect.objectContaining({ recommendedPlan: 'pro', studioId: 'game' }));
   expect(triggerName()).toBe('Model B');
   expect(saved).not.toHaveBeenCalled();
   expect(getComposerEditor(container).textContent).toContain('Keep this draft');
