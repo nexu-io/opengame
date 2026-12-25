@@ -23,7 +23,6 @@ import { useWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { bundledGames, communityGames, gameApi, genreLabels, isMarketGame } from '../motion/game/gameCatalog';
 import { localizedGameTitle } from '../motion/game/gameSuperAgent';
 import { useGameGallery } from '../motion/game/useGameGallery';
-import { MODEL_HUB_LATEST_MODELS, type ModelHubId } from '../motion/modelHubMeta';
 import { aspectRatioLabel } from '../motion/showcaseAspectRatio';
 import { mediaEditorDestination, type StudioDestination } from '../motion/studioDestinations';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
@@ -34,10 +33,9 @@ import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } fr
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { loadDesignTemplateSummaries } from './composerCatalog';
-import { HOME_FEATURED_HAPPYWAN_VIDEOS, HOME_FEATURED_IMAGES } from './homeFeaturedMedia';
+import type { HomeCommunityMediaTemplate } from './homeCommunityMedia';
+import { getHomeRotationSlot, msUntilNextHomeRotation, selectHomeSpotlightGames } from './homeRecommendedRotation';
 import { buildCinemaCardsByCategory, buildImageCardsByCategory } from './ModeResourceShowcase';
-import eclipsePoster from './art/home-hw-v097.webp';
-import dragonPoster from './art/home-hw-v107.webp';
 import '../motion/sceneDiscovery.css';
 import './homeTemplateGallery.css';
 
@@ -57,83 +55,77 @@ type Filter = 'recommended' | Category;
 const extra = new Set<Category>(['document', 'webgl']);
 const batch = 24;
 
-// A fixed two-row landscape (16:9 / 4:3 safe) selection blending top-converting official anchors
-// with fresh, high-craft English key art across distinct genres. Keeps home cards free of cropped
-// portrait covers, low-visual screenshots, and locale-mismatched artwork.
-const featuredGames = [
-  'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
-  'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
-].flatMap(id => {
-  const game = bundledGames.find(item => item.id === id);
-  return game ? [{ ...game, cover: 'cover.webp' }] : [];
-});
-
-type MediaTemplate = ReturnType<typeof buildImageCardsByCategory>[number] & {
-  community?: { hubId: ModelHubId; aspectRatio: number; video?: string; durationSec?: number };
-};
-
-function imageRecommendations(isZh: boolean): MediaTemplate[] {
-  return HOME_FEATURED_IMAGES.map(item => ({
-    id: item.id,
-    posterPosition: item.posterPosition,
-    title: item.title ?? (isZh ? item.titleZh! : item.titleEn!),
-    poster: item.poster,
-    prompt: item.prompt,
-    subtitle: [MODEL_HUB_LATEST_MODELS[item.hubId]],
-    community: { hubId: item.hubId, aspectRatio: item.aspectRatio },
-  }));
-}
-
-// Match each card to the opening frame of its 4:3 preview. Remix uses the original media.
-const featuredPosters = new Map([['hw-v107', dragonPoster], ['hw-v097', eclipsePoster]]);
-
-// Keep each poster with its original preview and remix prompt. The first four
-// or six picks also form the two-row gallery at narrower container widths.
-const featuredVideoIds = [
-  'hw-v107',
-  'sd-lilac-ethereal-fantasy-couture-portrait',
-  'hf-alien-ice-moon-astronaut-giant-eye-below',
-  'sd-crimson-shades-editorial-fashion-film',
-  'hw-v097',
-  'hf-night-market-courier-animal-mask-thieves',
-  'cc-waves-crashing-freezing-into-snow',
-  'sd-4k-pixar-grade-fuzzy-monster-adventure',
-];
-
-// Silent, fast-start copies cropped to the cards' 4:3 viewport. Keep full-size clips for remix.
-// Use literal keys so Rollup folds __STUDIO_PREVIEW_URLS__ down to these 8 URLs instead of inlining all 256.
+// Fast-start 4:3 preview clips retained for cinema templates in the Video tab.
+// Use literal keys so Rollup folds __STUDIO_PREVIEW_URLS__ down to these 6 URLs instead of inlining all 256.
 declare const __STUDIO_PREVIEW_URLS__: Record<string, string>;
-const featuredVideoPreviews = new Map<string, string>([
-  ['hw-v107', import.meta.env.DEV ? '/preview-media/home-hw-v107.mp4' : __STUDIO_PREVIEW_URLS__['home-hw-v107.mp4']],
+const compactCinemaPreviews = new Map<string, string>([
   ['sd-lilac-ethereal-fantasy-couture-portrait', import.meta.env.DEV ? '/preview-media/home-sd-lilac-ethereal-fantasy-couture-portrait.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-lilac-ethereal-fantasy-couture-portrait.mp4']],
   ['hf-alien-ice-moon-astronaut-giant-eye-below', import.meta.env.DEV ? '/preview-media/home-hf-alien-ice-moon-astronaut-giant-eye-below.mp4' : __STUDIO_PREVIEW_URLS__['home-hf-alien-ice-moon-astronaut-giant-eye-below.mp4']],
   ['sd-crimson-shades-editorial-fashion-film', import.meta.env.DEV ? '/preview-media/home-sd-crimson-shades-editorial-fashion-film.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-crimson-shades-editorial-fashion-film.mp4']],
-  ['hw-v097', import.meta.env.DEV ? '/preview-media/home-hw-v097.mp4' : __STUDIO_PREVIEW_URLS__['home-hw-v097.mp4']],
   ['hf-night-market-courier-animal-mask-thieves', import.meta.env.DEV ? '/preview-media/home-hf-night-market-courier-animal-mask-thieves.mp4' : __STUDIO_PREVIEW_URLS__['home-hf-night-market-courier-animal-mask-thieves.mp4']],
   ['cc-waves-crashing-freezing-into-snow', import.meta.env.DEV ? '/preview-media/home-cc-waves-crashing-freezing-into-snow.mp4' : __STUDIO_PREVIEW_URLS__['home-cc-waves-crashing-freezing-into-snow.mp4']],
   ['sd-4k-pixar-grade-fuzzy-monster-adventure', import.meta.env.DEV ? '/preview-media/home-sd-4k-pixar-grade-fuzzy-monster-adventure.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-4k-pixar-grade-fuzzy-monster-adventure.mp4']],
 ]);
 
-function videoRecommendations(videos: MediaTemplate[]) {
-  const picks = featuredVideoIds.flatMap<MediaTemplate>(id => {
-    const entry = HOME_FEATURED_HAPPYWAN_VIDEOS.find(item => item.id === id);
-    if (!entry) return videos.find(item => item.cinemaTemplate?.id === id) ?? [];
-    return {
-      id, title: entry.title, poster: entry.poster, prompt: entry.prompt,
-      subtitle: [MODEL_HUB_LATEST_MODELS.happywan],
-      community: {
-        hubId: 'happywan', aspectRatio: entry.aspectRatio,
-        video: entry.video, durationSec: entry.durationSec,
-      },
+type MediaTemplate = HomeCommunityMediaTemplate;
+type HomeCommunityMediaModule = typeof import('./homeCommunityMedia');
+
+let communityMediaModulePromise: Promise<HomeCommunityMediaModule> | null = null;
+function loadHomeCommunityMediaModule(): Promise<HomeCommunityMediaModule> {
+  if (!communityMediaModulePromise) {
+    communityMediaModulePromise = import('./homeCommunityMedia').catch(error => {
+      communityMediaModulePromise = null;
+      throw error;
+    });
+  }
+  return communityMediaModulePromise;
+}
+
+function dedupeById<T extends { id: string }>(items: readonly T[]): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+/**
+ * Keep the live weekly rotation slot synchronized across Monday 00:00 UTC boundaries
+ * while the Create home view remains mounted (e.g. desktop keep-alive tabs).
+ */
+function useWeeklyRotationSlot(active: boolean, override?: number): number {
+  const [liveSlot, setLiveSlot] = useState(() => getHomeRotationSlot());
+
+  useEffect(() => {
+    if (override !== undefined || !active) return;
+    let timerId: number | null = null;
+    const syncAndSchedule = () => {
+      const now = Date.now();
+      setLiveSlot(getHomeRotationSlot(now));
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(syncAndSchedule, msUntilNextHomeRotation(now));
     };
-  });
-  // Backfill missing picks in catalog order.
-  if (picks.length === featuredVideoIds.length) return picks;
-  return [...picks, ...videos.filter(item => !picks.includes(item))].slice(0, featuredVideoIds.length);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncAndSchedule();
+    };
+    syncAndSchedule();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [active, override]);
+
+  return override ?? liveSlot;
 }
 
 type GalleryProps = {
   active: boolean;
+  /** Optional weekly rotation slot override for deterministic previews and tests. */
+  rotationSlot?: number;
   onOpenGame: (id: string) => void;
   onOpenProject: (id: string) => void;
   onNavigate: (target: StudioDestination, draft: AssetDraft) => void;
@@ -196,10 +188,12 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
   const badge = item.subtitle[0];
   const cinema = item.cinemaTemplate;
   const community = item.community;
-  const video = cinema?.video ?? community?.video;
-  const poster = featuredPosters.get(item.id) ?? item.poster;
-  const preview = featuredVideoPreviews.get(cinema?.id ?? item.id);
-  const near = useNearViewport(card, active && Boolean(video) && playing, {
+  const clip = cinema?.video ?? community?.video;
+  const compactCinemaPreview = cinema?.id ? compactCinemaPreviews.get(cinema.id) : undefined;
+  const hoverVideo = item.previewVideo ?? compactCinemaPreview ?? cinema?.video;
+  const hoverFallback = compactCinemaPreview && cinema?.video ? cinema.video : undefined;
+  const poster = item.poster;
+  const near = useNearViewport(card, active && Boolean(hoverVideo) && playing, {
     rootSelector: '.om-sa-messages',
     rootMargin: '0px',
   });
@@ -253,17 +247,17 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
       source: community && { hubId: community.hubId, templateId: item.id, initialPrompt: prompt, promptEdited: false },
       shotPreferences: community ? { aspect: aspectRatioLabel(community.aspectRatio), duration: community.durationSec }
         : cinema && { aspect: cinema.aspect, duration: cinema.duration },
-      guideExample: { title, prompt, poster: item.referenceImage?.url ?? item.poster, posterAspect: community?.aspectRatio, clip: video },
+      guideExample: { title, prompt, poster: item.referenceImage?.url ?? item.poster, posterAspect: community?.aspectRatio, clip },
     });
   };
-  const showVideo = Boolean(active && playing && video && !reducedMotion && pageVisible && near);
+  const showVideo = Boolean(active && playing && hoverVideo && !reducedMotion && pageVisible && near);
   return (
     <Button
       ref={setCard}
       variant="plain" type="button" className="om-home-template-card om-hub-showcase-card"
       aria-label={`${remix} · ${title}`}
       onPointerEnter={event => {
-        if (event.pointerType !== 'mouse' || !video || !active) return;
+        if (event.pointerType !== 'mouse' || !hoverVideo || !active) return;
         cancelHover();
         hoverTimerRef.current = setTimeout(() => {
           hoverTimerRef.current = null;
@@ -272,7 +266,7 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
       }}
       onPointerLeave={stopPlayback}
       onFocus={() => {
-        if (!video || !active) return;
+        if (!hoverVideo || !active) return;
         cancelHover();
         setPlaying(true);
       }}
@@ -286,8 +280,8 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
         {showVideo && (
           <AssetHoverVideo
             className="om-hub-showcase-video"
-            src={preview ?? video!}
-            fallback={preview && <AssetHoverVideo className="om-hub-showcase-video" src={video!} />}
+            src={hoverVideo!}
+            fallback={hoverFallback ? <AssetHoverVideo className="om-hub-showcase-video" src={hoverFallback} /> : undefined}
           />
         )}
         {badge && <span className="om-hub-showcase-model-tag">{t(badge)}</span>}
@@ -327,12 +321,13 @@ type Group = {
   loadMore?: () => void;
 };
 
-function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: GalleryProps,
+function useTemplateGroups({ active, rotationSlot, onOpenGame, onOpenProject, onNavigate }: GalleryProps,
   enabled: boolean, filter: Filter, query: string, limit: number) {
   const { t, locale } = useI18n();
   const cloud = useCloudDisklessMode();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const effectiveRotationSlot = useWeeklyRotationSlot(active, rotationSlot);
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
   const games = useGameGallery(enabled && gamesEnabled && cloud && browseGames, 'all', query, 'relevance', locale);
   const [localGames, setLocalGames] = useState<GameCard[]>(bundledGames);
@@ -343,6 +338,9 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const [designs, setDesigns] = useState<DesignTemplateSummary[] | null>(null);
   const [designError, setDesignError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [communityModule, setCommunityModule] = useState<HomeCommunityMediaModule | null>(null);
+  const [communityError, setCommunityError] = useState(false);
+  const [communityAttempt, setCommunityAttempt] = useState(0);
 
   useEffect(() => {
     if (!enabled || !gamesEnabled || cloud || !browseGames) return;
@@ -363,14 +361,40 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
     return () => { disposed = true; };
   }, [enabled, designEnabled, designs, attempt]);
 
+  useEffect(() => {
+    if (!enabled || communityModule) return;
+    let disposed = false;
+    setCommunityError(false);
+    void loadHomeCommunityMediaModule().then(mod => {
+      if (!disposed) setCommunityModule(mod);
+    }).catch(() => { if (!disposed) setCommunityError(true); });
+    return () => { disposed = true; };
+  }, [enabled, communityModule, communityAttempt]);
+
+  const spotlightGames = useMemo(
+    () => selectHomeSpotlightGames(bundledGames, communityGames, locale, { rotationSlot: effectiveRotationSlot }),
+    [locale, effectiveRotationSlot],
+  );
+
+  const communitySpotlights = useMemo(
+    () => communityModule?.buildHomeCommunitySpotlights(locale === 'zh-CN', effectiveRotationSlot) ?? null,
+    [communityModule, locale, effectiveRotationSlot],
+  );
+
   const media = useMemo(() => {
-    const video = buildCinemaCardsByCategory('all-media', locale === 'zh-CN', 'motion');
+    const isZh = locale === 'zh-CN';
+    const baseImage = buildImageCardsByCategory('all-image', isZh);
+    const baseVideo = buildCinemaCardsByCategory('all-media', isZh, 'motion');
+    const featuredImage = communitySpotlights?.images ?? [];
+    const featuredVideo = communitySpotlights?.videos ?? [];
     return {
-      image: [...imageRecommendations(locale === 'zh-CN'), ...buildImageCardsByCategory('all-image', locale === 'zh-CN')],
-      video,
-      featuredVideo: videoRecommendations(video),
+      featuredImage,
+      image: dedupeById<MediaTemplate>([...featuredImage, ...baseImage]),
+      featuredVideo,
+      video: baseVideo,
+      searchableVideo: dedupeById<MediaTemplate>([...featuredVideo, ...baseVideo]),
     };
-  }, [locale]);
+  }, [locale, communitySpotlights]);
 
   const available = categories.filter(({ id }) => id === 'game' ? gamesEnabled
     : id === 'motion' || id === 'image' || id === 'video' || designEnabled);
@@ -380,7 +404,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const list = !browseGames ? featuredGames : cloud ? games.page.games
+      const list = !browseGames ? spotlightGames : cloud ? games.page.games
         : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
             matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
@@ -398,10 +422,18 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       };
     }
     if (id === 'image' || id === 'video') {
-      const list = needle ? media[id].filter(item => matches(t(item.title), ...item.subtitle.map(label => t(label))))
-        : id === 'video' && filter === 'recommended' ? media.featuredVideo : media[id];
+      const needsCommunity = filter === 'recommended' && !needle;
+      const communityPending = (needsCommunity || Boolean(needle)) && !communitySpotlights && !communityError;
+      const source = needle
+        ? (id === 'video' ? media.searchableVideo : media.image)
+        : needsCommunity
+          ? (id === 'image' ? media.featuredImage : media.featuredVideo)
+          : (id === 'image' ? media.image : media.video);
+      const list = needle ? source.filter(item => matches(t(item.title), ...item.subtitle.map(label => t(label)))) : source;
       return {
         count: list.length,
+        pending: communityPending,
+        retry: needsCommunity && communityError ? () => setCommunityAttempt(n => n + 1) : undefined,
         grid: <div className="om-home-template-grid">
           {list.slice(0, size).map((item, index) => <PromptCard key={item.id} active={active} item={item} kind={id} position={index + 1} onNavigate={onNavigate} />)}
         </div>,

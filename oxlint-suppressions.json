@@ -11480,11 +11480,6 @@
       "count": 1
     }
   },
-  "studio/src/super-agent/homeFeaturedMedia.ts": {
-    "od/no-cjk-literal": {
-      "count": 4
-    }
-  },
   "studio/src/super-agent/launchHost.ts": {
     "od/no-api-path-literal": {
       "count": 1
