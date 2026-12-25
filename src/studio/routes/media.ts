@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { AuthContext } from '../../contracts/auth.ts';
@@ -16,6 +16,7 @@ import {
   buildVideoSpriteJobId,
   buildWaveformPeaksJobId,
 } from '../../infra/queues.ts';
+import { createLogger } from '../../infra/logger.ts';
 import { jobChannel } from '../../infra/redis.ts';
 import {
   assertTenantScopedKey,
@@ -598,14 +599,22 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
     const jobId = c.req.param('jobId');
     if (!isUuid(jobId)) return c.notFound();
 
-    const rows = await deps.db
-      .select()
-      .from(jobs)
-      .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId)));
-    const job = rows[0];
+    const readJob = async () => {
+      const rows = await deps.db
+        .select({
+          id: jobs.id, state: jobs.state, stage: jobs.stage, progress: jobs.progress,
+          resultJson: jobs.resultJson, errorMessage: jobs.errorMessage,
+        })
+        .from(jobs)
+        .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), isNull(jobs.deletedAt)));
+      return rows[0];
+    };
+    const job = await readJob();
     if (!job) return c.notFound();
 
     return streamSSE(c, async (stream) => {
+      const request = c.req.raw.signal;
+      if (request.aborted || stream.aborted) return;
       await stream.writeSSE({
         event: 'progress',
         data: JSON.stringify({
@@ -618,7 +627,9 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         }),
       });
 
+      // Hono does not replay an abort that occurred while the first frame was written.
       if (
+        stream.aborted || request.aborted ||
         job.state === 'completed' ||
         job.state === 'failed' ||
         job.state === 'cancelled' ||
@@ -628,17 +639,18 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
       }
 
       let done = false;
-      let resolveDone: (() => void) | null = null;
-      const donePromise = new Promise<void>((resolve) => {
-        resolveDone = resolve;
-      });
-
-      const unsubscribe = await deps.eventBus.subscribe(jobChannel(jobId), (payload) => {
+      let checking = false;
+      const { promise: donePromise, resolve } = Promise.withResolvers<void>();
+      const finish = () => { done = true; resolve(); };
+      const subscription = new AbortController();
+      stream.onAbort(finish);
+      request.addEventListener('abort', finish, { once: true });
+      const send = async (evt: Partial<JobProgressEvent>) => {
         if (done || stream.aborted) return;
-        const evt = payload as Partial<JobProgressEvent>;
-        if (evt.workspaceId && evt.workspaceId !== auth.workspaceId) return;
-        void stream
-          .writeSSE({
+        const terminal = evt.state === 'completed' || evt.state === 'failed' || evt.state === 'cancelled';
+        if (terminal) done = true;
+        try {
+          await stream.writeSSE({
             event: 'progress',
             data: JSON.stringify({
               jobId,
@@ -648,29 +660,64 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
               result: evt.resultJson ?? null,
               error: evt.errorMessage ?? null,
             }),
-          })
-          .catch(() => {});
-        if (evt.state === 'completed' || evt.state === 'failed' || evt.state === 'cancelled') {
-          done = true;
-          resolveDone?.();
+          });
+        } finally {
+          if (terminal) resolve();
         }
-      });
+      };
 
+      // A lost final publication otherwise leaves a healthy HTTP stream open indefinitely.
+      const recheck = async () => {
+        checking = true;
+        try {
+          const latest = await readJob();
+          if (done || stream.aborted) return;
+          if (!latest) return finish();
+          if (latest.state === 'completed' || latest.state === 'failed' || latest.state === 'cancelled') {
+            await send({
+              state: latest.state, stage: latest.stage ?? undefined, progress: Number(latest.progress ?? 0),
+              resultJson: latest.resultJson ?? undefined, errorMessage: latest.errorMessage ?? undefined,
+            });
+          }
+        } catch {
+          if (!done) createLogger().warn('Media progress recheck failed. Retrying at the next heartbeat.');
+        } finally {
+          checking = false;
+        }
+      };
       const keepalive = setInterval(() => {
         if (done || stream.aborted) return;
-        void stream.write(': keepalive\n\n').catch(() => {});
+        void stream.write(': keepalive\n\n').catch(finish);
+        if (!checking) void recheck();
       }, 20_000);
 
-      stream.onAbort(() => {
-        done = true;
-        resolveDone?.();
-      });
-
+      // Subscription can stall during a reconnect. Neither recovery nor HTTP cleanup
+      // should wait for its acknowledgement. Release a late subscription as well.
+      const bus = deps.eventBus;
+      const listen = async () => {
+        if (!bus) return;
+        try {
+          const unsubscribe = await bus.subscribe(jobChannel(jobId), payload => {
+            const evt = payload as Partial<Omit<JobProgressEvent, 'state'>> & {
+              state?: JobProgressEvent['state'] | 'deleted';
+            };
+            if (!evt || evt.workspaceId !== auth.workspaceId || evt.jobId !== jobId) return;
+            if (evt.state === 'deleted') return finish();
+            void send({ ...evt, state: evt.state }).catch(finish);
+          }, subscription.signal);
+          await donePromise;
+          await unsubscribe().catch(() => {});
+        } catch {
+          if (!done) createLogger().warn('Media progress subscription failed. Using heartbeat checks.');
+        }
+      };
+      void listen();
       try {
         await donePromise;
       } finally {
         clearInterval(keepalive);
-        await unsubscribe().catch(() => {});
+        request.removeEventListener('abort', finish);
+        subscription.abort();
       }
     });
   });

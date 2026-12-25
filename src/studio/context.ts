@@ -37,6 +37,7 @@ export interface StudioEventBusPort extends EventBusPort {
   subscribe(
     channel: string,
     listener: (payload: unknown, channel: string) => void,
+    signal?: AbortSignal,
   ): Promise<() => Promise<void>>;
   getRenderWorkersHealth(maxAgeMs?: number): Promise<RenderWorkerHealth[]>;
 }
