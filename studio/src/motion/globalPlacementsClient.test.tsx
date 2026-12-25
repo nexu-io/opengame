@@ -19,6 +19,7 @@ import {
   resolvePrismDeliveryEnv,
   sanitizePlacementHtml,
 } from './globalPlacementsClient';
+import { resetTrackingV2ForTests, setTrackingV2Enabled } from './trackingV2';
 import { PlacementShadowHtml } from './PlacementShadowHtml';
 
 const captureTracertSpy = vi.hoisted(() => vi.fn());
@@ -144,6 +145,127 @@ describe('opengame globalPlacementsClient', () => {
       'opengame',
     );
     expect(ov?.links.go.href).toBe('https://open-design.ai/pricing/');
+  });
+
+  const clickIds = { gclid: 'g_1', gbraid: 'b_1', wbraid: 'w_1', twclid: 't_1', fbclid: 'f_1' };
+  const consent = (record: object) => 'od_consent=' + encodeURIComponent(JSON.stringify(record));
+  const placement = (path: string, cookieHeader = '', hosted = false) => new URL(mergeAttributedPlacementHref(path, {
+    currentUrl: 'https://app.example.com/explore?utm_source=google&' + new URLSearchParams(clickIds),
+    fallbackAttributedUrl: hosted ? '/auth/upgrade-handoff?targetPath=/ja/pricing&gbraid=stale&requireAuth=1' : undefined,
+    defaultQuery: { twclid: 'default' }, cookieHeader,
+  }));
+
+  it.each(['/plans', '/blog', 'https://partner.example.org/landing', 'https://partner.example.org/pricing'])(
+    'preserves click IDs on %s without an opt-out, including hosted links', (path) => {
+      for (const hosted of [false, true]) {
+        const url = placement(path + '?gclid=cms', '', hosted);
+        expect(url.searchParams.get('utm_source')).toBe('google');
+        if (hosted && path === '/plans') {
+          expect(url.pathname).toBe('/auth/upgrade-handoff');
+          expect(url.searchParams.get('targetPath')).toBe('/plans');
+          expect(url.searchParams.get('requireAuth')).toBe('1');
+        }
+        for (const [key, value] of Object.entries(clickIds)) expect(url.searchParams.get(key)).toBe(value);
+      }
+    },
+  );
+
+  it.each([
+    ['DNT', { doNotTrack: '1' }, ''],
+    ['GPC', { globalPrivacyControl: true }, ''],
+    ['ads opt-out', {}, 'od_ads_opt_out=1'],
+    ['ads denied', {}, 'od_ads_consent=denied'],
+    ['consent denied', {}, 'od_consent=%7B%22ads%22%3Afalse%7D'],
+    ['numeric denial', {}, consent({ ads: 0 })],
+    ['string denial', {}, consent({ marketing: 'false' })],
+    ['uppercase denial', {}, consent({ ad_user_data: 'DENIED' })],
+    ['purpose denial', {}, consent({ purposes: { ads: false } })],
+    ['malformed consent', {}, 'od_consent=%'],
+  ] as const)('removes placement click IDs after CMS and fallback merging under %s', (_, signal, cookies) => {
+    vi.stubGlobal('navigator', signal);
+    for (const path of ['/plans', '/blog', 'https://partner.example.org/landing', '/ja/pricing/']) {
+      for (const hosted of [false, true]) {
+        const url = placement(path + '?gclid=cms', cookies, hosted);
+        expect(url.searchParams.get('utm_source')).toBe('google');
+        for (const key of Object.keys(clickIds)) expect(url.searchParams.has(key)).toBe(false);
+      }
+    }
+  });
+
+  it('filters an opted-out fallback even without a usable CMS URL', () => {
+    for (const raw of ['', 'https://[']) {
+      const url = new URL(mergeAttributedPlacementHref(raw, {
+        fallbackAttributedUrl: 'https://app.example.com/blog?gclid=fallback&utm_source=studio',
+        cookieHeader: 'od_ads_opt_out=1',
+      }));
+      expect(url.searchParams.has('gclid')).toBe(false);
+      expect(url.searchParams.get('utm_source')).toBe('studio');
+    }
+  });
+
+  it.each([
+    ['?utm_source=a&gclid=example', '/foo/bar?utm_source=a'],
+    ['pricing?gclid=example', '/foo/pricing'],
+  ])('resolves an opted-out relative fallback %s against the current page', (fallbackAttributedUrl, expected) => {
+    const currentUrl = 'https://app.example.com/foo/bar';
+    for (const raw of ['', 'https://[']) {
+      const options = { currentUrl, fallbackAttributedUrl };
+      expect(mergeAttributedPlacementHref(raw, options)).toBe(fallbackAttributedUrl);
+      const href = mergeAttributedPlacementHref(raw, { ...options, cookieHeader: 'od_ads_opt_out=1' });
+      expect(new URL(href, currentUrl).href).toBe(new URL(expected, currentUrl).href);
+    }
+  });
+
+  it.each([
+    ['click', 'studio'], ['auxclick', 'studio'], ['click', 'cookie'], ['auxclick', 'cookie'],
+  ])('rechecks a mounted link on %s after a %s opt-out', (type, signal) => {
+    const onLinkClick = vi.fn((_: unknown, event: MouseEvent) => event.preventDefault());
+    window.history.replaceState({}, '', '/explore?utm_source=google&' + new URLSearchParams(clickIds));
+    try {
+      act(() => root.render(<PlacementShadowHtml html='<a href="/pricing">Go</a>' onLinkClick={onLinkClick} />));
+      const anchor = host.firstElementChild!.shadowRoot!.querySelector('a')!;
+      for (const key of Object.keys(clickIds)) expect(new URL(anchor.href).searchParams.has(key)).toBe(true);
+      if (signal === 'studio') setTrackingV2Enabled(false);
+      else document.cookie = 'od_ads_consent=denied; Path=/';
+      anchor.dispatchEvent(new MouseEvent(type, { button: type === 'click' ? 0 : 1, cancelable: true, bubbles: true }));
+      const expected = new URL('/pricing?utm_source=google', window.location.href).href;
+      expect(anchor.href).toBe(expected);
+      expect(onLinkClick).toHaveBeenCalledWith(expect.objectContaining({ href: expected }), expect.anything());
+      expect(captureTracertSpy).toHaveBeenCalledWith('element_click', expect.objectContaining({ href: expected }), expect.anything());
+    } finally {
+      resetTrackingV2ForTests();
+      document.cookie = 'od_ads_consent=; Max-Age=0; Path=/';
+    }
+  });
+
+  it('canonicalizes public pricing links and strips click IDs after merging when tracking is denied', () => {
+    const href = 'https://open-design.ai/ja/pricing?gclid=cms#compare';
+    const allowed = placement(href);
+    const denied = placement(href, 'od_ads_opt_out=1');
+    for (const url of [allowed, denied]) {
+      expect(url.pathname).toBe('/ja/pricing/');
+      expect(url.hash).toBe('#compare');
+      expect(url.searchParams.get('utm_source')).toBe('google');
+    }
+    for (const [key, value] of Object.entries(clickIds)) {
+      expect(allowed.searchParams.get(key)).toBe(value);
+      expect(denied.searchParams.has(key)).toBe(false);
+    }
+  });
+
+  it('respects a Studio opt-out while preserving permitted pricing attribution', () => {
+    try {
+      for (const hosted of [false, true]) {
+        setTrackingV2Enabled(true);
+        const allowed = placement('/ja/pricing/', '', hosted);
+        for (const [key, value] of Object.entries(clickIds)) expect(allowed.searchParams.get(key)).toBe(value);
+        setTrackingV2Enabled(false);
+        const denied = placement('/ja/pricing/', '', hosted);
+        for (const key of Object.keys(clickIds)) expect(denied.searchParams.has(key)).toBe(false);
+      }
+    } finally {
+      resetTrackingV2ForTests();
+    }
   });
 
   it('preserves inbound UTM/gclid over CMS defaultQuery and fixed href while retaining Studio handoff params', () => {

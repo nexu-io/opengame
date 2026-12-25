@@ -6,6 +6,7 @@ import {
   type OverrideLink,
   type PlacementTracking,
 } from './globalPlacementsClient';
+import { filterPlacementClickIds } from './placementClickIds';
 import { captureTracertEvent } from './tracertClient';
 
 export interface PlacementShadowLinkActivation {
@@ -120,7 +121,9 @@ export function PlacementShadowHtml({
         'cta';
 
       const handleActivate = (event: MouseEvent) => {
-        const currentHref = anchor.getAttribute('href') ?? '';
+        const renderedHref = anchor.getAttribute('href') ?? '';
+        const currentHref = filterPlacementClickIds(renderedHref, document.baseURI, document.cookie);
+        if (currentHref !== renderedHref) anchor.setAttribute('href', currentHref);
         void captureTracertEvent(
           'element_click',
           {

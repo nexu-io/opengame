@@ -250,6 +250,8 @@ function isBrowserDnt(): boolean {
   }
 }
 
+export const isTrackingV2OptedOut = () => isBrowserDnt() || userOptedOut;
+
 function readCookie(name: string): string | undefined {
   if (typeof document === 'undefined') return undefined;
   try {
@@ -522,7 +524,7 @@ export function captureV2AttributionFromLocation(
     return undefined;
   };
 
-  const suppressed = isBrowserDnt() || userOptedOut;
+  const suppressed = isTrackingV2OptedOut();
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : undefined;
   const internalHosts = [
     'open-design.ai',
@@ -662,8 +664,7 @@ export function appendV2AuthHandoffParams(
   },
 ): void {
   params.set('surface', 'cloud_web');
-  const suppressed = Boolean(options?.suppressDeviceId) || isBrowserDnt() || userOptedOut;
-  if (suppressed) {
+  if (options?.suppressDeviceId || isTrackingV2OptedOut()) {
     // The same-origin login route would otherwise recover a stale device cookie.
     params.set('tracking', 'off');
     return;
@@ -764,10 +765,9 @@ export function buildV2RequestHeaders(options?: {
   const headers: Record<string, string> = {
     [V2_HEADER_NAMES.surface]: 'cloud_web',
   };
-  const suppressed = isBrowserDnt() || userOptedOut;
   const deviceId =
     sanitizeV2Uuid(options?.deviceId) ??
-    (!suppressed && typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
+    (!isTrackingV2OptedOut() && typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
   if (deviceId) headers[V2_HEADER_NAMES.deviceId] = deviceId;
   const hookId = normalizeHookId(options?.hookId);
   if (hookId) headers[V2_HEADER_NAMES.hookId] = hookId;

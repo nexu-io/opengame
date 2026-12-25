@@ -93,7 +93,7 @@ import { recoverProjectTransactions } from './phase1-versions.ts';
 import { classifyRenderErrno, classifyRenderFailure } from './shared/render-failure.ts';
 import { exportSystemErrorCodes } from './tracking/tool-fields.ts';
 import { verifyExport } from './scripts/verify-export.ts';
-import { createAppTracking, closeTracking, saveTrackingPreference, trackingPreference, trackingLockReason, type OmTracking } from './shared/tracking.ts';
+import { createAppTracking, closeTracking, localTrackingConfig, saveTrackingPreference, trackingPreference, trackingLockReason, type OmTracking } from './shared/tracking.ts';
 import { flushCodexSessionTracking, syncActiveCodexThreads } from './shared/codex-session-tracking.ts';
 import { flushHostSessionTracking, syncActiveHostSessions } from './shared/host-session-tracking.ts';
 import { flushSuperAgentSessionTracking } from './shared/super-agent-session-tracking.ts';
@@ -1738,7 +1738,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const reason = trackingLockReason();
       return json(res, 200, { enabled: context.tracking?.enabled() ?? false, preference: trackingPreference(directory), locked: reason !== null, reason });
     }
-    if (motionRequest && url.pathname === '/api/tracking' && req.method === 'GET') return json(res, 200, { enabled: context.tracking?.enabled() ?? false });
+    if (motionRequest && url.pathname === '/api/tracking' && req.method === 'GET') return json(res, 200, localTrackingConfig((store.workspaceStore ?? store).directory, context.tracking));
     // Which app opened this page (codex, claude, ...). Only the closed host bucket is returned.
     if (motionRequest && url.pathname === '/api/launch-host' && req.method === 'GET') {
       return json(res, 200, { hostAgent: resolveTrackingHost(context, url.searchParams.get('context'))?.host_agent ?? null });

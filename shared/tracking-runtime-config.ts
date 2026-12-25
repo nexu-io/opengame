@@ -58,6 +58,7 @@ export interface BrowserTracertConfig {
 
 export interface BrowserTrackingRuntimeConfig {
   readonly enabled: boolean;
+  readonly userOptedOut?: boolean;
   readonly posthogEnabled: boolean;
   readonly allowlistEnabled: boolean;
   readonly locked: boolean;
@@ -314,6 +315,7 @@ export function parseTrackingRuntimeConfigResponse(
   if (!record.enabled) {
     return Object.freeze({
       enabled: false,
+      ...(record.userOptedOut === true ? { userOptedOut: true } : {}),
       posthogEnabled,
       allowlistEnabled: false,
       locked,

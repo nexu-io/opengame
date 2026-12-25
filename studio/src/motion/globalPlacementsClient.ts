@@ -8,6 +8,7 @@
  * - Allowlist HTML + inline CSS sanitizer for safe `open` Shadow DOM rendering.
  */
 import { useEffect, useState } from 'react';
+import { CLICK_ID_KEYS, filterPlacementClickIds } from './placementClickIds';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { canonicalPricingHref, LOCALIZED_PRICING_PREFIXES } from '../../../shared/pricing-locales';
 
@@ -184,11 +185,7 @@ const ATTRIBUTION_KEYS = [
   'utm_content',
   'utm_term',
   'ref',
-  'gclid',
-  'gbraid',
-  'wbraid',
-  'twclid',
-  'fbclid',
+  ...CLICK_ID_KEYS,
 ] as const;
 
 const OD_ATTR_SHORT_MAP: Record<string, string> = {
@@ -647,10 +644,11 @@ export function mergeAttributedPlacementHref(
   } = {},
 ): string {
   const trimmed = (rawHref ?? '').trim();
-  if (!trimmed) return options.fallbackAttributedUrl ?? '#';
   const currentUrl = options.currentUrl ?? (typeof window !== 'undefined' ? window.location.href : 'https://apps.open-design.ai/');
   const cookieHeader = options.cookieHeader ?? (typeof document !== 'undefined' ? document.cookie : '');
 
+  const fallback = () => filterPlacementClickIds(options.fallbackAttributedUrl ?? '#', currentUrl, cookieHeader);
+  if (!trimmed) return fallback();
   try {
     const base = new URL(currentUrl);
     const cmsTarget = new URL(trimmed, base.origin);
@@ -718,9 +716,9 @@ export function mergeAttributedPlacementHref(
       }
     }
 
-    return canonicalPricingHref(target);
+    return filterPlacementClickIds(canonicalPricingHref(target), currentUrl, cookieHeader);
   } catch {
-    return options.fallbackAttributedUrl ?? '#';
+    return fallback();
   }
 }
 

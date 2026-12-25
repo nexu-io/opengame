@@ -80,9 +80,21 @@ export function trackingLockReason() {
     ? 'environment' as const : null;
 }
 export function trackingLocked() { return trackingLockReason() !== null; }
+function readTrackingPreference(directory: string): boolean | undefined {
+  try {
+    const saved = JSON.parse(readFileSync(path.join(directory, 'tracking/preferences.json'), 'utf8'));
+    return typeof saved?.enabled === 'boolean' ? saved.enabled : undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? true : undefined;
+  }
+}
 export function trackingPreference(directory: string): boolean {
-  try { return JSON.parse(readFileSync(path.join(directory, 'tracking/preferences.json'), 'utf8')).enabled === true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+  return readTrackingPreference(directory) === true;
+}
+export function localTrackingConfig(directory: string, tracking?: OmTracking) {
+  const enabled = tracking?.enabled() ?? false;
+  // An absent sink or unreadable preference can disable telemetry without an explicit opt-out.
+  return !enabled && readTrackingPreference(directory) === false ? { enabled, userOptedOut: true } : { enabled };
 }
 export function telemetryEnabledFor(directory: string, tracking?: OmTracking): boolean {
   if (trackingLocked() || !trackingPreference(directory)) return false;
