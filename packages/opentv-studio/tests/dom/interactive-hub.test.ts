@@ -197,3 +197,34 @@ it('OPEND-9126: ExportJobActions queries cloud stitch status route instead of un
   expect(urls.every(u => !/\/jobs\/otvc85-fixture/.test(u))).toBe(true);
   expect(urls.some(u => u.includes('/projects/fixture/canvases/c1/stitch/otvc85-fixture'))).toBe(true);
 });
+
+it('OPEND-9126: reloaded editor-targeted cloud stitch row retains kind=stitch through workflowJob and queries stitch route', async () => {
+  const { workflowJob } = await import('../../web/src/api/cloudJobs');
+  switchWorkspace('ws-cloud-reload');
+  const urls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    return new Response(JSON.stringify({
+      job: { id: 'ed-stitch-9126', projectId: 'fixture', canvasId: 'c1', nodeId: 'editor-node-1', kind: 'stitch', status: 'error', progress: 0 },
+      result: { exportOptions: { nodeId: 'editor-node-1' } },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }));
+  const reloadedJob = workflowJob({
+    id: 'ed-stitch-9126',
+    projectId: 'fixture',
+    canvasId: 'c1',
+    nodeId: 'editor-node-1',
+    kind: 'stitch',
+    status: 'failed',
+    upstreamTaskId: 'media:ed-stitch-9126',
+    createdAt: '2026-12-25T04:00:00.000Z',
+  });
+  expect(reloadedJob.kind).toBe('stitch');
+  expect(reloadedJob.nodeId).toBe('editor-node-1');
+  await act(async () => {
+    root.render(createElement(ExportJobActions, { job: reloadedJob }));
+  });
+  expect(urls.some(u => u.includes('/projects/fixture/canvases/c1/stitch/ed-stitch-9126'))).toBe(true);
+  expect(urls.every(u => !/\/jobs\/ed-stitch-9126/.test(u))).toBe(true);
+});
