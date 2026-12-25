@@ -945,6 +945,7 @@ export function SuperAgentWorkspace({
   const [permissionMode, setPermissionMode] = useState<SuperAgentPermissionMode>(() => savedPermissionMode());
   const [followUpBehavior] = useFollowUpBehavior();
   const isCloudMode = useCloudDisklessMode();
+  const effectivePermissionMode: SuperAgentPermissionMode = (isCloudMode || selection.runtimeId === PILOT_RUNTIME_ID) ? 'auto' : permissionMode;
 
   const [narrowWindow, setNarrow] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -2046,7 +2047,7 @@ export function SuperAgentWorkspace({
       ...(runtimeId ? { runtimeId } : {}),
       engine,
       model: createModel,
-      permissionMode: init?.permissionMode ?? permissionMode,
+      permissionMode: init?.permissionMode ?? ((isCloudMode || runtimeId === PILOT_RUNTIME_ID) ? 'auto' : permissionMode),
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
       ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
@@ -2065,7 +2066,7 @@ export function SuperAgentWorkspace({
     markMaterializedInPlace(conversation.id);
     onChatIdChange(conversation.id, true);
     return conversation;
-  }, [selection.runtimeId, selection.engine, turnModel, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
+  }, [selection.runtimeId, selection.engine, turnModel, permissionMode, isCloudMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
 
   const applyPendingHandoff = useCallback(() => {
     if (!active) return;
@@ -2167,13 +2168,13 @@ export function SuperAgentWorkspace({
 
     if (payload.initialArtifact) {
       const intent = modeChatIntent(payload.mode);
-      const effectivePermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
+      const effectiveHandoffPermissionMode = tightenHandoffPermissionMode(effectivePermissionMode, payload.permissionMode);
       const isTvHandoff = mountOptimisticTvArtifact(payload.initialArtifact);
       if (isTvHandoff) setOpeningTvCompanion(true);
       void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
-        permissionMode: effectivePermissionMode,
+        permissionMode: effectiveHandoffPermissionMode,
         initialArtifact: payload.initialArtifact,
         ...(payload.interactionTrack ? { interactionTrack: payload.interactionTrack } : {}),
         ...(payload.supportsChoiceCard !== undefined ? { supportsChoiceCard: payload.supportsChoiceCard } : {}),
@@ -2451,7 +2452,7 @@ export function SuperAgentWorkspace({
         engine: meta?.engine ?? selection.engine,
         model: meta?.model ?? (meta?.engine && meta.engine !== selection.engine ? 'default' : turnModel),
         reasoning: meta?.engine && meta.engine !== selection.engine ? 'default' : selection.reasoning,
-        permissionMode,
+        permissionMode: effectivePermissionMode,
         attachments: outgoingAttachments,
         ...(meta?.interactionTrack ? { interactionTrack: meta.interactionTrack } : {}),
         ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
@@ -2600,7 +2601,7 @@ export function SuperAgentWorkspace({
         engine: selection.engine,
         ...(selection.runtimeId === PILOT_RUNTIME_ID ? {} : { model: selection.model }),
         reasoning: selection.reasoning,
-        permissionMode,
+        permissionMode: effectivePermissionMode,
       });
       applyChatSnapshot(res.conversation, false, 'http-patch');
       showToast(t('Queued message updated'), 'info', 'feedback');
@@ -4180,7 +4181,7 @@ export function SuperAgentWorkspace({
         if (!stillViewing()) return;
         const { conversation } = await createSuperAgentChat({
           engine: selection.engine, model: requestedCreateModel,
-          runtimeId: selection.runtimeId, permissionMode, title, intent: 'game', initialArtifact: toGameArtifact(copy, title),
+          runtimeId: selection.runtimeId, permissionMode: effectivePermissionMode, title, intent: 'game', initialArtifact: toGameArtifact(copy, title),
           interactionTrack: 'direct', supportsChoiceCard: false,
           requestId: trialRemix.current.requestId,
         });
@@ -4239,7 +4240,7 @@ export function SuperAgentWorkspace({
         : [...prev, att].slice(0, 30),
     );
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
-  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, requestedCreateModel, selection.engine, selection.runtimeId, showToast, t]);
+  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, effectivePermissionMode, requestedCreateModel, selection.engine, selection.runtimeId, showToast, t]);
 
   const externalMirrorGame = useMemo(() => {
     if (cloud || chatId || !requestedMineGame || requestedMineGame.source !== 'mine') return null;
@@ -4290,7 +4291,7 @@ export function SuperAgentWorkspace({
         runtimeId: selection.runtimeId,
         engine: selection.engine,
         model: requestedCreateModel,
-        permissionMode,
+        permissionMode: effectivePermissionMode,
       });
       const created = res.conversation;
       setRequestedMineGame(null);
@@ -4308,20 +4309,7 @@ export function SuperAgentWorkspace({
     } finally {
       setTakingOverExternalGame(false);
     }
-  }, [
-    agentTasks,
-    applyChatSnapshot,
-    locale,
-    onChatIdChange,
-    permissionMode,
-    requestedCreateModel,
-    selection.engine,
-    selection.runtimeId,
-    showToast,
-    t,
-    cloud,
-    takingOverExternalGame,
-  ]);
+  }, [agentTasks, applyChatSnapshot, locale, onChatIdChange, effectivePermissionMode, requestedCreateModel, selection.engine, selection.runtimeId, showToast, t, cloud, takingOverExternalGame]);
 
   useEffect(() => {
     if (chatId || homeVisit) {
@@ -4558,7 +4546,7 @@ export function SuperAgentWorkspace({
       try {
         const intent = modeChatIntent(payload.mode);
         const reuse = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact)) ? activeChat : null;
-        const effectiveHandoffPermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
+        const effectiveHandoffPermissionMode = tightenHandoffPermissionMode(effectivePermissionMode, payload.permissionMode);
         const { requestId, handoffTrack, handoffSupportsChoiceCard, turn } = buildAutoSendTurnPayload({
           payload, handoffAttachments, reuse, existingChatId, selection, turnModel, permissionMode: effectiveHandoffPermissionMode,
         });
@@ -4605,7 +4593,7 @@ export function SuperAgentWorkspace({
     active, chatId, loadFailed, pendingAutoSend, sending, agentsLoaded, agentDir, agents,
     runtimesDir, runtimesError, agentStatus.ready, activeChat, conversations, launchHostAgent,
     availableRuntimes, selection.runtimeId, selection.engine, selection.model, selection.reasoning,
-    turnModel, permissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t,
+    turnModel, effectivePermissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t,
   ]);
 
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -5029,7 +5017,7 @@ export function SuperAgentWorkspace({
               'feedback',
             )}
             selection={selection}
-            permissionMode={permissionMode}
+            permissionMode={effectivePermissionMode}
             followUpBehavior={followUpBehavior}
             onBack={onBack}
             onChangeRequestedMode={onChangeRequestedMode && ((mode, designModule) => {
