@@ -19,7 +19,7 @@ Browse the [repository catalog](https://github.com/nexu-io/openmotion/tree/main/
 
 ## Presenter Tech · local template package
 
-[**Get Presenter Tech**](presenter-tech/README.md) for a landscape presenter-led film with metallic typography, motion cards and visual explanations. The local package includes editable source, parameters, fonts, sound recipes and its runner. [Download package](presenter-tech/presenter-tech.motion) · [Adaptation guide](presenter-tech/TEMPLATE.md) · [Motion Design](presenter-tech/MOTION_DESIGN.md).
+[**Get Presenter Tech**](presenter-tech/README.md) for a landscape presenter-led film with metallic typography, motion cards and visual explanations. The local package includes editable source, parameters, fonts, sound recipes and its runner. [Download package](https://releases.open-design.ai/open-game/media/sha256/533320d081c578cb824dfbc6ce9d4ae3eb1ca190d67ae7185b4a32b02e236255.motion) · [Adaptation guide](presenter-tech/TEMPLATE.md) · [Motion Design](presenter-tech/MOTION_DESIGN.md).
 
 Use the included runner through your Agent; this Library package is separate from the four Studio-native templates above. See its [verification record](presenter-tech/verification.json) for actual local checks and [acknowledgments](presenter-tech/NOTICE.md) for source and license terms.
 
