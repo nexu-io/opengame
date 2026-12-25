@@ -13,7 +13,7 @@
 - **Multi-channel feel:** Primary verbs trigger ≥ 3 proportional feedback channels (motion/hit-stop/shake/particles/flash/WebAudio).
 - **Art & asset authenticity:** Distinct figure-ground contrast (ground < obstacles < hero & focal signals). Prioritize real generated/imported assets for visual anchors (human/anime characters, portraits, key art, 3D hero/vehicles, music, voice) when models or local assets are available; keep procedural fallbacks crisp when unavailable or declined.
 - **Single tuning block & responsive controls:** Keep gameplay/feel tunables in one top-level `config` block. Support keyboard/mouse and touch (`≥ 48–56 px` targets, clean `390×844` layout).
-- **Verification hook contract:** Expose `window.__omGame = { getState, getStats, sendAction, runSelfTests }`. `getState()` returns `{ selfId, players: { [selfId]: { connected: true, x, z } }, phase, result }` with top-level `phase` in `'loading' | 'ready' | 'playing' | 'explore' | 'sandbox' | 'win' | 'loss'`. Use `runSelfTests()` to expose deterministic project-specific invariant checks.
+- **Verification hook contract:** Expose `window.__omGame = { getState, getStats, sendAction, runSelfTests }`. `getState()` returns `{ selfId, players: { [selfId]: { connected: true, x, z } }, phase, result }` with top-level `phase` in `'loading' | 'ready' | 'playing' | 'explore' | 'sandbox' | 'win' | 'loss'`. `result` is read by the playtest harness as a phase-like outcome, so keep it a string (`'win' | 'loss' | null`) and expose any structured game-over payload (score breakdown, outfit result) under a different key. Use `runSelfTests()` to expose deterministic project-specific invariant checks.
 
 ## 2. Starter Chassis & Runtime Freedom
 
