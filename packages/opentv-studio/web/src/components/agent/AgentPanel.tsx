@@ -65,6 +65,7 @@ import type {
 import { publicSkillTrackingId } from '@shared/skill-catalog';
 import { api } from '@/api/client';
 import { GenerationModelMentions } from './GenerationModelMentions';
+import { stripTrailingMentionTrigger } from '../home/superAgentHandoff';
 import { ComposerAttachmentTray, FileKindIcon } from '@/components/common/ComposerAttachmentTray';
 import {
   AGENT_INLINE_COMPOSER_POPOVERS,
@@ -1155,7 +1156,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
       prev.some((m) => m.kind === item.kind && m.id === item.id) ? prev : [...prev, item],
     );
     if (item.kind === 'model') {
-      setInput((prev) => (prev.endsWith('@') ? prev.slice(0, -1) : prev));
+      setInput(stripTrailingMentionTrigger);
     } else {
       const token = item.kind === 'file' ? `@file:${item.label} ` : `${item.value} `;
       setInput((prev) =>

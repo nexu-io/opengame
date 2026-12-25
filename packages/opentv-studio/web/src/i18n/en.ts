@@ -171,6 +171,7 @@ export const en = {
     adaptHistoryPrompt: 'List the short drama adaptations in this workspace so I can continue a previous project.',
     adaptOneVideo: 'Keep only one source video to adapt.',
     adaptScriptLabel: 'Source script',
+    preferredModelsLabel: 'Preferred generation models',
     adaptSend: 'Send to Super Agent',
     adaptDirection: 'How would you like to adapt it?',
     adaptPlaceholder: 'Add a video, link or script and describe your adaptation…',

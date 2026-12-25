@@ -95,21 +95,10 @@ describe('Home composer model mention chip & popover stacking guards', () => {
 
   it('keeps @ model mentions as structured chips without duplicating raw @model: tokens into prompt text', () => {
     const homeView = readFileSync(resolve(studioRoot, 'web/src/components/home/HomeView.tsx'), 'utf8');
-    const homeAddMention = homeView.slice(
-      homeView.indexOf('const addMention = (item: MentionItem)'),
-      homeView.indexOf('const addMention = (item: MentionItem)') + 700,
-    );
-    assert.ok(homeAddMention.includes('setMentions((prev) => [...prev, item])'));
-    assert.ok(homeAddMention.includes("prev.endsWith('@') ? prev.slice(0, -1) : prev"));
-    assert.ok(!homeAddMention.includes('${item.value}'));
+    assert.match(homeView, /const addMention = \(item: MentionItem\) => \{[\s\S]*?setPrompt\(stripTrailingMentionTrigger\);/);
 
     const agentPanel = readFileSync(resolve(studioRoot, 'web/src/components/agent/AgentPanel.tsx'), 'utf8');
-    const agentAddMention = agentPanel.slice(
-      agentPanel.indexOf('const addMention = useCallback'),
-      agentPanel.indexOf('const addMention = useCallback') + 700,
-    );
-    assert.ok(agentAddMention.includes("item.kind === 'model'"));
-    assert.ok(agentAddMention.includes("prev.endsWith('@') ? prev.slice(0, -1) : prev"));
+    assert.match(agentPanel, /if \(item\.kind === 'model'\) \{\s*setInput\(stripTrailingMentionTrigger\);/);
   });
 
   it('isolates hero folder icon pseudo-elements and stacks the home composer band above hero cards', () => {

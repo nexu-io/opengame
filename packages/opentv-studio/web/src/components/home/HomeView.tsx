@@ -7,7 +7,7 @@ import { isApiMounted } from '../../api/transport';
 import { remakeApi, remakeErrorMessage } from '../../api/remake';
 import { cloudEnabled, isCloud } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
-import { launchCloudPrompt } from './cloudLaunch';
+import { appendCloudMentionContext, launchCloudPrompt, stripTrailingMentionTrigger } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -470,7 +470,7 @@ export function HomeView() {
     if (!mentions.some((m) => m.kind === item.kind && m.id === item.id)) {
       setMentions((prev) => [...prev, item]);
     }
-    setPrompt((prev) => (prev.endsWith('@') ? prev.slice(0, -1) : prev));
+    setPrompt(stripTrailingMentionTrigger);
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
@@ -723,21 +723,10 @@ export function HomeView() {
         });
       }
       const baseCloudPrompt = chatAdaptation ? trimmedPrompt : effectivePrompt;
-      const mentionDirectives: string[] = [];
-      const modelMentions = mentions.filter((m) => m.kind === 'model');
-      if (modelMentions.length > 0) {
-        const list = modelMentions.map((m) => m.label).join(isZh ? '、' : ', ');
-        mentionDirectives.push(isZh ? `[偏好生成模型：${list}]` : `[Preferred generation models: ${list}]`);
-      }
-      const skillMentions = mentions.filter((m) => m.kind === 'skill');
-      if (skillMentions.length > 0) {
-        mentionDirectives.push(skillMentions.map((m) => m.value).join(' '));
-      }
-      const cloudPrompt = mentionDirectives.length > 0
-        ? `${mentionDirectives.join('\n')}\n${baseCloudPrompt}`.trim()
-        : baseCloudPrompt;
+      const cloudPrompt = appendCloudMentionContext(baseCloudPrompt, mentions, t.home.preferredModelsLabel);
       await launchCloudPrompt({
         prompt: cloudPrompt,
+        projectTitle: baseCloudPrompt,
         adaptation: chatAdaptation ? {
           target,
           list: listingHistory,

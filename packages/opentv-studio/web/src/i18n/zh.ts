@@ -170,6 +170,7 @@ export const zh = {
     adaptHistoryPrompt: '帮我列出当前工作区的短剧改编记录，我想继续之前的项目。',
     adaptOneVideo: '请只保留一段要改编的视频。',
     adaptScriptLabel: '原剧本',
+    preferredModelsLabel: '偏好生成模型',
     adaptSend: '发送给 Super Agent',
     adaptDirection: '说说你想怎么改编…',
     adaptPlaceholder: '上传视频、粘贴视频链接或导入剧本，告诉我你想怎么改编…',

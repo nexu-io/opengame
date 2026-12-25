@@ -54,6 +54,32 @@ export function mapExecutionModeForSuperAgent(mode?: string): SuperAgentExecutio
   return undefined;
 }
 
+export function stripTrailingMentionTrigger(text: string): string {
+  return text.endsWith('@') ? text.slice(0, -1) : text;
+}
+
+export function appendCloudMentionContext(
+  prompt: string,
+  mentions: ReadonlyArray<{ kind: string; id: string; label: string; value: string }>,
+  preferredModelsLabel: string,
+): string {
+  const directives: string[] = [];
+  const modelMentions = mentions.filter((m) => m.kind === 'model');
+  if (modelMentions.length > 0) {
+    const formatted = modelMentions
+      .map((m) => (m.id && m.id !== m.label ? `${m.label} (${m.id})` : m.label || m.id))
+      .join(', ');
+    directives.push(`${preferredModelsLabel}: ${formatted}`);
+  }
+  const skillMentions = mentions.filter((m) => m.kind === 'skill');
+  if (skillMentions.length > 0) {
+    directives.push(skillMentions.map((m) => m.value).join(' '));
+  }
+  if (!directives.length) return prompt;
+  const trimmed = prompt.trim();
+  return trimmed ? `${trimmed}\n\n${directives.join('\n')}` : directives.join('\n');
+}
+
 export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): SuperAgentMessage {
   const msg: SuperAgentMessage = {
     type: 'opentv:super-agent',

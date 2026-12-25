@@ -8,10 +8,12 @@ import { getHost } from '@/host';
 import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import {
+  appendCloudMentionContext,
   buildSuperAgentMessage,
   mapExecutionModeForSuperAgent,
   postSuperAgentHandoff,
   requestSuperAgentHandoff,
+  stripTrailingMentionTrigger,
   type SuperAgentExecutionMode,
   type SuperAgentHandoffPayload,
   type SuperAgentHandoffResult,
@@ -20,10 +22,12 @@ import {
 } from './superAgentHandoff';
 
 export {
+  appendCloudMentionContext,
   buildSuperAgentMessage,
   mapExecutionModeForSuperAgent,
   postSuperAgentHandoff,
   requestSuperAgentHandoff,
+  stripTrailingMentionTrigger,
   type SuperAgentExecutionMode,
   type SuperAgentHandoffPayload,
   type SuperAgentHandoffResult,
@@ -40,6 +44,7 @@ function normalizeCloudAspectRatio(raw?: string): AspectRatio | undefined {
 
 export async function launchCloudPrompt(options: {
   prompt: string;
+  projectTitle?: string;
   adaptation?: AdaptationIntent;
   intent?: 'interactive_drama';
   aspectRatioSource?: 'default' | 'explicit';
@@ -104,7 +109,7 @@ export async function launchCloudPrompt(options: {
 
     const aspectRatio = normalizeCloudAspectRatio(options.aspectRatio);
     const created = await options.createProject({
-      name: options.prompt.slice(0, 40),
+      name: (options.projectTitle || options.prompt).slice(0, 40),
       ...(aspectRatio ? { aspectRatio } : {}),
       initialPrompt: options.prompt,
       ...(options.files?.length ? { initialFiles: options.files } : {}),
