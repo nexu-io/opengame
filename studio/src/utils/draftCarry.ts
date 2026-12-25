@@ -6,6 +6,7 @@ import {
   CARRY_PENDING_DRAFT_KEY,
   CARRY_PRIVATE_SCOPE_KEY,
   CARRY_STUDIO_DRAFTS_KEY,
+  STUDIO_LOGOUT_REVISION,
   DRAFT_CARRY_EXPECTED_KEY,
   DRAFT_CARRY_EXPECTED_TTL_MS,
   decodeDraftCarry,
@@ -144,6 +145,7 @@ interface MergeContext {
   readonly base: PublicBase;
   readonly now: number;
   readonly existing: string | null;
+  readonly localStorage: Storage | null;
 }
 
 /** The value to store for a carried key, or null to leave this host's value alone. */
@@ -155,8 +157,10 @@ function mergeValue(key: string, carried: string, context: MergeContext): string
     if (key === CARRY_PENDING_DRAFT_KEY) {
       const carriedAt = savedAt(draft);
       if (typeof draft.idempotencyKey !== 'string' || carriedAt === null || now - carriedAt > PENDING_DRAFT_TTL_MS) return null;
-    } else if (typeof draft.text !== 'string') {
-      return null;
+    } else {
+      if (typeof draft.text !== 'string') return null;
+      // Logout revisions are origin-local. Bind the imported backup at write time.
+      draft.logoutRevision = context.localStorage?.getItem(STUDIO_LOGOUT_REVISION) ?? null;
     }
     const current = parseRecord(existing);
     if (current) {
@@ -265,7 +269,7 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
           }
           bindStudioStorage(storage, areas.localStorage, owner);
         }
-        const next = storage ? mergeValue(key, carried, { base, now, existing: storage.getItem(key) }) : null;
+        const next = storage ? mergeValue(key, carried, { base, now, existing: storage.getItem(key), localStorage: areas.localStorage }) : null;
         if (storage && next !== null) {
           storage.setItem(key, next);
           written.push(key);

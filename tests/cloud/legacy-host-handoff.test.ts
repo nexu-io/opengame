@@ -835,7 +835,10 @@ const CONTRACT_COLLECTOR_SOURCE = `function collectOgCarry(win, options) {
 
 function runPage(html: string, storage: Record<string, string>): string {
   const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(html)![1]!;
-  const store = { getItem: (key: string) => storage[key] ?? null };
+  const store = {
+    getItem: (key: string) => storage[key] ?? null,
+    removeItem(key: string) { delete storage[key]; },
+  };
   let navigated = '';
   new Function('window', script)({ localStorage: store, sessionStorage: store, location: { replace: (url: string) => { navigated = url; } } });
   return navigated;
@@ -883,11 +886,13 @@ describe('legacy host hand-off page hooks', () => {
       carryCollectorSource: DRAFT_CARRY_COLLECTOR_SOURCE,
       collectProducts: function collect() { return [{ id: 'p1' }]; },
     });
-    const navigated = runPage(await response.text(), {
+    const storage = {
       'motion.home.draft.v1': '你好 draft',
       'om:swr:v1:private-scope': 'u1:w1',
       'om:sa-guest-send-draft': JSON.stringify({ text: 'game idea', savedAt: 1, preview: 'data:image/png;base64,AAAA' }),
-    });
+    };
+    const navigated = runPage(await response.text(), storage);
+    assert.ok(!Object.hasOwn(storage, 'om:sa-guest-send-draft'));
     assert.ok(navigated.startsWith(`${COMPLETE}?code=abc#og_carry=`));
     const payload = decodeDraftCarry(new URL(navigated).hash.slice('#og_carry='.length));
     assert.ok(payload, 'the merged host accepts the fragment the page appends');

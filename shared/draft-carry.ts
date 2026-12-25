@@ -156,12 +156,24 @@ export const DRAFT_CARRY_COLLECTOR_SOURCE = `function collectOgCarry(win, option
   }
   add(${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}, text(read('localStorage', ${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)})));
   add(${JSON.stringify(CARRY_PENDING_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_PENDING_DRAFT_KEY)})));
-  add(${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)})));
   // The session may have missed an account change while the tab was away.
   var scope = drafts[${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}] || null;
   var revision = read('localStorage', ${JSON.stringify(STUDIO_LOGOUT_REVISION)});
   var owner = read('sessionStorage', ${JSON.stringify(STUDIO_DRAFT_OWNER_KEY)});
   var matchesAccount = !scope || !opts.expectedScope || scope === opts.expectedScope;
+  // A guest backup belongs to one trip. Validate and consume it here, before leaving this origin.
+  var guestKey = ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)};
+  var guest = json(read('sessionStorage', guestKey));
+  if (guest !== null) {
+    try {
+      win.sessionStorage.removeItem(guestKey);
+      var draft = JSON.parse(guest);
+      if (matchesAccount && (draft.logoutRevision || null) === revision) {
+        delete draft.logoutRevision;
+        add(guestKey, JSON.stringify(draft));
+      }
+    } catch (e) { /* Skip a backup that cannot be consumed. */ }
+  }
   if (matchesAccount && owner === JSON.stringify([scope, scope, revision])) {
     add(${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)})));
   }
