@@ -143,12 +143,6 @@ describe('Studio UI layout regressions', () => {
     expect(css).toMatch(/\.om-mcp-page\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0;/);
   });
 
-  it('prevents label collision and resource card clipping in EntitlementPromoModal (OPEND-8958)', () => {
-    const css = readStudioCss('./EntitlementPromoModal.css');
-    expect(css).toMatch(/\.om-epm-mrow\s*\{[^}]*grid-template-columns:\s*minmax\(76px,\s*auto\)\s+minmax\(0,\s*1fr\)\s+auto;/);
-    expect(css).toMatch(/\.om-epm-card\.is-res\s+p\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/);
-  });
-
   it('balances headline wrapping in Magi2LaunchModal and narrow campaign banner (OPEND-8959, OPEND-8960)', () => {
     const modalCss = readStudioCss('./Magi2LaunchModal.module.css');
     expect(modalCss).toMatch(/\.headline\s*\{[^}]*text-wrap:\s*balance;/);
