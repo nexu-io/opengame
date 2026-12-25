@@ -609,6 +609,8 @@ test('ModelGateway enforces single-use download reset, labels saving timeouts ac
 }));
 
 test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId resumable without resubmitting', t => fixture(async store => {
+  // Trigger the real gateway abort callback only after the remote task is observable.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let submitPosts = 0;
   let pollGets = 0;
   let remoteReady = false;
@@ -633,6 +635,7 @@ test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId res
       if (target.pathname.endsWith('/tasks/cloud-live-timeout-1')) {
         pollGets += 1;
         if (!remoteReady) {
+          t.mock.timers.tick(140);
           return Response.json({ status: 'running' });
         }
         return Response.json({
@@ -704,14 +707,9 @@ test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId res
     if (!job.remoteId) {
       accountSubmitCalls += 1;
       await progress('submitted', 'acct-live-timeout-1');
-      await new Promise<void>((_, reject) => {
-        const onAbort = () => reject(signal.reason ?? new Error('aborted'));
-        if (signal.aborted) {
-          onAbort();
-          return;
-        }
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
+      t.mock.timers.tick(120);
+      signal.throwIfAborted();
+      assert.fail('The account deadline should abort the submitted request');
     }
     accountResumeCalls += 1;
     assert.equal(job.remoteId, 'acct-live-timeout-1');

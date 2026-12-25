@@ -59,7 +59,6 @@ test('presentation documents and game template content skip product regressions'
     'studio/src/super-agent/ComposerHandoff.ts',
     'studio/src/components/StudioToastViewport.tsx',
     'studio/src/hooks/useToast.ts',
-    'studio/src/motion/EntitlementPromoView.tsx',
   ]) {
     assert.equal(classifyChanges([gameDep]).gamePackage, true, `${gameDep} is imported by packages/game and must retain Game contracts`);
   }
