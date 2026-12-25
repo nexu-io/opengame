@@ -616,8 +616,8 @@ function buildInlinedAssetMapScript(
   return `<script data-od-preview-asset-map="1">(function(){var cfg=${safePayload};var map=Object.create(null);for(var k in cfg.entries){if(Object.prototype.hasOwnProperty.call(cfg.entries,k))map[k]=cfg.entries[k];}function resolve(raw){if(typeof raw!=='string')return null;var s=raw.trim();if(!s||/^(?:data:|blob:|javascript:|mailto:|#)/i.test(s))return null;if(/^[a-z][a-z0-9+.-]*:/i.test(s)){try{var u=new URL(s);if(u.protocol==='http:'||u.protocol==='https:')return null;s=u.pathname;}catch(e){return null;}}var p=s.split(/[?#]/,1)[0];try{p=decodeURIComponent(p);}catch(e){}p=p.replace(/\\\\/g,'/');var rooted=p.charAt(0)==='/';var parts=(rooted?p.slice(1):(cfg.baseDir+p)).split('/');var out=[];for(var i=0;i<parts.length;i++){var seg=parts[i];if(!seg||seg==='.')continue;if(seg==='..'){if(!out.length)return null;out.pop();}else out.push(seg);}var key=out.join('/');return map[key]||null;}function rewriteHtml(h){if(typeof h!=='string'||h.indexOf('=')===-1)return h;return h.replace(/(\\b(?:src|poster|href|xlink:href)\\s*=\\s*)(["'])([^"']+)\\2/gi,function(all,pre,q,val){var hit=resolve(val);return hit?pre+q+hit+q:all;});}function rewriteCssUrl(val){if(typeof val!=='string'||val.indexOf('url(')===-1)return val;return val.replace(/url\\(\\s*(["']?)([^"')]+)\\1\\s*\\)/gi,function(all,q,raw){var hit=resolve(raw);return hit?'url("'+hit+'")':all;});}function patchProp(proto,prop,fn){if(!proto)return;var d=Object.getOwnPropertyDescriptor(proto,prop);if(!d||typeof d.set!=='function'||!d.configurable)return;Object.defineProperty(proto,prop,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,fn(v));}});}function patchUrlProp(proto,prop){patchProp(proto,prop,function(v){var hit=resolve(v);return hit!==null?hit:v;});}if(typeof HTMLImageElement==='function')patchUrlProp(HTMLImageElement.prototype,'src');if(typeof HTMLSourceElement==='function')patchUrlProp(HTMLSourceElement.prototype,'src');if(typeof HTMLMediaElement==='function')patchUrlProp(HTMLMediaElement.prototype,'src');if(typeof HTMLVideoElement==='function')patchUrlProp(HTMLVideoElement.prototype,'poster');if(typeof Element==='function'){var origSetAttr=Element.prototype.setAttribute;if(typeof origSetAttr==='function'){Element.prototype.setAttribute=function(name,value){var n=typeof name==='string'?name.toLowerCase():'';if(n==='src'||n==='poster'||n==='href'||n==='xlink:href'){var hit=resolve(String(value));if(hit!==null)return origSetAttr.call(this,name,hit);}return origSetAttr.call(this,name,value);};}patchProp(Element.prototype,'innerHTML',rewriteHtml);patchProp(Element.prototype,'outerHTML',rewriteHtml);var origAdj=Element.prototype.insertAdjacentHTML;if(typeof origAdj==='function'){Element.prototype.insertAdjacentHTML=function(pos,h){return origAdj.call(this,pos,rewriteHtml(h));};}}if(typeof CSSStyleDeclaration==='function'){var origSetProp=CSSStyleDeclaration.prototype.setProperty;if(typeof origSetProp==='function'){CSSStyleDeclaration.prototype.setProperty=function(prop,value,prio){if(typeof value==='string'&&value.indexOf('url(')!==-1){return origSetProp.call(this,prop,rewriteCssUrl(value),prio);}return origSetProp.call(this,prop,value,prio);};}patchProp(CSSStyleDeclaration.prototype,'backgroundImage',rewriteCssUrl);patchProp(CSSStyleDeclaration.prototype,'background',rewriteCssUrl);}})();</script>`;
 }
 
-// The interactive frame has an opaque origin. Report only the visible page, without
-// exposing project markup or granting the host direct DOM access to a scripted frame.
+// The interactive frame has an opaque origin. Report the visible page and accept
+// bounded host slide navigation commands without exposing project markup or DOM access.
 const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
   const selectors = ${JSON.stringify(PREVIEW_SLIDE_SELECTORS)};
   let slides = [];
@@ -626,9 +626,8 @@ const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
     if (slides.length) break;
   }
   if (slides.length < 2) return;
-  let last = -1, pending = false, timer = 0;
-  function report() {
-    pending = false;
+  let last = -1, pending = false, timer = 0, syntheticKey = false, navGuardUntil = 0, navGuardTarget = -1;
+  function findVisibleIndex() {
     let index = -1, best = 0;
     slides.forEach((el, i) => {
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') return;
@@ -643,7 +642,160 @@ const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
       const score = width * height * (Number.isFinite(opacity) ? opacity : 1) * (active ? 2 : 1);
       if (score > best) { best = score; index = i; }
     });
-    if (index >= 0 && index !== last) {
+    return index;
+  }
+  function findDeckStage() {
+    const stage = slides[0]?.parentElement;
+    return stage && stage.localName === 'deck-stage' && typeof stage.goTo === 'function' ? stage : null;
+  }
+  function findScroller(target, axis) {
+    let cur = target.parentElement;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const cs = getComputedStyle(cur);
+      const ov = (axis === 'x' ? cs.overflowX : cs.overflowY) || cs.overflow || '';
+      if (/(?:auto|scroll|overlay)/i.test(ov)) {
+        if (axis === 'x' ? cur.scrollWidth > cur.clientWidth + 1 : cur.scrollHeight > cur.clientHeight + 1) return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  function scrollState() {
+    const s = slides[0];
+    const ys = s ? findScroller(s, 'y') : null;
+    const xs = s ? findScroller(s, 'x') : null;
+    const p = s?.parentElement;
+    return {
+      x: Math.round(window.scrollX || 0),
+      y: Math.round(window.scrollY || 0),
+      yt: ys ? Math.round(ys.scrollTop) : 0,
+      xl: xs ? Math.round(xs.scrollLeft) : 0,
+      tr: p ? getComputedStyle(p).transform : '',
+    };
+  }
+  function didNativeNavigate(beforeIdx, beforePos) {
+    if (findVisibleIndex() !== beforeIdx) return true;
+    const after = scrollState();
+    if (after.tr !== beforePos.tr) return true;
+    return Math.abs(after.y - beforePos.y) >= 24
+      || Math.abs(after.x - beforePos.x) >= 24
+      || Math.abs(after.yt - beforePos.yt) >= 24
+      || Math.abs(after.xl - beforePos.xl) >= 24;
+  }
+  function navigateFallback(targetIndex) {
+    const target = slides[targetIndex];
+    if (!target) return;
+    const stage = findDeckStage();
+    if (stage) {
+      stage.goTo(targetIndex);
+      return;
+    }
+    const overlaid = slides.some(el => {
+      const cs = getComputedStyle(el);
+      return cs.position === 'absolute' || cs.position === 'fixed' || cs.display === 'none' || cs.visibility === 'hidden';
+    });
+    if (overlaid) {
+      const classes = ['is-active', 'active', 'current', 'visible'].filter(c => slides.some(el => el.classList.contains(c)));
+      const useClasses = classes.length ? classes : ['active'];
+      slides.forEach(el => {
+        const hit = el === target;
+        useClasses.forEach(c => el.classList.toggle(c, hit));
+        if (el.hasAttribute('aria-current') || hit) el.setAttribute('aria-current', hit ? 'true' : 'false');
+      });
+      const tcs = getComputedStyle(target);
+      if (tcs.display === 'none' || tcs.visibility === 'hidden' || Number(tcs.opacity) <= 0.01) {
+        slides.forEach(el => {
+          const hit = el === target;
+          el.style.display = hit ? '' : 'none';
+          el.style.visibility = hit ? 'visible' : 'hidden';
+          el.style.opacity = hit ? '1' : '0';
+        });
+      }
+      return;
+    }
+    const behavior = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    const r0 = slides[0].getBoundingClientRect();
+    const r1 = slides[1].getBoundingClientRect();
+    const horizontal = r1.left > r0.left + 10 && Math.abs(r1.top - r0.top) <= 10;
+    if (horizontal) {
+      const hs = findScroller(target, 'x');
+      if (hs) {
+        const raw = target.getBoundingClientRect().left - hs.getBoundingClientRect().left + hs.scrollLeft;
+        const nextLeft = targetIndex === 0 && raw <= 48 ? 0 : Math.max(0, Math.round(raw));
+        if (typeof hs.scrollTo === 'function') hs.scrollTo({ left: nextLeft, behavior });
+        else hs.scrollLeft = nextLeft;
+      } else {
+        const raw = target.getBoundingClientRect().left + (window.scrollX || 0);
+        const nextLeft = targetIndex === 0 && raw <= 48 ? 0 : Math.max(0, Math.round(raw));
+        window.scrollTo({ left: nextLeft, top: window.scrollY || 0, behavior });
+      }
+      return;
+    }
+    const vs = findScroller(target, 'y');
+    if (vs) {
+      const raw = target.getBoundingClientRect().top - vs.getBoundingClientRect().top + vs.scrollTop;
+      const nextTop = targetIndex === 0 && raw <= 48 ? 0 : Math.max(0, Math.round(raw));
+      if (typeof vs.scrollTo === 'function') vs.scrollTo({ top: nextTop, behavior });
+      else vs.scrollTop = nextTop;
+      return;
+    }
+    const raw = target.getBoundingClientRect().top + (window.scrollY || 0);
+    const nextTop = targetIndex === 0 && raw <= 48 ? 0 : Math.max(0, Math.round(raw));
+    if (nextTop === 0 && targetIndex > 0 && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior, block: 'start', inline: 'nearest' });
+    } else {
+      window.scrollTo({ left: window.scrollX || 0, top: nextTop, behavior });
+    }
+  }
+  function stepToSlide(targetIndex, delta) {
+    const target = Math.max(0, Math.min(slides.length - 1, targetIndex));
+    const stage = findDeckStage();
+    if (stage) {
+      stage.goTo(target);
+      scheduleInteraction();
+      return;
+    }
+    const beforeIdx = findVisibleIndex();
+    const beforePos = scrollState();
+    if (delta === 1 || delta === -1) {
+      syntheticKey = true;
+      try {
+        (document.body || document.documentElement || window).dispatchEvent(new KeyboardEvent('keydown', {
+          key: delta > 0 ? 'ArrowRight' : 'ArrowLeft',
+          bubbles: true,
+          cancelable: true,
+        }));
+      } finally {
+        syntheticKey = false;
+      }
+      setTimeout(() => {
+        if (Date.now() >= navGuardUntil && didNativeNavigate(beforeIdx, beforePos)) {
+          scheduleInteraction();
+          return;
+        }
+        navGuardTarget = target;
+        navGuardUntil = Date.now() + 450;
+        navigateFallback(target);
+        last = target;
+        parent.postMessage({ type: 'od:preview-slide', index: target }, '*');
+        scheduleInteraction();
+      }, 30);
+      return;
+    }
+    navGuardTarget = target;
+    navGuardUntil = Date.now() + 450;
+    navigateFallback(target);
+    last = target;
+    parent.postMessage({ type: 'od:preview-slide', index: target }, '*');
+    scheduleInteraction();
+  }
+  function report() {
+    pending = false;
+    const index = findVisibleIndex();
+    if (index < 0) return;
+    if (Date.now() < navGuardUntil && navGuardTarget >= 0 && index !== navGuardTarget) return;
+    if (index === navGuardTarget) navGuardUntil = 0;
+    if (index !== last) {
       last = index;
       parent.postMessage({ type: 'od:preview-slide', index }, '*');
     }
@@ -670,6 +822,42 @@ const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
   containers.forEach(node => {
     changes.observe(node, {attributes:true, attributeFilter:['class','style','data-slide','data-index','data-active','data-current']});
   });
+  addEventListener('message', ev => {
+    if (ev.source !== parent || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type !== 'od:preview-step-slide') return;
+    const idx = Number(ev.data.index);
+    const delta = Number(ev.data.delta) || 0;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= slides.length) return;
+    stepToSlide(idx, delta);
+  });
+  addEventListener('keydown', ev => {
+    if (syntheticKey || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.isComposing) return;
+    const t = ev.target;
+    const tag = t && t.tagName ? String(t.tagName).toLowerCase() : '';
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;
+    let delta = 0;
+    if (ev.key === 'ArrowRight' || ev.key === 'PageDown') delta = 1;
+    else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') delta = -1;
+    if (!delta) return;
+    const cur = Date.now() < navGuardUntil && navGuardTarget >= 0 ? navGuardTarget : findVisibleIndex();
+    const base = cur >= 0 ? cur : (last >= 0 ? last : 0);
+    const target = Math.max(0, Math.min(slides.length - 1, base + delta));
+    if (target === base) return;
+    // Bubble-phase listener runs after synchronous author keydown handlers. Prevent the
+    // browser's default PageUp/PageDown or body scroll from racing didNativeNavigate().
+    ev.preventDefault();
+    const beforeIdx = findVisibleIndex();
+    const beforePos = scrollState();
+    setTimeout(() => {
+      if (Date.now() >= navGuardUntil && didNativeNavigate(beforeIdx, beforePos)) { scheduleInteraction(); return; }
+      navGuardTarget = target;
+      navGuardUntil = Date.now() + 450;
+      navigateFallback(target);
+      last = target;
+      parent.postMessage({ type: 'od:preview-slide', index: target }, '*');
+      scheduleInteraction();
+    }, 30);
+  }, false);
   addEventListener('scroll', schedule, true);
   addEventListener('click', scheduleInteraction, true);
   addEventListener('keydown', scheduleInteraction, true);

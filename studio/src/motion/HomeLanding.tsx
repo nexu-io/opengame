@@ -29,7 +29,7 @@ import seedancePreviewVideo from './model-hubs/seedance-2-5/explore-featured-see
 import seedanceWordmark from './model-hubs/seedance-2-5/wordmark.webp';
 import seedance26PreviewVideo from './model-hubs/seedance-2-6/explore-featured-seedance-2-6.mp4?no-inline';
 import seedance26Wordmark from './model-hubs/seedance-2-6/wordmark.svg';
-import { HOME_PLACEHOLDER_MODES, HOME_PLACEHOLDER_PROMPTS } from '../super-agent/homePlaceholderPrompts';
+import { HOME_PLACEHOLDER_MODES, HOME_PLACEHOLDER_PROMPTS } from '../../../shared/home-placeholder-prompts';
 import './homeLanding.css';
 import { RiArrowRightLine, RiArrowRightUpLine } from 'open-design-ui/icons';
 

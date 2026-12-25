@@ -145,6 +145,12 @@
 [data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link { background: color-mix(in srgb, var(--motion-text) 6%, transparent); color: var(--motion-dim); }
 [data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--motion-text) 11%, transparent); color: var(--motion-strong); }
 [data-motion-studio][data-theme="paper"] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar { background: var(--color-hover); border-color: var(--motion-border-strong); color: var(--motion-strong); }
+/* Match the viewer tab bar gutter and reserve its divider before the split opens. */
+.om-sa-center-slot:has(.om-sa-viewer-toggle) .om-sa-stream-head:has(.om-session-actions) {
+  padding-inline-end: var(--motion-space-10);
+  border-bottom: 1px solid transparent;
+}
+
 .om-session-actions {
   position: relative;
   display: flex;

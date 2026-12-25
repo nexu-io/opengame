@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../shutdown.ts';
 import { extractStoryInputFromParams, normalizeNodeSettings, normalizeStoredStoryIds, normalizeStorySettings } from './internal-interactive-normalize.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -675,6 +676,7 @@ function verifyInternalToken(actual: string | undefined, expected: string): bool
 }
 
 export interface InternalSuperAgentRoutesOptions {
+  registry?: CloudShutdownRegistry;
   readonly adaptation?: PilotAdaptOptions;
   /** Secret used to sign quote preview IDs (defaults to serviceToken when omitted). */
   readonly quoteSecret?: string;
@@ -735,9 +737,7 @@ export function internalSuperAgentRoutes(
     try {
       sharedBus = transport(process.env);
       const opened = sharedBus;
-      process.once('SIGTERM', () => {
-        void opened.close();
-      });
+      options.registry?.register('resources', () => opened.close());
       return sharedBus;
     } catch {
       // fail-open: Redis transport unavailable; authoring still succeeds in Postgres

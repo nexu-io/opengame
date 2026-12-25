@@ -197,6 +197,7 @@ test('preparePilotAttachments resolves bound workflow, stages pool photos to san
     locale: 'en',
   });
   assert.match(launchCtx, /unavailableDeliverables.*landing-page/s);
+  assert.doesNotMatch(launchCtx, /verified product difference/);
 
   // Missing run rejects cleanly with 404 workflow_not_found.
   await assert.rejects(
@@ -286,6 +287,7 @@ test('buildPilotWorkflowContext stays within byte cap and parseWorkflowSummaryBl
       `Expected ${locale} context <= ${WORKFLOW_CONTEXT_MAX_BYTES} bytes, got ${Buffer.byteLength(heavyCtx, 'utf8')}`,
     );
     assert.match(heavyCtx, new RegExp(`in ${locale}`));
+    assert.match(heavyCtx, /verified product difference/);
   }
 
   const reply = [
@@ -1161,7 +1163,7 @@ test('buildPilotWorkflowContext shapes Marketing Studio (black-friday) for AIGC 
   assert.match(guidanceText, /output_role="deliverable"/);
   assert.match(guidanceText, /\/workspace\/projects\/_outputs\/\.refs\//);
   assert.match(guidanceText, /cohesive raster PNG\/JPG set \(9:16\).*pdp-banner\.png/);
-  assert.match(guidanceText, /only if the user explicitly asks for an interactive webpage or editable Motion timeline/i);
+  assert.match(guidanceText, /studio="design".*studio="motion".*explicit request/i);
   assert.match(guidanceText, /auto-hidden from chat/i);
 
   // Storefront pack (`product-images` + `detail-page` active, `sales-film` & `social` skipped) preserves `aspect` hint.
@@ -1177,6 +1179,7 @@ test('buildPilotWorkflowContext shapes Marketing Studio (black-friday) for AIGC 
   const detailOnlyCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
   assert.match(detailOnlyCtx, /Storefront PDP banner: raster PNG\/JPG hero banner & selling-point poster \(1:1\)/);
   assert.doesNotMatch(detailOnlyCtx, /hero poster\/main shot, selling-point callout poster, lifestyle visual/);
+  assert.doesNotMatch(detailOnlyCtx, /verified product difference/);
 
   // Short-video pack (`detail-page` & `social` skipped) requests a single cover/anchor frame + promo video with aspect hint.
   run.brief.aspect = '9:16';

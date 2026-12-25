@@ -9,7 +9,8 @@
   box-sizing: border-box;
   height: 28px;
   min-height: 28px;
-  padding: 0 var(--motion-space-10);
+  --pricing-header-padding: 0 var(--motion-space-10);
+  padding: var(--pricing-header-padding);
   border-radius: var(--motion-radius-full);
   border: 0;
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
@@ -46,7 +47,8 @@
 .trigger[data-campaign="year-end"] {
   height: 28px;
   min-height: 28px;
-  padding: 0 4px 0 9px;
+  --pricing-header-padding: 0 var(--motion-space-4) 0 9px;
+  padding: var(--pricing-header-padding);
   gap: 5px;
   border: 0;
   border-radius: var(--motion-radius-full);
@@ -176,8 +178,11 @@
   }
 }
 
-/* A split viewer can fit the full action even when the pane is under 640px. */
+/* Restore the full label and its padding together when switching to the split viewer. */
 @container (min-width: 420px) {
+  :global(.om-session-actions) .trigger:not(.sidebar) {
+    padding: var(--pricing-header-padding);
+  }
   :global(.om-session-actions) .trigger:not(.sidebar) .label {
     display: inline;
   }

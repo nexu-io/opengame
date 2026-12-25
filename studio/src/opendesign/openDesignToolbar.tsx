@@ -12,8 +12,8 @@ import { Toggle } from '../components/ui/Toggle';
 import { Tooltip } from '../components/ui/Tooltip';
 
 // Form controls need normal Tab navigation inside the shared menu surface.
-function PanelPopover({ label, ...props }: CloudToolbarPopoverProps) {
-  return <Popover {...props} aria-label={label} side="bottom" align="end" modal={false}
+function PanelPopover({ label, tooltip, ...props }: CloudToolbarPopoverProps) {
+  return <Popover {...props} aria-label={label} tooltip={tooltip} side="bottom" align="end" modal={false}
     initialFocus={false} renderPanel={<MenuPanel data-menu-layout="custom" className="motion-positioned-menu" />} />;
 }
 

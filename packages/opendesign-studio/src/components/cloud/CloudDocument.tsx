@@ -1,5 +1,6 @@
 import {
   forwardRef, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  type CSSProperties,
 } from 'react';
 import { getCloudVisualEditCopy } from './visual-edit-copy';
 import { useCloudToolbar } from './CloudToolbarButton';
@@ -214,21 +215,34 @@ export function CloudDocument(props: Props) {
 
   const surfaceRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const [surfaceWidth, setSurfaceWidth] = useState(0);
+  const [surfaceSize, setSurfaceSize] = useState({ width: 0, height: 0 });
+  const zoomFramed = viewport !== 'desktop' || zoom !== 100;
+  const hasLoadedText = text !== undefined && previewMarkup !== undefined && Boolean(history);
+  const deckTemplate = speakerNotes?.deckTemplate;
+  const html = /\.html?$/i.test(path);
+  const slideCount = useMemo(() => {
+    if (!html || source || !text || deckTemplate === undefined) return 0;
+    return deckTemplate || sourceLooksLikeExportableDeck(text) ? estimateHtmlSlideCount(text) : 0;
+  }, [html, source, text, deckTemplate]);
+  const hasSpeakerNotesPanel = Boolean(speakerNotes && slideCount > 0);
   useEffect(() => {
-    if (zoom !== 'fit') return;
+    if (!zoomFramed || !hasLoadedText) return;
     const el = surfaceRef.current;
     if (!el) return;
     const measure = () => {
-      const next = Math.round(el.clientWidth || el.getBoundingClientRect().width || 0);
-      setSurfaceWidth(prev => (prev === next ? prev : next));
+      const width = Math.round(el.clientWidth || el.getBoundingClientRect().width || 0);
+      const rawHeight = Math.round(el.clientHeight || el.getBoundingClientRect().height || 0);
+      const notesEl = el.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]');
+      const notesHeight = notesEl ? Math.round(notesEl.offsetHeight || notesEl.getBoundingClientRect().height || 0) : 0;
+      const height = Math.max(0, rawHeight - notesHeight);
+      setSurfaceSize(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [zoom]);
+  }, [zoomFramed, viewport, zoom, hasLoadedText, hasSpeakerNotesPanel]);
   const composerRef = useRef<HTMLFormElement>(null);
   const drawingRef = useRef<SVGSVGElement>(null);
   const drawingScrollRef = useRef({ x: 0, y: 0 });
@@ -246,7 +260,6 @@ export function CloudDocument(props: Props) {
   activePathRef.current = path;
 
   const file = manifest.find(item => item.path === path)!;
-  const html = /\.html?$/i.test(path);
   const markdown = /\.(md|markdown)$/i.test(path);
   const archiveImage = cloud.project.projectMode === 'archived'
     && /\.(svg|png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path);
@@ -278,13 +291,10 @@ export function CloudDocument(props: Props) {
     && !annotate
     && !staticPreview
     && !locateRequest;
-  const deckTemplate = speakerNotes?.deckTemplate;
-  const slideCount = useMemo(() => {
-    if (!html || source || !text || deckTemplate === undefined) return 0;
-    return deckTemplate || sourceLooksLikeExportableDeck(text) ? estimateHtmlSlideCount(text) : 0;
-  }, [html, source, text, deckTemplate]);
   const activeSlideIndex = slideCount > 0 ? Math.max(0, Math.min(speakerNotes?.slideIndex ?? 0, slideCount - 1)) : 0;
-  const showStaticSlideNav = !interactivePreview && slideCount > 1 && Boolean(speakerNotes);
+  const showDeckSlideNav = slideCount > 1 && Boolean(speakerNotes);
+  const showStaticSlideNav = !interactivePreview && showDeckSlideNav;
+  const showInteractiveSlideNav = interactivePreview && showDeckSlideNav;
   const { client, project: { projectId } } = cloud;
 
   const fileComments = useMemo(
@@ -621,9 +631,23 @@ export function CloudDocument(props: Props) {
     speakerNotes.onSlideIndexChange(nextIndex);
   }, [speakerNotes, slideCount, activeSlideIndex, onDismissComment]);
 
-  // Allow keyboard slide flipping when project scripts are paused in static Comment / Visual Edit mode (OPEND-8428).
+  const stepInteractiveSlide = useCallback((delta: number) => {
+    if (!speakerNotes || slideCount < 2) return;
+    const nextIndex = Math.max(0, Math.min(activeSlideIndex + delta, slideCount - 1));
+    if (nextIndex === activeSlideIndex) return;
+    const frameWin = previewRef.current?.getIframe()?.contentWindow;
+    try {
+      frameWin?.postMessage({ type: 'od:preview-step-slide', index: nextIndex, delta }, '*');
+    } catch {
+      // Opaque sandbox frame may have unmounted mid-navigation.
+    }
+    speakerNotes.onSlideIndexChange(nextIndex);
+  }, [speakerNotes, slideCount, activeSlideIndex]);
+
+  // Allow keyboard slide flipping for multi-slide decks in both interactive preview (ODC-66/174)
+  // and static Comment / Visual Edit mode (OPEND-8428).
   useEffect(() => {
-    if (!showStaticSlideNav) return;
+    if (!showDeckSlideNav) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
       const target = event.target as HTMLElement | null;
@@ -631,15 +655,17 @@ export function CloudDocument(props: Props) {
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
       if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
         event.preventDefault();
-        stepStaticSlide(-1);
+        if (interactivePreview) stepInteractiveSlide(-1);
+        else stepStaticSlide(-1);
       } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
         event.preventDefault();
-        stepStaticSlide(1);
+        if (interactivePreview) stepInteractiveSlide(1);
+        else stepStaticSlide(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showStaticSlideNav, stepStaticSlide]);
+  }, [showDeckSlideNav, interactivePreview, stepInteractiveSlide, stepStaticSlide]);
 
   const handlePinsLayout = useCallback((pins: CanvasPinLayout[], brokenIds: Set<string>) => {
     const { toStage } = cloudAnnotationMapper(stageRef.current, previewRef.current?.getIframe() ?? null);
@@ -1049,13 +1075,73 @@ export function CloudDocument(props: Props) {
   }
 
   const previewContent = visualEditing ? previewMarkup : text;
+  const isMultiSlideDeck = slideCount > 1;
   const targetViewportWidth = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 768 : 1280;
-  const fitScale = surfaceWidth > 0
-    ? Math.max(0.25, Math.min(1, Number(((surfaceWidth - 24) / targetViewportWidth).toFixed(3))))
+  const fitScale = surfaceSize.width > 0
+    ? (() => {
+        const availW = Math.max(1, surfaceSize.width - 24);
+        const scaleX = availW / targetViewportWidth;
+        if (viewport === 'desktop' && isMultiSlideDeck && surfaceSize.height > 0) {
+          const availH = Math.max(1, surfaceSize.height - 24);
+          const scaleY = availH / 720;
+          return Math.max(0.2, Math.min(1, Number(Math.min(scaleX, scaleY).toFixed(3))));
+        }
+        return Math.max(0.25, Math.min(1, Number(scaleX.toFixed(3))));
+      })()
     : 1;
   const effectiveScale = zoom === 'fit' ? fitScale : zoom / 100;
   const isViewportFramed = preview && !source && (viewport !== 'desktop' || effectiveScale !== 1);
+  const stageLayoutWidth = effectiveScale !== 1 ? targetViewportWidth : undefined;
+  const stageLayoutHeight = effectiveScale !== 1
+    ? (viewport === 'desktop' && isMultiSlideDeck
+      ? 720
+      : surfaceSize.height > 0
+        ? Math.max(viewport === 'mobile' ? 844 : 720, Math.round((surfaceSize.height - 24) / Math.min(1, effectiveScale)))
+        : (viewport === 'mobile' ? 844 : viewport === 'tablet' ? 1024 : 720))
+    : undefined;
+  const stageStyle: CSSProperties | undefined = effectiveScale !== 1 && stageLayoutWidth && stageLayoutHeight
+    ? {
+        width: `${stageLayoutWidth}px`,
+        height: `${stageLayoutHeight}px`,
+        transform: `scale(${effectiveScale})`,
+        marginRight: `${Math.round(stageLayoutWidth * effectiveScale) - stageLayoutWidth}px`,
+        marginBottom: `${Math.round(stageLayoutHeight * effectiveScale) - stageLayoutHeight + 12}px`,
+        '--stage-scale': String(effectiveScale),
+      } as CSSProperties
+    : undefined;
   const penReadOnlyLabel = isZh ? '只读模式：无法进行涂鸦标注' : 'Read-only: drawing is disabled';
+  const renderSlideNavControls = (testId: string, onStep: (delta: number) => void) => (
+    <div
+      className={styles.slideNavGroup}
+      role="group"
+      data-testid={testId}
+      aria-label={t('fileViewer.slideNav')}
+    >
+      <Button
+        size="xs"
+        variant="ghost"
+        type="button"
+        icon={<ChevronLeft size={14} />}
+        aria-label={t('fileViewer.previousSlide')}
+        data-testid="cloud-slide-prev"
+        disabled={activeSlideIndex <= 0}
+        onClick={() => onStep(-1)}
+      />
+      <span className={styles.slideNavCounter} data-testid="cloud-slide-counter">
+        {activeSlideIndex + 1} / {slideCount}
+      </span>
+      <Button
+        size="xs"
+        variant="ghost"
+        type="button"
+        icon={<ChevronRight size={14} />}
+        aria-label={t('fileViewer.nextSlide')}
+        data-testid="cloud-slide-next"
+        disabled={activeSlideIndex >= slideCount - 1}
+        onClick={() => onStep(1)}
+      />
+    </div>
+  );
 
   return (
     <>
@@ -1083,7 +1169,7 @@ export function CloudDocument(props: Props) {
             data-viewport={viewport}
             data-zoom={String(zoom)}
             data-zoomed={effectiveScale !== 1 ? 'true' : undefined}
-            style={effectiveScale !== 1 ? { transform: `scale(${effectiveScale})` } : undefined}
+            style={stageStyle}
           >
             {(showAnnotateControls || showStaticSlideNav) && (
               <div className={styles.annotateBar} data-testid={showAnnotateControls ? 'cloud-annotate-toolbar' : 'cloud-static-slide-nav'}>
@@ -1135,38 +1221,17 @@ export function CloudDocument(props: Props) {
                   {showAnnotateControls && showStaticSlideNav && (
                     <span className={styles.annotateDivider} aria-hidden="true" />
                   )}
-                  {showStaticSlideNav && (
-                    <div
-                      className={styles.slideNavGroup}
-                      role="group"
-                      data-testid="cloud-static-slide-nav-controls"
-                      aria-label={locale.startsWith('zh') ? '幻灯片翻页' : 'Slide navigation'}
-                    >
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        type="button"
-                        icon={<ChevronLeft size={14} />}
-                        aria-label={locale.startsWith('zh') ? '上一页' : 'Previous slide'}
-                        data-testid="cloud-slide-prev"
-                        disabled={activeSlideIndex <= 0}
-                        onClick={() => stepStaticSlide(-1)}
-                      />
-                      <span className={styles.slideNavCounter} data-testid="cloud-slide-counter">
-                        {activeSlideIndex + 1} / {slideCount}
-                      </span>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        type="button"
-                        icon={<ChevronRight size={14} />}
-                        aria-label={locale.startsWith('zh') ? '下一页' : 'Next slide'}
-                        data-testid="cloud-slide-next"
-                        disabled={activeSlideIndex >= slideCount - 1}
-                        onClick={() => stepStaticSlide(1)}
-                      />
-                    </div>
-                  )}
+                  {showStaticSlideNav && renderSlideNavControls('cloud-static-slide-nav-controls', stepStaticSlide)}
+                </div>
+              </div>
+            )}
+            {showInteractiveSlideNav && (
+              <div
+                className={`${styles.annotateBar} ${styles.slideNavFloating}`}
+                data-testid="cloud-interactive-slide-nav"
+              >
+                <div className={styles.row}>
+                  {renderSlideNavControls('cloud-interactive-slide-nav-controls', stepInteractiveSlide)}
                 </div>
               </div>
             )}
@@ -1940,7 +2005,20 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
       referrerPolicy="no-referrer"
       srcDoc={effectiveSrcDoc}
       onLoad={event => {
-        if (interactivePreview) return;
+        if (interactivePreview) {
+          if (slideCountRef.current > 1 && activeSlideIndexRef.current > 0) {
+            try {
+              event.currentTarget.contentWindow?.postMessage({
+                type: 'od:preview-step-slide',
+                index: activeSlideIndexRef.current,
+                delta: 0,
+              }, '*');
+            } catch {
+              // Ignore opaque sandbox postMessage failure.
+            }
+          }
+          return;
+        }
         const iframe = event.currentTarget;
         const doc = iframe.contentDocument;
         if (!doc || doc.URL !== 'about:srcdoc') return;

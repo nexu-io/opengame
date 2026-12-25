@@ -11,17 +11,18 @@ import styles from './ShareTab.module.css';
 
 type Command = 'publishProject' | 'updatePublication' | 'rotatePublication' | 'stopPublication' | 'resumePublication';
 
-export function CloudSharePanel({ cloud, revoked, trigger }: {
+export function CloudSharePanel({ cloud, revoked, trigger, tooltip }: {
   cloud: CloudProjectContext;
   revoked: boolean;
   trigger: ReactElement;
+  tooltip?: string;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const PanelPopover = useCloudToolbar()?.PanelPopover;
   if (!PanelPopover || revoked) return trigger;
   return (
-    <PanelPopover trigger={trigger} label={t('common.share')} className={styles.popover}
+    <PanelPopover trigger={trigger} label={t('common.share')} tooltip={tooltip} className={styles.popover}
       open={open} onOpenChange={setOpen}>
       <ShareSettings cloud={cloud} onClose={() => setOpen(false)} />
     </PanelPopover>

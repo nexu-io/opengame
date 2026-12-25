@@ -1,3 +1,5 @@
+import { ADAPT_WORKER_INTERRUPTED } from '../../adapt-errors.ts';
+import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import { projectMediaUrl } from '../../public-site.ts';
 import { randomUUID } from 'node:crypto';
 import type { Context } from 'hono';
@@ -12,6 +14,7 @@ import { body, digest, name, router, transaction } from '../projects/common.ts';
 import { failed, reserve, type Enqueue, type Services, type Ticket } from './jobs.ts';
 import { type Draft, addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, retrySource, samples, save, scriptOptions, session, sessions, source, validDraft } from './store.ts';
 import { startQueue } from './worker.ts';
+import { withRecovery, type RecoveryOptions } from './stale.ts';
 import { pendingPilotWrite } from './pilot.ts';
 import type { production } from './production.ts';
 import { build } from './workflow.ts';
@@ -28,19 +31,21 @@ const buildAction = action.extend({ expectedDraftRevision: z.int().positive().op
 const suggestions = z.object({ runId: name.optional(), excludeTitles: z.array(name).max(20).optional(),
   preferenceHint: z.string().max(8192).optional() });
 
-function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>, publish?: Services['publishFailure']): Enqueue {
+function productionQueue(db: Pool, env: NodeJS.ProcessEnv, publish?: Services['publishFailure'], registry?: CloudShutdownRegistry): Enqueue {
   if (!env.REDIS_URL || !env.DATABASE_URL) return async () => { throw new Error('Adapt queue unavailable'); };
   const queue = startQueue(db, env, undefined, undefined, publish);
-  process.once('SIGTERM', () => queue.close());
+  registry?.register('workers', drainTimeoutMs => queue.close({ drainTimeoutMs }));
   return queue.enqueue;
 }
 
 export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof production>,
-  directorAvailable = false, sourceMode: 'uploads' | 'direct' | 'platform' = 'uploads', publish?: Services['publishFailure']) {
+  directorAvailable = false, sourceMode: 'uploads' | 'direct' | 'platform' = 'uploads', publish?: Services['publishFailure'],
+  registry?: CloudShutdownRegistry, { env }: Pick<NodeJS.Process, 'env'> = process) {
+  const recovery: RecoveryOptions = { env, publish };
   const platformImport = sourceMode === 'platform';
   const needsUpload = (input: z.infer<typeof reference>) => sourceMode === 'uploads' &&
     (input.videoUrl || input.sampleId || (input.storyText && /^https?:\/\/\S+$/i.test(input.storyText)));
-  const submitJob = enqueue ?? productionQueue(db, process, publish);
+  const submitJob = enqueue ?? productionQueue(db, env, publish, registry);
   const app = router();
   const studio = router();
   const prefix = (c: Context<CloudEnv>) => c.get('publicPagePrefix') ?? '';
@@ -147,7 +152,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
     if (!ref) return input.sampleId ? c.notFound() : c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
     const actor = c.get('actor');
     const workspace = actor.workspaceId;
-    const result = await transaction(db, async tx => {
+    const result = await withRecovery(db, workspace, recovery, async (tx, currentJob) => {
       // 0008 indexes sources by ID only. Serialize simultaneous first submissions per workspace and fingerprint.
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))', [workspace, ref.key]);
       // Pilot retries must not bypass the reference lock or force a second charge.
@@ -159,9 +164,8 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
             const { doc, detail } = existing;
             const target = input.targetDurationSec;
             const jobId = doc.analysisJobId;
-            const status = jobId ? (await tx.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2',
-              [workspace, jobId])).rows[0]?.status : 'succeeded';
-            if (jobId && ['queued','running'].includes(status)) {
+            const status = jobId ? (await currentJob(jobId))?.status : 'succeeded';
+            if (jobId && status && ['queued','running','cancelling'].includes(status)) {
               // Never retarget a job submitted by an earlier turn.
               if (target && target !== detail.targetDurationSec) return 'pending_target' as const;
               return { pending: { jobId, analysisId: hit.analysisId, runId: hit.latestRunId, kind: 'adapt_analyze' as const,
@@ -204,7 +208,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
   studio.get('/:analysisId', async c => {
     const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'), false, c.get('actor'));
     if (state && c.get('adaptPilot')) {
-      const writing = await pendingPilotWrite(db, c.get('actor'), state);
+      const writing = await pendingPilotWrite(db, c.get('actor'), state, recovery);
       if (writing) return c.json(writing);
     }
     if (state && isUnfinishedImport(state.row.status)) {
@@ -293,7 +297,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
         ? { ...await body(c, suggestions), analysisId: c.req.param('analysisId')! }
         : await body(c, action);
       const { analysisId } = input;
-      const ticket = await transaction(db, async tx => {
+      const ticket = await withRecovery(db, ws(c), recovery, async (tx, currentJob) => {
         const state = await session(tx, ws(c), analysisId, input.runId, true, c.get('actor'));
         if (!state) return;
         if (state.access !== 'writable') return 'forbidden' as const;
@@ -325,18 +329,22 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
               ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)),
           turnHash: hash(pilot.turnId),
         };
+        let interruptedRun = false;
         if (signature) {
           const prior = doc.pilotJobs?.findLast(entry => entry.requestHash === signature.requestHash &&
             (!input.runId || entry.runId === input.runId));
           if (prior) {
-            const { rows: [job] } = await tx.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2',
-              [ws(c), prior.jobId]);
-            if (job && (prior.turnHash === signature.turnHash || ['queued','running','cancelling'].includes(job.status))) {
+            const job = await currentJob(prior.jobId);
+            const interrupted = job?.status === 'failed' && job.error_code === ADAPT_WORKER_INTERRUPTED;
+            interruptedRun = interrupted && prior.runId === runId && (!pending || pending.jobId === prior.jobId);
+            if (job && (['queued','running','cancelling'].includes(job.status) ||
+              (prior.turnHash === signature.turnHash && !interrupted))) {
               return { resumed: { analysisId, jobId: prior.jobId, runId: prior.runId } };
             }
           }
         }
-        const retryFailedRun = pending && writing && ['failed','cancelled'].includes(state.row.status);
+        const retryFailedRun = writing && ((pending && ['failed','cancelled'].includes(state.row.status)) ||
+          (interruptedRun && ['queued','failed'].includes(state.row.status)));
         if (!retryFailedRun && isUnfinishedImport(state.row.status)) return 'conflict' as const;
         if ('draft' in input && input.draft) {
           input.draft = mapDraft(c, input.draft, true);

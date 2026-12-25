@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { standaloneApiPrefix } from '../../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { READER } from '../../../remake/episode-video.ts';
+import { ADAPT_WORKER_INTERRUPTED, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
+import { sweepStaleJobs } from './stale.ts';
 import { amr } from '../../auth/amr.ts';
 import { redis } from '../../runtime.ts';
 import { blobKey } from '../../storage/index.ts';
@@ -179,12 +181,14 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
     if (!result) throw new Error('Missing application storage');
     return result;
   }
-  async function call(actor: WorkspaceActor, ticket: Ticket, path: string, data?: object, videoInput = false) {
+  async function call(actor: WorkspaceActor, ticket: Ticket, path: string, data?: object, videoInput = false, jobSignal?: AbortSignal) {
     const link = path.startsWith('/v1/');
     const base = new URL((link && env.AMR_LINK_INTERNAL_URL) || env.AMR_API_INTERNAL_URL!);
     if (!['https:', 'http:'].includes(base.protocol) || base.href !== base.origin + '/') throw new Error('Invalid AMR origin');
-    const signal = AbortSignal.timeout(requestTimeoutMs(link, videoInput));
+    const timeoutSignal = AbortSignal.timeout(requestTimeoutMs(link, videoInput));
+    const signal = jobSignal ? AbortSignal.any([timeoutSignal, jobSignal]) : timeoutSignal;
     try {
+      signal.throwIfAborted();
       const response = await request(new URL(path, base), {
         method: data ? 'POST' : 'GET', redirect: 'error', body: JSON.stringify(data),
         signal,
@@ -224,7 +228,8 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       }
       return await response.json();
     } catch (error) {
-      if (link && (signal.aborted || (error instanceof Error && error.name === 'TimeoutError'))) {
+      if (jobSignal?.aborted) throw new Error(ADAPT_WORKER_INTERRUPTED);
+      if (link && (timeoutSignal.aborted || (error instanceof Error && error.name === 'TimeoutError'))) {
         throw new Error('MODEL_TIMEOUT');
       }
       throw error;
@@ -239,7 +244,8 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       if (!live || live.appUserId !== session.app_user_id) throw new Error('Access revoked');
       return live;
     },
-    async generate(ticket, actor, context, sheet, clips = [], clock) {
+    async generate(ticket, actor, context, sheet, clips = [], clock, jobSignal) {
+      jobSignal?.throwIfAborted();
       if (ticket.kind === 'adapt_cast_generate') throw new Error('Expected text job');
       const { model, attachSheet } = creativeRoute(env, ticket.kind, !!sheet);
       const video = ticket.kind === 'adapt_analyze' && readVideo(env) && clips.length > 0;
@@ -247,6 +253,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         ? 'Write all user-facing analysis and suggestions in ' + ticket.input.locale + '. Keep JSON keys and model IDs unchanged.'
         : 'Use the source language.';
       const checkActive = async () => {
+        jobSignal?.throwIfAborted();
         const active = await db.query(`SELECT 1 FROM tv_jobs j JOIN tv_auth_sessions s USING(workspace_id)
           WHERE j.workspace_id=$1 AND job_id=$2 AND j.status='running' AND s.session_sha256=$3
           AND s.revoked_at IS NULL AND s.expires_at>now()`, [ticket.workspaceId, ticket.jobId, ticket.sessionHash]);
@@ -272,6 +279,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         clip?: string,
         opts?: { useSheet?: boolean; streamOverride?: boolean; modelOverride?: string },
       ) => {
+        jobSignal?.throwIfAborted();
         const effectiveModel = opts?.modelOverride ?? model;
         if (clock && !phase.startsWith('chapter-')) {
           const framesOnly = !!opts?.useSheet || !video;
@@ -315,7 +323,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             { role: 'system', content: 'Return JSON only. ' + language + ' Never include URLs. ' + system },
             { role: 'user', content },
           ],
-        }, Boolean(clip));
+        }, Boolean(clip), jobSignal);
         if (!result || typeof result !== 'object' || result.error != null || !Array.isArray(result.choices) || !result.choices[0]) {
           throw new AdaptCallError('Adapt generation rejected');
         }
@@ -331,7 +339,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
           ? async (turn, body) => {
             await checkActive();
             const key = { ...ticket, jobId: ticket.jobId + '-director-' + turn };
-            const result = await call(actor, key, '/v1/chat/completions', { model, ...body });
+            const result = await call(actor, key, '/v1/chat/completions', { model, ...body }, false, jobSignal);
             if (result === undefined) return;
             if (result?.error || !result?.choices?.[0]) throw new Error('Adapt generation rejected');
             return result.choices[0];
@@ -372,7 +380,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         const status = err instanceof AdaptCallError ? err.status : undefined;
-        const nonRecoverable = msg === 'INSUFFICIENT_BALANCE' || msg === 'Job cancelled' || msg === 'MODEL_TIMEOUT';
+        const nonRecoverable = jobSignal?.aborted || msg === 'INSUFFICIENT_BALANCE' || msg === 'Job cancelled' || msg === 'MODEL_TIMEOUT';
         if (ticket.kind !== 'adapt_analyze' || !sheet || nonRecoverable) throw err;
 
         // Fallback chain for video/contact-sheet analysis (OPEND-8515):
@@ -398,7 +406,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             }));
           } catch (framesErr) {
             const fMsg = framesErr instanceof Error ? framesErr.message : '';
-            const fNonRecoverable = fMsg === 'INSUFFICIENT_BALANCE' || fMsg === 'Job cancelled' || fMsg === 'MODEL_TIMEOUT';
+            const fNonRecoverable = jobSignal?.aborted || fMsg === 'INSUFFICIENT_BALANCE' || fMsg === 'Job cancelled' || fMsg === 'MODEL_TIMEOUT';
             if (!canTryFallbackModel || fNonRecoverable) throw framesErr;
             console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel,
               status: framesErr instanceof AdaptCallError ? framesErr.status : undefined, reason: fallbackReason(framesErr) });
@@ -424,17 +432,17 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         coverageMode: !usedFramesFallback && video ? chapters.length ? 'chapters' : 'video' : 'frames',
       }) };
     },
-    async cast(ticket, actor) {
+    async cast(ticket, actor, jobSignal) {
       const { description, imageModel, styleHint, aspectRatio } = ticket.input;
       const path = standaloneApiPrefix + '/v1/media/images/';
       const task = await call(actor, ticket, path + 'generations', {
         model: String(imageModel).replace(/^opendesign:/, ''), prompt: [description, styleHint].filter(Boolean).join('\n'),
         output: { aspect_ratio: aspectRatio ?? '3:4', resolution: '1K' },
-      });
+      }, false, jobSignal);
       const id = z.string().min(1).parse(task.task_id);
       const deadline = Date.now() + 180000;
       while (Date.now() < deadline) {
-        const status = await call(actor, ticket, path + 'tasks/' + encodeURIComponent(id));
+        const status = await call(actor, ticket, path + 'tasks/' + encodeURIComponent(id), undefined, false, jobSignal);
         if (status.status === 'succeeded') {
           const url = z.url().parse(status.assets[0].url);
           return withSandbox(config, async sandbox => {
@@ -443,11 +451,73 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
           });
         }
         if (!['queued','pending','running','processing','submitted'].includes(status.status)) break;
-        await delay(2000);
+        await delay(2000, undefined, { signal: jobSignal });
       }
       throw new Error('Image generation unavailable');
     },
   };
+}
+
+async function within(work: Promise<unknown>, ms: number) {
+  if (!Number.isFinite(ms)) {
+    await work;
+    return true;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([work.then(() => true), new Promise<false>(resolve => {
+      timer = setTimeout(() => resolve(false), ms);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function adaptProcessor(db: Pool, handlers: Services) {
+  const active = new Map<string, { ticket: Ticket; abort: AbortController; done: Promise<void> }>();
+  let interrupted = false;
+  function fail(ticket: Ticket) {
+    return failed(db, ticket, ADAPT_WORKER_INTERRUPTED, undefined, handlers.publishFailure);
+  }
+  function run(ticket: Ticket, attemptsStarted: number) {
+    const abort = new AbortController();
+    // Never re-submit a paid request after losing the worker lock.
+    const done = interrupted || attemptsStarted > 1 ? fail(ticket) : execute(db, ticket, handlers, abort.signal);
+    const entry = { ticket, abort, done };
+    active.set(ticket.jobId, entry);
+    return done.finally(() => {
+      if (active.get(ticket.jobId) === entry) active.delete(ticket.jobId);
+    });
+  }
+  async function drain(worker: Pick<Worker, 'close' | 'disconnect'>, ms = Infinity) {
+    if (await within(worker.close(), ms)) return;
+    interrupted = true;
+    const entries = [...active.values()];
+    for (const entry of entries) entry.abort.abort(new Error(ADAPT_WORKER_INTERRUPTED));
+    let settled = true;
+    try {
+      let failureResults: PromiseSettledResult<void>[] | undefined;
+      await within(
+        Promise.allSettled(entries.map(async ({ ticket }) => {
+          const record = handlers.recordFailure;
+          if (record) await tryHint(() => record(adaptErrorKey(ticket.workspaceId, ticket.jobId), 'ADAPT_ANALYSIS_FAILED'));
+          await fail(ticket);
+        })).then(results => {
+          failureResults = results;
+        }),
+        2_500,
+      );
+      settled = await within(Promise.allSettled(entries.map(entry => entry.done)), 500);
+      if (failureResults) {
+        for (const result of failureResults) if (result.status === 'rejected') throw result.reason;
+      }
+    } finally {
+      // BullMQ can return the original close promise even when force=true.
+      // Only wait for close(true) if active processors settled; otherwise disconnect immediately.
+      if (!settled || !await within(worker.close(true), 500)) await worker.disconnect();
+    }
+  }
+  return { run, drain, fail };
 }
 
 // The existing gen consumer accepts video orders only. Use a separate BullMQ
@@ -459,12 +529,14 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
   const queue = new Queue<Ticket>(name, producer);
   const media = new Queue<MediaJob, Awaited<ReturnType<typeof processMedia>>>('tv-worker-media', producer);
   const events = new QueueEvents(media.name, { connection, prefix });
-  const handlers = services(db, env, async ({ ref, workspaceId, jobId, input }) => {
+  const handlers = services(db, env, async ({ ref, workspaceId, jobId, input }, signal) => {
+    signal?.throwIfAborted();
     const sourceId = 'media-' + jobId;
     const task = await media.add('adapt_analyze', { kind: 'adapt_analyze', workspaceId, sourceId,
       startSec: typeof input.startSec === 'number' ? input.startSec : undefined,
       endSec: typeof input.endSec === 'number' ? input.endSec : undefined,
       readVideo: readVideo(env), blobSha256: ref?.sha, videoUrl: ref?.videoUrl }, { jobId, removeOnComplete: 100, removeOnFail: 100 });
+    signal?.throwIfAborted();
     const result = await task.waitUntilFinished(events, 960000);
     if (result.workspaceId !== workspaceId || result.sourceId !== sourceId) throw new Error('Media scope mismatch');
     const info = result.metadata;
@@ -473,19 +545,39 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
   }, request);
   handlers.publishFailure = publishFailure;
   handlers.recordFailure = async (key, code) => (await queue.getBackend().client).set(key, code, { EX: 3600 });
-  const worker = new Worker<Ticket>(name, async job => {
-    // Never re-submit a paid request after losing the worker lock.
-    if (job.attemptsStarted > 1) return failed(db, job.data, 'ADAPT_ANALYSIS_FAILED', undefined, publishFailure);
-    return execute(db, job.data, handlers);
-  }, { connection, prefix, concurrency: 4, lockDuration: 120_000 });
+  const processor = adaptProcessor(db, handlers);
+  const worker = new Worker<Ticket>(name, job => processor.run(job.data, job.attemptsStarted),
+    { connection, prefix, concurrency: 4, lockDuration: 60_000, stalledInterval: 15_000 });
+  const failures = new Set<Promise<void>>();
+  worker.on('failed', job => {
+    if (!job?.data) return;
+    const pending = processor.fail(job.data).catch(() => console.error('Adapt failure reconciliation failed'));
+    failures.add(pending);
+    void pending.finally(() => failures.delete(pending));
+  });
+  const stopSweeping = new AbortController();
+  let sweeping: Promise<void> | undefined;
+  const sweeper = setInterval(() => {
+    sweeping ??= sweepStaleJobs(db, { env, publish: publishFailure }, stopSweeping.signal)
+      .catch(() => console.error('Adapt stale job sweep failed'))
+      .finally(() => { sweeping = undefined; });
+  }, 30_000);
+  sweeper.unref();
   const unavailable = () => console.error('Adapt queue unavailable');
   queue.on('error', unavailable);
   media.on('error', unavailable);
   events.on('error', unavailable);
   worker.on('error', unavailable);
-  async function close() {
-    await worker.close();
-    await Promise.all([queue.close(), events.close(), media.close()]);
+  async function close({ drainTimeoutMs }: { drainTimeoutMs?: number } = {}) {
+    clearInterval(sweeper);
+    stopSweeping.abort();
+    try {
+      await processor.drain(worker, drainTimeoutMs);
+    } finally {
+      await Promise.all([sweeping, ...failures]);
+      const results = await Promise.allSettled([queue.close(), events.close(), media.close()]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+    }
   }
   return {
     close, worker,

@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { it } from 'node:test';
-import type { Pool } from 'pg';
+import { Pool } from 'pg';
 import { INTERNAL_SERVICE_TOKEN_HEADER, type TvCanvasGraphDocument } from '../../../../../../packages/opentv-contracts/index.ts';
 import type { Storage } from '../../storage/index.ts';
 import { internalSuperAgentRoutes } from '../internal.ts';
 import { MAX_INTERNAL_ASSET_INGEST_BYTES } from '../projects/bind-asset.ts';
 import { router } from '../projects/common.ts';
+import { stores } from '../assets/media.ts';
+import { generation } from '../generation/index.ts';
+import { ADAPT_WORKER_INTERRUPTED } from '../../adapt-errors.ts';
+import { CloudShutdownRegistry, createCloudShutdown } from '../../shutdown.ts';
+import { recoverJob, sweepStaleJobs } from './stale.ts';
+import { adaptProcessor, services } from './worker.ts';
 import { adapt } from './index.ts';
 import { execute, failed, type Ticket } from './jobs.ts';
 
@@ -26,8 +34,9 @@ function setup(platform = false) {
   const graphs: TvCanvasGraphDocument[] = [];
   const blobs = new Set<string>();
   const grants = new Map<string, string[]>();
-  const jobs = new Map<string, { status: string; node_id: string; member: string; error_code?: string; error_message?: string }>();
+  const jobs = new Map<string, { status: string; node_id: string; member: string; heartbeat_at?: Date | null; created_at?: Date; error_code?: string; error_message?: string }>();
   const sources = new Map<string, { source_id: string; source_text: string; run_id: string; status: string }>();
+  let completing: string | undefined;
   const query = async (sql: string, args: string[] = []) => {
     const [, id] = args;
     if (sql.includes('INSERT INTO tv_canvases(workspace_id,project_id,canvas_id,graph)')) {
@@ -42,6 +51,7 @@ function setup(platform = false) {
       sources.set(args[4], { source_id: id, source_text: args[5], run_id: '', status: 'queued' });
     }
     if (sql.includes('SELECT DISTINCT ON')) return { rows: id == null ? [...sources.values()] : [sources.get(id)].filter(Boolean) };
+    if (sql.includes('strpos(s.source_text')) return { rows: [...sources.values()].filter(r => r.source_text.includes(id)) };
     if (sql.includes('FROM tv_adapt_sources')) return { rows: row ? [row] : [] };
     if (sql.includes('INSERT INTO tv_adapt_runs')) {
       row!.run_id = args[2];
@@ -58,6 +68,28 @@ function setup(platform = false) {
     if (sql.includes('FROM tv_workspace_blobs')) return { rowCount: blobs.has(id) ? 1 : 0 };
     if (sql.includes('INSERT INTO tv_jobs')) jobs.set(id, { status: 'queued', node_id: args[2], member: args[3] });
     const job = jobs.get(id);
+    if (sql.includes('SELECT j.workspace_id,j.job_id FROM tv_jobs j')) {
+      return { rows: [...jobs].filter(([, value]) => ['running', 'queued', 'cancelling'].includes(value.status))
+        .map(([job_id]) => ({ workspace_id: 'ws', job_id })) };
+    }
+    if (sql.includes('UPDATE tv_jobs j SET')) {
+      const stale = jobs.get(args[4])!;
+      if (!['running', 'queued', 'cancelling'].includes(stale.status)) return { rows: [] };
+      if (stale.status === 'cancelling') stale.status = 'cancelled';
+      else Object.assign(stale, { status: 'failed', error_code: ADAPT_WORKER_INTERRUPTED });
+      return { rows: [{ ...stale, run_id: args[4] }] };
+    }
+    if (sql.includes('j.heartbeat_at AS "heartbeatAt"')) {
+      return { rows: [...jobs].filter(([key]) => !id || id === key).map(([key, value]) => ({
+        id: key, projectId: 'adapt-studio', nodeId: value.node_id, status: value.status, createdAt: value.created_at,
+        heartbeatAt: value.heartbeat_at, errorCode: value.error_code,
+      })) };
+    }
+    if (sql.includes('SELECT j.job_id, j.run_id, j.status')) {
+      return { rows: job ? [{ job_id: id, run_id: id, status: job.status, project_id: 'adapt-studio', node_id: job.node_id,
+        heartbeat_at: job.heartbeat_at, created_at: job.created_at }] : [] };
+    }
+    if (sql.includes('SELECT j.status,j.error_code,j.heartbeat_at')) return { rows: job ? [job] : [] };
     if (sql.includes('FROM tv_jobs j')) {
       assert.match(sql, /j.amr_workspace_member_id=\$3/);
       assert.match(sql, /r.project_id='adapt-studio'/);
@@ -75,13 +107,16 @@ function setup(platform = false) {
       }
       return { rows: job?.member === args[2] ? [job] : [] };
     }
-    if (sql.includes('SELECT status FROM tv_jobs')) return { rows: job ? [job] : [] };
     if (sql.includes("UPDATE tv_jobs SET status='running'")) {
+      assert.match(sql, /heartbeat_at=now/);
       job!.status = 'running';
       return { rowCount: 1, rows: [{ amr_workspace_member_id: job!.member, amr_workspace_role: 'member' }] };
     }
-    if (sql.includes("UPDATE tv_jobs SET status='succeeded'")) job!.status = 'succeeded';
+    if (sql.includes("UPDATE tv_jobs SET status='succeeded'")) completing = id;
+    if (sql === 'COMMIT' && completing) jobs.get(completing)!.status = 'succeeded';
+    if (sql === 'COMMIT' || sql === 'ROLLBACK') completing = undefined;
     if (sql.includes('UPDATE tv_jobs SET status=CASE')) {
+      if (!['queued', 'running', 'cancelling'].includes(job!.status)) return { rows: [] };
       Object.assign(job!, { status: 'failed', error_code: args[2], error_message: args[3] });
       return { rows: [job] };
     }
@@ -102,7 +137,7 @@ function setup(platform = false) {
     authorize: async () => actor, generate: async () => result,
     media: async () => assert.fail('unexpected download'), cast: async () => assert.fail('unexpected cast generation'),
   });
-  return { db, post, ingest, actor, tickets, jobs, grants, blobs, complete, graphs };
+  return { db, post, ingest, actor, tickets, jobs, grants, blobs, complete, graphs, sources };
 }
 
 it('requires the internal token, verified turn and exact live workspace actor before any job or upload', async () => {
@@ -597,3 +632,234 @@ it('keeps the ordinary browser writer independent of a failed Pilot request on t
   assert.equal(saved.draft.targetDurationSec, undefined);
   assert.equal(saved.draft.shots.length, 3);
 });
+
+const old = new Date(Date.now() - 25 * 60_000);
+const missed = new Date(Date.now() - 100_000);
+for (const zombie of [
+  { status: 'running', heartbeat_at: missed, created_at: missed },
+  { status: 'running', heartbeat_at: null, created_at: old },
+  { status: 'queued', heartbeat_at: null, created_at: old },
+]) {
+  const label = zombie.heartbeat_at ? 'missed heartbeats' : 'legacy ' + zombie.status;
+  it('replaces stale analysis and same-turn script reservations after ' + label, async () => {
+    const { post, jobs, tickets, complete } = setup();
+    const story = { storyText: 'An abandoned lighthouse' };
+    const first = await (await post('analyze', story)).json();
+    Object.assign(jobs.get(first.jobId)!, zombie);
+    const next = await (await post('analyze', story)).json();
+    assert.notEqual(next.jobId, first.jobId);
+    assert.equal(jobs.get(first.jobId)?.status, 'failed');
+    await complete(tickets[1], { suggestions: [] });
+    const input = { analysisId: next.analysisId, runId: next.runId, targetDurationSec: 30 };
+    const draft = await (await post('draft_script', input)).json();
+    Object.assign(jobs.get(draft.jobId)!, zombie);
+    const retry = await post('draft_script', input);
+    assert.equal(retry.status, 202);
+    assert.notEqual((await retry.json()).jobId, draft.jobId);
+    assert.equal(jobs.get(draft.jobId)?.error_code, ADAPT_WORKER_INTERRUPTED);
+    assert.equal(tickets.length, 4);
+  });
+
+  it('reaps on Pilot history, status and generation reads after ' + label, async () => {
+    for (const action of ['get', 'status', 'jobs', 'jobs/:id', ':id']) {
+      const { post, db, actor, jobs, tickets, complete } = setup();
+      const { analysisId, runId } = await (await post('analyze', { storyText: 'The key' })).json();
+      await complete(tickets[0], { suggestions: [] });
+      const draft = await (await post('draft_script', { analysisId, runId })).json();
+      Object.assign(jobs.get(draft.jobId)!, zombie);
+      const app = router();
+      app.use('*', async (c, next) => { c.set('actor', actor); await next(); });
+      app.route('/generation', generation(db));
+      const result = action.startsWith('jobs') || action === ':id'
+        ? await (await app.request('/generation/' + action.replace(':id', draft.jobId))).json()
+        : await (await post(action, draft)).json();
+      const row = Array.isArray(result) ? result.find(j => j.id === draft.jobId) : result;
+      if (action === 'get') {
+        assert.equal(row.jobId, undefined);
+        assert.equal(row.draft, null);
+        assert.equal(row.runStatus, 'analyzed');
+      } else {
+        assert.equal(row.status, 'failed', action);
+        if (action !== ':id') assert.equal(row.errorCode, 'ADAPT_ANALYSIS_FAILED', action);
+      }
+      assert.equal(jobs.get(draft.jobId)?.status, 'failed');
+    }
+  });
+}
+
+it('resumes long-running jobs with fresh heartbeats and cancels abandoned cancelling jobs', async () => {
+  const { post, jobs, tickets } = setup();
+  const story = { storyText: 'The last train' };
+  const first = await (await post('analyze', story)).json();
+  const job = jobs.get(first.jobId)!;
+  Object.assign(job, { status: 'running', created_at: old, heartbeat_at: new Date() });
+  assert.equal((await (await post('analyze', story)).json()).jobId, first.jobId);
+  assert.equal((await (await post('status', first)).json()).status, 'running');
+  assert.equal(tickets.length, 1);
+  Object.assign(job, { status: 'cancelling', heartbeat_at: missed });
+  assert.equal((await (await post('status', first)).json()).status, 'cancelled');
+});
+
+it('deduplicates ordinary same-turn ADAPT_ANALYSIS_FAILED while replacing drain-interrupted and background-swept jobs', async () => {
+  const { db, post, jobs, tickets, complete } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'The lighthouse' })).json();
+  await complete(tickets[0], { suggestions: [] });
+  const input = { analysisId, runId, targetDurationSec: 30 };
+
+  // 1. Ordinary model failure (ADAPT_ANALYSIS_FAILED): same-turn resumes without double-billing; new turn retries.
+  const first = await (await post('draft_script', input)).json();
+  await failed(db, tickets[1], 'ADAPT_ANALYSIS_FAILED');
+  const sameTurnOrdinary = await post('draft_script', input);
+  assert.equal(sameTurnOrdinary.status, 200);
+  const sameTurnBody = await sameTurnOrdinary.json();
+  assert.equal(sameTurnBody.jobId, first.jobId);
+  assert.equal(sameTurnBody.status, 'failed');
+  assert.equal(sameTurnBody.errorCode, 'ADAPT_ANALYSIS_FAILED');
+  assert.equal(tickets.length, 2);
+
+  // 2. Shutdown-drain interruption (persists ADAPT_WORKER_INTERRUPTED): same-turn retry reserves a replacement,
+  //    while status API maps the internal code to public ADAPT_ANALYSIS_FAILED.
+  const second = await (await post('draft_script', input, onRetry)).json();
+  assert.notEqual(second.jobId, first.jobId);
+  await failed(db, tickets[2], ADAPT_WORKER_INTERRUPTED);
+  const drainedStatus = await (await post('status', second, onRetry)).json();
+  assert.equal(drainedStatus.status, 'failed');
+  assert.equal(drainedStatus.errorCode, 'ADAPT_ANALYSIS_FAILED');
+  const sameTurnAfterDrain = await post('draft_script', input, onRetry);
+  assert.equal(sameTurnAfterDrain.status, 202);
+  const third = await sameTurnAfterDrain.json();
+  assert.notEqual(third.jobId, second.jobId);
+  assert.equal(tickets.length, 4);
+
+  // 3. Background 30s sweeper already reaped stale job before retry arrives: same-turn retry still reserves a replacement.
+  Object.assign(jobs.get(third.jobId)!, { status: 'running', heartbeat_at: missed, created_at: missed });
+  await sweepStaleJobs(db, {});
+  assert.equal(jobs.get(third.jobId)?.status, 'failed');
+  assert.equal(jobs.get(third.jobId)?.error_code, ADAPT_WORKER_INTERRUPTED);
+  const sameTurnAfterSweep = await post('draft_script', input, onRetry);
+  assert.equal(sameTurnAfterSweep.status, 202);
+  assert.notEqual((await sameTurnAfterSweep.json()).jobId, third.jobId);
+  assert.equal(tickets.length, 5);
+});
+
+for (const timeout of [false, true]) {
+  it(timeout ? 'interrupts analysis without a paid fallback and publishes before resource shutdown'
+    : 'drains an in-flight script and commits success before resource shutdown', async () => {
+    const { post, jobs, tickets, complete, db, actor, sources } = setup();
+    const { analysisId, runId } = await (await post('analyze', { storyText: 'The last train' })).json();
+    if (timeout) {
+      const source = [...sources.values()][0];
+      const doc = JSON.parse(source.source_text);
+      doc.media['contact.jpg'] = 'a'.repeat(64);
+      source.source_text = JSON.stringify(doc);
+      stores.set(db, { signGet: async () => 'https://example.invalid/image' } as unknown as Storage);
+    } else {
+      await complete(tickets[0], { suggestions: [] });
+      await post('draft_script', { analysisId, runId });
+    }
+    const ticket = tickets.at(-1)!;
+    const job = jobs.get(ticket.jobId)!;
+    const order: string[] = [];
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let calls = 0;
+    const handlers = services(db, { AMR_API_INTERNAL_URL: 'https://example.invalid', AMR_INTERNAL_TOKEN: 'test',
+      OPENTV_ADAPT_MODEL: 'reader', OPENTV_ADAPT_FALLBACK_MODEL: 'fallback' }, async () => ({}), async (_, init) => {
+      calls++;
+      started.resolve();
+      return new Promise<Response>((_, reject) => {
+        init!.signal!.addEventListener('abort', () => {
+          order.push('abort');
+          reject(init!.signal!.reason);
+        }, { once: true });
+      });
+    });
+    handlers.authorize = async () => actor;
+    handlers.recordFailure = async (_, code) => { order.push(code); };
+    handlers.publishFailure = async () => { order.push('publish:' + job.status); };
+    if (!timeout) handlers.generate = async () => {
+      started.resolve();
+      await finish.promise;
+      return { shots: [{ index: 1, motionPrompt: 'Turn around' }] };
+    };
+    let generation: Promise<Record<string, unknown>> | undefined;
+    const generate = handlers.generate;
+    handlers.generate = (...args) => generation = generate(...args);
+    const processor = adaptProcessor(db, handlers);
+    const work = processor.run(ticket, 1);
+    const done = timeout ? assert.rejects(work, { message: ADAPT_WORKER_INTERRUPTED }) : work;
+    await started.promise;
+    const registry = new CloudShutdownRegistry();
+    registry.register('workers', ms => processor.drain({
+      async close(force) {
+        order.push(force ? 'force' : 'close');
+        await done;
+      },
+      async disconnect() { assert.fail('unexpected disconnection'); },
+    }, ms));
+    registry.register('resources', () => { order.push('redis:' + job.status); });
+    const controller = new AbortController();
+    const { shutdown } = createCloudShutdown(createServer(), controller, () => { order.push('db.end'); },
+      { registry, workerDrainTimeoutMs: timeout ? 5 : 1000 });
+    const closing = shutdown();
+    assert.equal(shutdown(), closing);
+    assert.ok(controller.signal.aborted);
+    await Promise.resolve();
+    assert.deepEqual(order, ['close']);
+    finish.resolve();
+    await closing;
+    await done;
+    if (timeout) {
+      await assert.rejects(generation!, { message: ADAPT_WORKER_INTERRUPTED });
+      assert.equal(calls, 1);
+      assert.equal(job.error_code, ADAPT_WORKER_INTERRUPTED);
+      assert.ok(!order.includes('MODEL_TIMEOUT'));
+      assert.deepEqual(order.filter(s => s !== 'ADAPT_ANALYSIS_FAILED'),
+        ['close', 'abort', 'publish:failed', 'force', 'redis:failed', 'db.end']);
+    } else assert.deepEqual(order, ['close', 'redis:succeeded', 'db.end']);
+  });
+}
+
+const { OPENTV_TEST_DATABASE_URL: pgUrl } = process.env;
+it('rechecks the heartbeat under the PostgreSQL write lock and publishes a single committed recovery',
+  { skip: !pgUrl }, async t => {
+    const schema = 'adapt_' + randomUUID().replaceAll('-', '');
+    const db = new Pool({ connectionString: pgUrl, options: '-c search_path=' + schema });
+    t.after(async () => {
+      try { await db.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); }
+      finally { await db.end(); }
+    });
+    await db.query('CREATE SCHEMA ' + schema);
+    const migrations = new URL('../../../db/migrations/', import.meta.url);
+    for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
+      await db.query(await readFile(new URL(file, migrations), 'utf8'));
+    }
+    const { actor } = setup();
+    const app = router();
+    app.use('*', async (c, next) => {
+      c.set('actor', actor);
+      c.set('adaptPilot', { authUserId: 'alice', turnId: 'turn' });
+      await next();
+    });
+    app.route('/', adapt(db, async () => {}));
+    const response = await app.request('/adapt/analyze', {
+      method: 'POST', headers, body: JSON.stringify({ storyText: 'An abandoned lighthouse' }),
+    });
+    assert.equal(response.status, 202);
+    const { jobId, runId } = await response.json();
+    const expire = () => db.query(`UPDATE tv_jobs SET status='running',heartbeat_at=now()-interval '100 seconds'
+      WHERE job_id=$1 RETURNING status,heartbeat_at`, [jobId]);
+    const { rows: [stale] } = await expire();
+    await db.query('UPDATE tv_jobs SET heartbeat_at=now() WHERE job_id=$1', [jobId]);
+    assert.equal((await recoverJob(db, 'ws', jobId, stale))?.status, 'running');
+    await expire();
+    const snapshots: unknown[] = [];
+    const options = { publish: async () => {
+      const { rows } = await db.query(`SELECT j.status,j.error_code,d.status AS dag,a.status AS adapt FROM tv_jobs j
+        JOIN tv_dag_runs d USING(workspace_id,run_id) JOIN tv_adapt_runs a USING(workspace_id)
+        WHERE j.job_id=$1 AND a.run_id=$2`, [jobId, runId]);
+      snapshots.push(...rows);
+    } };
+    await Promise.all([sweepStaleJobs(db, options), recoverJob(db, 'ws', jobId, stale, options)]);
+    assert.deepEqual(snapshots, [{ status: 'failed', error_code: ADAPT_WORKER_INTERRUPTED, dag: 'failed', adapt: 'failed' }]);
+  });

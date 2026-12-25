@@ -13,6 +13,7 @@ export interface CloudToolbarMenuProps {
 
 export interface CloudToolbarPopoverProps extends CloudToolbarMenuProps {
   open: boolean;
+  tooltip?: string;
 }
 
 type CloudFieldInputProps = Omit<ComponentPropsWithoutRef<'input'>, 'size' | 'prefix' | 'children'> & {
@@ -50,6 +51,7 @@ const ToolbarControls = createContext<{
   Tooltip: ComponentType<{
     label: string;
     side: 'bottom' | 'left';
+    disabled?: boolean;
     wrap?: boolean;
     children: ReactElement<{ 'aria-describedby'?: string }>;
   }>;

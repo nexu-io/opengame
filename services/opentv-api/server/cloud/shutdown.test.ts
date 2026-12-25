@@ -9,7 +9,7 @@ import type { Pool } from 'pg';
 import type { CloudEnv } from './auth/session.ts';
 import { generation } from './routes/generation/index.ts';
 import { cloudApp } from './routes/index.ts';
-import { createCloudShutdown } from './shutdown.ts';
+import { CloudShutdownRegistry, createCloudShutdown } from './shutdown.ts';
 import type { Amr } from './auth/amr.ts';
 import type { Storage } from './storage/index.ts';
 import type { Transport } from './workers/gen/queue.ts';
@@ -203,5 +203,56 @@ describe('OpenTV cloud graceful shutdown & SSE drain', () => {
     assert.equal(readyRoot.status, 503);
     assert.equal(readyPrefixed.status, 503);
     assert.deepEqual(await readyRoot.json(), { error: 'Shutting down' });
+  });
+
+  it('guards synchronous abort re-entry, drains late-registered resources, and clamps invalid grace budgets', async () => {
+    const server = http.createServer();
+    const shutdownController = new AbortController();
+    const registry = new CloudShutdownRegistry();
+    const events: string[] = [];
+    let observedWorkerMs = -1;
+    let cleanupCount = 0;
+
+    registry.register('workers', ms => {
+      observedWorkerMs = ms;
+      events.push('worker');
+    });
+    registry.register('resources', () => {
+      events.push('resource-1');
+      registry.register('resources', () => {
+        events.push('resource-late-during-phase');
+      });
+    });
+
+    const { shutdown } = createCloudShutdown(
+      server,
+      shutdownController,
+      () => {
+        cleanupCount += 1;
+        events.push('cleanup');
+      },
+      { registry, totalGraceMs: Number.POSITIVE_INFINITY, workerDrainTimeoutMs: Number.NaN },
+    );
+
+    let reentrantPromise: Promise<void> | undefined;
+    shutdownController.signal.addEventListener('abort', () => {
+      reentrantPromise = shutdown();
+    }, { once: true });
+
+    const first = shutdown();
+    assert.equal(reentrantPromise, first);
+    await first;
+
+    assert.equal(cleanupCount, 1);
+    assert.ok(Number.isFinite(observedWorkerMs) && observedWorkerMs > 0 && observedWorkerMs <= 30_000);
+    assert.deepEqual(events, ['worker', 'resource-1', 'resource-late-during-phase', 'cleanup']);
+
+    const postDone = Promise.withResolvers<void>();
+    registry.register('resources', () => {
+      events.push('resource-after-done');
+      postDone.resolve();
+    });
+    await postDone.promise;
+    assert.equal(events.at(-1), 'resource-after-done');
   });
 });

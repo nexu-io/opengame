@@ -2135,3 +2135,263 @@ describe('ODC-182 preview screenshot, zoom, viewport presets, and read-only enfo
     expect(penBtn.getAttribute('aria-label')).toContain('只读');
   });
 });
+
+describe('ODC-66 / ODC-174 Deck fit-zoom sizing and interactive slide navigation', () => {
+  const pitchDeckHtml = [
+    '<!doctype html><html><head><style>',
+    'html, body { margin: 0; padding: 0; }',
+    '.slide { width: 100%; aspect-ratio: 16 / 9; }',
+    '</style></head><body>',
+    '<main class="deck">',
+    '  <section class="slide"><h1>Slide 1</h1></section>',
+    '  <section class="slide"><h1>Slide 2</h1></section>',
+    '  <section class="slide"><h1>Slide 3</h1></section>',
+    '</main>',
+    '</body></html>',
+  ].join('\n');
+
+  function stubDeckFetch(projectId: string) {
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId: 'ws_1', ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, title: 'Pitch Deck', description: '', templateId: 'deck-pitch', entryPath: 'index.html',
+          headRevision: '1', currentVersionId: 'ver_1', createdAt: '2026-12-25T00:00:00Z', updatedAt: '2026-12-25T00:00:00Z',
+          capabilities: caps,
+          filesManifest: [{ path: 'index.html', sizeBytes: pitchDeckHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html' }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: '2026-12-25T00:00:00Z',
+          capabilities: caps, activeViewers: [], versionCount: 1, openCommentCount: 0,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        return new Response(pitchDeckHtml, { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ code: 'PREVIEW_UNAVAILABLE' }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+  }
+
+  it('gives Desktop fit-zoom a 1280x720 16:9 stage box with layout-margin compensation and enables interactive deck nav buttons + ArrowRight/ArrowLeft', async () => {
+    const projectId = 'proj_odc66_fit_nav';
+    stubDeckFetch(projectId);
+
+    let mockSurfaceW = 620;
+    let mockSurfaceH = 695;
+    let mockNotesH = 175;
+    const resizeCallbacks: Array<(entries: ResizeObserverEntry[], observer: ResizeObserver) => void> = [];
+    vi.stubGlobal('ResizeObserver', class FakeResizeObserver {
+      private cb: (entries: ResizeObserverEntry[], observer: ResizeObserver) => void;
+      constructor(cb: (entries: ResizeObserverEntry[], observer: ResizeObserver) => void) { this.cb = cb; }
+      observe() { resizeCallbacks.push(this.cb); }
+      disconnect() {}
+    });
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-testid') === 'cloud-speaker-notes-panel') {
+        return { width: mockSurfaceW, height: mockNotesH, top: 0, left: 0, right: mockSurfaceW, bottom: mockNotesH, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.querySelector?.('[data-testid="cloud-preview-stage"]')) {
+        return { width: mockSurfaceW, height: mockSurfaceH, top: 0, left: 0, right: mockSurfaceW, bottom: mockSurfaceH, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    try {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      activeRoots.push({ root, container });
+
+      const context = {
+        workspaceId: 'ws_1', workspaceName: 'Personal', workspaceType: 'personal' as const,
+        workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+        lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+        permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+      };
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <OpenDesignLocaleProvider locale="zh-CN">
+              <OpenDesignToolbarProvider>
+                <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+                  <CloudWorkspace
+                    context={context}
+                    workspaceMemberId="mem_1"
+                    pilotEnabled={false}
+                    select={async () => {}}
+                    logout={async () => {}}
+                    refreshSession={async () => {}}
+                  />
+                </OpenDesignRouterProvider>
+              </OpenDesignToolbarProvider>
+            </OpenDesignLocaleProvider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+      await flushUi();
+      await flushUi();
+
+      // 1. Interactive deck preview immediately renders slide nav controls (1 / 3) without opening Comments.
+      expect(container.querySelector('[data-testid="cloud-interactive-slide-nav"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="cloud-slide-counter"]')?.textContent?.trim()).toBe('1 / 3');
+
+      const iframe = container.querySelector<HTMLIFrameElement>('iframe[data-preview-mode="interactive"]')!;
+      expect(iframe).not.toBeNull();
+      const posted: unknown[] = [];
+      Object.defineProperty(iframe, 'contentWindow', {
+        configurable: true,
+        value: { postMessage: (msg: unknown) => { posted.push(msg); } },
+      });
+
+      // Clicking Next advances to 2 / 3 and posts bounded step command to interactive iframe.
+      const nextBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-slide-next"]')!;
+      await act(async () => { nextBtn.click(); });
+      await flushUi();
+      expect(container.querySelector('[data-testid="cloud-slide-counter"]')?.textContent?.trim()).toBe('2 / 3');
+      expect(posted).toContainEqual({ type: 'od:preview-step-slide', index: 2 - 1, delta: 1 });
+
+      // Pressing ArrowRight on parent window advances to 3 / 3; ArrowLeft steps back to 2 / 3.
+      posted.length = 0;
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      await flushUi();
+      expect(container.querySelector('[data-testid="cloud-slide-counter"]')?.textContent?.trim()).toBe('3 / 3');
+      expect(posted).toEqual([{ type: 'od:preview-step-slide', index: 2, delta: 1 }]);
+
+      posted.length = 0;
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      });
+      await flushUi();
+      expect(container.querySelector('[data-testid="cloud-slide-counter"]')?.textContent?.trim()).toBe('2 / 3');
+      expect(posted).toEqual([{ type: 'od:preview-step-slide', index: 1, delta: -1 }]);
+
+      // 2. Selecting 「自适应」 (fit) on desktop gives an explicit 1280x720 16:9 frame instead of collapsing to 300px intrinsic iframe width.
+      const zoomBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-preview-zoom"]')!;
+      await act(async () => { zoomBtn.click(); });
+      await flushUi();
+      await act(async () => { document.querySelector<HTMLElement>('[data-testid="cloud-zoom-fit"]')!.click(); });
+      await flushUi();
+      await act(async () => { for (const cb of resizeCallbacks) cb([], {} as ResizeObserver); });
+      await flushUi();
+
+      const stage = container.querySelector<HTMLElement>('[data-testid="cloud-preview-stage"]')!;
+      expect(stage.getAttribute('data-zoom')).toBe('fit');
+      expect(stage.getAttribute('data-zoomed')).toBe('true');
+      expect(stage.style.width).toBe('1280px');
+      expect(stage.style.height).toBe('720px');
+      // (620 - 24) / 1280 = 0.466; (520 - 24) / 720 = 0.689 -> fitScale = 0.466
+      expect(stage.style.transform).toBe('scale(0.466)');
+      expect(stage.style.marginRight).toBe(`${Math.round(1280 * 0.466) - 1280}px`);
+      expect(stage.style.marginBottom).toBe(`${Math.round(720 * 0.466) - 720 + 12}px`);
+
+      // When available height is shorter than 16:9 width fit, fitScale clamps vertically too.
+      mockSurfaceH = 475; // 475 - 175 notes = 300 available height -> (300 - 24) / 720 = 0.383
+      await act(async () => { for (const cb of resizeCallbacks) cb([], {} as ResizeObserver); });
+      await flushUi();
+      expect(stage.style.transform).toBe('scale(0.383)');
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('handles od:preview-step-slide and in-iframe ArrowRight fallback in SLIDE_REPORTER for scroll-only decks without double-stepping native decks', async () => {
+    const srcDoc = buildInteractivePreviewSrcDoc(
+      pitchDeckHtml,
+      "default-src 'none'; script-src 'unsafe-inline'",
+      { reportSlides: true },
+    );
+    const scriptMatch = srcDoc.match(/<script data-od-preview-slides>([\s\S]*?)<\/script>/);
+    expect(scriptMatch).toBeTruthy();
+
+    const doc = document.implementation.createHTMLDocument('pitch');
+    doc.body.innerHTML = '<main class="deck"><section class="slide">S1</section><section class="slide">S2</section><section class="slide">S3</section></main>';
+    const slides = Array.from(doc.querySelectorAll<HTMLElement>('.slide'));
+    let scrollY = 0;
+    const scrollTo = vi.fn((opts: ScrollToOptions | number, y?: number) => {
+      if (typeof opts === 'number') scrollY = y ?? 0;
+      else if (typeof opts?.top === 'number') scrollY = opts.top;
+    });
+    slides.forEach((slide, idx) => {
+      slide.getBoundingClientRect = () => ({
+        x: 0, left: 0, right: 1280, width: 1280, height: 720,
+        y: idx * 720 - scrollY, top: idx * 720 - scrollY, bottom: (idx + 1) * 720 - scrollY,
+        toJSON: () => ({}),
+      });
+    });
+
+    const listeners = new Map<string, Array<(ev: unknown) => void>>();
+    const parentMessages: unknown[] = [];
+    const fakeParent = { postMessage: (msg: unknown) => parentMessages.push(msg) };
+    const fakeWin = {
+      document: doc,
+      parent: fakeParent,
+      innerWidth: 1280,
+      innerHeight: 720,
+      get scrollX() { return 0; },
+      get scrollY() { return scrollY; },
+      scrollTo,
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', position: 'relative', overflow: 'visible', overflowX: 'visible', overflowY: 'visible', transform: 'none' }),
+      requestAnimationFrame: (cb: () => void) => { cb(); return 1; },
+      setTimeout,
+      clearTimeout,
+      matchMedia: () => ({ matches: true }),
+      MutationObserver: class { observe() {} },
+      IntersectionObserver: class { observe() {} },
+      KeyboardEvent,
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+    };
+
+    const runner = new Function(
+      'window', 'document', 'parent', 'innerWidth', 'innerHeight', 'scrollX', 'scrollY', 'scrollTo',
+      'getComputedStyle', 'requestAnimationFrame', 'setTimeout', 'clearTimeout', 'MutationObserver', 'IntersectionObserver', 'KeyboardEvent', 'addEventListener',
+      scriptMatch![1]!,
+    );
+    runner(
+      fakeWin, doc, fakeParent, 1280, 720, 0, 0, scrollTo,
+      fakeWin.getComputedStyle, fakeWin.requestAnimationFrame, setTimeout, clearTimeout,
+      fakeWin.MutationObserver, fakeWin.IntersectionObserver, KeyboardEvent, fakeWin.addEventListener,
+    );
+
+    expect(parentMessages).toContainEqual({ type: 'od:preview-slide', index: 0 });
+    parentMessages.length = 0;
+
+    // 1. Host sends od:preview-step-slide -> scrolls to slide 2 (top = 720) and reports index 1.
+    for (const fn of listeners.get('message') ?? []) {
+      fn({ source: fakeParent, data: { type: 'od:preview-step-slide', index: 1, delta: 1 } });
+    }
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(scrollY).toBe(720);
+    expect(parentMessages).toContainEqual({ type: 'od:preview-slide', index: 1 });
+
+    // 2. Direct in-iframe ArrowRight on scroll-only deck advances to slide 3 (top = 1440).
+    parentMessages.length = 0;
+    const keyEv = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+    for (const fn of listeners.get('keydown') ?? []) fn(keyEv);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(scrollY).toBe(1440);
+    expect(parentMessages).toContainEqual({ type: 'od:preview-slide', index: 2 });
+  });
+});

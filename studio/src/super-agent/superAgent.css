@@ -3683,7 +3683,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   cursor: default;
 }
 
-.om-sa-center-slot:has(.om-sa-viewer-toggle) .om-sa-stream-head-left {
+.om-sa-center-slot:has(.om-sa-viewer-toggle) .om-sa-stream-head-actions {
   margin-inline-end: var(--sa-toggle-space);
 }
 
@@ -3691,7 +3691,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
 @media (width > 900px) {
   @container app-stage (width > 820px) {
     .om-super-agent[data-viewer-open]:not([data-viewer-expanded]):has(> .om-sa-center-slot .om-sa-viewer-toggle) {
-      & .om-sa-stream-head-left {
+      & .om-sa-stream-head-actions {
         margin-inline-end: 0;
       }
 

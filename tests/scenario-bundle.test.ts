@@ -561,6 +561,8 @@ test('Hero Visual workflowChannel enforces single-poster scope in bound, compact
   assert.match(boundInput, /"channelPack":\s*"quick-hero"/);
   assert.match(boundInput, /"format":\s*"aigc-hero-poster"/);
   assert.match(boundInput, /generate ONLY 1 publication-ready raster PNG\/JPG hero visual poster \(3:4\)/i);
+  assert.match(boundInput, /verified product difference/);
+  assert.match(boundInput, /copy hidden/i);
   assert.doesNotMatch(boundInput, /selling-point callout poster|lifestyle visual|Promo video: standalone AIGC MP4/i);
 
   // 2. Bound Hero Visual compact output (oversized brief + pool assets forcing Stage 3 compaction) still enforces 1 image.
@@ -604,6 +606,7 @@ test('Hero Visual workflowChannel enforces single-poster scope in bound, compact
   });
   assert.ok(Buffer.byteLength(compactHeroCtx, 'utf8') <= WORKFLOW_CONTEXT_MAX_BYTES);
   assert.match(compactHeroCtx, /"channelPack":"quick-hero"/);
+  assert.match(compactHeroCtx, /verified product difference/);
   assert.match(compactHeroCtx, /Deliver ONLY 1 standalone raster PNG\/JPG hero visual poster/i);
   assert.doesNotMatch(compactHeroCtx, /promo posters\/visuals|selling-point callout poster|AIGC MP4/i);
 
@@ -630,6 +633,8 @@ test('Hero Visual workflowChannel enforces single-poster scope in bound, compact
   ]);
   assert.deepEqual(templatePayload.skipped, ['detail-page', 'sales-film', 'social']);
   assert.match(templateInput, /generate ONLY 1 publication-ready raster PNG\/JPG hero visual poster/i);
+  assert.match(templateInput, /verified product difference/);
+  assert.match(templateInput, /copy hidden/i);
   assert.doesNotMatch(templateInput, /Promo video: standalone AIGC MP4|pdp-banner\.png|selling-point callout poster/i);
 
   // 4. Explicit all-channel request (bound and template-only) keeps full multi-asset kit including video intact.

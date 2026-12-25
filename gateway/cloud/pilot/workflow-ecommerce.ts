@@ -8,15 +8,17 @@ export type EcommerceKitGuidanceOptions = {
   boundRun?: boolean;
 };
 
+const PRODUCT_ART_DIRECTION = 'Within brief and brand, base all key visuals on one verified product difference.';
+
 export function buildEcommerceKitGuidance(options: EcommerceKitGuidanceOptions): string {
   const hasMediaDeliverable = options.hasActiveProductImages || options.hasActiveDetailPoster || options.hasActiveVideoStep;
-  const parts: string[] = hasMediaDeliverable
-    ? [
-        options.boundRun
-          ? 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).'
-          : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
-      ]
-    : [];
+  const parts: string[] = [];
+  if (options.hasActiveProductImages) {
+    parts.push(PRODUCT_ART_DIRECTION, 'With copy hidden, does the main action or form show its value beyond category cues?');
+  }
+  if (hasMediaDeliverable) {
+    parts.push(`Save standalone files in /workspace/projects/_outputs/assets/ (ASCII names, output_role="deliverable"). Auto-shown in chat and synced to Assets${options.boundRun ? ' & board' : ''}.`);
+  }
   const aspectHint = options.aspect ? ` (${options.aspect})` : '';
   if (options.singlePoster && options.hasActiveProductImages) {
     parts.push(
@@ -50,32 +52,27 @@ export function buildEcommerceKitGuidance(options: EcommerceKitGuidanceOptions):
       `Promo video: standalone AIGC MP4 clip(s)${aspectHint} via multimodal video generation (image-to-video / text-to-video / native-audio) anchored on the real product photo or hero frame.`,
     );
   }
-  parts.push(
-    'Build an interactive HTML page (studio="design") or editable Motion project (studio="motion") only if the user explicitly asks for an interactive webpage or editable Motion timeline.',
-  );
+  parts.push('Interactive HTML (studio="design") or editable Motion (studio="motion") only on explicit request.');
   return `E-commerce AIGC kit: ${parts.join(' ')}`;
 }
 
 export function buildCompactEcommerceRule(options: Omit<EcommerceKitGuidanceOptions, 'boundRun'>): string | null {
   const aspectHint = options.aspect ? ` (${options.aspect})` : '';
   if (options.singlePoster && options.hasActiveProductImages) {
-    return `E-commerce AIGC kit (Hero Visual): Deliver ONLY 1 standalone raster PNG/JPG hero visual poster${aspectHint} under /workspace/projects/_outputs/assets/ (output_role="deliverable"); no extra images, videos, HTML, or Motion projects.`;
+    return `${PRODUCT_ART_DIRECTION} Deliver ONLY 1 standalone raster PNG/JPG hero visual poster${aspectHint} in /workspace/projects/_outputs/assets/ (output_role="deliverable"); no extra images, videos, HTML, or Motion.`;
   }
   const deliverables: string[] = [];
   if (options.hasActiveProductImages && options.hasActiveDetailPoster) {
-    deliverables.push('standalone raster PNG/JPG promo posters/visuals + storefront PDP banner');
+    deliverables.push('PNG/JPG posters + wide PDP banner');
   } else if (options.hasActiveProductImages) {
-    deliverables.push(
-      options.hasActiveVideoStep && !options.hasActiveSocialStep
-        ? '1 raster PNG/JPG cover/anchor frame'
-        : 'standalone raster PNG/JPG promo posters/visuals',
-    );
+    deliverables.push(options.hasActiveVideoStep && !options.hasActiveSocialStep ? '1 PNG/JPG cover' : 'PNG/JPG posters');
   } else if (options.hasActiveDetailPoster) {
     deliverables.push('a raster PNG/JPG storefront PDP banner');
   }
   if (options.hasActiveVideoStep) {
-    deliverables.push('AIGC MP4 promo video(s)');
+    deliverables.push('AIGC MP4 promo');
   }
   if (!deliverables.length) return null;
-  return `E-commerce AIGC kit: Deliver only ${deliverables.join(' and ')}${aspectHint} under /workspace/projects/_outputs/assets/ (output_role="deliverable"); only create HTML/Motion projects if explicitly asked.`;
+  const direction = options.hasActiveProductImages ? `${PRODUCT_ART_DIRECTION} ` : '';
+  return `${direction}Only ${deliverables.join(' + ')}${aspectHint} in /workspace/projects/_outputs/assets/ (output_role="deliverable"). HTML/Motion on explicit request.`;
 }

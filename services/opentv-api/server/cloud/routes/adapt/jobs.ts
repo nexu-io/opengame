@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { adaptErrorCode, adaptErrorKey, parseMediaFailure, tryHint } from '../../adapt-errors.ts';
+import { ADAPT_WORKER_INTERRUPTED, adaptErrorCode, adaptErrorKey, parseMediaFailure, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
 import { checkedBeats, selection, type SourceInfo } from './analysis-clock.ts';
 import { draftSchema, mediaUrl, save, session, validDraft, type Document, type Reference } from './store.ts';
+import type { RecoveryOptions } from './stale.ts';
 import { stagedPrompt } from './workflow.ts';
 import { durationMismatch, fitsDuration } from './direction/duration.ts';
 
@@ -28,13 +29,13 @@ export interface Ticket {
 }
 export type Enqueue = (ticket: Ticket) => Promise<void>;
 export interface Services {
-  publishFailure?: (ticket: Ticket) => Promise<void>;
+  publishFailure?: RecoveryOptions['publish'];
   recordFailure?: (key: string, code: string) => Promise<unknown>;
-  media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & SourceInfo }>;
+  media: (ticket: Ticket, signal?: AbortSignal) => Promise<Record<string, Output> & { source?: Output & SourceInfo }>;
   authorize: (ticket: Ticket) => Promise<WorkspaceActor>;
   generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string, clips?: string[],
-    clock?: ReturnType<typeof selection>) => Promise<Record<string, unknown>>;
-  cast: (ticket: Ticket, actor: WorkspaceActor) => Promise<Output>;
+    clock?: ReturnType<typeof selection>, signal?: AbortSignal) => Promise<Record<string, unknown>>;
+  cast: (ticket: Ticket, actor: WorkspaceActor, signal?: AbortSignal) => Promise<Output>;
 }
 
 // 0003 requires a canvas FK even for workspace jobs. Share one job container,
@@ -71,10 +72,12 @@ async function releasePilotGrant(tx: PoolClient, ticket: Ticket) {
 
 export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string, publish?: Services['publishFailure']) {
   const { workspaceId: ws, jobId, runId, analysisId } = ticket;
-  const safeCode = adaptErrorCode(errorCode) ?? null;
+  const safeCode = errorCode === ADAPT_WORKER_INTERRUPTED ? ADAPT_WORKER_INTERRUPTED : (adaptErrorCode(errorCode) ?? null);
   const diagnostic = safeCode && detail && ticket.kind === 'adapt_analyze'
     ? parseMediaFailure(safeCode + '|' + detail).detail : undefined;
   const committed = await transaction(db, async tx => {
+    // Match advance/reap lock order: lock tv_dag_runs before tv_jobs.
+    await tx.query('SELECT 1 FROM tv_dag_runs WHERE workspace_id=$1 AND run_id=$2 FOR UPDATE', [ws, jobId]);
     const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
       THEN 'cancelled' ELSE 'failed' END, error_code=COALESCE($3, error_code),
       error_message=CASE WHEN status='cancelling' THEN NULL ELSE $4 END
@@ -175,9 +178,25 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
     [ws, analysisId, runId, detail.workflow ? 'ready' : doc.runs[runId]?.draft ? 'drafted' : 'analyzed']);
 }
 
-export async function execute(db: Pool, ticket: Ticket, services: Services) {
+async function abortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  // Prevent unhandled rejections if the abort signal settles first and the
+  // underlying operation (e.g. QueueEvents waitUntilFinished) rejects later.
+  work.catch(() => {});
+  const aborted = Promise.withResolvers<never>();
+  const interrupt = () => aborted.reject(signal.reason);
+  if (signal.aborted) interrupt();
+  else signal.addEventListener('abort', interrupt, { once: true });
+  try {
+    return await Promise.race([work, aborted.promise]);
+  } finally {
+    signal.removeEventListener('abort', interrupt);
+  }
+}
+
+export async function execute(db: Pool, ticket: Ticket, services: Services, signal?: AbortSignal) {
   const { workspaceId: ws, jobId, analysisId, runId, kind, ref } = ticket;
-  const claim = await db.query(`UPDATE tv_jobs SET status='running' WHERE workspace_id=$1 AND job_id=$2
+  const claim = await db.query(`UPDATE tv_jobs SET status='running', heartbeat_at=now() WHERE workspace_id=$1 AND job_id=$2
     AND node_id=$3 AND status='queued' RETURNING amr_workspace_member_id,amr_workspace_role`, [ws, jobId, kind]);
   if (!claim.rowCount) {
     // A queued job may have been cancelled through /generation before delivery.
@@ -193,13 +212,22 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     return;
   }
   async function authorize() {
-    const actor = await services.authorize(ticket);
+    signal?.throwIfAborted();
+    const actor = await abortable(services.authorize(ticket), signal);
     if (!actor.writable || actor.workspaceId !== ws || actor.memberId !== claim.rows[0].amr_workspace_member_id ||
       actor.role !== claim.rows[0].amr_workspace_role) throw new Error('Membership changed');
     return actor;
   }
+  const heartbeat = setInterval(() => {
+    void db.query(`UPDATE tv_jobs SET heartbeat_at=now()
+      WHERE workspace_id=$1 AND job_id=$2 AND status='running'`, [ws, jobId]).catch(() => {
+      // A transient outage can miss a beat. The next interval retries.
+    });
+  }, 15_000);
+  heartbeat.unref();
   let downloadDetail: string | undefined;
   try {
+    signal?.throwIfAborted();
     const state = analysisId ? await session(db, ws, analysisId, runId) : undefined;
     if (analysisId && !state) throw new Error('Missing source');
     if (state) checkScriptRequest(state.doc, ticket);
@@ -210,8 +238,10 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       if (ticket.pilotGrant) await authorize();
       let outputs: Awaited<ReturnType<Services['media']>>;
       try {
-        outputs = await services.media(ticket);
+        outputs = await abortable(services.media(ticket, signal), signal);
+        signal?.throwIfAborted();
       } catch (err) {
+        signal?.throwIfAborted();
         // Queue failures also cover storage, decoding and frame extraction.
         // Never guess a download failure from the source type or forward raw worker text.
         const failure = parseMediaFailure(err instanceof Error ? err.message : undefined);
@@ -234,13 +264,16 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       });
     }
     const actor = await authorize();
+    signal?.throwIfAborted();
     const active = await db.query("SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 AND status='running'", [ws, jobId]);
     if (!active.rowCount) throw new Error('Job cancelled');
-    const cast = kind === 'adapt_cast_generate' ? await services.cast(ticket, actor) : undefined;
-    const result = cast ? {} : await services.generate(ticket, actor, {
+    signal?.throwIfAborted();
+    const cast = kind === 'adapt_cast_generate' ? await abortable(services.cast(ticket, actor, signal), signal) : undefined;
+    const result = cast ? {} : await abortable(services.generate(ticket, actor, {
       storyText: state?.doc.storyText, analysis: state?.doc.analysis, draft: state?.detail.draft, request: ticket.input,
     }, state?.doc.media['contact.jpg'], Object.entries(state?.doc.media ?? {})
-      .filter(([name]) => /^reader-[0-5]\.mp4$/.test(name)).sort().map(([, sha]) => sha), clock);
+      .filter(([name]) => /^reader-[0-5]\.mp4$/.test(name)).sort().map(([, sha]) => sha), clock, signal), signal);
+    signal?.throwIfAborted();
     if (clock) {
       // Validate outside the provider fallback chain. A bad timeline must never
       // cause another billable request or become a reusable successful analysis.
@@ -271,16 +304,21 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
   } catch (error) {
     // Publish before committing 'failed' so even the first terminal poll can read it,
     // and persist the safe code durably in tv_jobs.error_code so it survives Redis misses/TTL (OPEND-8515).
-    const code = adaptErrorCode(error instanceof Error ? error.message : undefined);
+    const rawMessage = error instanceof Error ? error.message : undefined;
+    const interrupted = Boolean(signal?.aborted || rawMessage === ADAPT_WORKER_INTERRUPTED);
+    const code = interrupted ? ADAPT_WORKER_INTERRUPTED : adaptErrorCode(rawMessage);
+    const publicCode = adaptErrorCode(code);
     console.error('[opentv-adapt-job-failed]', {
       jobId,
       kind,
       errorName: error instanceof Error ? error.name : typeof error,
-      safeCode: code ?? null,
+      safeCode: publicCode ?? null,
     });
     const record = services.recordFailure;
-    if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
+    if (publicCode && record) await tryHint(() => record(adaptErrorKey(ws, jobId), publicCode));
     await failed(db, ticket, code, downloadDetail, services.publishFailure);
     throw error;
+  } finally {
+    clearInterval(heartbeat);
   }
 }

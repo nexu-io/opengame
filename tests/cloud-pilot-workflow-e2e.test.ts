@@ -429,6 +429,8 @@ test('cloud e2e: Marketing Studio injects AIGC L4 context + contextTags, syncs p
         assert.match(sentText, /<opendesign_workflow_context>/);
         assert.match(sentText, /Marketing Studio · All-channel kit/);
         assert.match(sentText, /Style · Quiet Luxury/);
+        assert.equal(sentText.match(/verified product difference/g)?.length, 1);
+        assert.match(sentText, /copy hidden/i);
         assert.match(sentText, /aigc-image-set/);
         assert.match(sentText, /aigc-poster-banner/);
         assert.match(sentText, /aigc-video/);
@@ -590,6 +592,7 @@ test('cloud e2e: unbound template-only Marketing Studio handoff (fail-open when 
       assert.match(sentText, /aigc-poster-banner/);
       assert.match(sentText, /aigc-video/);
       assert.match(sentText, /Style · Clean Studio/);
+      assert.equal(sentText.match(/verified product difference/g)?.length, 1);
       assert.doesNotMatch(sentText, /opendesign-workflow-summary/);
     });
   } finally {
@@ -633,6 +636,7 @@ test('PR 1347 seams: design-full-chain accepts aspect, channel packs tailor AIGC
       locale: 'zh-CN',
     });
     assert.match(socialCtx, /Social visual set:.*3:4/i);
+    assert.match(socialCtx, /verified product difference/);
 
     const shortVideoRun = (await runs.create({
       scenarioId: 'black-friday',
@@ -650,6 +654,7 @@ test('PR 1347 seams: design-full-chain accepts aspect, channel packs tailor AIGC
     });
     assert.match(shortVideoCtx, /Cover\/anchor frame: 1 high-impact raster PNG\/JPG key cover \(9:16\)/i);
     assert.doesNotMatch(shortVideoCtx, /selling-point callout poster/i);
+    assert.match(shortVideoCtx, /verified product difference/);
 
     // 2. Uploaded product photo present in BOTH run.pool and explicit `kind: 'asset'` attachment deduplicates to 1 copy and 1 AttachmentRef.
     const UPLOADED_ASSET_ID = '66666666-6666-4666-8666-666666666666';
@@ -697,6 +702,7 @@ test('PR 1347 seams: design-full-chain accepts aspect, channel packs tailor AIGC
     });
     assert.deepEqual(copiedCounts, [1]);
     assert.equal(handedDedup.attachments.length, 1);
+    assert.match(handedDedup.text, /verified product difference/);
 
     // 3. Late 1-by-1 image confirmation without banner keyword routes second image to `detail-page`.
     const scenario = findScenario('black-friday')!;
@@ -938,6 +944,9 @@ test('edge cases: compacted storefront omits MP4 video, outer code fences stay i
     assert.ok(Buffer.byteLength(compactedStorefront, 'utf8') <= WORKFLOW_CONTEXT_MAX_BYTES);
     const compactedParsed = JSON.parse(compactedStorefront.split('\n').slice(1, -1).join('\n')) as { guidance: string[] };
     assert.ok(!compactedParsed.guidance.some(line => /MP4|promo video/i.test(line)));
+    assert.equal(compactedParsed.guidance.join(' ').match(/verified product difference/g)?.length, 1);
+    assert.match(compactedStorefront, /Quiet Luxury/);
+    assert.ok(compactedStorefront.includes([...hugePaths.values()].at(-1)!));
     assert.ok(compactedParsed.guidance.some(line => line.includes('(1:1)') && line.includes('output_role="deliverable"')));
 
     // 2. CommonMark-aware summary fence scanner preserves outer code blocks & mid-line non-protocol ticks while parsing info-string/mixed-case/4-tick closures.

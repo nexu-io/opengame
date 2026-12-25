@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { Pool } from 'pg';
@@ -9,8 +10,9 @@ import { Denied } from '../../pilot/access.ts';
 import type { Media } from '../../pilot/media.ts';
 import { runtime } from '../../runtime.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
-import { channel, jobResponse, jobDiagnosticView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
+import { channel, jobResponse, jobDiagnosticView, publishJobSnapshots, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectReadableSql } from '../projects/common.ts';
+import { recoverJob, type RecoveryOptions } from '../adapt/stale.ts';
 import { cancel, start } from './runs.ts';
 
 const publicGenerationCodes = new Set([
@@ -20,6 +22,8 @@ const publicGenerationCodes = new Set([
 ]);
 
 export interface GenerationRoutesOptions {
+  registry?: CloudShutdownRegistry;
+  recovery?: RecoveryOptions;
   readonly media?: Partial<Pick<Media, 'catalog' | 'estimate' | 'estimateUnit' | 'prepareEstimate'>>;
   /** Maximum lifetime of an SSE connection before emitting a graceful reconnect event (default 60s). */
   readonly sseMaxLifetimeMs?: number;
@@ -62,7 +66,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     if (!connection) {
       connection = transport(runtime(process).env);
       const opened = connection;
-      process.once('SIGTERM', () => opened.close());
+      options.registry?.register('resources', () => opened.close());
     }
     return connection;
   }
@@ -206,6 +210,18 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       }
     });
   });
+  async function recover(ws: string, job: JobView) {
+    if (job.projectId !== 'adapt-studio' || !job.nodeId.startsWith('adapt_')) return;
+    const updated = await recoverJob(db, ws, job.id, {
+      status: job.status, heartbeat_at: job.heartbeatAt, created_at: job.createdAt ?? job.runCreatedAt,
+    }, options.recovery ?? {
+      publish: async () => {
+        if (connection) await publishJobSnapshots(db, connection.client, ws, [job.id]);
+      },
+    });
+    if (updated) Object.assign(job, { status: updated.status, errorCode: updated.error_code, errorMessage: null });
+  }
+
   app.get('/jobs', async c => {
     const actor = c.get('actor');
     const wsType = actor.workspaceType ?? 'personal';
@@ -224,6 +240,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       ORDER BY r.created_at DESC, j.job_id LIMIT 500`,
       [actor.workspaceId, c.req.query('projectId'), c.req.query('runId'), wsType, actor.memberId],
     );
+    for (const job of rows) await recover(actor.workspaceId, job);
     return c.json(rows.map(jobResponse));
   });
   app.post('/jobs/:id/cancel', async c => {
@@ -267,6 +284,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     );
     if (!job) return c.notFound();
     c.header('Cache-Control', 'private, no-store');
+    await recover(ws, job);
     if (job.status === 'failed' && job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
       const persisted = adaptErrorCode(job.errorCode);
       const code = persisted ?? adaptErrorCode(await tryHint(() => bus().client.get(adaptErrorKey(ws, job.id))));
@@ -277,8 +295,16 @@ export function generation(db: Pool, connection?: Transport, options: Generation
   return app.get('/:id', async c => {
     const actor = c.get('actor');
     const wsType = actor.workspaceType ?? 'personal';
-    const { rows } = await db.query(
-      `SELECT j.job_id, j.run_id, j.status
+    const { rows } = await db.query<{
+      job_id: string;
+      run_id: string;
+      status: string;
+      project_id?: string;
+      node_id?: string;
+      heartbeat_at?: Date | string | null;
+      created_at?: Date | string | null;
+    }>(
+      `SELECT j.job_id, j.run_id, j.status, r.project_id, j.node_id, j.heartbeat_at, r.created_at
        FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
        WHERE j.workspace_id = $1 AND j.job_id = $2
          AND (
@@ -292,6 +318,18 @@ export function generation(db: Pool, connection?: Transport, options: Generation
          )`,
       [actor.workspaceId, c.req.param('id'), wsType, actor.memberId],
     );
-    return rows.length ? c.json(rows[0]) : c.notFound();
+    const row = rows[0];
+    if (!row) return c.notFound();
+    if (row.project_id === 'adapt-studio' && row.node_id?.startsWith('adapt_')) {
+      const updated = await recoverJob(db, actor.workspaceId, row.job_id, {
+        status: row.status, heartbeat_at: row.heartbeat_at, created_at: row.created_at,
+      }, options.recovery ?? {
+        publish: async () => {
+          if (connection) await publishJobSnapshots(db, connection.client, actor.workspaceId, [row.job_id]);
+        },
+      });
+      if (updated) row.status = updated.status;
+    }
+    return c.json({ job_id: row.job_id, run_id: row.run_id, status: row.status });
   });
 }
