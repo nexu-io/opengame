@@ -33,8 +33,9 @@ function safeKey(value: string): boolean {
 function* graphOutputs(nodes: TvCanvasGraphNode[]): Generator<OutputGroup> {
   for (const { data } of nodes) {
     yield { label: data.label, assets: data.outputAssets };
-    if (Array.isArray(data.takes)) {
-      for (const take of data.takes) yield { label: data.label, assets: take?.outputAssets };
+    for (const history of [data.takes, data.takeHistory]) {
+      if (!Array.isArray(history)) continue;
+      for (const take of history) yield { label: data.label, assets: take?.outputAssets };
     }
   }
 }

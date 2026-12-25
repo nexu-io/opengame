@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TvInternalNodeOutputAsset } from '../../packages/opentv-contracts/index.ts';
-import type { AuthContext } from '../contracts/auth.ts';
-import { CloudError } from '../contracts/errors.ts';
-import { parseConfig } from '../infra/config.ts';
-import { handlePilotPresent } from './pilot-kernel-extras.ts';
-import type { PilotTvPort } from './pilot-tv-kernel.ts';
-import { McpToolDispatcher, type McpDomainPorts } from './tool-dispatcher.ts';
+import type { AuthContext } from '../../src/contracts/auth.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
+import { parseConfig } from '../../src/infra/config.ts';
+import { handlePilotPresent } from '../../src/mcp/pilot-kernel-extras.ts';
+import type { PilotTvPort } from '../../src/mcp/pilot-tv-kernel.ts';
+import { McpToolDispatcher, type McpDomainPorts } from '../../src/mcp/tool-dispatcher.ts';
 
 const assetId = 'db62400b-7728-470a-a81b-fa862e78aeb0';
 const projectId = 'tv-project';
@@ -120,6 +120,18 @@ test('loads historical raw take IDs on the resolved canvas only after an active 
   const { result } = await present(tv, ports);
   assert.deepEqual(calls, ['outputs', 'canvas']);
   assert.equal(result.assetId, assetId);
+
+  const historyPorts = tvPorts({
+    async getCanvasOutputs() {
+      return active({ assetId: 'latest', kind: 'video' });
+    },
+    async getCanvas() {
+      return canvas({ takeHistory: [{ outputAssets: [{ id: assetId, relativePath: 'history-take.mp4' }] }] });
+    },
+  });
+  const historyRes = await present(tv, historyPorts);
+  assert.equal(historyRes.result.assetId, assetId);
+  assert.equal(historyRes.result.downloadUrl, `/api/opentv/assets/${projectId}/history-take.mp4/file?download=1&filename=history-take.mp4`);
   assert.equal(result.previewUrl, '/api/opentv/assets/tv-project/previous.mp4/file');
   assert.equal((result.artifact as Record<string, unknown>).title, 'previous.mp4');
 });

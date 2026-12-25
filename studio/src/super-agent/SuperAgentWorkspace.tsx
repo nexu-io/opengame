@@ -3407,7 +3407,10 @@ export function SuperAgentWorkspace({
   }, [registerLocalPreviewArtifact, showMediaArtifactInLightbox, showToast, t]);
 
   const openMediaArtifactInLightbox = useCallback((artifact: SuperAgentArtifact, pool?: readonly SuperAgentArtifact[]) => {
-    const tvRef = parseExplicitTvAssetArtifactUrl(artifact.url);
+    const rawChatArtifact = chatArtifacts.artifacts.find(item => item.id === artifact.id);
+    const tvRef =
+      parseExplicitTvAssetArtifactUrl(artifact.url)
+      ?? parseExplicitTvAssetArtifactUrl(rawChatArtifact?.url);
     if (tvRef && isCloudFeatureEnabled('opentvCloud')) {
       const knownCandidate = collectTvAssetProjectCandidates(
         viewerArtifactsRef.current,
@@ -3433,7 +3436,7 @@ export function SuperAgentWorkspace({
       return;
     }
     showMediaArtifactInLightbox(artifact, pool);
-  }, [openTvProjectAssetByRef, showMediaArtifactInLightbox]);
+  }, [chatArtifacts.artifacts, openTvProjectAssetByRef, showMediaArtifactInLightbox]);
 
   const handleOpenFilePath = useCallback((rawPath: string, label?: string, rootKey?: string) => {
     const trimmed = rawPath.trim().replace(/^file:\/\//i, '');
@@ -3464,7 +3467,7 @@ export function SuperAgentWorkspace({
         activeTvWorkspaceIdRef.current,
       ).find(item => item.projectId === routed.projectId);
       const workspaceId = routed.workspaceId ?? knownCandidate?.workspaceId ?? activeTvWorkspaceIdRef.current;
-      const existingTvArtifact = viewerArtifacts.find(item => {
+      const existingTvArtifact = [...chatArtifacts.artifacts, ...viewerArtifacts].find(item => {
         if (!isMediaArtifact(item.kind)) return false;
         const parsed = parseExplicitTvAssetArtifactUrl(item.url);
         return Boolean(parsed && parsed.projectId === routed.projectId && parsed.assetKey === routed.assetKey);
@@ -3539,7 +3542,7 @@ export function SuperAgentWorkspace({
     }
 
     openWorkspaceFileTab();
-  }, [activeTabId, chatArtifacts.replaced, viewerArtifacts, openLocalPreviewArtifact, openLibraryAssetByRef, openMediaArtifactInLightbox, openTvProjectAssetByRef]);
+  }, [activeTabId, chatArtifacts.artifacts, chatArtifacts.replaced, viewerArtifacts, openLocalPreviewArtifact, openLibraryAssetByRef, openMediaArtifactInLightbox, openTvProjectAssetByRef]);
 
   const handleOpenChangedFile = (file: SuperAgentFileOperation) => {
     if (detectGameAssetPreview(file.path)) {
@@ -3590,7 +3593,7 @@ export function SuperAgentWorkspace({
         activeTvWorkspaceIdRef.current,
       ).find(item => item.projectId === routed.projectId);
       const workspaceId = routed.workspaceId ?? knownCandidate?.workspaceId ?? activeTvWorkspaceIdRef.current;
-      const existingTvArtifact = viewerArtifacts.find(item => {
+      const existingTvArtifact = [...chatArtifacts.artifacts, ...viewerArtifacts].find(item => {
         if (!isMediaArtifact(item.kind)) return false;
         const parsed = parseExplicitTvAssetArtifactUrl(item.url);
         return Boolean(parsed && parsed.projectId === routed.projectId && parsed.assetKey === routed.assetKey);
