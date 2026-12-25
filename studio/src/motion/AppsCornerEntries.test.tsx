@@ -8,6 +8,14 @@ import { StageTopRightBar } from './AppsCornerEntries';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const hostedAccount = {
+  state: 'signed-in',
+  appUserId: 'usr_test',
+  activeWorkspace: { id: 'workspace', slug: 'test', name: 'Test', role: 'owner', externalWorkspaceId: 'ws_test' },
+  balance: '100.00',
+  consoleUrl: 'https://open-design.ai/cloud',
+} as const;
+
 let mockAccount: CloudAccountSummary | null = null;
 
 vi.mock('./AccountSettings', () => ({
@@ -85,7 +93,7 @@ describe('StageTopRightBar single commercial entry', () => {
 
   it('keeps only the Router link and a single Upgrade pill with localized 4 折 in zh-CN', () => {
     const bar = renderTopRightBar(
-      { state: 'signed-in', plan: 'pro', balance: '100.00', consoleUrl: 'https://open-design.ai/cloud' },
+      { ...hostedAccount, plan: 'pro' },
       'zh-CN',
     );
     expect(bar.querySelector('[data-testid="topbar-router-link"]')).not.toBeNull();
@@ -100,7 +108,7 @@ describe('StageTopRightBar single commercial entry', () => {
 
   it('shows Upgrade and 60% off in English', () => {
     const bar = renderTopRightBar(
-      { state: 'signed-in', plan: 'pro', balance: '100.00', consoleUrl: 'https://open-design.ai/cloud' },
+      { ...hostedAccount, plan: 'pro' },
       'en',
     );
     const pricingLink = bar.querySelector<HTMLAnchorElement>('a[data-campaign="year-end"]');
@@ -112,7 +120,7 @@ describe('StageTopRightBar single commercial entry', () => {
 
   it('falls back to plain Pricing without discount badge for Ultra accounts', () => {
     const bar = renderTopRightBar(
-      { state: 'signed-in', plan: 'ultra', balance: '100.00', consoleUrl: 'https://open-design.ai/cloud' },
+      { ...hostedAccount, plan: 'ultra' },
       'zh-CN',
     );
     const pricingLink = bar.querySelector<HTMLAnchorElement>('a[data-campaign="standard"]');

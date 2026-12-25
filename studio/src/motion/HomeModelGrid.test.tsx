@@ -81,7 +81,7 @@ afterEach(() => {
 });
 
 it('emits paired v2 element_viewed and element_clicked for the HomeModelGrid campaign card without colliding with BlackFridayTopBanner', async () => {
-  act(() => {
+  await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
         <BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />

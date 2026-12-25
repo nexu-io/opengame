@@ -326,12 +326,14 @@ export function ApplicationAccountMenu({
 
   // Not signed in: the avatar becomes the sign-in call to action. While the account loads the avatar stays, so it never flashes.
   if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending) return <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />;
+  // Reserve the signed-in hit target until the hosted account summary is available.
+  const pendingHeaderAccount = usesHostedStudioAccount(cloudWeb) && !account;
   const headerTooltip = signedIn && share !== null
     ? `${t('Plan quota')} · ${t('Remaining')} ${Math.round(share * 100)}%`
     : t('Account menu');
   return <>
     <StudioToastViewport {...toast} />
-    <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
+    <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || pendingHeaderAccount || undefined}>{avatarGlyph}</span></Button>}>
       {menuBody}
     </Menu>
   </>;

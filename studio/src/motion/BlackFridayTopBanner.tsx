@@ -1,3 +1,4 @@
+import { upgradeReadiness } from './upgradeReadiness';
 import { useCloudWebMode } from './entitlementModalBus';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
@@ -50,20 +51,24 @@ export function resetBlackFridayImpression() { impressionReported = false; }
 export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onClose: () => void; onExpire?: () => void; trackingPage: CreativePage }) {
   const cloudWeb = useCloudWebMode();
   const { locale, t } = useI18n();
-  const { account } = useAccountSummary();
+  const { account, error } = useAccountSummary();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const hiddenByBillingScope = isUltra || isTeamNonOwner;
   const [time, setTime] = useState(() => readBlackFridayCountdown());
   const bannerRef = useRef<HTMLElement>(null);
   const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
-  const startedColdRef = useRef(cmsStatus === 'loading');
+  const readiness = upgradeReadiness(account, cloudWeb && !isDesktopApp());
+  const waitingForAccount = !account && !error;
+  const startedColdRef = useRef(cmsStatus === 'loading' && !waitingForAccount);
   const cmsNotices = filterActivePlacementItems(placements?.topNotices?.items, 'opengame');
   const cmsPending = cmsStatus === 'loading';
   // Hide during initial cold fetch and when CMS explicitly returns 0 active notices;
   // fall back to native campaign rendering if Prism is unreachable (`error`).
   const cmsEmpty = cmsStatus === 'ready' && cmsNotices.length === 0;
-  const cmsHidden = cmsPending || cmsEmpty;
+  const reserve = !cmsEmpty && (waitingForAccount || (cmsPending && readiness === 'ready' && !startedColdRef.current));
+  const hidden = hiddenByBillingScope || cmsPending || cmsEmpty || readiness !== 'ready';
+  const mounted = !hidden || (reserve && !hiddenByBillingScope);
   const [slideIndex, setSlideIndex] = useState(0);
   const [rotationPaused, setRotationPaused] = useState(false);
   const activeCmsNotice = cmsNotices.length > 0 ? cmsNotices[slideIndex % cmsNotices.length] : null;
@@ -76,19 +81,19 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   }, [cmsEmpty, onExpire]);
 
   useEffect(() => {
-    if (cmsHidden || cmsNotices.length < 2 || rotationPaused) return;
+    if (hidden || cmsNotices.length < 2 || rotationPaused) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) {
         setSlideIndex((idx) => (idx + 1) % cmsNotices.length);
       }
     }, rotationMs);
     return () => window.clearInterval(timer);
-  }, [cmsHidden, cmsNotices.length, rotationMs, rotationPaused]);
+  }, [hidden, cmsNotices.length, rotationMs, rotationPaused]);
 
   // Publish the banner's rendered height on its host container so first-screen layouts below it
   // can subtract it instead of overflowing the viewport. Removed again when the banner unmounts or CMS hides it.
   useEffect(() => {
-    if (hiddenByBillingScope || cmsHidden) return;
+    if (!mounted) return;
     const banner = bannerRef.current;
     const stage = banner?.parentElement;
     if (!banner || !stage) return;
@@ -100,7 +105,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       observer?.disconnect();
       stage.style.removeProperty(CAMPAIGN_BANNER_HEIGHT_VAR);
     };
-  }, [hiddenByBillingScope, cmsHidden]);
+  }, [mounted]);
 
   // The link's entry id is reported with the click and replaced afterwards under v1 so each click is its own Pricing entry.
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
@@ -110,20 +115,20 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const routeCtxRef = useRef(routeCtx);
   routeCtxRef.current = routeCtx;
   const v2ImpressionReportedRef = useRef(false);
-  // Touchpoint 03: the exposure may fire before the account is read (plan `unknown`); clicks carry the plan.
+  // Touchpoint 03: wait for the same audience and placement used by the link.
   const yearEnd = yearEndFields('ye_03', { account, campaign: true });
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'bf_banner');
   useEffect(() => {
-    if (hiddenByBillingScope || cmsHidden || impressionReported) return;
+    if (hidden || impressionReported) return;
     impressionReported = true;
     void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', ...yearEnd, hook_id: 'bf_banner', entry_id: entryIdRef.current });
-  }, [hiddenByBillingScope, cmsHidden, trackingPage]);
+  }, [hidden, trackingPage]);
 
   // Decouple v2 banner exposure from v1 `impressionReported` so pre-activation mounts and
   // redirecting routes never permanently drop the banner `element_viewed`, and duplicate
   // remounts adopt the previously emitted `entry_id`.
   useEffect(() => {
-    if (hiddenByBillingScope || cmsHidden || routeCtx.suppressed || v2ImpressionReportedRef.current) return;
+    if (hidden || routeCtx.suppressed || v2ImpressionReportedRef.current) return;
     const emitV2View = () => {
       const currentRoute = routeCtxRef.current;
       if (v2ImpressionReportedRef.current || currentRoute.suppressed || !isTrackingV2Active()) return;
@@ -148,10 +153,10 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       return;
     }
     return onTrackingV2Activated(emitV2View);
-  }, [hiddenByBillingScope, cmsHidden, routeCtx.suppressed, routeCtx.page, routeCtx.scene]);
+  }, [hidden, routeCtx.suppressed, routeCtx.page, routeCtx.scene]);
 
   useEffect(() => {
-    if (hiddenByBillingScope || cmsHidden) return;
+    if (hidden) return;
     let timer: number | undefined;
     const stopTimer = () => {
       if (timer !== undefined) {
@@ -182,9 +187,9 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       stopTimer();
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [hiddenByBillingScope, cmsHidden, onExpire]);
+  }, [hidden, onExpire]);
 
-  if (hiddenByBillingScope || cmsHidden) return null;
+  if (!mounted) return null;
 
   const cmsSpm = resolvePlacementSpm(activeCmsNotice?.tracking);
   const spmC = cmsSpm.spmC || 'top_notice';
@@ -287,11 +292,13 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       ref={bannerRef}
       className={startedColdRef.current ? `${styles.banner} ${styles.bannerColdReveal}` : styles.banner}
       data-bf-top-banner="true"
-      data-tracert-expo=""
-      data-tracert-spm-c={spmC}
-      aria-label={copy.aria}
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      data-tracert-expo={hidden ? undefined : ''}
+      data-tracert-spm-c={hidden ? undefined : spmC}
+      aria-label={hidden ? undefined : copy.aria}
       style={
-        activeCmsNotice?.theme?.preset === 'custom'
+        hidden ? { visibility: 'hidden', opacity: 0 } : activeCmsNotice?.theme?.preset === 'custom'
           ? {
               ...(activeCmsNotice.theme.backgroundColor ? { background: activeCmsNotice.theme.backgroundColor } : {}),
               ...(activeCmsNotice.theme.textColor ? { color: activeCmsNotice.theme.textColor } : {}),
@@ -344,7 +351,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
               {copy.offerAfter}
             </p>
           )}
-          <a
+          {hidden ? <span className={styles.cta}>{copy.bfCta}</span> : <a
             className={styles.cta}
             href={pricingHref}
             data-tracert-spm={spmFull}
@@ -353,11 +360,11 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
             onAuxClick={event => { if (event.button === 1) claimOffer(event); }}
           >
             {copy.bfCta}
-          </a>
+          </a>}
         </div>
       )}
 
-      {dismissible && (
+      {!hidden && dismissible && (
         <Button
           variant="plain"
           className={styles.close}

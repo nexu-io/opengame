@@ -1,3 +1,4 @@
+import { upgradeReadiness } from './upgradeReadiness';
 import { useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
 import { useEffect, useState, type MouseEvent } from 'react';
@@ -36,14 +37,15 @@ export function PricingEntry({
   const cloudWeb = useCloudWebMode();
   const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  const readiness = upgradeReadiness(account, handoff);
   const signedIn = account?.state === 'signed-in';
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
-  const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, binding);
   const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
   const isUltra = isUltraPlanTier(activePlan);
   const isMax = isMaxPlanTier(activePlan);
-  const showCampaignOffer = campaign && !isUltra;
-  const label = t(showCampaignOffer && signedIn ? 'Upgrade' : 'Pricing');
+  const showCampaignOffer = campaign && readiness === 'ready' && !isUltra;
+  const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, { ...binding, campaign: showCampaignOffer });
+  const label = readiness === 'generic' ? t('View plans') : t(showCampaignOffer && signedIn ? 'Upgrade' : 'Pricing');
   const aria = showCampaignOffer
     ? (isMax
       ? `${t('Upgrade to Ultra')} · ${t('Up to 60% Off')}`
@@ -54,20 +56,20 @@ export function PricingEntry({
   const yearEnd = yearEndFields('ye_02', { account, campaign: showCampaignOffer, ...(showCampaignOffer && isMax ? { targetTier: 'ultra' as const } : {}) });
   // Waits for the account read, so one mount reports one exposure with the viewer's plan (v1 and v2, one entry_id).
   // Keyed by entry: the entry a click rotates in is shown, so it is an exposure of its own.
-  const afterExposure = useYearEndExposure(!isTeamNonOwner && !routeCtx.suppressed && account !== null, yearEndExposureKey(yearEnd, entryId), () => {
+  const hidden = isTeamNonOwner || readiness === 'pending';
+  const afterExposure = useYearEndExposure(!routeCtx.suppressed && !hidden, yearEndExposureKey(yearEnd, `${readiness}|${entryId}`), () => {
     reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
   });
   // Retry only the V2 impression if the tracking config arrives after the account.
-  const accountReady = account !== null;
   useEffect(() => {
-    if (isTeamNonOwner || routeCtx.suppressed || !accountReady) return;
+    if (routeCtx.suppressed || hidden) return;
     const report = () => reportYearEndViewV2(
       layout === 'sidebar' ? 'sidebar_card' : 'pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds(),
     );
     if (report() === 'disabled') return onTrackingV2Activated(report);
-  }, [isTeamNonOwner, accountReady, routeCtx.suppressed, routeCtx.page, routeCtx.scene, layout, entryId]);
+  }, [hidden, readiness, routeCtx.suppressed, routeCtx.page, routeCtx.scene, layout, entryId]);
 
-  if (isTeamNonOwner) return null;
+  if (hidden) return null;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     if (isTeamNonOwner) {
@@ -90,6 +92,7 @@ export function PricingEntry({
     // Stamp the click time on the address the browser is about to open, then replace the id for the next click.
     event.currentTarget.href = campaignPricingHref(locale, productCampaignSource('header_pricing'), clickedEntryId, handoff, {
       ...binding,
+      campaign: showCampaignOffer,
       persistAuthContext: true,
     });
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
@@ -104,7 +107,7 @@ export function PricingEntry({
     });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
+    // The next visible entry receives its own exposure and click id.
     window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 

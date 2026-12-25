@@ -1,3 +1,4 @@
+import { upgradeReadiness } from './upgradeReadiness';
 import { LEGACY_STORAGE_NAMESPACE } from '../../../shared/product-identity';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { Button } from 'open-design-ui/button';
@@ -9,7 +10,6 @@ import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import { useIsActiveSignupGrantCardVisible } from './SidebarLoginBonusCard';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
-import { getHostedSubscriptionAccount } from './accountOffer';
 import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import {
   campaignPricingHref,
@@ -99,6 +99,7 @@ export function SidebarUpgradeCard({
   const rawPlan = billingAvailable ? account.plan?.trim().toLowerCase() : undefined;
   const normalizedPlan = normalizePlanTier(rawPlan);
   const billingInterval = billingAvailable ? resolveBillingInterval(account) : undefined;
+  const readiness = upgradeReadiness(account, handoff);
   const isAnnual = billingInterval === 'year';
   const isUltraPlan = isUltraPlanTier(rawPlan);
   const isMaxPlan = isMaxPlanTier(rawPlan);
@@ -107,19 +108,20 @@ export function SidebarUpgradeCard({
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
   const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
-  const awaitingCloudAccount = cloudWeb && !account && !getHostedSubscriptionAccount();
   const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
   const activeGrantCardVisible = useIsActiveSignupGrantCardVisible(account, !cloudWeb);
-  const hidden = isTeamNonOwner || awaitingCloudAccount || Boolean(defaultSignupGrantImageModel(guestOffer)) || activeGrantCardVisible || (isUltraPlan && billingInterval !== 'month');
-  const isYearEndActive = campaign;
+  const hidden = isTeamNonOwner || Boolean(defaultSignupGrantImageModel(guestOffer)) || activeGrantCardVisible || (isUltraPlan && billingInterval !== 'month');
+  const ready = readiness === 'ready' && (!isPaidPlan || Boolean(billingInterval));
+  const isYearEndActive = campaign && ready;
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
-    ? campaignPricingHref(locale, source, entryId, true, { ...binding, studioId: 'sidebar' })
+    ? campaignPricingHref(locale, source, entryId, true, { ...binding, campaign: isYearEndActive, studioId: 'sidebar' })
     : campaignPricingUrl(locale, source, entryId, {
         studioId: 'sidebar',
         modality: 'all',
         account,
+        campaign: isYearEndActive,
       });
 
   // Annual-first strategy:
@@ -132,14 +134,43 @@ export function SidebarUpgradeCard({
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   // Touchpoint 04: the offer each strategy recommends — the next annual tier, or annual on the current/entry tier.
   const targetTier: YearEndTargetTier | undefined = strategy === 'annual-max' ? 'ultra' : strategy === 'annual-pro' ? 'max' : strategy === 'annual-low' ? 'pro' : undefined;
-  const yearEnd = { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
+  const yearEnd = !ready ? yearEndFields('ye_04', { account, campaign: false }) : { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
   // A collapsed card is still an exposure of the same offer; a collapsed sidebar or suppressed/redirecting route is not.
   // Each entry (a new one after every click) is one exposure; v1 and v2 share the entry_id the next click reuses.
-  const afterExposure = useYearEndExposure(visible && !hidden && !routeCtx.suppressed && account !== null, yearEndExposureKey(yearEnd, `${strategy}|${entryId}`), () => {
+  const afterExposure = useYearEndExposure(visible && !hidden && !routeCtx.suppressed && readiness !== 'pending', yearEndExposureKey(yearEnd, `${ready ? strategy : 'generic'}|${entryId}`), () => {
     reportYearEndView(trackingPage, 'sidebar', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
     reportYearEndViewV2('sidebar_card', routeCtx.page, entryId, {}, templateTrackingIds());
   });
   if (hidden) return null;
+  if (readiness === 'pending') {
+    const pendingClassName = collapsed ? `${styles.card} ${styles.cardCollapsed}` : styles.card;
+    return (
+      <div className={pendingClassName}
+        data-upgrade-state="pending" aria-hidden="true" inert style={{ visibility: 'hidden' }}>
+        {!collapsed && <>
+          <span className={styles.title}><br /></span>
+          <div className={styles.perks}>
+            {/* Reserve three perks with room for one wrapped line. */}
+            <span className={styles.perk}><span><br /><br /></span></span>
+            <span className={styles.perk}><br /></span>
+            <span className={styles.perk}><br /></span>
+          </div>
+          <span className={styles.cta} />
+        </>}
+      </div>
+    );
+  }
+  if (!ready) {
+    return (
+      <section className={styles.card} data-upgrade-state="generic">
+        <a className={styles.cta} data-layout="sidebar" data-sidebar-upgrade-control="true" href={href}
+          {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
+          onClick={open} onAuxClick={event => { if (event.button === 1) open(event); }}>
+          {t('View plans')}
+        </a>
+      </section>
+    );
+  }
 
   const heading = (() => {
     switch (strategy) {
@@ -262,11 +293,12 @@ export function SidebarUpgradeCard({
       ...templateTrackingIds(),
     });
     event.currentTarget.href = handoff
-      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, persistAuthContext: true, studioId: 'sidebar' })
+      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, campaign: isYearEndActive, persistAuthContext: true, studioId: 'sidebar' })
       : campaignPricingUrl(locale, source, clickedEntryId, {
           studioId: 'sidebar',
           modality: 'all',
           account,
+          campaign: isYearEndActive,
           ...(cloudWeb ? { persistAuthContext: true } : {}),
         });
     const report = (destination: UpgradeDestination) =>
@@ -279,7 +311,7 @@ export function SidebarUpgradeCard({
       });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'sidebar', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
+    // The next visible entry receives its own exposure and click id.
     window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 

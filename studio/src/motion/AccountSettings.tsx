@@ -3,7 +3,7 @@ import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/
 import { normalizeAccountSummary, privateAccountIdentity } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
-import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
+import type { CloudAccountSummary, CloudSummaryApiResponse, CloudSummaryEpochStamp, PendingCloudSummaryEntry } from './cloudAccountTypes';
 import { openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
@@ -254,7 +254,7 @@ let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
 function advanceHostedAccount(login = false) { releaseHostedSignout(login); return ++hostedAccountChange; }
 let pendingMergedSessionSignOut: { source: MergedSessionSource | null; consumed: boolean } | null = null;
-const hostedAccountListeners = new Set<() => void>();
+const hostedAccountListeners = new Set<(initialReadFailed?: boolean) => void>();
 function publishHostedAccount(value: CloudAccountSummary | null, guest?: boolean) {
   if (value !== null) pendingMergedSessionSignOut = null;
   if (value !== null) bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
@@ -268,7 +268,7 @@ function publishHostedAccount(value: CloudAccountSummary | null, guest?: boolean
   setHostedSubscriptionAccount(value);
   for (const listener of hostedAccountListeners) listener();
 }
-function subscribeHostedAccount(listener: () => void) {
+function subscribeHostedAccount(listener: (initialReadFailed?: boolean) => void) {
   hostedAccountListeners.add(listener);
   return () => {
     hostedAccountListeners.delete(listener);
@@ -280,17 +280,6 @@ function subscribeHostedAccount(listener: () => void) {
 }
 const CLOUD_ACCOUNT_SUMMARY_FRESH_MS = 5_000;
 const CLOUD_BILLING_SUMMARY_FRESH_MS = 10_000;
-type CloudSummaryEpochStamp = {
-  resumeOneTap?: () => void;
-  accountEpoch: number;
-  billingEpoch: number;
-  isBilling: boolean;
-};
-type PendingCloudSummaryEntry = {
-  promise: Promise<CloudSummaryApiResponse>;
-  accountEpoch: number;
-  billingEpoch: number;
-};
 let pendingCloudAccountSummary: PendingCloudSummaryEntry | null = null;
 let pendingCloudBillingSummary: PendingCloudSummaryEntry | null = null;
 let recentCloudAccountSummary: { value: CloudSummaryApiResponse; at: number } | null = null;
@@ -706,7 +695,10 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const eager = options?.eager ?? true;
   const [localAccount, setLocalAccount] = useState<CloudAccountSummary | null>(null), [error, setError] = useState(false);
   const hostedAccount = useSyncExternalStore(
-    subscribeHostedAccount,
+    useCallback((notify: () => void) => subscribeHostedAccount(initialReadFailed => {
+      if (cloud && (initialReadFailed || hostedAccountSummary)) setError(Boolean(initialReadFailed));
+      notify();
+    }), [cloud]),
     () => hostedAccountSummary ?? (cloud && cloudGuest ? DEFAULT_CLOUD_GUEST_ACCOUNT : null),
     () => null,
   );
@@ -799,6 +791,11 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         return DEFAULT_CLOUD_GUEST_ACCOUNT;
       }
       if (cloud) publishOneTapAccount('invalid');
+      // A gate billing read can supersede the initial chrome request. Its failure
+      // must also settle mounted subscribers that are still waiting for identity.
+      if (cloud && !hostedAccountSummary && stamp.isBilling) {
+        for (const listener of hostedAccountListeners) listener(true);
+      }
       setError(true);
     } finally {
       stamp.resumeOneTap?.();

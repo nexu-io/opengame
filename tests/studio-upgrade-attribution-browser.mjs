@@ -6,8 +6,10 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { LEGACY_STORAGE_NAMESPACE } from '../shared/product-identity.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
@@ -28,11 +30,16 @@ function assertAttribution(href, origin) {
   assert.equal(url.searchParams.has('unknown'), false);
 }
 
-test('signed-in Studio preserves landing attribution on upgrade links and API requests across a page reload', { timeout: 60_000 }, async () => {
+async function launchStudioBrowser() {
   const html = (await readFile(new URL('index.html', build), 'utf8')).replace('</head>',
     runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
+  return { html, browser };
+}
+
+test('signed-in Studio preserves landing attribution on upgrade links and API requests across a page reload', { timeout: 60_000 }, async () => {
+  const { html, browser } = await launchStudioBrowser();
   const assetRequests = [];
   let origin, storageOrigin;
   // Playwright does not intercept the destination of a followed redirect.
@@ -114,7 +121,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       const json = data => route.fulfill({ json: data });
       if (pathname === '/auth/upgrade-handoff') return route.fulfill({ body: 'Mock subscription handoff' });
       if (pathname === '/auth/session') return json({ authenticated: true });
-      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace' }, billing: { plan: 'free', signupGrantUsage: { enabled: true, defaultImageModelId: null, models: [], status: 'ineligible', balanceUsd: '0', expiresAt: null } } });
+      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace', externalWorkspaceId: 'ws_test' }, billing: { plan: 'free', signupGrantUsage: { enabled: true, defaultImageModelId: null, models: [], status: 'ineligible', balanceUsd: '0', expiresAt: null } } });
       if (pathname.includes('/template-catalog')) return json({ items: [], total: 0, next: null, catalogVersion: 'test' });
       if (pathname.endsWith('/agent-runtimes')) return json({ deploymentMode: 'cloud', defaultRuntimeId: PILOT_RUNTIME_ID, localDirectAvailable: false, runtimes: [] });
       if (pathname.endsWith('/projects')) return json({ projects: [], sessions: [] });
@@ -173,3 +180,91 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     product.close(); storage.close();
   }
 });
+
+test('resolving the plan preserves the account menu hit target across banner layouts', { timeout: 90_000 },
+  () => checkAccountMenu(false));
+test('a failed summary keeps the menu stable with the banner dismissed', { timeout: 90_000 },
+  () => checkAccountMenu(true));
+
+async function checkAccountMenu(unavailable) {
+  const { html, browser } = await launchStudioBrowser();
+  const origin = 'https://studio.invalid';
+  try {
+    for (const locale of ['en-US', 'zh-CN']) {
+      for (const width of [390, 1440]) {
+        const mobile = width === 390;
+        const context = await browser.newContext({
+          timezoneId: 'UTC',
+          storageState: unavailable ? { cookies: [], origins: [{ origin, localStorage: [
+            { name: `${LEGACY_STORAGE_NAMESPACE}.black-friday-banner.dismissed-on`, value: '2026-12-15' },
+          ] }] } : undefined,
+          locale, viewport: { width, height: mobile ? 844 : 940 }, hasTouch: mobile, serviceWorkers: 'block',
+        });
+        const summary = Promise.withResolvers();
+        try {
+          await context.addCookies([{ name: 'od_bf_yearend_modal_seen_cloud', value: '1', url: origin }]);
+          await context.route('**/*', async route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== origin) return route.abort();
+            const pathname = url.pathname;
+            if (pathname === '/motion') return route.fulfill({ contentType: 'text/html', body: html });
+            if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
+              const file = pathname.startsWith('/editor-assets/') ? new URL('.' + pathname, build)
+                : new URL(pathname.slice('/design-system/'.length), designSystem);
+              return route.fulfill({ path: fileURLToPath(file) }).catch(() => route.abort());
+            }
+            if (pathname.endsWith('/account/summary')) return route.fulfill({ status: unavailable ? 503 : 200, json: await summary.promise });
+            return route.fulfill({ json: pathname === '/auth/session' ? { authenticated: true } : {
+              items: [], games: [], projects: [], sessions: [], agents: [], conversations: [], total: 0,
+            } });
+          });
+          const page = await context.newPage();
+          await page.clock.setFixedTime(new Date('2026-12-15T12:00:00Z'));
+          await page.goto(origin + '/motion', { waitUntil: 'domcontentloaded' });
+          const trigger = page.locator('button.om-account-trigger:visible').last();
+          const banner = page.locator('[data-bf-top-banner]');
+          await trigger.waitFor();
+          if (!unavailable) await banner.locator('[role=timer]').waitFor({ state: 'attached' });
+          await page.evaluate(() => document.fonts.ready);
+          if (!unavailable) assert.equal(await banner.evaluate(node => node.inert && getComputedStyle(node).visibility === 'hidden'), true);
+          const height = unavailable ? 0 : await banner.evaluate(node => node.getBoundingClientRect().height);
+          if (unavailable) assert.equal(await banner.count(), 0);
+          else assert.ok(height > 0);
+          const before = await trigger.boundingBox();
+          const x = before.x + before.width / 2;
+          const y = before.y + before.height / 2;
+          const hitsMenu = () => trigger.evaluate((node, point) =>
+            node.contains(document.elementFromPoint(point.x, point.y)), { x, y });
+          assert.ok(await hitsMenu());
+          const failed = unavailable && page.waitForResponse(res => res.url().includes('/account/summary') && res.status() === 503);
+          summary.resolve({
+            authenticated: true, authMode: 'oidc', user: { id: 'test', appUserId: 'usr_test' },
+            activeWorkspace: { id: 'workspace', externalWorkspaceId: 'ws_test' },
+            billing: { plan: 'pro', billingInterval: 'year' },
+          });
+          if (failed) {
+            await (await failed).finished();
+            await page.waitForLoadState('networkidle');
+          } else {
+            await banner.locator('a').waitFor();
+            assert.equal(await banner.evaluate(node => node.getBoundingClientRect().height), height);
+          }
+          // Ignore fractional transform rounding while comparing the actual hit box.
+          const after = await trigger.boundingBox();
+          for (const key of ['x', 'y', 'width', 'height']) {
+            assert.ok(Math.abs(before[key] - after[key]) < 0.5, `${locale} ${width} menu ${key}`);
+          }
+          assert.ok(await hitsMenu());
+          if (mobile) await page.touchscreen.tap(x, y);
+          else await page.mouse.click(x, y);
+          await page.locator('.om-account-menu').waitFor({ timeout: 5000 });
+        } finally {
+          summary.resolve({ authenticated: false });
+          await context.close();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}

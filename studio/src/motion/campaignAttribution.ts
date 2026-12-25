@@ -410,6 +410,8 @@ function publicCampaignPricingUrl(
     ...(hubId ? { hub_id: hubId } : {}),
   });
   appendLandingAttribution(searchParams);
+  // An explicitly neutral entry must not inherit a stored landing campaign.
+  if ((campaignOverride ?? context?.campaign) === false && !context?.campaignId) searchParams.delete('od_campaign_id');
   if (context?.utmContent?.trim() && !searchParams.has('utm_content')) {
     searchParams.set('utm_content', context.utmContent.trim());
   }
@@ -492,29 +494,10 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: PricingHandoffBinding & {
-    persistAuthContext?: boolean;
-    studioId?: string;
-    placementId?: string;
-    recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
-    billingCycle?: 'monthly' | 'yearly';
-  },
+  signedInBinding?: PricingHandoffBinding & Pick<CampaignPricingContext,
+    'persistAuthContext' | 'studioId' | 'campaign' | 'placementId' | 'recommendedPlan' | 'billingCycle'>,
 ): string {
-  const directContext: CampaignPricingContext | undefined =
-    signedInBinding?.persistAuthContext
-    || signedInBinding?.studioId
-    || signedInBinding?.placementId
-    || signedInBinding?.recommendedPlan
-    || signedInBinding?.billingCycle
-      ? {
-          ...(signedInBinding.persistAuthContext ? { persistAuthContext: true } : {}),
-          ...(signedInBinding.studioId ? { studioId: signedInBinding.studioId } : {}),
-          ...(signedInBinding.placementId ? { placementId: signedInBinding.placementId } : {}),
-          ...(signedInBinding.recommendedPlan ? { recommendedPlan: signedInBinding.recommendedPlan } : {}),
-          ...(signedInBinding.billingCycle ? { billingCycle: signedInBinding.billingCycle } : {}),
-        }
-      : undefined;
-  const direct = publicCampaignPricingUrl(locale, source, entryId, directContext);
+  const direct = publicCampaignPricingUrl(locale, source, entryId, signedInBinding);
   return useUpgradeHandoff ? pricingHandoffUrl(locale, direct, signedInBinding) : direct;
 }
 
