@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { stageGameMigrations } from '../game-task-resume/migrations.ts';
 import { STUDIO_PRODUCT_LIMITS, type StudioProduct } from '../../shared/studio-products.ts';
 import type { CloudError } from '../../src/contracts/errors.ts';
 import { createDbHandle, createDbPool } from '../../src/db/client.ts';
@@ -454,4 +457,98 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
       await handle.pool.end();
     }
   });
+});
+
+const expected = [
+  'auth_sessions.lineage_root', 'idx_auth_sessions_lineage_root', 'studio_products', 'pk_studio_products',
+  'idx_studio_products_owner_created', 'studio_products_user_id_users_id_fk', 'studio_products_workspace_id_workspaces_id_fk',
+  'game_tasks', 'game_tasks_pkey', 'game_task_events', 'game_task_events_pkey', 'game_task_events_created',
+].sort();
+
+it('Game task migration order and database objects', { skip: !ONLINE_DB_URL }, async t => {
+  const admin = createDbPool({ connectionString: ONLINE_DB_URL! });
+  const folder = await mkdtemp(path.join(tmpdir(), 'game-migrations-'));
+  t.after(async () => {
+    await admin.end();
+    await rm(folder, { recursive: true, force: true });
+  });
+  const staged = await stageGameMigrations(folder);
+  const journal = JSON.parse(await readFile(path.join(staged, 'meta/_journal.json'), 'utf8'));
+  const entries = journal.entries;
+  const broken = path.join(folder, 'out-of-order');
+  await cp(staged, broken, { recursive: true });
+  await writeFile(path.join(broken, 'meta/_journal.json'), JSON.stringify({
+    ...journal, entries: [...entries.slice(0, 33), { ...entries[34], idx: 33 }],
+  }));
+  for (const scenario of ['fresh', 'main', 'out-of-order', 'missing-object']) {
+    await t.test(scenario, async sub => {
+      const dbName = 'game_order_' + randomUUID().replaceAll('-', '');
+      await admin.query('CREATE DATABASE "' + dbName + '"');
+      const url = new URL(ONLINE_DB_URL!);
+      url.pathname = '/' + dbName;
+      const connectionString = url.toString();
+      const db = createDbHandle({ connectionString });
+      sub.after(async () => {
+        await db.close();
+        await admin.query('DROP DATABASE "' + dbName + '"');
+      });
+      const inventory = async () => {
+        const history = await db.pool.query('SELECT created_at, hash FROM drizzle.__drizzle_migrations ORDER BY id');
+        const objects = await db.pool.query(`SELECT relname AS name FROM pg_class
+          WHERE relnamespace = 'public'::regnamespace AND relname = ANY($1)
+          UNION SELECT conname FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname = ANY($1)
+          UNION SELECT table_name || '.' || column_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'auth_sessions' AND column_name = 'lineage_root' AND udt_name = 'uuid'`, [expected]);
+        return { history: history.rows.slice(28), objects: objects.rows.map(row => row.name).sort() };
+      };
+      const apply = (migrationsFolder = staged) => runMigrations({ connectionString, migrationsFolder });
+      const reject = async (run: () => Promise<void>, reason: RegExp) => {
+        await assert.rejects(run, error => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, reason);
+          sub.diagnostic(error.message);
+          return true;
+        });
+      };
+      if (scenario === 'out-of-order') {
+        await reject(() => apply(broken), /Migration order violation: expected 0033/);
+        // Reproduce a writer that skipped the quota ledger.
+        await migrate(db.db, { migrationsFolder: broken });
+        const before = await inventory();
+        sub.diagnostic(JSON.stringify({ before }));
+        await reject(() => apply(), /Migration order violation: .*0033/);
+        const cli = spawnSync(process.execPath, ['--input-type=module', '-e',
+          "import { runMigrations } from './src/db/migrate.ts'; await runMigrations({ migrationsFolder: process.argv[1] })", staged], {
+          env: { DATABASE_URL: connectionString }, encoding: 'utf8', timeout: 30000,
+        });
+        assert.equal(cli.status, 1);
+        assert.match(cli.stderr, /Migration order violation: .*0033/);
+        assert.deepEqual(await inventory(), before);
+        return;
+      }
+      if (scenario !== 'fresh') {
+        await apply(MIGRATIONS_DIR);
+        const before = await inventory();
+        sub.diagnostic(JSON.stringify({ before }));
+        assert.equal(before.history.length, 6);
+        assert.deepEqual(before.objects, expected.filter(name => !name.startsWith('game_')));
+      }
+      if (scenario === 'missing-object') {
+        await db.pool.query('ALTER TABLE studio_products DROP CONSTRAINT studio_products_user_id_users_id_fk');
+        await reject(() => apply(), /Migration object missing for 0031.*foreign keys/);
+        await db.pool.query('DROP INDEX idx_studio_products_owner_created');
+        await reject(() => apply(), /Migration object missing for 0031/);
+        assert.ok(!(await inventory()).objects.includes('game_tasks'));
+        return;
+      }
+      await apply();
+      const after = await inventory();
+      sub.diagnostic(JSON.stringify({ after }));
+      assert.deepEqual(after.objects, expected);
+      assert.deepEqual(after.history.map(row => Number(row.created_at)), entries.slice(28).map((entry: { when: number }) => entry.when));
+      await apply();
+      assert.deepEqual(await inventory(), after);
+      sub.diagnostic('Repeated migration preserved the complete ledger and object inventory.');
+    });
+  }
 });

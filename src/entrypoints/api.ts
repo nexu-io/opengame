@@ -765,7 +765,7 @@ let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
-> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
+> & Partial<Pick<AppConfig, 'APP_GAME_TASK_RESUME_ENABLED' | 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
@@ -822,7 +822,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
               NODE_ENV: config.NODE_ENV ?? 'production',
             }, { holder: PROCESS_TURN_HOLDER }),
             // The same holder: a turn's save checks that this process still holds the turn.
-            conversations: createPgConversationStores(db, { holder: PROCESS_TURN_HOLDER }),
+            conversations: createPgConversationStores(db, { holder: PROCESS_TURN_HOLDER, resume: config.APP_GAME_TASK_RESUME_ENABLED }),
             // Used with Shelf only; `cloudGameRecords` reads the same games for play, publish and search.
             games: createPgGameStores(db),
             // Used with Shelf only, where the trailer video is kept.
@@ -5461,7 +5461,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       allow: owner => requestRateLimiter.allow('game-chat-upload', owner, { perKeyLimit: 120, globalLimit: 1200 }),
       save: async (owner, file, bytes) => (await loadCloudBridge(config, authStore, authCache)).saveChatUpload(owner, file, bytes),
       cleanupFailed: () => logger.warn('Could not remove staged chat upload'),
-    } : undefined);
+    } : undefined, config.APP_GAME_TASK_RESUME_ENABLED ? authStore : undefined);
 
   const CATALOG_SEARCH_RATE_LIMIT_PER_MIN = 30;
   const CATALOG_SEARCH_GLOBAL_LIMIT_PER_MIN = 300;

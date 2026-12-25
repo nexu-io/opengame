@@ -1,3 +1,5 @@
+import type { HttpBindings } from '@hono/node-server';
+import type { AuthStore } from '../auth/store.ts';
 import type { Hono, MiddlewareHandler } from 'hono';
 import type { Redis } from 'ioredis';
 import { LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
@@ -31,6 +33,7 @@ export function mountCloudBridgeRoutes(
   auth: MiddlewareHandler<AuthEnv>,
   bridge: MiddlewareHandler<AuthEnv>,
   uploads?: ChatUploads,
+  taskAuth?: Pick<AuthStore, 'findActiveSessionByTokenHash' | 'findMembership'>,
 ) {
   // Match only the two ticket endpoints before the existing raw upload and attachment readers.
   if (uploads) {
@@ -41,5 +44,37 @@ export function mountCloudBridgeRoutes(
       consume: key => tickets.getdel(key),
     }));
   }
-  for (const route of CLOUD_BRIDGE_ROUTES) app.all(route, auth, bridge);
+  // Confirm cached browser sessions against the database on every task read. End an already
+  // open stream when its membership or session disappears, so the next GET sees the denial.
+  const guarded: MiddlewareHandler<AuthEnv> = async (c, next) => {
+    const hash = c.get('sessionTokenHash');
+    if (!taskAuth || !hash || c.req.method !== 'GET' || c.req.query('taskId') === undefined ||
+      !/\/super-agent\/chats\/[^/]+(?:\/events)?$/.test(c.req.path) ||
+      (c.req.path.endsWith('/events') && c.req.header('Last-Event-ID') === undefined)) return bridge(c, next);
+    const { userId, workspaceId } = c.get('auth');
+    const valid = async () => (await taskAuth.findActiveSessionByTokenHash(hash))?.userId === userId
+      && Boolean(await taskAuth.findMembership(workspaceId, userId));
+    if (!await valid()) return c.json({ code: 'UNAUTHORIZED' }, 401);
+    const res = (c.env as Partial<HttpBindings> | undefined)?.outgoing;
+    if (!res || !c.req.path.endsWith('/events')) return bridge(c, next);
+    const check = async () => {
+      if (res.destroyed || res.writableEnded) return;
+      const allowed = await valid().catch(() => {
+        console.warn('[game-task] Ending a stream after its session check failed');
+        return false;
+      });
+      if (res.destroyed || res.writableEnded) return;
+      if (!allowed) {
+        if (res.headersSent) res.end();
+        else res.destroy();
+      } else timer = setTimeout(check, 1000);
+    };
+    let timer = setTimeout(check, 1000);
+    try {
+      return await bridge(c, next);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  for (const route of CLOUD_BRIDGE_ROUTES) app.all(route, auth, taskAuth ? guarded : bridge);
 }

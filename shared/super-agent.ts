@@ -1098,7 +1098,7 @@ export type SuperAgentChat = {
   };
   /** Explicit handoff metadata when this chat took over an external MCP workspace artifact. */
   externalHandoff?: SuperAgentExternalHandoff;
-  requestReceipts?: { requestId: string; inputHash: string }[];
+  requestReceipts?: { requestId: string; inputHash: string; taskInputHash?: string }[];
   /** Cloud deployments only: the conversation's state on Pilot. */
   remote?: SuperAgentRemoteState;
 };

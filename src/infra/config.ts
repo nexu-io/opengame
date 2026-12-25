@@ -220,6 +220,7 @@ const rawConfigSchema = z.object({
   APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
   // OpenGame defaults to the Game shell setting unless the Motion mount is configured separately.
   APP_MOTION_LANE_ENABLED: booleanEnv.optional(),
+  APP_GAME_TASK_RESUME_ENABLED: booleanEnv.default(false),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   // Serving under another host's path prefix; every switch stays off while APP_MERGED_SITE_ORIGIN is unset.
   ...mergedSiteEnvSchema,
