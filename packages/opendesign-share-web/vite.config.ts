@@ -8,7 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: __dirname,
-  base: '/',
+  base: '/design-share/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, request, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +39,7 @@ const owner: DesignAuthContext = {
 };
 
 async function createThreeOriginFixture(t: TestContext, options?: { oidcSecret?: string; oidcFetcher?: typeof fetch }) {
+  const shellOrigin = options?.oidcSecret ? 'https://share.opendesign.test' : SHARE_ORIGIN;
   const db = createSqlitePgDb(t);
   const shelf = createMemoryShelf();
   const source = await shelf.createProject({
@@ -70,32 +71,27 @@ async function createThreeOriginFixture(t: TestContext, options?: { oidcSecret?:
   );
 
   const distDir = await mkdtemp(join(tmpdir(), 'od-share-web-'));
+  t.after(() => rm(distDir, { recursive: true, force: true }));
   await writeFile(join(distDir, 'index.html'), '<!doctype html><html><body><div id="root">SHARE-SHELL-SPA</div></body></html>');
 
   const shareAuth = createShareAuthService({
     db,
-    config: {
-      shellOrigin: SHARE_ORIGIN,
-      authorKeySecret: 'test-author-key-secret-32-bytes-minimum',
-      ...(options?.oidcSecret
-        ? {
-            oidc: {
-              issuer: 'http://idp.test',
-              clientId: 'share-client',
-              clientSecret: options.oidcSecret,
-              callbackUrl: `${SHARE_ORIGIN}/api/share-auth/callback`,
-              scopes: 'openid profile email',
-            },
-          }
-        : {
-            devLoginUser: {
-              appUserId: 'ext-user-42',
-              authUserId: 'ext-auth-42',
-              name: 'External Reviewer',
-              image: 'https://cdn.example/avatar.png',
-            },
-          }),
-    },
+    config: options?.oidcSecret
+      ? resolveShareAuthConfigFromEnv({
+          SHARE_OIDC_ISSUER: 'http://idp.test',
+          SHARE_OIDC_CLIENT_ID: 'share-client',
+          SHARE_OIDC_CLIENT_SECRET: options.oidcSecret,
+        }, shellOrigin)
+      : {
+          shellOrigin,
+          authorKeySecret: 'test-author-key-secret-32-bytes-minimum',
+          devLoginUser: {
+            appUserId: 'ext-user-42',
+            authUserId: 'ext-auth-42',
+            name: 'External Reviewer',
+            image: 'https://cdn.example/avatar.png',
+          },
+        },
     ...(options?.oidcFetcher && { fetcher: options.oidcFetcher }),
   });
 
@@ -105,7 +101,7 @@ async function createThreeOriginFixture(t: TestContext, options?: { oidcSecret?:
     shelf,
     bindAuthorize: () => authorizeDesign,
     appPublicOrigin: APP_ORIGIN,
-    sharePublicOrigin: SHARE_ORIGIN,
+    sharePublicOrigin: shellOrigin,
     shareAuth,
     shareWebDistDir: distDir,
     superAgentServiceToken: INTERNAL_SUPERAGENT_TOKEN,
@@ -153,7 +149,7 @@ async function createThreeOriginFixture(t: TestContext, options?: { oidcSecret?:
     return (res.json() as { publication: { publicToken: string; url: string; generation: number; status: string } }).publication;
   }
 
-  return { db, shelf, projectId, authorizeDesign, shareAuth, call, publish };
+  return { db, shelf, projectId, authorizeDesign, shareAuth, call, publish, distDir };
 }
 
 function extractCookies(setCookieHeader: string | string[] | undefined): string {
@@ -204,7 +200,7 @@ test('three-origin isolation blocks main APIs on share shell and share APIs on p
   }
 
   // Preview host blocks share-auth and share-comments APIs and emits zero Set-Cookie
-  for (const blocked of ['/api/share-auth/session', `/api/design/shares/${pub.publicToken}/comments`]) {
+  for (const blocked of ['/api/design/share-auth/session', `/api/design/shares/${pub.publicToken}/comments`]) {
     const res = await call('preview.opendesign.test', blocked);
     assert.equal(res.status, 403);
     assert.equal(res.headers['set-cookie'], undefined);
@@ -216,6 +212,54 @@ test('three-origin isolation blocks main APIs on share shell and share APIs on p
   assert.equal(redir.status, 302);
   assert.equal(redir.headers.location, `${SHARE_ORIGIN}/s/${pub.publicToken}`);
   assert.equal(redir.headers['set-cookie'], undefined);
+});
+
+test('share shell serves only prefixed assets and rejects traversal before serving files', async t => {
+  const { call, distDir } = await createThreeOriginFixture(t);
+  const host = 'share.opendesign.test';
+  await mkdir(join(distDir, 'assets'));
+  await writeFile(join(distDir, 'assets', 'chunk.js'), 'export default 42;');
+  await writeFile(join(distDir, 'favicon.svg'), '<svg/>');
+  const outside = await mkdtemp(join(tmpdir(), 'od-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, 'secret.js'), 'outside');
+  await symlink(outside, join(distDir, 'escape'));
+
+  const asset = await call(host, '/design-share/assets/chunk.js?v=1');
+  assert.equal(asset.status, 200);
+  assert.equal(asset.text, 'export default 42;');
+  assert.match(String(asset.headers['content-type']), /^text\/javascript/);
+  assert.equal(asset.headers['cache-control'], 'public, max-age=31536000, immutable');
+  assert.equal(asset.headers['x-content-type-options'], 'nosniff');
+  const icon = await call(host, '/design-share/favicon.svg', { method: 'HEAD' });
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers['content-type'], 'image/svg+xml');
+  assert.equal(icon.headers['cache-control'], 'no-cache');
+  assert.equal(icon.text, '');
+
+  for (const path of [
+    '/', '/assets/chunk.js', '/favicon.svg', '/design-share/index.html', '/design-share/assets/missing.js',
+    '/design-share/assets/../favicon.svg', '/design-share/assets/%2e%2e/favicon.svg',
+    '/design-share/assets%2fchunk.js', '/design-share/assets%5cchunk.js', '/design-share//favicon.svg',
+    '/design-share/%00', '/design-share/%zz', '/design-share/escape/secret.js',
+  ]) {
+    const res = await call(host, path);
+    assert.equal(res.status, 404, path);
+    assert.equal(res.text, 'NOT_FOUND', path);
+  }
+});
+
+test('share auth rejects AMR routes and return targets outside the Design shell', async t => {
+  const { call } = await createThreeOriginFixture(t);
+  const host = 'share.opendesign.test';
+  const legacy = await call(host, '/api/share-auth/session');
+  assert.equal(legacy.status, 403);
+  assert.equal(legacy.headers['set-cookie'], undefined);
+  for (const returnTo of ['/', '/artifact/foo/bar', '/s/../artifact/foo/bar']) {
+    const res = await call(host, '/api/design/share-auth/start?returnTo=' + encodeURIComponent(returnTo));
+    assert.equal(res.status, 400);
+    assert.equal(res.json().error, 'invalid_return_to');
+  }
 });
 
 test('share-viewer-bridge injection, opaque sandbox CSP, and generation mismatch 409', async t => {
@@ -283,12 +327,13 @@ test('public share comments: anonymous read, share-auth sign-in required for wri
   assert.equal(unauthPost.status, 401);
   assert.equal(unauthPost.json().code, 'UNAUTHENTICATED');
 
-  // 3. Sign in via /api/share-auth/start -> /dev-callback -> session cookie
-  const startRes = await call('share.opendesign.test', `/api/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
+  // 3. Sign in via /api/design/share-auth/start -> /dev-callback -> session cookie
+  const startRes = await call('share.opendesign.test', `/api/design/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
   assert.equal(startRes.status, 302);
   const txCookie = extractCookies(startRes.headers['set-cookie']);
-  assert.match(txCookie, /od_share_tx=/);
+  assert.match(txCookie, /^od_design_share_tx=/);
   const devCallbackUrl = new URL(String(startRes.headers.location));
+  assert.equal(devCallbackUrl.pathname, '/api/design/share-auth/dev-callback');
 
   const cbRes = await call('share.opendesign.test', `${devCallbackUrl.pathname}${devCallbackUrl.search}`, {
     headers: { cookie: txCookie },
@@ -296,17 +341,17 @@ test('public share comments: anonymous read, share-auth sign-in required for wri
   assert.equal(cbRes.status, 303);
   assert.equal(cbRes.headers.location, `/s/${pub.publicToken}`);
   const sessionCookie = extractCookies(cbRes.headers['set-cookie']);
-  assert.match(sessionCookie, /od_share_session=/);
+  assert.match(sessionCookie, /(?:^|; )od_design_share_session=/);
 
   // Replaying consumed tx cookie must fail closed
   const replayRes = await call('share.opendesign.test', `${devCallbackUrl.pathname}${devCallbackUrl.search}`, {
     headers: { cookie: txCookie },
   });
   assert.equal(replayRes.status, 303);
-  assert.match(String(replayRes.headers.location), /shareAuthError=transaction_invalid/);
+  assert.equal(replayRes.headers.location, '/s/?shareAuthError=transaction_invalid');
 
-  // Verify /api/share-auth/session returns pseudonymized authorKey (never raw appUserId)
-  const sessRes = await call('share.opendesign.test', '/api/share-auth/session', {
+  // Verify /api/design/share-auth/session returns pseudonymized authorKey (never raw appUserId)
+  const sessRes = await call('share.opendesign.test', '/api/design/share-auth/session', {
     headers: { cookie: sessionCookie },
   });
   assert.equal(sessRes.status, 200);
@@ -378,12 +423,12 @@ test('public share comments: anonymous read, share-auth sign-in required for wri
   assert.equal(stoppedMeta.json().reason, 'stopped_by_owner');
 
   // 8. Logout revokes share session
-  const logoutRes = await call('share.opendesign.test', '/api/share-auth/logout', {
+  const logoutRes = await call('share.opendesign.test', '/api/design/share-auth/logout', {
     method: 'POST',
     headers: { origin: SHARE_ORIGIN, cookie: sessionCookie },
   });
   assert.equal(logoutRes.status, 204);
-  const afterLogout = await call('share.opendesign.test', '/api/share-auth/session', {
+  const afterLogout = await call('share.opendesign.test', '/api/design/share-auth/session', {
     headers: { cookie: sessionCookie },
   });
   assert.equal(afterLogout.json().authenticated, false);
@@ -413,6 +458,7 @@ test('legacy /artifact/:projectId/:slug and /cloud/artifact/:projectId/:slug red
 
 test('share-auth OIDC authorization code + PKCE + jose id_token verification', async t => {
   const oidcSecret = 'super-secret-hs256-signing-key-32-bytes';
+  const callback = 'https://share.opendesign.test/api/design/share-auth/callback';
   let capturedNonce = '';
 
   const mockFetcher: typeof fetch = async (input, init) => {
@@ -431,6 +477,7 @@ test('share-auth OIDC authorization code + PKCE + jose id_token verification', a
     if (url.pathname === '/token') {
       const body = new URLSearchParams(String(init?.body ?? ''));
       assert.equal(body.get('code'), 'auth-code-123');
+      assert.equal(body.get('redirect_uri'), callback);
       assert.ok(body.get('code_verifier'));
       const idToken = await new SignJWT({
         sub: 'oidc-sub-7',
@@ -454,10 +501,12 @@ test('share-auth OIDC authorization code + PKCE + jose id_token verification', a
   const { call, publish } = await createThreeOriginFixture(t, { oidcSecret, oidcFetcher: mockFetcher });
   const pub = await publish('publish');
 
-  const startRes = await call('share.opendesign.test', `/api/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
+  const startRes = await call('share.opendesign.test', `/api/design/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
   assert.equal(startRes.status, 302);
   const authUrl = new URL(String(startRes.headers.location));
   assert.equal(authUrl.origin, 'http://idp.test');
+  assert.equal(authUrl.searchParams.get('redirect_uri'), callback);
+  assert.match(startRes.headers['set-cookie']![0]!, /^__Host-od_design_share_tx=[^;]+; Path=\/; Secure; HttpOnly; SameSite=Lax;/);
   const state = authUrl.searchParams.get('state')!;
   capturedNonce = authUrl.searchParams.get('nonce')!;
   assert.ok(state && capturedNonce && authUrl.searchParams.get('code_challenge'));
@@ -465,14 +514,22 @@ test('share-auth OIDC authorization code + PKCE + jose id_token verification', a
 
   const cbRes = await call(
     'share.opendesign.test',
-    `/api/share-auth/callback?code=auth-code-123&state=${encodeURIComponent(state)}`,
+    `/api/design/share-auth/callback?code=auth-code-123&state=${encodeURIComponent(state)}`,
     { headers: { cookie: txCookie } },
   );
   assert.equal(cbRes.status, 303);
   assert.equal(cbRes.headers.location, `/s/${pub.publicToken}`);
   const sessionCookie = extractCookies(cbRes.headers['set-cookie']);
 
-  const sessRes = await call('share.opendesign.test', '/api/share-auth/session', {
+  assert.match(cbRes.headers['set-cookie']![0]!, /^__Host-od_design_share_tx=; .*Max-Age=0$/);
+  assert.match(cbRes.headers['set-cookie']![1]!, /^__Host-od_design_share_session=[^;]+; Path=\/; Secure; HttpOnly; SameSite=Lax;/);
+  const amrOnly = await call('share.opendesign.test', '/api/design/share-auth/session', {
+    headers: { cookie: sessionCookie.replaceAll('od_design_share_', 'od_share_') },
+  });
+  assert.equal(amrOnly.json().authenticated, false);
+  assert.equal(amrOnly.headers['set-cookie'], undefined);
+
+  const sessRes = await call('share.opendesign.test', '/api/design/share-auth/session', {
     headers: { cookie: sessionCookie },
   });
   assert.equal(sessRes.status, 200);
@@ -593,7 +650,7 @@ test('OPEND-8972: public share comments isolate internal editor/legacy_import an
 
   // External comment created via public share (`source = 'public_share'`) is visible on public share
   // AND does not cause internal comments to leak.
-  const startRes = await call('share.opendesign.test', `/api/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
+  const startRes = await call('share.opendesign.test', `/api/design/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
   const startLoc = new URL(String(startRes.headers.location));
   const txCookie = extractCookies(startRes.headers['set-cookie']);
   const cbRes = await call('share.opendesign.test', startLoc.pathname + startLoc.search, {
@@ -640,7 +697,7 @@ test('OPEND-8962: internal share-auth/revoke-user revokes share_auth_sessions fo
   const pub = await publish('publish');
 
   const loginShareUser = async (userId: string, name: string) => {
-    const startRes = await call('share.opendesign.test', `/api/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
+    const startRes = await call('share.opendesign.test', `/api/design/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
     const startLoc = new URL(String(startRes.headers.location));
     startLoc.searchParams.set('userId', userId);
     startLoc.searchParams.set('name', name);
@@ -656,11 +713,11 @@ test('OPEND-8962: internal share-auth/revoke-user revokes share_auth_sessions fo
   const cookieB = await loginShareUser('user-b-app', 'Account B');
 
   assert.equal(
-    (await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieA } })).json().authenticated,
+    (await call('share.opendesign.test', '/api/design/share-auth/session', { headers: { cookie: cookieA } })).json().authenticated,
     true,
   );
   assert.equal(
-    (await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieB } })).json().authenticated,
+    (await call('share.opendesign.test', '/api/design/share-auth/session', { headers: { cookie: cookieB } })).json().authenticated,
     true,
   );
 
@@ -685,8 +742,8 @@ test('OPEND-8962: internal share-auth/revoke-user revokes share_auth_sessions fo
   assert.equal((revokeRes.json() as { ok: boolean; revokedCount: number }).ok, true);
   assert.equal((revokeRes.json() as { revokedCount: number }).revokedCount, 1);
 
-  // Account A's next /api/share-auth/session falls back to signed-out and clears its cookie.
-  const afterA = await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieA } });
+  // Account A's next /api/design/share-auth/session falls back to signed-out and clears its cookie.
+  const afterA = await call('share.opendesign.test', '/api/design/share-auth/session', { headers: { cookie: cookieA } });
   assert.equal(afterA.status, 200);
   assert.equal(afterA.json().authenticated, false);
   const setCookieHeader = Array.isArray(afterA.headers['set-cookie'])
@@ -695,7 +752,7 @@ test('OPEND-8962: internal share-auth/revoke-user revokes share_auth_sessions fo
   assert.match(setCookieHeader, /Max-Age=0/);
 
   // Account B remains signed in cleanly.
-  const afterB = await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieB } });
+  const afterB = await call('share.opendesign.test', '/api/design/share-auth/session', { headers: { cookie: cookieB } });
   assert.equal(afterB.status, 200);
   assert.equal(afterB.json().authenticated, true);
 });

@@ -874,9 +874,9 @@ export class OpenDesignHttpClient {
 
   /**
    * Server-side revocation of all `share_auth_sessions` on the public share subdomain for a user
-   * signing out or being replaced on the main host (OPEND-8962). Because `__Host-od_share_session`
+   * signing out or being replaced on the main host (OPEND-8962). Because `__Host-od_design_share_session`
    * is host-locked to the share origin, deleting the backing session rows guarantees the next
-   * `/api/share-auth/session` call returns `{ authenticated: false }` and clears the stale cookie.
+   * `/api/design/share-auth/session` call returns `{ authenticated: false }` and clears the stale cookie.
    */
   async revokeShareAuthUserSessions(identity: {
     appUserId?: string | null;

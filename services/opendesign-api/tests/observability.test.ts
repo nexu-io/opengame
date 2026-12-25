@@ -32,6 +32,11 @@ async function listen(t: TestContext, server: Server) {
 
 test('normalizeHttpRoute bounds dynamic paths, invites, member routes, fragments, and sensitive tokens', () => {
   assert.equal(normalizeHttpRoute('/api/health/live'), '/api/health/live');
+  for (const endpoint of ['start', 'callback', 'dev-callback', 'session', 'logout']) {
+    const path = '/api/design/share-auth/' + endpoint;
+    assert.equal(normalizeHttpRoute(path + '?code=secret'), path);
+  }
+  assert.equal(normalizeHttpRoute('/api/design/share-auth/unknown'), '/api/:unmatched');
   assert.equal(normalizeHttpRoute('/api/design/templates?limit=10#top'), '/api/design/templates');
   assert.equal(
     normalizeHttpRoute('/api/design/workspaces/ws_12345/projects'),

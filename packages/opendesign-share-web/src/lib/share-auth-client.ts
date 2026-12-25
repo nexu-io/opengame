@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-const SHARE_AUTH_PREFIX = '/api/share-auth';
+const SHARE_AUTH_PREFIX = '/api/design/share-auth';
 const MAX_RETURN_TO_LENGTH = 2048;
 
 export const shareAuthSessionQueryKey = ['share-auth', 'session'] as const;
@@ -88,7 +88,7 @@ function isShareReturnTo(value: string): boolean {
     return false;
   }
   const pathname = new URL(value, 'https://share.invalid').pathname;
-  return pathname !== '/api' && !pathname.startsWith('/api/');
+  return pathname.startsWith('/s/');
 }
 
 export function shareAuthStartUrl(returnTo: string): string {

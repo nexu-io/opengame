@@ -3,10 +3,10 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { createRemoteJWKSet, decodeProtectedHeader, errors, jwtVerify } from 'jose';
 import type { Queryable } from '../db/types.js';
 
-export const SHARE_SESSION_COOKIE_HTTPS = '__Host-od_share_session';
-export const SHARE_TRANSACTION_COOKIE_HTTPS = '__Host-od_share_tx';
-export const SHARE_SESSION_COOKIE_HTTP = 'od_share_session';
-export const SHARE_TRANSACTION_COOKIE_HTTP = 'od_share_tx';
+export const SHARE_SESSION_COOKIE_HTTPS = '__Host-od_design_share_session';
+export const SHARE_TRANSACTION_COOKIE_HTTPS = '__Host-od_design_share_tx';
+export const SHARE_SESSION_COOKIE_HTTP = 'od_design_share_session';
+export const SHARE_TRANSACTION_COOKIE_HTTP = 'od_design_share_tx';
 
 export const SHARE_AUTH_TRANSACTION_TTL_MS = 10 * 60 * 1000;
 export const SHARE_AUTH_MAX_OPEN_TRANSACTIONS = 10_000;
@@ -108,7 +108,7 @@ export function readCookie(header: string | string[] | undefined, name: string):
 }
 
 export function normalizeShareReturnTo(value: string | undefined, shellOrigin: string): string | null {
-  if (value === undefined || value === '') return '/';
+  if (value === undefined || value === '') return '/s/';
   if (
     value.length > MAX_RETURN_TO_LENGTH ||
     !value.startsWith('/') ||
@@ -124,7 +124,7 @@ export function normalizeShareReturnTo(value: string | undefined, shellOrigin: s
   } catch {
     return null;
   }
-  if (url.origin !== shellOrigin || url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+  if (url.origin !== shellOrigin || !url.pathname.startsWith('/s/')) {
     return null;
   }
   return `${url.pathname}${url.search}${url.hash}`;
@@ -233,7 +233,7 @@ export function resolveShareAuthConfigFromEnv(
   const issuer = (env.SHARE_OIDC_ISSUER || env.OIDC_ISSUER || '').trim().replace(/\/$/, '');
   const clientId = (env.SHARE_OIDC_CLIENT_ID || env.OIDC_CLIENT_ID || '').trim();
   const clientSecret = (env.SHARE_OIDC_CLIENT_SECRET || env.OIDC_CLIENT_SECRET || '').trim();
-  const callbackUrl = (env.SHARE_OIDC_CALLBACK_URL || `${shellOrigin}/api/share-auth/callback`).trim();
+  const callbackUrl = (env.SHARE_OIDC_CALLBACK_URL || `${shellOrigin}/api/design/share-auth/callback`).trim();
   const scopes = (env.SHARE_OIDC_SCOPES || env.OIDC_SCOPES || 'openid profile email').trim();
 
   const oidc: ShareAuthOidcConfig | undefined =
@@ -504,7 +504,7 @@ export function createShareAuthService(deps: {
           }).toString();
           return { ok: true, authorizationUrl: url.href, transactionHandle: tx.handle };
         }
-        const devUrl = new URL('/api/share-auth/dev-callback', config.shellOrigin);
+        const devUrl = new URL('/api/design/share-auth/dev-callback', config.shellOrigin);
         devUrl.searchParams.set('state', tx.state);
         return { ok: true, authorizationUrl: devUrl.href, transactionHandle: tx.handle };
       } catch {
@@ -515,7 +515,7 @@ export function createShareAuthService(deps: {
     async callback({ requestUrl, transactionHandle }) {
       const parsed = new URL(requestUrl, config.shellOrigin);
       const tx = transactionHandle ? await consumeTransaction(transactionHandle) : null;
-      const fallbackReturn = tx?.returnTo ?? '/';
+      const fallbackReturn = tx?.returnTo ?? '/s/';
       if (!tx) {
         return {
           ok: false,
@@ -651,7 +651,7 @@ export function createShareAuthService(deps: {
             if (!tx || !state || state !== tx.state) {
               return {
                 ok: false,
-                location: appendAuthError(tx?.returnTo ?? '/', 'transaction_invalid', config.shellOrigin),
+                location: appendAuthError(tx?.returnTo ?? '/s/', 'transaction_invalid', config.shellOrigin),
                 reason: 'transaction_invalid',
               };
             }

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Queryable } from '../db/types.js';
 import { handleShareAuthRequest } from '../share-auth/routes.js';
@@ -20,7 +20,7 @@ export interface ShareShellHostDeps {
 }
 
 const STATIC_MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -34,6 +34,8 @@ const STATIC_MIME: Record<string, string> = {
   '.woff': 'font/woff',
   '.json': 'application/json; charset=utf-8',
 };
+
+const STATIC_PREFIX = '/design-share/';
 
 const DEFAULT_DIST_CANDIDATES = [
   fileURLToPath(new URL('../../../../packages/opendesign-share-web/dist', import.meta.url)),
@@ -67,10 +69,8 @@ function shareShellCsp(previewOrigin: string): string {
 }
 
 function decodeSafeSegments(rawPath: string): string | null {
-  const trimmed = rawPath.replace(/^\/+/, '');
-  if (!trimmed) return null;
   try {
-    const parts = trimmed.split('/').map(decodeURIComponent);
+    const parts = rawPath.split('/').map(decodeURIComponent);
     if (parts.some(seg => !seg || seg === '.' || seg === '..' || /[\\/\x00-\x1f\x7f]/.test(seg))) {
       return null;
     }
@@ -111,13 +111,15 @@ async function serveStaticAsset(
 ): Promise<boolean> {
   const safe = decodeSafeSegments(relPath);
   if (!safe) return false;
-  const fullPath = resolve(distDir, safe);
-  const rootPrefix = resolve(distDir) + '/';
-  if (!fullPath.startsWith(rootPrefix)) return false;
   try {
+    const root = await realpath(distDir);
+    const fullPath = await realpath(resolve(root, safe));
+    if (!fullPath.startsWith(root + sep)) return false;
+    // The SPA entry must always go through serveSpaIndex for its CSP.
+    const ext = extname(fullPath).toLowerCase();
+    if (ext === '.html') return false;
     const info = await stat(fullPath);
     if (!info.isFile()) return false;
-    const ext = extname(fullPath).toLowerCase();
     res.statusCode = 200;
     res.setHeader('Content-Type', STATIC_MIME[ext] ?? 'application/octet-stream');
     res.setHeader('Content-Length', info.size);
@@ -132,8 +134,10 @@ async function serveStaticAsset(
     }
     res.end(await readFile(fullPath));
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ENAMETOOLONG' || code === 'ELOOP') return false;
+    throw error;
   }
 }
 
@@ -224,24 +228,17 @@ export async function handleShareShellHostRequest(
   }
 
   const distDir = resolveShareWebDistDir(deps.distDir);
-  if (distDir && pathname.startsWith('/assets/')) {
-    if (await serveStaticAsset(req, res, distDir, pathname)) return;
-    res.statusCode = 404;
-    res.setHeader('Cache-Control', 'no-store');
-    res.end('NOT_FOUND');
-    return;
+  if (distDir && pathname.startsWith(STATIC_PREFIX)) {
+    if (await serveStaticAsset(req, res, distDir, pathname.slice(STATIC_PREFIX.length))) return;
   }
 
-  // Serve SPA shell for `/s/:token` and `/s/*` routes (and root fallback to SPA status screen).
-  if (pathname === '/' || pathname.startsWith('/s/')) {
+  if (pathname.startsWith('/s/')) {
     await serveSpaIndex(res, distDir, deps.previewPublicOrigin, 200);
     deps.metrics?.recordPublicShareAccess({ surface: 'shell', outcome: 'success', failureCode: 'none' });
     return;
   }
 
-  if (distDir && /\.[a-z0-9]{1,8}$/i.test(pathname)) {
-    if (await serveStaticAsset(req, res, distDir, pathname)) return;
-  }
-
-  await serveSpaIndex(res, distDir, deps.previewPublicOrigin, 404);
+  res.statusCode = 404;
+  res.setHeader('Cache-Control', 'no-store');
+  res.end('NOT_FOUND');
 }

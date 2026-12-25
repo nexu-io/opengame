@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readCookie, type ShareAuthService } from './service.js';
 
-export const SHARE_AUTH_ROUTE_PREFIX = '/api/share-auth';
+export const SHARE_AUTH_ROUTE_PREFIX = '/api/design/share-auth';
 
 function formatCookie(name: string, value: string, maxAgeSeconds: number, secure: boolean): string {
   const parts = [`${name}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSeconds}`];
