@@ -424,6 +424,7 @@
   "Test": "Test",
   "{count} Agents": "{count} Agents",
   "Connecting to {agent}…": "Connecting to {agent}…",
+  "Thinking": "생각 중",
   "Thinking…": "Thinking…",
   "Writing response…": "Writing response…",
   "Waiting for approval…": "Waiting for approval…",
@@ -1671,5 +1672,12 @@
   "Social Carousel": "소셜 캐러셀",
   "ZIP Pack": "ZIP 일괄 다운로드",
   "Expand to 6-piece kit": "나머지 5종 확장",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "\"{title}\"의 비주얼 방향을 유지한 채 전체 6종 마케팅 키트(9:16 틱톡 릴스, 스토어 상세페이지, 소셜 캐러셀 3장, ZIP 패키지)로 확장해 주세요. 첫 대표 비주얼은 그대로 유지해 주세요."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "\"{title}\"의 비주얼 방향을 유지한 채 전체 6종 마케팅 키트(9:16 틱톡 릴스, 스토어 상세페이지, 소셜 캐러셀 3장, ZIP 패키지)로 확장해 주세요. 첫 대표 비주얼은 그대로 유지해 주세요.",
+  "Executing": "실행 중",
+  "Reading project files…": "프로젝트 파일 읽는 중…",
+  "Finished thinking": "생각 완료",
+  "Wrote {target}": "{target}에 기록함",
+  "Execution details ({count})": "실행 세부 정보({count}건)",
+  "Command failed": "명령 실행 실패",
+  "Tool result unavailable": "도구 결과를 받지 못했습니다"
 }

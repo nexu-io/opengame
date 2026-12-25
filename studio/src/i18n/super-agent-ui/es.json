@@ -424,6 +424,7 @@
   "Test": "Test",
   "{count} Agents": "{count} Agents",
   "Connecting to {agent}…": "Connecting to {agent}…",
+  "Thinking": "Pensando",
   "Thinking…": "Thinking…",
   "Writing response…": "Writing response…",
   "Waiting for approval…": "Waiting for approval…",
@@ -1677,5 +1678,12 @@
   "Social Carousel": "Carrusel social",
   "ZIP Pack": "Paquete ZIP",
   "Expand to 6-piece kit": "Ampliar a kit de 6 piezas",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Mantén la dirección visual de \"{title}\" y amplíala al kit completo de marketing de 6 piezas (Reel TikTok 9:16, página de producto, 3 tarjetas de carrusel social y paquete ZIP). Conserva el primer visual principal tal cual."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Mantén la dirección visual de \"{title}\" y amplíala al kit completo de marketing de 6 piezas (Reel TikTok 9:16, página de producto, 3 tarjetas de carrusel social y paquete ZIP). Conserva el primer visual principal tal cual.",
+  "Executing": "En curso",
+  "Reading project files…": "Leyendo archivos del proyecto…",
+  "Finished thinking": "Razonamiento completado",
+  "Wrote {target}": "Se escribió {target}",
+  "Execution details ({count})": "Detalles de ejecución ({count})",
+  "Command failed": "Error al ejecutar el comando",
+  "Tool result unavailable": "Resultado de la herramienta no disponible"
 }

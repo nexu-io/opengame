@@ -424,6 +424,7 @@
   "Test": "测试",
   "{count} Agents": "{count} 个 Agent",
   "Connecting to {agent}…": "正在连接 {agent}…",
+  "Thinking": "思考中",
   "Thinking…": "正在思考…",
   "Writing response…": "正在生成回复…",
   "Waiting for approval…": "等待确认审批…",
@@ -1671,5 +1672,12 @@
   "Social Carousel": "社媒种草轮播",
   "ZIP Pack": "一键 ZIP 打包",
   "Expand to 6-piece kit": "扩展剩余 5 件套",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "保持「{title}」的视觉与商品一致性，基于这张主视觉扩展剩余 5 件全渠道营销套件（9:16 竖屏短片、电商落地详情页、3 张社媒轮播图及 ZIP 打包），第一张主图直接复用无需重做。"
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "保持「{title}」的视觉与商品一致性，基于这张主视觉扩展剩余 5 件全渠道营销套件（9:16 竖屏短片、电商落地详情页、3 张社媒轮播图及 ZIP 打包），第一张主图直接复用无需重做。",
+  "Executing": "执行中",
+  "Reading project files…": "正在读取项目文件…",
+  "Finished thinking": "已思考",
+  "Wrote {target}": "已写入 {target}",
+  "Execution details ({count})": "执行细节 · {count} 次操作",
+  "Command failed": "命令执行失败",
+  "Tool result unavailable": "未收到工具结果"
 }

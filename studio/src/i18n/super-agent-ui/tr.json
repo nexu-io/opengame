@@ -424,6 +424,7 @@
   "Test": "Test",
   "{count} Agents": "{count} Agents",
   "Connecting to {agent}…": "Connecting to {agent}…",
+  "Thinking": "Düşünüyor",
   "Thinking…": "Thinking…",
   "Writing response…": "Writing response…",
   "Waiting for approval…": "Waiting for approval…",
@@ -1671,5 +1672,12 @@
   "Social Carousel": "Sosyal Kaydırmalı",
   "ZIP Pack": "ZIP Paketi",
   "Expand to 6-piece kit": "6 parçalık kite genişlet",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "\"{title}\" görsel yönünü koruyarak 6 parçalık tam pazarlama kitine genişletin (9:16 TikTok videosu, ürün detay sayfası, 3 sosyal kaydırmalı kart ve ZIP paketi). İlk ana görseli olduğu gibi koruyun."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "\"{title}\" görsel yönünü koruyarak 6 parçalık tam pazarlama kitine genişletin (9:16 TikTok videosu, ürün detay sayfası, 3 sosyal kaydırmalı kart ve ZIP paketi). İlk ana görseli olduğu gibi koruyun.",
+  "Executing": "Çalışıyor",
+  "Reading project files…": "Proje dosyaları okunuyor…",
+  "Finished thinking": "Düşünme tamamlandı",
+  "Wrote {target}": "{target} yazıldı",
+  "Execution details ({count})": "Çalıştırma ayrıntıları ({count})",
+  "Command failed": "Komut başarısız oldu",
+  "Tool result unavailable": "Araç sonucu alınamadı"
 }

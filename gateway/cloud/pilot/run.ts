@@ -38,11 +38,11 @@ import type { AttachmentTarget, PilotHandover } from './attachments.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
 import {
   createPilotEventTranslator,
-  pilotMessageId,
   type PilotEventSink,
   type PilotTranslatorContext,
   type PilotTranslatorResume,
 } from './events.ts';
+import { resumePilotReply } from './reply.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError, splitModelValue } from './models.ts';
 import {
@@ -1411,8 +1411,6 @@ export async function resumePilotTurn(turn: PilotTurn, deps: PilotTurnDeps): Pro
     // The turn recorded where its events start unless its session was new, whose events start at the beginning.
     const recorded = chat.remote?.cursor;
     const after = recorded?.sessionId === record.sessionId ? recorded.value : null;
-    const replies = record.settledReplies ?? 0;
-    const draft = chat.messages.find(message => message.id === pilotMessageId(record.requestId, replies))?.text ?? '';
     const session = chat.remote?.session;
     return await followToEnd({
       chat,
@@ -1420,7 +1418,7 @@ export async function resumePilotTurn(turn: PilotTurn, deps: PilotTurnDeps): Pro
       client,
       record,
       after,
-      resume: { replies, draft },
+      resume: resumePilotReply(chat, record.requestId, record.settledReplies ?? 0),
       ...(session?.gameId
         ? { game: { gameId: session.gameId, ...(session.shelfProjectId ? { shelfProjectId: session.shelfProjectId } : {}) } }
         : {}),
