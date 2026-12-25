@@ -1086,10 +1086,10 @@
 }
 
 .om-sume-headline--kit .om-fr-hero-title {
-  font-size: clamp(28px, 3vw, 38px);
-  font-weight: 600;
+  font-size: var(--motion-creation-home-title-size);
+  font-weight: var(--motion-weight-semibold);
   line-height: 1.18;
-  letter-spacing: -0.032em;
+  letter-spacing: -0.025em;
 }
 
 .om-sume-composer--kit {

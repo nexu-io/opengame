@@ -4,7 +4,6 @@ export type KitIndustryCategoryId =
   | 'all'
   | 'beauty'
   | 'tech'
-  | 'wellness'
   | 'food'
   | 'fashion';
 
@@ -15,7 +14,6 @@ export const KIT_INDUSTRY_OPTIONS: readonly {
   { id: 'all', labelKey: 'All categories' },
   { id: 'beauty', labelKey: 'Beauty & Fragrance' },
   { id: 'tech', labelKey: 'Tech & Audio' },
-  { id: 'wellness', labelKey: 'Wellness & Home' },
   { id: 'food', labelKey: 'Food & Beverage' },
   { id: 'fashion', labelKey: 'Fashion & Gear' },
 ];
@@ -51,18 +49,18 @@ const INDUSTRY_BY_ID: Record<string, Exclude<KitIndustryCategoryId, 'all'>> = {
   'trend-keycap-macro': 'tech',
   'trend-spatial-glass-ui': 'tech',
 
-  'curated-s-lamp-page': 'wellness',
-  'curated-s-candle-trio': 'wellness',
-  'suite-biome-page': 'wellness',
-  'suite-biome-detail': 'wellness',
-  'suite-biome-film': 'wellness',
-  'trend-ceramic-home': 'wellness',
-  'trend-gym-bottle-ugc': 'wellness',
-  'trend-unboxing-pov': 'wellness',
-  'trend-jelly-lamp': 'wellness',
-  'conv-proof-blanket': 'wellness',
-  'curated-s-titanium-flask': 'wellness',
-  'curated-s-pet-carry': 'wellness',
+  'curated-s-lamp-page': 'tech',
+  'curated-s-candle-trio': 'beauty',
+  'suite-biome-page': 'beauty',
+  'suite-biome-detail': 'beauty',
+  'suite-biome-film': 'beauty',
+  'trend-ceramic-home': 'beauty',
+  'trend-gym-bottle-ugc': 'food',
+  'trend-unboxing-pov': 'tech',
+  'trend-jelly-lamp': 'tech',
+  'conv-proof-blanket': 'fashion',
+  'curated-s-titanium-flask': 'fashion',
+  'curated-s-pet-carry': 'fashion',
 
   'curated-s-espresso-pour': 'food',
   'curated-s-coffee-page': 'food',
@@ -99,7 +97,7 @@ export function classifyTemplateIndustry(item: CuratedAdTemplate): Exclude<KitIn
   if (/audio|speaker|camera|ring|watch|earbud|keyboard|synth|tech/.test(hay)) return 'tech';
   if (/coffee|espresso|matcha|tea|olive|cacao|chocolate/.test(hay)) return 'food';
   if (/bag|tote|linen|eyewear|sunglass|sneaker|luggage|trench|scarf|shell/.test(hay)) return 'fashion';
-  return 'wellness';
+  return 'beauty';
 }
 
 /** Curated Kit-style titles for flagship openers so cards read as cohesive brand-kit directions, not single shots. */

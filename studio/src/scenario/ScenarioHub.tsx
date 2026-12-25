@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
-import { Button } from 'open-design-ui/button';
 import {
   findScenario,
   scenarioConcisePrompt,
@@ -8,12 +7,12 @@ import {
 } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
 import { assetMediaUrl } from '../../../shared/asset-library';
+import { activeSignupGrant } from '../../../shared/signup-grant';
 import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
-import { Menu, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -27,16 +26,28 @@ import {
   type StudioDestination,
 } from '../motion/creativeStudios';
 import type { SkillParameters } from '../motion/skillCatalog';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { AdsHeroComposer, type HeroAgentSelection, type HeroPhotoState } from './AdsHeroComposer';
 import { AdsHeroKitStage } from './AdsHeroKitStage';
 import { AdsHubCampaignMenu } from './AdsHubCampaignMenu';
 import {
+  FULL_KIT_FALLBACK_NOTICE,
   HERO_CHANNEL_OPTIONS,
   HERO_STYLE_OPTIONS,
+  isPaidMarketingPlan,
+  resolveDefaultHeroChannelIndex,
+  resolveFullKitStyleActionMode,
   resolveHeroSubmitLabelKey,
   resolveSkippedStepsForChannel,
   sanitizePhotoTitle,
 } from './adsHubOptions';
 import {
+  clearAdsHeroGuestDraft,
+  consumeAdsHeroGuestDraft,
+  hasUsedMarketingStudio,
+  markMarketingStudioUsed,
+  resolveMarketingStudioAccountKey,
+  saveAdsHeroGuestDraft,
   setAdsStudioSeed,
   writeSavedOutputsPanelPref,
   type UploadedSeedReference,
@@ -107,6 +118,11 @@ export function ScenarioHub({
   const chrome = useOptionalWorkspaceChrome();
   const accountEpoch = usePrivateCacheEpoch();
   const cloudGuest = useIsKnownCloudGuest();
+  const { account } = useAccountSummary({ eager: false });
+  const isPaidPlan = useMemo(
+    () => !cloudGuest && isPaidMarketingPlan(account?.plan ?? null),
+    [account?.plan, cloudGuest],
+  );
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const hubScrollRef = useRef<HTMLElement>(null);
   const templatesSectionRef = useRef<HTMLElement>(null);
@@ -165,14 +181,57 @@ export function ScenarioHub({
     if (draft) draft.brief.current = { heroUrl, agentFollowUp: '', verticalTrack, scene };
   }, [draft, heroUrl, verticalTrack, scene]);
 
+  const marketingAccountKey = useMemo(
+    () => resolveMarketingStudioAccountKey(account, cloudGuest),
+    [account, cloudGuest],
+  );
+  const canMarkUsed = !cloudGuest && Boolean(account) && (!account?.state || account.state === 'signed-in');
   const [heroRecreateTarget, setHeroRecreateTarget] = useState<CuratedAdTemplate | null>(null);
   const [activeHeroCaseId, setActiveHeroCaseId] = useState<string>('white-musk');
-  const [heroChannelIdx, setHeroChannelIdx] = useState(0);
+  const [hasUsedBefore, setHasUsedBefore] = useState(() => hasUsedMarketingStudio(marketingAccountKey));
+  const markAuthenticatedStudioUse = useCallback(() => {
+    if (!canMarkUsed) return;
+    markMarketingStudioUsed(marketingAccountKey);
+    setHasUsedBefore(true);
+  }, [canMarkUsed, marketingAccountKey]);
+  const handleHistoryDetected = useCallback((hasHistory: boolean) => {
+    if (!hasHistory) return;
+    markAuthenticatedStudioUse();
+  }, [markAuthenticatedStudioUse]);
+  const [heroChannelIdx, setHeroChannelIdx] = useState(() =>
+    resolveDefaultHeroChannelIndex(account?.plan ?? null, account?.hasBalance ?? null, hasUsedBefore),
+  );
+  const channelTouchedRef = useRef(false);
+  const heroAgentSelectionRef = useRef<HeroAgentSelection | null>(null);
+  const prevAccountEpochRef = useRef(accountEpoch);
+  const handleHeroAgentSelectionChange = useCallback((next: HeroAgentSelection | null) => {
+    heroAgentSelectionRef.current = next;
+  }, []);
   const [heroStyleIdx, setHeroStyleIdx] = useState(0);
   const [heroStyleTemplate, setHeroStyleTemplate] = useState<CuratedAdTemplate | null>(null);
   const [styleAppliedSeq, setStyleAppliedSeq] = useState(0);
   const [styleJustApplied, setStyleJustApplied] = useState(false);
   const stylePulseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (prevAccountEpochRef.current !== accountEpoch) {
+      prevAccountEpochRef.current = accountEpoch;
+      channelTouchedRef.current = false;
+      heroAgentSelectionRef.current = null;
+    }
+    setHasUsedBefore(hasUsedMarketingStudio(marketingAccountKey));
+  }, [accountEpoch, marketingAccountKey]);
+
+  useEffect(() => {
+    if (channelTouchedRef.current) return;
+    setHeroChannelIdx(
+      resolveDefaultHeroChannelIndex(
+        cloudGuest ? null : (account?.plan ?? null),
+        cloudGuest ? null : (account?.hasBalance ?? null),
+        hasUsedBefore,
+      ),
+    );
+  }, [account?.plan, account?.hasBalance, accountEpoch, cloudGuest, hasUsedBefore]);
 
   useEffect(() => () => {
     if (stylePulseTimerRef.current !== null) {
@@ -181,17 +240,44 @@ export function ScenarioHub({
   }, []);
   const [heroSubmitting, setHeroSubmitting] = useState(false);
   const [heroDragOver, setHeroDragOver] = useState(false);
-  const [heroPhoto, setHeroPhoto] = useState<{
-    previewUrl: string;
-    uploaded: UploadedSeedReference | null;
-    uploading: boolean;
-    name: string;
-  } | null>(null);
+  const [heroPhoto, setHeroPhoto] = useState<HeroPhotoState | null>(null);
   const heroPhotoInputRef = useRef<HTMLInputElement>(null);
   const heroInputRef = useRef<HTMLTextAreaElement>(null);
 
   const activeHeroChannel = HERO_CHANNEL_OPTIONS[heroChannelIdx] ?? HERO_CHANNEL_OPTIONS[0];
   const activeHeroStyle = HERO_STYLE_OPTIONS[heroStyleIdx] ?? HERO_STYLE_OPTIONS[0];
+
+  const triggerComposerPulse = useCallback(() => {
+    setStyleAppliedSeq(prev => prev + 1);
+    setStyleJustApplied(true);
+    if (stylePulseTimerRef.current !== null) {
+      window.clearTimeout(stylePulseTimerRef.current);
+    }
+    stylePulseTimerRef.current = window.setTimeout(() => {
+      setStyleJustApplied(false);
+      stylePulseTimerRef.current = null;
+    }, 1600);
+  }, []);
+
+  useEffect(() => {
+    if (!active || cloudGuest) return;
+    const restored = consumeAdsHeroGuestDraft();
+    if (!restored) return;
+    if (restored.heroUrl) setHeroUrl(restored.heroUrl);
+    const chIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === restored.channelId);
+    if (chIdx >= 0) {
+      channelTouchedRef.current = true;
+      setHeroChannelIdx(chIdx);
+    }
+    const stIdx = HERO_STYLE_OPTIONS.findIndex(opt => opt.id === restored.styleId);
+    if (stIdx >= 0) setHeroStyleIdx(stIdx);
+    triggerComposerPulse();
+    toast.showToast(
+      t('Restored your product brief — click send to start generating'),
+      'info',
+      'feedback',
+    );
+  }, [active, cloudGuest, t, toast, triggerComposerPulse]);
 
   useEffect(() => {
     return () => {
@@ -299,6 +385,16 @@ export function ScenarioHub({
       return;
     }
     const trimmed = raw.trim();
+    if (cloudGuest) {
+      saveAdsHeroGuestDraft({
+        heroUrl: trimmed,
+        channelId: activeHeroChannel.id,
+        styleId: activeHeroStyle.id,
+        ...(heroStyleTemplate ? { styleTemplateId: heroStyleTemplate.id } : {}),
+      });
+    } else {
+      clearAdsHeroGuestDraft();
+    }
     const targetId: ScenarioId =
       activeHeroChannel.id === 'launch-x' ? 'design-full-chain' : 'black-friday';
 
@@ -440,12 +536,26 @@ export function ScenarioHub({
               : []),
         ];
 
+        const isQuickHero = activeHeroChannel.id === 'quick-hero';
+        const activeGrant = cloudGuest ? undefined : activeSignupGrant(account?.signupGrantUsage);
+        const signupGrantImageModels = (activeGrant?.models ?? [])
+          .filter(model => model.requestKind === 'image_generations')
+          .map(model => model.modelId || model.publicModelId)
+          .filter((id): id is string => Boolean(id));
         const baseWorkflowInstructions = scenarioDef
           ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
           : '';
         const adsGuidanceLines = [
-          '[Marketing Studio Quick-Start Directives]',
+          isQuickHero
+            ? '[Marketing Studio Fast-Start Directives (Phase 1 · Hero Visual)]'
+            : '[Marketing Studio Quick-Start Directives]',
           `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
+          isQuickHero
+            ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
+            : null,
+          isQuickHero && signupGrantImageModels.length > 0 && (!isPaidPlan || account?.hasBalance === false)
+            ? `- Free starter credit image model preference: This user relies on the free signup credit. Prefer one of the signup-grant eligible image models (${signupGrantImageModels.join(', ')}) with its allowed default quality/size for the hero visual poster; do NOT invoke paid flagship image or video models unless the user upgrades.`
+            : null,
           styleRefTitle
             ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
             : activeHeroStyle.id === 'auto'
@@ -497,9 +607,11 @@ export function ScenarioHub({
           ...basePayload,
           title: chatTitle,
           interactionTrack: 'direct',
-          requestId: `ads-hub-${requestToken}`,
+          requestId: isQuickHero ? `ads-hub-quick-${requestToken}` : `ads-hub-${requestToken}`,
+          ...(heroAgentSelectionRef.current ? { agentSelection: heroAgentSelectionRef.current } : {}),
         };
 
+        markAuthenticatedStudioUse();
         chrome.openInSuperAgent(payload);
         if (overrideBrief === undefined) {
           setHeroUrl('');
@@ -524,11 +636,16 @@ export function ScenarioHub({
       batchCount: activeHeroChannel.batchCount,
       commerceGoal: activeHeroChannel.commerceGoal,
       preferredSourceMode: hasPhoto && !urlPart ? 'upload' : 'url',
-      customProductPreview: heroPhoto?.previewUrl ?? null,
+      customProductPreview: heroPhoto?.uploaded
+        ? assetMediaUrl(heroPhoto.uploaded.reference.assetId, heroPhoto.uploaded.reference.versionId)
+        : null,
       uploadedReference: heroPhoto?.uploaded ?? null,
       sourceTemplateTitle: t('Marketing Studio Quick Start'),
-      sourceTemplatePoster: heroPhoto?.previewUrl ?? curatedAdArtwork.ambrePerfumeImg,
+      sourceTemplatePoster: heroPhoto?.uploaded
+        ? assetMediaUrl(heroPhoto.uploaded.reference.assetId, heroPhoto.uploaded.reference.versionId)
+        : curatedAdArtwork.ambrePerfumeImg,
     });
+    markAuthenticatedStudioUse();
     onOpenScenario(targetId);
   };
 
@@ -563,26 +680,54 @@ export function ScenarioHub({
     }
   };
 
-  const applyTemplateStyleToComposer = useCallback((template: CuratedAdTemplate) => {
+  const applyTemplateStyleToComposer = useCallback((
+    template: CuratedAdTemplate,
+    uploadedRef?: UploadedSeedReference | null,
+    _customPreview?: string | null,
+  ) => {
     setHeroRecreateTarget(null);
     setHeroStyleTemplate(template);
-    setStyleAppliedSeq(prev => prev + 1);
-    setStyleJustApplied(true);
-    if (stylePulseTimerRef.current !== null) {
-      window.clearTimeout(stylePulseTimerRef.current);
+    if (uploadedRef) {
+      setHeroPhoto({
+        previewUrl: assetMediaUrl(uploadedRef.reference.assetId, uploadedRef.reference.versionId),
+        uploaded: uploadedRef,
+        uploading: false,
+        name: uploadedRef.name,
+      });
     }
-    stylePulseTimerRef.current = window.setTimeout(() => {
-      setStyleJustApplied(false);
-      stylePulseTimerRef.current = null;
-    }, 1600);
+    const kitActionMode = resolveFullKitStyleActionMode({
+      cloudGuest,
+      plan: account?.plan ?? null,
+      hasBalance: account?.hasBalance ?? null,
+    });
+    if (kitActionMode === 'all-channel') {
+      const allChannelIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === 'all-channel');
+      if (allChannelIdx >= 0) {
+        channelTouchedRef.current = true;
+        setHeroChannelIdx(allChannelIdx);
+      }
+    } else {
+      setHeroChannelIdx(0);
+      const notice = FULL_KIT_FALLBACK_NOTICE[kitActionMode];
+      const onAction = notice.actionKind === 'guest-signin'
+        ? (chrome?.startGuestSignIn ? () => chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id }) : undefined)
+        : (chrome?.openSubscriptionSettings ? () => chrome.openSubscriptionSettings?.() : undefined);
+      toast.showToast(
+        t(notice.messageKey),
+        'info',
+        'feedback',
+        onAction ? { key: `ads-kit-${notice.actionKey}`, label: t(notice.actionLabelKey), onClick: onAction } : undefined,
+      );
+    }
+    triggerComposerPulse();
     hubScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     window.setTimeout(() => {
       heroInputRef.current?.focus();
     }, 220);
-  }, []);
+  }, [account?.hasBalance, account?.plan, chrome, cloudGuest, t, toast, triggerComposerPulse]);
 
   const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
-    applyTemplateStyleToComposer(payload.template);
+    applyTemplateStyleToComposer(payload.template, payload.uploadedReference, payload.customProductPreview);
   };
 
   const submitLabel = heroPhoto?.uploading || heroSubmitting
@@ -607,7 +752,12 @@ export function ScenarioHub({
           </div>
           {workflowsEnabled && !cloudGuest && (
             <div className="om-sume-topbar-float">
-              <AdsHubCampaignMenu key={`hub-kits-${accountEpoch}`} active={active} onOpenScenario={onOpenScenario} />
+              <AdsHubCampaignMenu
+                key={`hub-kits-${accountEpoch}`}
+                active={active}
+                onOpenScenario={onOpenScenario}
+                onHistoryDetected={handleHistoryDetected}
+              />
             </div>
           )}
           <div className="om-fr-container om-sume-hero-inner">
@@ -619,201 +769,47 @@ export function ScenarioHub({
               </h1>
             </div>
 
-            <div className="om-sume-composer om-sume-composer--kit">
-              <div
-                className="om-fr-hero-command-bar om-sume-composer-panel"
-                data-drag-over={heroDragOver ? 'true' : undefined}
-                data-style-applied={styleJustApplied ? 'true' : undefined}
-                onDragOver={handleHeroDragOver}
-                onDragLeave={handleHeroDragLeave}
-                onDrop={handleHeroDrop}
-              >
-                {(heroPhoto || heroStyleTemplate) && (
-                  <div className="om-sume-composer-top">
-                    {heroPhoto && (
-                      <span className="om-sume-file-chip">
-                        <img
-                          src={heroPhoto.previewUrl}
-                          alt={heroPhoto.name}
-                          className="om-sume-file-chip-thumb"
-                          draggable={false}
-                        />
-                        <span className="om-sume-file-chip-name">{heroPhoto.name}</span>
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-file-chip-remove"
-                          aria-label={t('Remove product photo')}
-                          onClick={() => setHeroPhoto(null)}
-                        >
-                          <RiCloseLine size={11} aria-hidden="true" />
-                        </Button>
-                      </span>
-                    )}
-                    {heroStyleTemplate && (
-                      <span
-                        key={`${heroStyleTemplate.id}-${styleAppliedSeq}`}
-                        className="om-sume-file-chip om-sume-style-chip"
-                        data-just-applied={styleJustApplied ? 'true' : undefined}
-                      >
-                        <img
-                          src={heroStyleTemplate.poster}
-                          alt={t(heroStyleTemplate.titleEn)}
-                          className="om-sume-file-chip-thumb"
-                          draggable={false}
-                        />
-                        <span className="om-sume-file-chip-name">
-                          {t('Style · {title}', { title: t(heroStyleTemplate.titleEn) })}
-                        </span>
-                        {styleJustApplied && (
-                          <RiCheckLine size={12} className="om-sume-style-chip-check" aria-hidden="true" />
-                        )}
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-file-chip-remove"
-                          aria-label={t('Remove style reference')}
-                          onClick={() => {
-                            setHeroStyleTemplate(null);
-                            setStyleJustApplied(false);
-                          }}
-                        >
-                          <RiCloseLine size={11} aria-hidden="true" />
-                        </Button>
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <textarea
-                  ref={heroInputRef}
-                  rows={2}
-                  className="om-sume-composer-input"
-                  value={heroUrl}
-                  aria-label={t('Product URL or campaign brief')}
-                  placeholder={heroStyleTemplate
-                    ? t('Style applied — paste a product URL or upload a product photo to generate…')
-                    : t('Paste a product URL (Naver / Shopify / Amazon), or describe your product…')}
-                  onChange={event => setHeroUrl(event.target.value)}
-                  onPaste={handleHeroPaste}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      void handleHeroStart();
-                    }
-                  }}
-                />
-
-                <div className="om-sume-composer-footer">
-                  <div className="om-sume-composer-controls">
-                    <Menu
-                      presentation="panel"
-                      align="start"
-                      className="om-sume-select-menu om-sume-select-menu--rich"
-                      aria-label={t('Select distribution channel')}
-                      trigger={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-ghost-select"
-                          data-hero-channel-select=""
-                          aria-label={t('Select distribution channel')}
-                        >
-                          <span>{t(activeHeroChannel.triggerKey)}</span>
-                          <RiArrowDownSLine size={13} className="om-sume-select-caret" aria-hidden="true" />
-                        </Button>
-                      }
-                    >
-                      {HERO_CHANNEL_OPTIONS.map((option, index) => (
-                        <MenuItem
-                          key={option.id}
-                          className="om-sume-select-item"
-                          data-selected={index === heroChannelIdx ? 'true' : undefined}
-                          onClick={() => setHeroChannelIdx(index)}
-                        >
-                          <span className="om-sume-select-item-row">
-                            <span className="om-sume-select-item-copy">
-                              <strong>{t(option.labelKey)}</strong>
-                              <small>{t(option.subKey)}</small>
-                            </span>
-                            {index === heroChannelIdx ? <RiCheckLine size={13} aria-hidden="true" /> : null}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </Menu>
-
-                    <Menu
-                      presentation="panel"
-                      align="start"
-                      className="om-sume-select-menu om-sume-select-menu--rich"
-                      aria-label={t('Switch visual style')}
-                      trigger={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-ghost-select"
-                          data-hero-style-select=""
-                          aria-label={t('Switch visual style')}
-                        >
-                          <span>{t(activeHeroStyle.labelKey)}</span>
-                          <RiArrowDownSLine size={13} className="om-sume-select-caret" aria-hidden="true" />
-                        </Button>
-                      }
-                    >
-                      {HERO_STYLE_OPTIONS.map((option, index) => (
-                        <MenuItem
-                          key={option.id}
-                          className="om-sume-select-item"
-                          data-selected={index === heroStyleIdx ? 'true' : undefined}
-                          onClick={() => setHeroStyleIdx(index)}
-                        >
-                          <span className="om-sume-select-item-row">
-                            <span className="om-sume-select-item-copy">
-                              <strong>{t(option.labelKey)}</strong>
-                              <small>{t(option.subKey)}</small>
-                            </span>
-                            {index === heroStyleIdx ? <RiCheckLine size={13} aria-hidden="true" /> : null}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </Menu>
-                  </div>
-
-                  <div className="om-sume-composer-actions">
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-sume-tool-btn"
-                      data-filled={heroPhoto ? 'true' : undefined}
-                      aria-label={t('Product')}
-                      onClick={() => heroPhotoInputRef.current?.click()}
-                    >
-                      {heroPhoto ? <RiImageLine size={14} aria-hidden="true" /> : <RiAddLine size={14} aria-hidden="true" />}
-                      <span>{t('Product')}</span>
-                    </Button>
-                    <input
-                      ref={heroPhotoInputRef}
-                      type="file"
-                      accept="image/*"
-                      hidden
-                      onChange={event => void handleHeroPhotoChange(event)}
-                    />
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="primary"
-                      disabled={heroSubmitting}
-                      className="om-fr-hero-command-cta om-sume-submit-btn"
-                      aria-label={submitLabel}
-                      title={submitLabel}
-                      onClick={() => void handleHeroStart()}
-                    >
-                      {heroPhoto?.uploading || heroSubmitting ? <RiLoader4Line size={16} className="om-sume-submit-arrow" aria-hidden="true" /> : <RiArrowUpLine size={16} className="om-sume-submit-arrow" aria-hidden="true" />}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <AdsHeroComposer
+              active={active}
+              heroUrl={heroUrl}
+              onHeroUrlChange={setHeroUrl}
+              heroPhoto={heroPhoto}
+              onRemoveHeroPhoto={() => setHeroPhoto(null)}
+              heroStyleTemplate={heroStyleTemplate}
+              styleAppliedSeq={styleAppliedSeq}
+              styleJustApplied={styleJustApplied}
+              onRemoveStyleTemplate={() => {
+                setHeroStyleTemplate(null);
+                setStyleJustApplied(false);
+              }}
+              heroDragOver={heroDragOver}
+              onDragOver={handleHeroDragOver}
+              onDragLeave={handleHeroDragLeave}
+              onDrop={handleHeroDrop}
+              onPaste={handleHeroPaste}
+              onPhotoInputChange={event => void handleHeroPhotoChange(event)}
+              heroInputRef={heroInputRef}
+              heroPhotoInputRef={heroPhotoInputRef}
+              heroChannelIdx={heroChannelIdx}
+              activeHeroChannel={activeHeroChannel}
+              onSelectChannelIdx={index => {
+                channelTouchedRef.current = true;
+                setHeroChannelIdx(index);
+              }}
+              heroStyleIdx={heroStyleIdx}
+              activeHeroStyle={activeHeroStyle}
+              onSelectStyleIdx={setHeroStyleIdx}
+              onAgentSelectionChange={handleHeroAgentSelectionChange}
+              onGuestModelPick={() => {
+                chrome?.startGuestSignIn?.({
+                  action: 'create_brief',
+                  hookId: 'model_picker_upgrade',
+                });
+              }}
+              heroSubmitting={heroSubmitting}
+              submitLabel={submitLabel}
+              onSubmit={() => void handleHeroStart()}
+            />
           </div>
         </header>
 
@@ -841,7 +837,9 @@ export function ScenarioHub({
               activeSkillId={activeSkillId}
               onSelectSkill={id => handleSkillSelect(activeSkillId === id ? null : id)}
               onOpenScenario={id => onOpenScenario(id)}
-              onApplyStyleTemplate={template => applyTemplateStyleToComposer(template)}
+              onApplyStyleTemplate={(template, _scenarioId, uploadedRef, customPreview) =>
+                applyTemplateStyleToComposer(template, uploadedRef, customPreview)
+              }
               onCreate={onCreate}
             />
           </section>

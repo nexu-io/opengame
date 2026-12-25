@@ -110,9 +110,6 @@ try {
     assert.equal(await editor.innerText(), "A new game\nSecond line");
     if (degraded) await editor.click();
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Sign in to continue creating" });
-    await dialog.waitFor({ state: "visible", timeout: 5000 });
-    await dialog.getByRole("button", { name: "Sign in now" }).click({ timeout: 5000 });
     await page.waitForFunction(({ host }) => host.calls.some(c => c.method === "requestSignIn"), session, { timeout: 5000 });
     assert.equal(await editor.innerText(), "A new game\nSecond line");
     assert.ok(requests.some(({ path }) => path.includes("GameWorkspace") && path.endsWith(".js")));

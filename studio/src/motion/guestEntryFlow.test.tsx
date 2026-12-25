@@ -425,7 +425,6 @@ describe('Guest creation entry points (OPEND-5648)', () => {
     await act(async () => guestState!.querySelector<HTMLButtonElement>('button')!.click());
     const gate = viewed.mock.calls.find(([event]) => event.area === 'entitlement_gate')?.[0];
     expect(gate).toMatchObject({ hook_id: 'other_hook', entry_id: expect.any(String) });
-    await act(async () => host.querySelector<HTMLButtonElement>('.om-epm-cta')!.click());
     expect(clicked).toHaveBeenCalledWith(expect.objectContaining({
       element: 'sign_in', hook_id: gate!.hook_id, entry_id: gate!.entry_id,
     }), expect.anything());

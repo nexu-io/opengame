@@ -223,8 +223,12 @@ it('deduplicates recreate modal surface_view across rerenders and tracks CTA cli
 
   const primaryBtn = document.querySelector<HTMLButtonElement>('.om-ads-recreate-primary')!;
   await act(async () => primaryBtn.click());
+  expect(onCreateSingle).toHaveBeenCalledOnce();
+  expect(onUpgradeToKit).not.toHaveBeenCalled();
+
+  const secondaryBtn = document.querySelector<HTMLButtonElement>('.om-ads-lightbox-secondary')!;
+  await act(async () => secondaryBtn.click());
   expect(onUpgradeToKit).toHaveBeenCalledOnce();
-  expect(onCreateSingle).not.toHaveBeenCalled();
 
   const serialized = JSON.stringify(spy.mock.calls);
   expect(serialized).not.toContain('AMBRE');

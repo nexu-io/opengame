@@ -225,7 +225,7 @@ export const tiktokUgcVideoTemplates: readonly TikTokUgcVideoTemplate[] = [
     brand: 'UGC',
     category: 'product-ads',
     ugcTrack: 'ugc',
-    industry: 'wellness',
+    industry: 'fashion',
     durationSec: 5,
     badgeZh: 'BEFORE & AFTER',
     badgeEn: 'BEFORE & AFTER',

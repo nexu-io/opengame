@@ -1,421 +1,449 @@
 // @vitest-environment happy-dom
-import { authPrefixes, mountAuthPrefix } from './publicBaseTestUtils';
-import { registerStudioRoutes } from '../utils/publicBase';
-import { isSpaRoutePath } from '../../../shared/spa-routes';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { EntitlementPromoModal, type EntitlementPromoModalProps } from './EntitlementPromoModal';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearAuthPendingDraft, readAuthPendingDraft } from './authRecoveryStore';
+import { EntitlementPromoModal } from './EntitlementPromoModal';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetization/monetizationGateBus';
+import type { AuthPopupOutcome, OpenAuthPopupOptions } from './popupAuth';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { setHostedSubscriptionAccount } from './accountOffer';
-import { attributedEntryId, currentProductId } from '../../../shared/product-identity';
 
-const openAuthPopup = vi.hoisted(() => vi.fn<typeof import('./popupAuth').openAuthPopup>());
-const probeHostedAccountAfterSignIn = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
-const syncHostedAccountAfterSignIn = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ state: 'signed-in' })));
-vi.mock('./popupAuth', async importOriginal => ({
-  ...(await importOriginal<typeof import('./popupAuth')>()), openAuthPopup,
-}));
-vi.mock('./AccountSettings', async importOriginal => ({
-  ...(await importOriginal<typeof import('./AccountSettings')>()),
-  probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn,
+const mocks = vi.hoisted(() => ({
+  openAuthPopup: vi.fn(),
+  probeHostedAccountAfterSignIn: vi.fn(),
+  syncHostedAccountAfterSignIn: vi.fn(),
+  dispatchPrivateAccountChanged: vi.fn(),
+  trackMotion: vi.fn(),
+  trackV2ElementClicked: vi.fn(),
 }));
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, locale: 'en' }) }));
-vi.mock('./tracking', () => ({ trackMotion: vi.fn(), isBrowserTrackingSuppressed: () => true }));
+vi.mock('./AccountSettings', () => ({
+  buildLoginUrl: (returnTo?: string, opts?: { hookId?: string; entryId?: string; popup?: boolean; popupAttemptId?: string }) =>
+    `/auth/login?returnTo=${encodeURIComponent(returnTo ?? '/')}${opts?.popup ? '&popup=1' : ''}${opts?.popupAttemptId ? `&popup_id=${opts.popupAttemptId}` : ''}`,
+  probeHostedAccountAfterSignIn: mocks.probeHostedAccountAfterSignIn,
+  syncHostedAccountAfterSignIn: mocks.syncHostedAccountAfterSignIn,
+}));
+vi.mock('./popupAuth', () => ({
+  createAuthPopupAttemptId: () => 'attempt-1',
+  openAuthPopup: mocks.openAuthPopup,
+}));
+vi.mock('./swrCache', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./swrCache')>();
+  return {
+    ...actual,
+    dispatchPrivateAccountChanged: mocks.dispatchPrivateAccountChanged,
+  };
+});
+vi.mock('./tracking', () => ({
+  trackMotion: mocks.trackMotion,
+}));
+vi.mock('./trackingV2', () => ({
+  trackV2ElementClicked: mocks.trackV2ElementClicked,
+}));
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
 let host: HTMLDivElement;
 let root: Root;
-let intersect: (slot: string, visible: boolean) => void;
-let motion: EventTarget & { matches: boolean };
-let connection: EventTarget & { saveData: boolean };
-let finishDecode: () => void;
-
-function render(open = true, props: Partial<EntitlementPromoModalProps> = {}) {
-  act(() => root.render(<StrictMode><EntitlementPromoModal open={open} mode="guest" hookId="header_pricing" onClose={() => {}} {...props} /></StrictMode>));
-}
 
 beforeEach(() => {
-  openAuthPopup.mockReset();
-  probeHostedAccountAfterSignIn.mockReset();
-  probeHostedAccountAfterSignIn.mockResolvedValue(null);
-  syncHostedAccountAfterSignIn.mockReset();
-  syncHostedAccountAfterSignIn.mockResolvedValue({ state: 'signed-in' });
   host = document.createElement('div');
-  document.body.append(host);
+  document.body.appendChild(host);
   root = createRoot(host);
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-  const decoded = new Promise<void>(resolve => { finishDecode = resolve; });
-  vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
-  vi.spyOn(HTMLImageElement.prototype, 'decode').mockReturnValue(decoded);
-  motion = Object.assign(new EventTarget(), { matches: false });
-  vi.stubGlobal('matchMedia', () => motion);
-  connection = Object.assign(new EventTarget(), { saveData: false });
-  Object.defineProperty(navigator, 'connection', { value: connection, configurable: true });
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {
-      intersect = (slot, visible) => {
-        const target = host.querySelector(`[data-promo-slot="${slot}"]`)!;
-        act(() => callback([{ target, isIntersecting: visible, intersectionRatio: Number(visible) }]));
-      };
-    }
-    observe() {}
-    disconnect() {}
-  });
-});
-
-const clickSignIn = async () => {
-  await act(async () => { host.querySelector<HTMLButtonElement>('.om-epm-cta')!.click(); });
-};
-
-it.each([true, false])('joins the close probe before completing correlated popup sign-in (probe signed in: %s)', async probeSignedIn => {
-  let finishProbe!: (value: unknown) => void;
-  probeHostedAccountAfterSignIn.mockImplementation(() => new Promise(resolve => { finishProbe = resolve; }));
-  openAuthPopup.mockImplementation(async (_url, options) => {
-    void options!.verifySessionOnClose!();
-    return { kind: 'success' };
-  });
-  const onAuthSuccess = vi.fn();
-  const onBeforeAuthRedirect = vi.fn();
-  const listener = vi.fn();
-  window.addEventListener('motion:account-changed', listener);
-  try {
-    render(true, { preferPopup: true, autoSendDraft: true, onAuthSuccess, onBeforeAuthRedirect });
-    await clickSignIn();
-    expect(openAuthPopup).toHaveBeenCalledWith(expect.stringContaining('popup=1'), expect.any(Object));
-    expect(syncHostedAccountAfterSignIn).not.toHaveBeenCalled();
-    expect(onAuthSuccess).not.toHaveBeenCalled();
-    await act(async () => { finishProbe(probeSignedIn ? { state: 'signed-in' } : null); });
-    expect(syncHostedAccountAfterSignIn).toHaveBeenCalledTimes(probeSignedIn ? 0 : 1);
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(onAuthSuccess).toHaveBeenCalledTimes(1);
-    expect(onBeforeAuthRedirect).not.toHaveBeenCalled();
-  } finally {
-    window.removeEventListener('motion:account-changed', listener);
-  }
-});
-
-it('persists caller state only when a blocked popup falls back to full-page sign-in', async () => {
-  openAuthPopup.mockResolvedValue({ kind: 'blocked' });
-  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
-  const onBeforeAuthRedirect = vi.fn();
-  render(true, { preferPopup: true, onBeforeAuthRedirect });
-  expect(onBeforeAuthRedirect).not.toHaveBeenCalled();
-  await clickSignIn();
-  expect(onBeforeAuthRedirect).toHaveBeenCalledTimes(1);
-  expect(assign).toHaveBeenCalledTimes(1);
-});
-
-it('commits the shared loading surface before a normal sign-in redirect and restores the gate on browser Back', async () => {
-  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {
-    expect(host.querySelector('.motion-loading[role="status"]')).not.toBeNull();
-    expect(host.querySelector('.om-epm-cta')).toBeNull();
-  });
-  const persist = vi.fn();
-  render(true, { onBeforeAuthRedirect: persist });
-  await clickSignIn();
-  expect(openAuthPopup).not.toHaveBeenCalled();
-  expect(persist).toHaveBeenCalledTimes(1);
-  expect(assign).toHaveBeenCalledTimes(1);
-  await act(async () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
-  expect(host.querySelector('.motion-loading')).toBeNull();
-  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
-});
-
-it('keeps the saved draft when Escape cancels a pending full-page navigation', async () => {
-  vi.spyOn(window.location, 'assign').mockImplementation(() => {});
-  const persist = vi.fn();
-  const onClose = vi.fn();
-  render(true, { onBeforeAuthRedirect: persist, onClose });
-  await clickSignIn();
-  expect(persist).toHaveBeenCalledTimes(1);
-  act(() => host.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
-  expect(onClose).not.toHaveBeenCalled();
-  expect(host.querySelector('.motion-loading')).toBeNull();
-  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
-});
-
-it('restores the sign-in gate when the browser rejects a document navigation', async () => {
-  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => { throw new Error('Navigation rejected'); });
-  const persist = vi.fn();
-  const onClose = vi.fn();
-  render(true, { onBeforeAuthRedirect: persist, onClose });
-  await clickSignIn();
-  expect(assign).toHaveBeenCalledTimes(1);
-  expect(persist).toHaveBeenCalledTimes(1);
-  expect(onClose).not.toHaveBeenCalled();
-  expect(host.querySelector('.motion-loading')).toBeNull();
-  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
-  expect(document.body.textContent).toContain('Sign-in failed. Please try again or choose another sign-in method.');
-});
-
-it('allows retry after disconnect and ignores the abandoned popup timeout', async () => {
-  let finishPopup!: (outcome: { kind: 'timeout' }) => void;
-  openAuthPopup.mockImplementation((_url, options) => new Promise(resolve => {
-    finishPopup = resolve;
-    options?.onPopupDisconnected?.();
-  }));
-  const onAuthSuccess = vi.fn();
-  render(true, { preferPopup: true, onAuthSuccess });
-  await clickSignIn();
-  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')!.disabled).toBe(false);
-  await act(async () => { finishPopup({ kind: 'timeout' }); });
-  expect(document.body.textContent).not.toContain('Sign-in failed. Please try again or choose another sign-in method.');
-  expect(onAuthSuccess).not.toHaveBeenCalled();
-});
-
-it('announces a late verified session after unmount without replaying the cancelled prompt', async () => {
-  let finishProbe!: (value: unknown) => void;
-  let verify!: Promise<boolean>;
-  probeHostedAccountAfterSignIn.mockImplementation(() => new Promise(resolve => { finishProbe = resolve; }));
-  openAuthPopup.mockImplementation((_url, options) => new Promise(resolve => {
-    verify = options!.verifySessionOnClose!();
-    options?.signal?.addEventListener('abort', () => resolve({ kind: 'closed' }), { once: true });
-  }));
-  const onAuthSuccess = vi.fn();
-  const listener = vi.fn();
-  window.addEventListener('motion:account-changed', listener);
-  try {
-    render(true, { preferPopup: true, onAuthSuccess });
-    await clickSignIn();
-    const signal = openAuthPopup.mock.calls[0]![1]!.signal!;
-    act(() => root.render(null));
-    expect(signal.aborted).toBe(true);
-    await act(async () => {
-      finishProbe({ state: 'signed-in' });
-      expect(await verify).toBe(true);
-    });
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(onAuthSuccess).not.toHaveBeenCalled();
-  } finally {
-    window.removeEventListener('motion:account-changed', listener);
-  }
+  clearAuthPendingDraft();
+  closeMonetizationGate();
+  setCachedCloudDisklessMode(true);
 });
 
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
-  Reflect.deleteProperty(navigator, 'connection');
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
+  clearAuthPendingDraft();
+  closeMonetizationGate();
+  setCachedCloudDisklessMode(null);
   vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
-it('ships a WebP first frame for every clip and prioritizes the leading card', () => {
-  render();
-  expect(host.querySelector('video')).toBeNull();
-  const previews = [...host.querySelectorAll<HTMLImageElement>('[data-promo-slot] img')];
-  const posters = new Set(previews.map(image => image.getAttribute('src')!));
-  expect(previews).toHaveLength(20);
-  expect(posters.size).toBe(14);
-  for (const poster of posters) {
-    const file = readFileSync(resolve(import.meta.dirname, `../../public${poster}`));
-    expect(file.toString('ascii', 8, 12)).toBe('WEBP');
-  }
-  expect(host.querySelector('.om-epm-card img')?.getAttribute('fetchpriority')).toBe('high');
-  for (const image of host.querySelectorAll('.om-epm-side img')) {
-    expect(image.getAttribute('loading')).toBe('lazy');
-    expect(image.getAttribute('fetchpriority')).toBe('low');
-  }
-});
+describe('EntitlementPromoModal (retired marketing modal -> direct handoff)', () => {
+  it('mounts .motion-loading with OpenDesignLoadingMark and localized label before calling window.location.assign', () => {
+    let overlayPresentDuringAssign = false;
+    let loadingMarkPresentDuringAssign = false;
+    let labelDuringAssign = '';
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const assign = vi.fn(() => {
+      const overlay = document.querySelector('.motion-loading[data-full-page]');
+      overlayPresentDuringAssign = overlay !== null;
+      loadingMarkPresentDuringAssign = overlay?.querySelector('.motion-loading-mark[data-opendesign-loading] img') !== null;
+      labelDuringAssign = overlay?.querySelector('.motion-loading-label')?.textContent ?? '';
+    });
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
+    const onBeforeAuthRedirect = vi.fn();
 
-it('waits for the visible poster to decode and paint, then releases video on exit and close', async () => {
-  vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false);
-  render();
-  intersect('hadal-play.mp4', true);
-  expect(HTMLImageElement.prototype.decode).not.toHaveBeenCalled();
-  const image = host.querySelector('[data-promo-slot="hadal-play.mp4"] img')!;
-  act(() => image.dispatchEvent(new Event('load')));
-  act(() => vi.advanceTimersToNextFrame());
-  expect(host.querySelector('video')).toBeNull();
-  await act(async () => finishDecode());
-  act(() => vi.advanceTimersToNextFrame());
-  expect(host.querySelector('video')).toBeNull();
-  act(() => vi.advanceTimersToNextFrame());
-  const first = host.querySelector('video')!;
-  expect(host.querySelectorAll('video')).toHaveLength(1);
-  expect(first.src).toMatch(/epm-hadal-play\.mp4$/);
-  expect(first.getAttribute('poster')).toMatch(/epm-hadal-play-poster\.webp$/);
-  expect(first.autoplay && first.muted && first.loop && first.hasAttribute('playsinline')).toBe(true);
-  intersect('hadal-play.mp4', false);
-  expect(first.hasAttribute('src')).toBe(false);
-  intersect('hadal-play.mp4', true);
-  const resumed = host.querySelector('video')!;
-  render(false);
-  expect(host.querySelector('dialog')).toBeNull();
-  expect(resumed.hasAttribute('src')).toBe(false);
-});
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="studio_generate"
+          returnTo="/agent"
+          pendingRedirectDraft={{ action: 'create_game', instruction: 'neon racer' }}
+          onBeforeAuthRedirect={onBeforeAuthRedirect}
+          onClose={() => {}}
+        />,
+      );
+    });
 
-it('keeps posters for reduced motion, Save-Data, and background tabs', async () => {
-  motion.matches = true;
-  render();
-  intersect('left-0', true);
-  intersect('left-4', true);
-  await act(async () => finishDecode());
-  expect(HTMLImageElement.prototype.decode).not.toHaveBeenCalled();
-  connection.saveData = true;
-  motion.matches = false;
-  act(() => motion.dispatchEvent(new Event('change')));
-  expect(HTMLImageElement.prototype.decode).not.toHaveBeenCalled();
-  connection.saveData = false;
-  await act(async () => { connection.dispatchEvent(new Event('change')); });
-  act(() => vi.advanceTimersToNextFrame());
-  act(() => vi.advanceTimersToNextFrame());
-  expect(host.querySelectorAll('video')).toHaveLength(1);
-  expect(host.querySelector('[data-promo-slot="left-4"] img')).toBeTruthy();
-  const visible = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
-  expect(host.querySelector('video')).toBeNull();
-  visible.mockReturnValue(false);
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
-  expect(host.querySelectorAll('video')).toHaveLength(1);
-});
+    expect(document.querySelector('.om-epm-modal')).toBeNull();
+    expect(onBeforeAuthRedirect).toHaveBeenCalledTimes(1);
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_game', instruction: 'neon racer', returnTo: '/agent' });
+    expect(assign).toHaveBeenCalledWith(expect.stringContaining('/auth/login?returnTo=%2Fagent'));
+    expect(overlayPresentDuringAssign).toBe(true);
+    expect(loadingMarkPresentDuringAssign).toBe(true);
+    expect(labelDuringAssign).toBe('Connecting…');
+    expect(consoleError.mock.calls.some(call => String(call[0]).includes('flushSync'))).toBe(false);
+  });
 
-it('keeps animations compositor-only and avoids full-layer CSS blur in EntitlementPromoModal.css', () => {
-  const css = readFileSync(resolve(import.meta.dirname, './EntitlementPromoModal.css'), 'utf8');
-  expect(css).not.toMatch(/filter\s*:\s*blur\(/i);
-  const waveKeyframes = css.match(/@keyframes\s+omEpmWv\s*\{[\s\S]*?\}\s*\}/)?.[0]
-    ?? css.match(/@keyframes\s+omEpmWv\s*\{[^\n]+\}/)?.[0]
-    ?? '';
-  expect(waveKeyframes).toContain('scaleY(');
-  expect(waveKeyframes).not.toMatch(/\bheight\s*:/);
-  expect(css).toMatch(/@keyframes\s+omEpmKb\s*\{[\s\S]*?from\s*\{/);
-  expect(css).toContain(':not(.om-epm-kb)');
-});
+  it('persists caller state and flushes .motion-loading synchronously only when a blocked popup falls back to full-page sign-in', async () => {
+    let overlayPresentDuringAssign = false;
+    const assign = vi.fn(() => {
+      overlayPresentDuringAssign = document.querySelector('.motion-loading[data-full-page] .motion-loading-mark[data-opendesign-loading] img') !== null;
+    });
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
+    mocks.openAuthPopup.mockResolvedValue({ kind: 'blocked' });
+    const onBeforeAuthRedirect = vi.fn();
 
-it('uses slot-matched thumbnails for the gift fan and avoids lazy loading on visible main cards', () => {
-  render();
-  const fanImages = [...host.querySelectorAll<HTMLImageElement>('.om-epm-fan img')];
-  expect(fanImages.map(img => img.getAttribute('src'))).toEqual([
-    '/editor-assets/epm-graphic-1-thumb.webp',
-    '/editor-assets/epm-card-media.webp',
-    '/editor-assets/epm-strip-image-thumb.webp',
-  ]);
-  for (const img of fanImages) {
-    expect(img.getAttribute('width')).toBe('58');
-    expect(img.getAttribute('height')).toBe('72');
-    expect(img.getAttribute('decoding')).toBe('async');
-  }
-  for (const img of host.querySelectorAll<HTMLImageElement>('.om-epm-main img')) {
-    expect(img.getAttribute('loading')).not.toBe('lazy');
-  }
-});
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="studio_generate"
+          returnTo="/agent"
+          preferPopup
+          pendingRedirectDraft={{ action: 'create_game', instruction: 'arcade' }}
+          onBeforeAuthRedirect={onBeforeAuthRedirect}
+          onClose={() => {}}
+        />,
+      );
+    });
 
-it('preserves active side-rail slot ownership and staggers secondary waves via timers without rAF bursts', async () => {
-  vi.useRealTimers();
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] });
-  render();
+    expect(mocks.openAuthPopup).toHaveBeenCalledTimes(1);
+    await act(async () => { await Promise.resolve(); });
 
-  // Duplicate side-rail slot left-4 starts active first; when left-0 enters later, left-4 retains playback ownership.
-  intersect('left-4', true);
-  await act(async () => finishDecode());
-  act(() => vi.advanceTimersToNextFrame());
-  act(() => vi.advanceTimersToNextFrame());
-  expect(host.querySelector('[data-promo-slot="left-4"] video')).not.toBeNull();
-  expect(host.querySelector('[data-promo-slot="left-0"] video')).toBeNull();
+    expect(onBeforeAuthRedirect).toHaveBeenCalledTimes(1);
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_game', instruction: 'arcade' });
+    expect(assign).toHaveBeenCalledWith(expect.stringContaining('/auth/login?'));
+    expect(overlayPresentDuringAssign).toBe(true);
+  });
 
-  intersect('left-0', true);
-  expect(host.querySelector('[data-promo-slot="left-4"] video')).not.toBeNull();
-  expect(host.querySelector('[data-promo-slot="left-0"] video')).toBeNull();
-
-  // Leading high-tier clip attaches after 2 rAFs, while secondary high-tier clip waits for its timer wave.
-  intersect('hadal-play.mp4', true);
-  intersect('top1-figma.mp4', true);
-  await act(async () => finishDecode());
-  act(() => vi.advanceTimersToNextFrame());
-  act(() => vi.advanceTimersToNextFrame());
-  expect(host.querySelector('[data-promo-slot="hadal-play.mp4"] video')).not.toBeNull();
-  expect(host.querySelector('[data-promo-slot="top1-figma.mp4"] video')).toBeNull();
-  act(() => vi.advanceTimersByTime(310));
-  expect(host.querySelector('[data-promo-slot="top1-figma.mp4"] video')).not.toBeNull();
-});
-
-it('routes cloud mode="upgrade" CTA through /auth/upgrade-handoff with attribution, same-tab fallback, and iframe guard', async () => {
-  const originalUrl = window.location.href;
-  const originalParent = Object.getOwnPropertyDescriptor(window, 'parent');
-  const entryId = '11111111-2222-4333-8444-555555555555';
-  const attribution = { studioId: 'game', modality: 'image' as const, gameId: 'gold-miner', templateId: 'tpl-1' };
-  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
-  const openSpy = vi.spyOn(window, 'open');
-  try {
-    window.history.replaceState(null, '', '/explore');
-    setCachedCloudDisklessMode(true);
-    setHostedSubscriptionAccount(null);
-
-    // 1) Normal cloud upgrade opens /auth/upgrade-handoff in a new tab with full attribution & requireAuth=1.
-    const openedTab = { opener: window as Window | null };
-    openSpy.mockReturnValueOnce(openedTab as unknown as Window);
+  it('recovers cleanly under React <StrictMode> double-mount without deadlocking direct popup sign-in', async () => {
+    const attempts: Array<{ signal?: AbortSignal; resolve: (outcome: AuthPopupOutcome) => void }> = [];
+    mocks.openAuthPopup.mockImplementation((_url: string, opts?: OpenAuthPopupOptions) =>
+      new Promise<AuthPopupOutcome>(resolve => {
+        attempts.push({ signal: opts?.signal, resolve });
+      }),
+    );
+    const onAuthSuccess = vi.fn();
     const onClose = vi.fn();
-    render(true, { mode: 'upgrade', hookId: 'studio_free_gate', entryId, attribution, onClose });
-    await clickSignIn();
-    expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(openSpy.mock.calls[0]?.[1]).toBe('_blank');
-    expect(openedTab.opener).toBeNull();
-    expect(assign).not.toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalledTimes(1);
-    const handoff = new URL(String(openSpy.mock.calls[0]?.[0]));
-    expect(handoff.pathname).toBe('/auth/upgrade-handoff');
-    expect(handoff.searchParams.get('requireAuth')).toBe('1');
-    expect(handoff.searchParams.get('targetPath')).toBe('/dashboard');
-    expect(handoff.searchParams.get('billing')).toBe('plan');
-    expect(handoff.searchParams.get('od_origin')).toBe(currentProductId());
-    expect(handoff.searchParams.get('od_entry_source')).toBe('studio_free_gate');
-    expect(handoff.searchParams.get('od_entry_id')).toBe(attributedEntryId(entryId));
-    expect(handoff.searchParams.get('od_placement_id')).toBe('gui__studio__game__image__tpl_tpl-1');
-    expect(handoff.searchParams.get('game_id')).toBe('gold-miner');
-    expect(handoff.searchParams.get('template_id')).toBe('tpl-1');
-    expect(handoff.searchParams.get('studioReturnPage')).toBe('/explore');
 
-    // 2) Popup blocked in top-level browser tab falls back to same-tab location.assign with the handoff URL.
-    openSpy.mockClear().mockReturnValueOnce(null);
-    assign.mockClear();
-    onClose.mockClear();
-    await clickSignIn();
-    expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(assign).toHaveBeenCalledTimes(1);
-    const fallbackUrl = new URL(String(assign.mock.calls[0]?.[0]));
-    expect(fallbackUrl.pathname).toBe('/auth/upgrade-handoff');
-    expect(fallbackUrl.searchParams.get('requireAuth')).toBe('1');
-    expect(fallbackUrl.searchParams.get('od_entry_id')).toBe(attributedEntryId(entryId));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => {
+      root.render(
+        <StrictMode>
+          <EntitlementPromoModal
+            open
+            mode="guest"
+            hookId="community_signin"
+            preferPopup
+            onAuthSuccess={onAuthSuccess}
+            onClose={onClose}
+          />
+        </StrictMode>,
+      );
+    });
 
-    // 3) Popup blocked inside an embedded iframe never navigates the iframe via location.assign.
-    Object.defineProperty(window, 'parent', { value: {} as Window, configurable: true });
-    openSpy.mockClear().mockReturnValueOnce(null);
-    assign.mockClear();
-    onClose.mockClear();
-    await clickSignIn();
-    expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(assign).not.toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalledTimes(1);
-  } finally {
-    if (originalParent) Object.defineProperty(window, 'parent', originalParent);
-    else Reflect.deleteProperty(window, 'parent');
-    setHostedSubscriptionAccount(null);
-    setCachedCloudDisklessMode(null);
-    window.history.replaceState(null, '', originalUrl);
-  }
-});
+    // StrictMode aborts the first simulated mount and re-initiates a live second attempt.
+    expect(attempts.length).toBe(2);
+    expect(attempts[0]!.signal?.aborted).toBe(true);
+    expect(attempts[1]!.signal?.aborted).toBe(false);
 
-it.each(authPrefixes)('only prefixes the blocked upgrade handoff and leaves public Pricing intact with auth prefix "%s"', async prefix => {
-  mountAuthPrefix(prefix);
-  registerStudioRoutes(isSpaRoutePath);
-  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
-  const open = vi.spyOn(window, 'open').mockReturnValue(null);
-  try {
-    for (const cloud of [true, false]) {
-      setCachedCloudDisklessMode(cloud);
-      render(true, { mode: 'upgrade', hookId: 'studio_free_gate' });
-      await clickSignIn();
-      const target = new URL(String(open.mock.calls.at(-1)![0]));
-      expect(target.pathname).toBe(cloud ? '/auth/upgrade-handoff' : '/pricing/');
-      expect(assign).toHaveBeenCalledExactlyOnceWith(cloud ? target.origin + prefix + target.pathname + target.search : target.href);
-      assign.mockClear();
-    }
-  } finally {
-    setCachedCloudDisklessMode(null);
-  }
+    await act(async () => {
+      attempts[1]!.resolve({ kind: 'success', verifiedViaSession: true });
+      await Promise.resolve();
+    });
+
+    expect(onAuthSuccess).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves popup sign-in across COOP disconnects so a subsequent completion still replays onAuthSuccess', async () => {
+    let resolvePopup!: (outcome: AuthPopupOutcome) => void;
+    let capturedOpts: OpenAuthPopupOptions | undefined;
+    mocks.openAuthPopup.mockImplementation((_url: string, opts?: OpenAuthPopupOptions) => {
+      capturedOpts = opts;
+      return new Promise<AuthPopupOutcome>(resolve => { resolvePopup = resolve; });
+    });
+    const onAuthSuccess = vi.fn();
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="community_signin"
+          preferPopup
+          onAuthSuccess={onAuthSuccess}
+          onClose={onClose}
+        />,
+      );
+    });
+
+    // Simulate COOP browsing-context-group disconnect while popup is still open.
+    act(() => {
+      capturedOpts?.onPopupDisconnected?.();
+    });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(capturedOpts?.signal?.aborted).toBe(false);
+
+    // Eventual completion via BroadcastChannel / storage / focus probe still succeeds.
+    await act(async () => {
+      resolvePopup({ kind: 'success', verifiedViaSession: true });
+      await Promise.resolve();
+    });
+
+    expect(onAuthSuccess).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes cleanly without an error toast when a COOP-disconnected popup later times out', async () => {
+    let resolvePopup!: (outcome: AuthPopupOutcome) => void;
+    let capturedOpts: OpenAuthPopupOptions | undefined;
+    mocks.openAuthPopup.mockImplementation((_url: string, opts?: OpenAuthPopupOptions) => {
+      capturedOpts = opts;
+      return new Promise<AuthPopupOutcome>(resolve => { resolvePopup = resolve; });
+    });
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="community_signin"
+          preferPopup
+          onClose={onClose}
+        />,
+      );
+    });
+
+    act(() => {
+      capturedOpts?.onPopupDisconnected?.();
+    });
+    await act(async () => {
+      resolvePopup({ kind: 'timeout' });
+      await Promise.resolve();
+    });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each([
+    ['error', { kind: 'error' as const }, 'Sign-in failed. Please try again or choose another sign-in method.'],
+    ['timeout', { kind: 'timeout' as const }, 'Sign-in timed out.'],
+  ])('keeps failure feedback visible and retryable on popup %s instead of unmounting immediately', async (_label, outcome, expectedMessage) => {
+    mocks.openAuthPopup
+      .mockResolvedValueOnce(outcome)
+      .mockResolvedValueOnce({ kind: 'success', verifiedViaSession: true });
+    const onAuthSuccess = vi.fn();
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="community_signin"
+          preferPopup
+          onAuthSuccess={onAuthSuccess}
+          onClose={onClose}
+        />,
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(onClose).not.toHaveBeenCalled();
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(expectedMessage);
+    const retryBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="alert"] button')]
+      .find(btn => btn.textContent?.includes('Try again'));
+    expect(retryBtn).toBeDefined();
+
+    await act(async () => {
+      retryBtn!.click();
+      await Promise.resolve();
+    });
+
+    expect(mocks.openAuthPopup).toHaveBeenCalledTimes(2);
+    expect(onAuthSuccess).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes cleanly on bfcache pageshow restore instead of leaving an invisible stuck-open modal', () => {
+    const assign = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="studio_generate"
+          returnTo="/agent"
+          onClose={onClose}
+        />,
+      );
+    });
+    expect(document.querySelector('.motion-loading[data-full-page]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    });
+
+    expect(document.querySelector('.motion-loading[data-full-page]')).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes cleanly when Escape cancels a pending full-page redirect and keeps the saved draft', () => {
+    const assign = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="studio_generate"
+          returnTo="/agent"
+          pendingRedirectDraft={{ action: 'create_game', instruction: 'keep me' }}
+          onClose={onClose}
+        />,
+      );
+    });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(readAuthPendingDraft()).toMatchObject({ instruction: 'keep me' });
+  });
+
+  it('announces a late verified session after unmount without replaying the cancelled prompt', async () => {
+    let resolvePopup!: (value: { kind: 'success'; verifiedViaSession: boolean }) => void;
+    mocks.openAuthPopup.mockImplementation(() => new Promise(resolve => { resolvePopup = resolve; }));
+    const onAuthSuccess = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="assets_empty"
+          preferPopup
+          onAuthSuccess={onAuthSuccess}
+          onClose={() => {}}
+        />,
+      );
+    });
+
+    act(() => root.unmount());
+    await act(async () => {
+      resolvePopup({ kind: 'success', verifiedViaSession: true });
+      await Promise.resolve();
+    });
+
+    expect(onAuthSuccess).not.toHaveBeenCalled();
+    expect(mocks.dispatchPrivateAccountChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('delegates mode="upgrade" plan requests to openPlanGate with full attribution', () => {
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="upgrade"
+          hookId="studio_free_gate"
+          entryId="entry-upg-1"
+          attribution={{ studioId: 'game', modality: 'image', gameId: 'g-1', templateId: 't-1', hubId: 'h-1', skillId: 'sk-1', subGate: 'inline' }}
+          onClose={onClose}
+        />,
+      );
+    });
+
+    expect(document.querySelector('.om-epm-modal')).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(getMonetizationGateSnapshot()).toMatchObject({
+      kind: 'plan',
+      reason: 'plan_not_included',
+      hookId: 'studio_free_gate',
+      entryId: 'entry-upg-1',
+      studioId: 'game',
+      modality: 'image',
+      gameId: 'g-1',
+      templateId: 't-1',
+      hubId: 'h-1',
+      skillId: 'sk-1',
+      subGate: 'inline',
+    });
+  });
+
+  it('routes balance and top-up upgrade requests to openBalanceGate and preserves all attribution fields', () => {
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="upgrade"
+          hookId="failure_card_topup"
+          entryId="entry-topup-1"
+          attribution={{
+            gateReason: 'insufficient_credits',
+            studioId: 'design',
+            modality: 'image',
+            gameId: 'g-topup',
+            templateId: 'tpl-topup',
+            hubId: 'hub-topup',
+            skillId: 'skill-topup',
+            subGate: 'failure_topup',
+          }}
+          onClose={onClose}
+        />,
+      );
+    });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(getMonetizationGateSnapshot()).toMatchObject({
+      kind: 'balance',
+      reason: 'insufficient_balance',
+      mediaFailure: true,
+      hookId: 'failure_card_topup',
+      entryId: 'entry-topup-1',
+      studioId: 'design',
+      modality: 'image',
+      gameId: 'g-topup',
+      templateId: 'tpl-topup',
+      hubId: 'hub-topup',
+      skillId: 'skill-topup',
+      subGate: 'failure_topup',
+    });
+  });
 });

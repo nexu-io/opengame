@@ -91,6 +91,8 @@ export function buildAutoSendTurnPayload(params: {
   const requiresDirect = payload.mode === 'tv'
     ? !canAlignTvPrompt(payload.prompt, hidden) || payload.supportsChoiceCard !== true
     : Boolean(hidden);
+  const effectiveSelection = payload.agentSelection ?? selection;
+  const effectiveTurnModel = payload.modelId?.trim() || (payload.agentSelection ? payload.agentSelection.model : turnModel);
   const handoffTrack: SuperAgentInteractionTrack =
     reuse || existingChatId || payload.initialArtifact || handoffAttachments.length > 0 || requiresDirect
       ? 'direct'
@@ -99,7 +101,6 @@ export function buildAutoSendTurnPayload(params: {
   const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  const effectiveTurnModel = payload.modelId?.trim() || turnModel;
   const turn: SuperAgentTurnInput = {
     requestId,
     text: payload.prompt,
@@ -108,14 +109,14 @@ export function buildAutoSendTurnPayload(params: {
     ...(payload.mode ? { mode: payload.mode } : {}),
     ...(existingChatId ? {
       followUpBehavior: 'queue' as const,
-      ...((reuse ? reuse.runtimeId === PILOT_RUNTIME_ID && !reuse.threadId : selection.runtimeId === PILOT_RUNTIME_ID)
-        ? { model: selection.runtimeId === PILOT_RUNTIME_ID ? effectiveTurnModel : 'default' }
+      ...((reuse ? reuse.runtimeId === PILOT_RUNTIME_ID && !reuse.threadId : effectiveSelection.runtimeId === PILOT_RUNTIME_ID)
+        ? { model: effectiveSelection.runtimeId === PILOT_RUNTIME_ID ? effectiveTurnModel : 'default' }
         : {}),
     } : {
-      ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-      engine: selection.engine,
+      ...(effectiveSelection.runtimeId ? { runtimeId: effectiveSelection.runtimeId } : {}),
+      engine: effectiveSelection.engine,
       model: effectiveTurnModel,
-      reasoning: selection.reasoning,
+      reasoning: effectiveSelection.reasoning,
       permissionMode,
     }),
     attachments: handoffAttachments,

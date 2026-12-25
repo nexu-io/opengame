@@ -34,9 +34,11 @@ function formatHubRunName(
 export function AdsHubCampaignMenu({
   active,
   onOpenScenario,
+  onHistoryDetected,
 }: {
   active: boolean;
   onOpenScenario: (id: ScenarioId, runId?: string) => void;
+  onHistoryDetected?: (hasHistory: boolean) => void;
 }) {
   const { t, formatDate } = useI18n();
   const [deferred, setDeferred] = useState(false);
@@ -44,6 +46,12 @@ export function AdsHubCampaignMenu({
     const cached = peekCachedScenarioList({ offset: 0, limit: 12 });
     return (cached?.runs ?? []).filter(item => item.archivedAt === null);
   });
+
+  useEffect(() => {
+    if (runs.length > 0) {
+      onHistoryDetected?.(true);
+    }
+  }, [runs.length, onHistoryDetected]);
   const [liveTasks, setLiveTasks] = useState<Record<string, AgentTask>>({});
 
   const refreshRuns = useCallback(() => {

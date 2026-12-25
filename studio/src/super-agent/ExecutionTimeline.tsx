@@ -83,9 +83,12 @@ import {
   type TvStageQuoteCardData,
 } from './tvStageQuote';
 import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
+import { canExpandQuickHeroTurn } from './marketingKitExpand';
+import { formatElapsedDuration, formatWorkingDuration, useLiveElapsedMs } from './timelineDuration';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
 import { RiArrowDownSLine, RiArrowRightUpLine, RiBookOpenLine, RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiErrorWarningLine, RiFileCopyLine, RiFlashlightFill, RiFlashlightLine, RiInformationLine, RiLoader4Line, RiLockLine, RiPauseLine, RiPlayFill, RiRefreshLine, RiRepeatLine, RiSparklingLine, RiTerminalBoxLine, RiThumbDownFill, RiThumbDownLine, RiThumbUpFill, RiThumbUpLine, RiTimeLine } from 'open-design-ui/icons';
 
+export { formatElapsedDuration };
 export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
@@ -106,42 +109,6 @@ type TurnGroup = {
   hasFailure: boolean;
   durationMs?: number;
 };
-
-export function formatElapsedDuration(ms?: number): string {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return '';
-  if (ms < 1) return '<1ms';
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-function formatWorkingDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '1s';
-  const totalSecs = Math.max(1, Math.floor(ms / 1000));
-  if (totalSecs < 60) return `${totalSecs}s`;
-  const mins = Math.floor(totalSecs / 60);
-  const remSecs = totalSecs % 60;
-  return `${mins}m ${remSecs}s`;
-}
-
-function useLiveElapsedMs(startedAt: number | undefined, active: boolean, intervalMs = 500): number {
-  const [elapsedMs, setElapsedMs] = useState(() =>
-    active && typeof startedAt === 'number' ? Math.max(0, Date.now() - startedAt) : 0,
-  );
-  useEffect(() => {
-    if (!active || typeof startedAt !== 'number') {
-      setElapsedMs(0);
-      return;
-    }
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    tick();
-    const timer = window.setInterval(tick, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [active, startedAt, intervalMs]);
-  return elapsedMs;
-}
 
 function isWorkItem(message: SuperAgentMessage): boolean {
   return message.role === 'tool' || (message.role === 'reasoning' && Boolean(message.text.trim()));
@@ -2495,6 +2462,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onExpandMarketingKit,
   onChooseModel,
   fallbackCloudModel,
   onRecoverTurn,
@@ -2536,6 +2504,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void | boolean | Promise<unknown>;
+  onExpandMarketingKit?: (heroArtifact: SuperAgentArtifact) => void;
   onChooseModel?: () => void;
   fallbackCloudModel?: FallbackCloudModel;
   onRecoverTurn?: (mode: TurnRecoveryMode, modelId?: string) => void;
@@ -2869,6 +2838,11 @@ export function ExecutionTimeline({
                 />
               ) : null;
 
+              const isQuickHeroMarketingTurn = canExpandQuickHeroTurn({
+                isActiveTurn, isLastTurn, hasExpandHandler: Boolean(onExpandMarketingKit),
+                heroDeliverableCount: heroDeliverables.length, userMessage: turn.user, t,
+              });
+
               const deliverablesSection = deliverableArtifacts.length > 0 ? (
                 <DeliverablesTurnGroup
                   deliverableArtifacts={deliverableArtifacts}
@@ -2889,6 +2863,8 @@ export function ExecutionTimeline({
                   onOpenInMotionStudio={onOpenInMotionStudio}
                   onOpenInAssets={onOpenInAssets}
                   onOpenInBrandKit={onOpenInBrandKit}
+                  onExpandToFullKit={isQuickHeroMarketingTurn ? onExpandMarketingKit : undefined}
+                  expandDisabled={busy || sending || Boolean(chat.approvals?.length)}
                 />
               ) : null;
 

@@ -18,7 +18,7 @@ import { Modal } from 'open-design-ui/modal';
 import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
-import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
+import { buildAvailableRuntimes, defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel, resolveRuntimeSelectionUpdate } from './runtimeDefaultEngine';
 import { applySendModelSelection, resetGuestPilotSelectionModel, resolveCreateModel } from './pilotFallbackModel';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
@@ -822,52 +822,15 @@ export function SuperAgentWorkspace({
   const launchHostAgent = useLaunchHostAgent();
   const agents = agentDir?.agents ?? [];
 
-  const availableRuntimes = useMemo<AgentRuntimeInfo[]>(() => {
-    if (runtimesDir?.runtimes) {
-      return runtimesDir.runtimes.map(rt =>
-        rt.kind === 'local-direct' && agents.length > 0
-          ? {
-              ...rt,
-              agents,
-              runnableAgentIds: agents.filter(a => a.installed && a.auth !== 'signed-out').map(a => a.id),
-            }
-          : rt,
-      );
-    }
-    if (isCloudOnly && agents.length === 0) {
-      return [
-        {
-          id: PILOT_RUNTIME_ID,
-          kind: 'remote-service',
-          name: 'Cloud',
-          status: 'offline',
-          agents: [
-            {
-              id: PILOT_AGENT_ID,
-              label: 'Cloud',
-              bin: PILOT_AGENT_ID,
-              icon: 'cloud',
-              website: '',
-              installed: true,
-              auth: 'signed-in',
-              models: [],
-            },
-          ],
-          runnableAgentIds: [],
-        },
-      ];
-    }
-    return [
-      {
-        id: LOCAL_DIRECT_RUNTIME_ID,
-        kind: 'local-direct',
-        name: 'This computer',
-        status: 'online',
-        agents,
-        runnableAgentIds: agents.filter(a => a.installed && a.auth !== 'signed-out').map(a => a.id),
-      },
-    ];
-  }, [runtimesDir, agents, isCloudOnly]);
+  const availableRuntimes = useMemo<AgentRuntimeInfo[]>(
+    () => buildAvailableRuntimes({
+      runtimes: runtimesDir?.runtimes,
+      agents,
+      isCloudOnly,
+      includeLocalDirectFallback: true,
+    }),
+    [runtimesDir, agents, isCloudOnly],
+  );
 
   const agentTasks = useOptionalAgentTasks();
   const usesGlobalSidebar = Boolean(agentTasks);
@@ -1544,47 +1507,32 @@ export function SuperAgentWorkspace({
 
   useEffect(() => {
     if (!runtimesDir) return;
-    // Use the merged view so the local machine's runnable Agents match the Agent directory.
-    const online = availableRuntimes.filter(item => item.status === 'online');
-    if (!online.length) return;
     const busy = activeChat?.state === 'running' || activeChat?.state === 'waiting';
     if (busy) return;
-
-    // A manual pick stays; otherwise the saved default, then the launching app's Agent.
-    const engineFor = (runtime: AgentRuntimeInfo) => effectiveEngineForRuntime(
-      runtime, selection.engine, agents, agentDir?.default ?? null, launchHostAgent ?? null, userPickedEngineRef.current,
-    );
-
-    const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
-    if (current?.id === PILOT_RUNTIME_ID && !runtimesLoading && !activeChat?.threadId && !userPickedEngineRef.current && lastCloudModel !== undefined) {
-      // A draft shows the user's last pick, else follows the latest Pilot default until the user picks a model (OPEND-6233).
-      const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
-      if (draftModel && selection.model !== draftModel) {
-        setSelection(previous => ({ ...previous, model: draftModel }));
-        return;
-      }
-    }
-    if (current) {
-      // A Bridge or hosted runtime chosen before the launching app was known still follows it for a new conversation.
-      if (current.kind === 'local-direct' || activeChat || launchHostAgent === undefined) return;
-      // The Agent-directory pick may be a local Agent this runtime cannot run; fall back to one it can.
-      const corrected = engineFor(current);
-      if (corrected && corrected !== selection.engine) {
-        setSelection({ runtimeId: current.id, engine: corrected, model: 'default', reasoning: 'default' });
-      }
+    const update = resolveRuntimeSelectionUpdate({
+      runtimesDir,
+      runtimesLoading,
+      availableRuntimes,
+      selection: { runtimeId: selection.runtimeId, engine: selection.engine, model: selection.model },
+      agents,
+      savedDefault: agentDir?.default ?? null,
+      hostAgent: launchHostAgent ?? null,
+      userPicked: userPickedEngineRef.current,
+      lastCloudModel,
+      allowCloudDraftSync: !activeChat?.threadId,
+      allowCurrentRuntimeCorrection: !activeChat && launchHostAgent !== undefined,
+    });
+    if (!update) return;
+    if (update.type === 'model') {
+      setSelection(previous => ({ ...previous, model: update.model }));
       return;
     }
-
-    const preferred =
-      (runtimesDir.defaultRuntimeId && online.find(item => item.id === runtimesDir.defaultRuntimeId))
-      ?? (!runtimesDir.localDirectAvailable ? online.find(item => item.runnableAgentIds.length > 0) ?? online[0] : undefined);
-    if (!preferred) return;
-
-    // Wait for the user's last pick (and any in-flight runtime refresh after sign-in) so the picker never stamps a stale guest default (OPEND-6233).
-    if (preferred.id === PILOT_RUNTIME_ID && (lastCloudModel === undefined || runtimesLoading)) return;
-    const firstEngine = engineFor(preferred) ?? selection.engine;
-    const cloudDefault = preferred.id === PILOT_RUNTIME_ID ? preferredCloudModel(preferred, firstEngine, lastCloudModel) : undefined;
-    setSelection({ runtimeId: preferred.id, engine: firstEngine, model: cloudDefault ?? 'default', reasoning: 'default' });
+    setSelection({
+      runtimeId: update.runtimeId,
+      engine: update.engine,
+      model: update.model,
+      reasoning: update.reasoning,
+    });
   }, [runtimesDir, runtimesLoading, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
@@ -2141,15 +2089,19 @@ export function SuperAgentWorkspace({
     /** Creating again with the same ID returns the same conversation. */
     requestId?: string;
     turn?: SuperAgentTurnInput;
+    selectionOverride?: AgentSelection;
   }): Promise<SuperAgentChat> => {
     const routeAtRequest = routedChatIdRef.current;
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
     // finishes after a task switch or a blank-task reset (`homeVisit` / New task) is not applied here.
     const scopeKeyAtRequest = composerScopeRef.current.key;
-    const createModel = resolveCreateModel(turnModel, init?.turn?.model);
+    const runtimeId = init?.selectionOverride ? init.selectionOverride.runtimeId : selection.runtimeId;
+    const engine = init?.selectionOverride ? init.selectionOverride.engine : selection.engine;
+    const baseCreateModel = init?.selectionOverride ? init.selectionOverride.model : turnModel;
+    const createModel = resolveCreateModel(baseCreateModel, init?.turn?.model);
     const { conversation } = await createSuperAgentChat({
-      ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-      engine: selection.engine,
+      ...(runtimeId ? { runtimeId } : {}),
+      engine,
       model: createModel,
       permissionMode: init?.permissionMode ?? permissionMode,
       ...(init?.intent ? { intent: init.intent } : {}),
@@ -2231,6 +2183,14 @@ export function SuperAgentWorkspace({
       }
       return true;
     };
+
+    if (payload.agentSelection) {
+      userPickedEngineRef.current = true;
+      setSelection(payload.agentSelection);
+      if (payload.agentSelection.runtimeId === PILOT_RUNTIME_ID && payload.agentSelection.model !== 'default') {
+        setLastCloudModel(payload.agentSelection.model);
+      }
+    }
 
     if (payload.autoSend && !payload.gameBriefRequestId) {
       cancelPendingVisualPreviewProbe();
@@ -4657,7 +4617,9 @@ export function SuperAgentWorkspace({
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
             permissionMode: effectiveHandoffPermissionMode,
             interactionTrack: handoffTrack, supportsChoiceCard: handoffSupportsChoiceCard,
-            ...(payload.requestId ? { requestId } : {}), turn,
+            ...(payload.requestId ? { requestId } : {}),
+            ...(payload.agentSelection ? { selectionOverride: payload.agentSelection } : {}),
+            turn,
           });
           bindWorkflowRunAgentTask(handoffAttachments, conversation.id, conversation.state);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);

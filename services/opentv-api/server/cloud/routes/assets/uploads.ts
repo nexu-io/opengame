@@ -4,20 +4,30 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { validUpload } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { blobKey, temporaryKey, type Storage } from '../../storage/index.ts';
+import {
+  MAX_UPLOAD_FILE_BYTES,
+  MAX_UPLOAD_PARTS,
+  parseUploadPartBytes,
+  validateUploadPartBytes,
+} from '../../upload-config.ts';
 import { body, digest, name, router, transaction, tvProjectReadableSql, tvProjectWritableSql } from '../projects/common.ts';
 import { bucketOf, metadata, removeObject } from './objects.ts';
 
-const partSizeBytes = 10 * 1024 * 1024;
+export interface UploadsOptions {
+  partSizeBytes?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
 const initSchema = z.object({
   projectId: name.nullish().transform(id => id ?? undefined),
-  sizeBytes: z.int().positive().max(500 * 1024 * 1024),
+  sizeBytes: z.int().positive().max(MAX_UPLOAD_FILE_BYTES),
   sha256: digest.optional(),
 }).refine(validUpload);
 const commitSchema = z.object({
   parts: z.array(z.object({
     partNumber: z.int().positive(),
     etag: z.string().regex(/^"?[a-fA-F0-9]{32}"?$/),
-  })).min(1).max(50),
+  })).min(1).max(MAX_UPLOAD_PARTS),
 }).refine(({ parts }) => parts.every((p, i) => p.partNumber === i + 1));
 
 async function bind(client: PoolClient, workspace: string, project: string | null | undefined, sha: string) {
@@ -28,7 +38,10 @@ async function bind(client: PoolClient, workspace: string, project: string | nul
   return { blobSha256: sha, asset: { projectId: project, assetId, blobSha256: sha } };
 }
 
-export function uploads(db: Pool, store: Storage) {
+export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) {
+  const partSizeBytes = options.partSizeBytes !== undefined
+    ? validateUploadPartBytes(options.partSizeBytes)
+    : parseUploadPartBytes(options.env ?? process.env);
   const app = router();
   app.post('/init', async c => {
     const actor = c.get('actor');
@@ -84,8 +97,8 @@ export function uploads(db: Pool, store: Storage) {
         return { partNumber, putUrl, expiresAt };
       }));
       await db.query(`INSERT INTO tv_upload_sessions(workspace_id, upload_id, project_id, member_id,
-        size_bytes, expected_sha256, multipart_id, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now() + interval '24 hours')`,
-        [workspaceId, uploadId, projectId, memberId, sizeBytes, sha256, UploadId]);
+        size_bytes, part_size_bytes, expected_sha256, multipart_id, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now() + interval '24 hours')`,
+        [workspaceId, uploadId, projectId, memberId, sizeBytes, partSizeBytes, sha256, UploadId]);
       return c.json({ deduplicated: false, uploadId, partSizeBytes, parts }, 201);
     } catch (error) {
       await store.abort(Key, UploadId);
@@ -121,7 +134,14 @@ export function uploads(db: Pool, store: Storage) {
         }
       }
       const size = Number(session.size_bytes);
-      if (parts.length !== Math.ceil(size / partSizeBytes)) return c.json({ error: 'invalid_parts' }, 400);
+      const rawSessionPartSize = session.part_size_bytes;
+      const sessionPartSizeBytes = rawSessionPartSize !== null && rawSessionPartSize !== undefined
+        ? Number(rawSessionPartSize)
+        : partSizeBytes;
+      if (!Number.isSafeInteger(sessionPartSizeBytes) || sessionPartSizeBytes <= 0) {
+        return c.json({ error: 'invalid_parts' }, 400);
+      }
+      if (parts.length !== Math.ceil(size / sessionPartSizeBytes)) return c.json({ error: 'invalid_parts' }, 400);
       const Key = temporaryKey(workspaceId, uploadId);
       const Bucket = await bucketOf(store);
       // A retry may find S3 already completed before a DB rollback.

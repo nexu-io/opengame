@@ -315,16 +315,13 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   expect(writes).toEqual([]);
 });
 
-/** Clicks the guest entry, confirms the login prompt and returns the `returnTo` the server would redirect back to. */
+/** Clicks the guest entry, which starts full-page sign-in directly, and returns the `returnTo` the server would redirect back to. */
 async function signInFrom(click: () => HTMLButtonElement | undefined) {
   const entry = click();
   expect(entry).toBeDefined();
   expect(entry!.disabled).toBe(false);
   await act(async () => entry!.click());
-  await settle();
-  const signIn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Sign in now'));
-  expect(signIn).toBeDefined();
-  await act(async () => signIn!.click());
+  await settle(() => assign.mock.calls.length > 0);
   expect(assign).toHaveBeenCalledTimes(1);
   const loginUrl = new URL(String(assign.mock.calls[0]![0]), location.origin);
   expect(loginUrl.pathname).toBe('/auth/login');
@@ -569,11 +566,10 @@ it('treats dismissing the guest sign-in prompt as cancel, so a later sign-in cre
   await act(async () => entry!.click());
   await settle();
   expect(readAuthPendingDraft()).toMatchObject({ action: 'use_template', autoResume: true });
-  const close = document.querySelector<HTMLButtonElement>('.om-epm-close');
+  const close = document.querySelector<HTMLButtonElement>('.motion-loading button');
   expect(close).not.toBeNull();
   await act(async () => close!.click());
   await settle();
-  expect(assign).not.toHaveBeenCalled();
   expect(readAuthPendingDraft()).toBeNull();
 
   // Later the user signs in from the top bar and lands on the same page.

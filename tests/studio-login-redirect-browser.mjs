@@ -236,10 +236,7 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
         let mainNavigations = 0;
         cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) fullNavigations++; });
         page.on('framenavigated', frame => { if (frame === page.mainFrame()) mainNavigations++; });
-        await page.getByRole('button', { name: 'Sign in to send', exact: true }).first().click();
-        await page.getByRole('button', { name: 'Sign in now', exact: true }).waitFor();
-        await assertNotBlank(cdp, routePath + ' outgoing gate');
-        await page.getByRole('button', { name: 'Sign in now', exact: true }).click({ noWaitAfter: true });
+        await page.getByRole('button', { name: 'Sign in to send', exact: true }).first().click({ noWaitAfter: true });
         assert.equal(writes.length, 0);
         await loginStarted.promise;
         await assertDepartingLoading(cdp, routePath + ' departing');

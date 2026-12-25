@@ -410,6 +410,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Sign in with OpenDesign to sync your models, subscription and usage.',
   'Sign out',
   'Sign-in link copied',
+  'Sign-in timed out.',
   'Signed in to OpenDesign',
   'Signed in; multimodal generation requires OpenDesign Plus or above',
   'Signing in…',

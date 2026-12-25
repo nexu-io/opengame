@@ -1638,7 +1638,7 @@ test('queued_busy exposes MCP queue guidance fields and attributes cancellation 
   }
 }));
 
-test('bounded busy-queue invariants: batch tail jobs keep retry budget under lane throttling, single-job 180s deadline is strict, Retry-After 60s keeps jitter and >60s stops requeue, lane cooldown updates MCP guidance, and 8-requeue default + attempt attribution hold', () => fixture(async store => {
+test('bounded busy-queue invariants: batch tail jobs keep retry budget under lane throttling, single-job 180s deadline is strict, Retry-After 60s keeps jitter and >60s stops requeue, lane cooldown updates MCP guidance, and 8-requeue default + attempt attribution hold', t => fixture(async store => {
   // 1. Retry-After=60s retains full 0..+25% jitter band [60s, 75s] instead of collapsing to 60s.
   let fakeNow = 1_700_000_000_000;
   const gwLow = new ModelGateway(store, { jitterRandom: () => 0, now: () => fakeNow });
@@ -1766,6 +1766,8 @@ test('bounded busy-queue invariants: batch tail jobs keep retry budget under lan
 
   // 5. Batch tail job waiting behind a throttled lane (1-concurrent) retains its own retry budget instead of starving.
   const attemptsByPrompt = new Map<string, number>();
+  const batchBudgetMs = 180;
+  let batchNow = 1_700_250_000_000;
   let batchSeq = 0;
   const batchFetcher: Fetcher = (async (input, init = {}) => {
     const url = String(input);
@@ -1775,50 +1777,47 @@ test('bounded busy-queue invariants: batch tail jobs keep retry budget under lan
       const body = JSON.parse(String(init.body ?? '{}')) as { prompt: string };
       const n = (attemptsByPrompt.get(body.prompt) ?? 0) + 1;
       attemptsByPrompt.set(body.prompt, n);
-      if (n === 1) return Response.json({ error: 'server_busy' }, { status: 429 });
-      if (body.prompt === 'batch-3' && n === 2) return Response.json({ error: 'server_busy' }, { status: 429 });
-      await delay(100);
+      batchNow += 5;
+      if (n === 1 || (body.prompt === 'batch-3' && n === 2)) return Response.json({ error: 'server_busy' }, { status: 429 });
       return Response.json({ task_id: `batch_task_${++batchSeq}`, status: 'queued' }, { status: 202 });
     }
     if (url.includes('/images/tasks/')) {
       return Response.json({
-        task_id: url.split('/').pop(),
-        model: 'seedream-5.0-flash',
-        status: 'succeeded',
+        task_id: url.split('/').pop(), model: 'seedream-5.0-flash', status: 'succeeded',
         assets: [{ asset_id: 'a_batch', status: 'ready', mime_type: 'image/png', size_bytes: png1x1.length, url: 'https://cdn.example/batch.png' }],
       });
     }
-    if (url.endsWith('/batch.png')) {
-      return new Response(png1x1, { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(png1x1.length) } });
-    }
+    if (url.endsWith('/batch.png')) return new Response(png1x1, { headers: { 'content-type': 'image/png', 'content-length': String(png1x1.length) } });
     throw new Error(`unexpected fetch: ${method} ${url}`);
   }) as Fetcher;
   const gwBatch = new ModelGateway(store, {
-    detect: async () => [],
-    pollMs: 1,
-    maxConcurrentJobs: 4,
-    rateLimitBackoffMs: 15,
-    maxBusyRequeues: 8,
-    maxBusyRequeueWindowMs: 180,
-    jitterRandom: () => 0.5,
-    fetcher: batchFetcher,
+    detect: async () => [], fetcher: batchFetcher, pollMs: 1, maxConcurrentJobs: 4,
+    rateLimitBackoffMs: 15, maxBusyRequeues: 8, maxBusyRequeueWindowMs: batchBudgetMs,
+    now: () => batchNow, jitterRandom: () => 0.5,
   });
   try {
     await seedSignedInGatewayAccount(gwBatch, batchFetcher);
+    // Manual ticks own scheduling. A real retry timer could race the next tick.
+    t.mock.method(gwBatch as any, 'scheduleRetryTick', () => {});
     const jobs = [];
     for (let i = 0; i < 4; i++) {
+      batchNow += 1;
       jobs.push(await gwBatch.submit({ modality: 'image', model: 'account:seedream-5.0-flash', prompt: `batch-${i}`, library: {} }));
     }
-    const deadline = Date.now() + 8000;
-    while (Date.now() < deadline) {
+    // Advance past the lane cooldown only after every active request has settled.
+    for (let step = 0; step < jobs.length * 3; step++) {
       await gwBatch.tick();
+      await Promise.all([...gwBatch.active.values()].map(task => task.done));
       const cur = await Promise.all(jobs.map(j => gwBatch.getJob(j.id)));
       if (cur.every(j => j.state === 'completed' || j.state === 'failed')) break;
-      await delay(15);
+      batchNow = Math.max(batchNow, ...cur.map(j => gwBatch.effectiveNextAttemptAt(j) ?? batchNow));
+      if (step === 0) batchNow += 200; // Local queue wait exceeds the budget without charging concurrent requests.
     }
     const finalJobs = await Promise.all(jobs.map(j => gwBatch.getJob(j.id)));
     for (const j of finalJobs) {
-      assert.equal(j.state, 'completed', `batch job ${j.prompt} should complete instead of starving in local queue`);
+      const remainingMs = batchBudgetMs - (j.busyRequeueBudgetMs ?? 0);
+      assert.equal(j.state, 'completed', `batch job ${j.prompt} should complete instead of starving in local queue: `
+        + JSON.stringify({ phase: j.phase, code: j.errorCode, error: j.error, remainingMs, attempts: attemptsByPrompt.get(j.prompt) }));
     }
     assert.equal(attemptsByPrompt.get('batch-3'), 3);
     assert.equal(finalJobs[3].busyRequeueCount, 2);

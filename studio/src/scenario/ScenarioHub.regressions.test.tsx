@@ -1,0 +1,312 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { assetMediaUrl } from '../../../shared/asset-library';
+import { I18nProvider } from '../i18n/I18n';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { clearAdsHeroGuestDraft, clearAdsStudioSeed } from './adsStudioSeed';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const hubMockState = vi.hoisted(() => ({
+  cloudGuest: false,
+  accountEpoch: 0,
+  uploadLibraryAsset: vi.fn(),
+  account: null as {
+    state?: 'signed-in' | 'signed-out';
+    userId?: string;
+    plan?: string;
+    hasBalance?: boolean;
+  } | null,
+}));
+
+vi.mock('../motion/assetClient', () => ({
+  uploadLibraryAsset: hubMockState.uploadLibraryAsset,
+}));
+
+vi.mock('../utils/cloudRuntime', async importOriginal => {
+  const actual = await importOriginal<typeof import('../utils/cloudRuntime')>();
+  return {
+    ...actual,
+    useIsKnownCloudGuest: () => hubMockState.cloudGuest,
+    usePrivateCacheEpoch: () => hubMockState.accountEpoch,
+  };
+});
+
+vi.mock('../motion/AccountSettings', async importOriginal => {
+  const actual = await importOriginal<typeof import('../motion/AccountSettings')>();
+  return {
+    ...actual,
+    useAccountSummary: () => ({ account: hubMockState.account, refresh: vi.fn() }),
+  };
+});
+
+import { ScenarioHub } from './ScenarioHub';
+
+function makeChrome(overrides: Partial<WorkspaceChrome> = {}): WorkspaceChrome {
+  return {
+    openInSuperAgent: vi.fn(),
+    preloadSurface: vi.fn(),
+    startGuestSignIn: vi.fn(),
+    openSubscriptionSettings: vi.fn(),
+    ...overrides,
+  } as unknown as WorkspaceChrome;
+}
+
+describe('ScenarioHub review regressions', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    hubMockState.cloudGuest = false;
+    hubMockState.accountEpoch = 0;
+    hubMockState.account = null;
+    hubMockState.uploadLibraryAsset.mockReset();
+    safeLocalStorage()?.clear();
+    safeSessionStorage()?.clear();
+    clearAdsStudioSeed();
+    clearAdsHeroGuestDraft();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ runs: [], nextOffset: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+    safeLocalStorage()?.clear();
+    safeSessionStorage()?.clear();
+    vi.restoreAllMocks();
+  });
+
+  async function renderHub(chrome: WorkspaceChrome) {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <WorkspaceChromeContext.Provider value={chrome}>
+            <ScenarioHub
+              category={null}
+              active
+              onCategory={vi.fn()}
+              onOpenScenario={vi.fn()}
+              onCreate={vi.fn()}
+            />
+          </WorkspaceChromeContext.Provider>
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  async function openFirstTemplateAndClickFullKit(options?: { uploadFile?: File }) {
+    const card = host.querySelector<HTMLButtonElement>('[data-curated-template]')!;
+    expect(card).toBeTruthy();
+    await act(async () => {
+      card.click();
+    });
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).toBeTruthy();
+
+    if (options?.uploadFile) {
+      const fileInput = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(fileInput, 'files', { value: [options.uploadFile], configurable: true });
+      await act(async () => {
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+
+    const kitCta = dialog.querySelector<HTMLButtonElement>('.om-ads-lightbox-secondary')!;
+    expect(kitCta).toBeTruthy();
+    await act(async () => {
+      kitCta.click();
+      await Promise.resolve();
+    });
+  }
+
+  it('uses assetMediaUrl instead of modal blob URL in AdsHeroComposer chip after dialog closes', async () => {
+    hubMockState.account = { state: 'signed-in', userId: 'user-paid-1', plan: 'pro', hasBalance: true };
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:modal-owned-thumb');
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    hubMockState.uploadLibraryAsset.mockResolvedValue({
+      id: 'asset-chip-1',
+      currentVersionId: 'ver-chip-1',
+      name: 'lotion.png',
+    });
+
+    await renderHub(makeChrome());
+    await openFirstTemplateAndClickFullKit({
+      uploadFile: new File(['img'], 'lotion.png', { type: 'image/png' }),
+    });
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(revokeSpy).toHaveBeenCalledWith('blob:modal-owned-thumb');
+    const chipThumb = host.querySelector<HTMLImageElement>('.om-sume-file-chip-thumb')!;
+    expect(chipThumb).toBeTruthy();
+    expect(chipThumb.getAttribute('src')).toBe(assetMediaUrl('asset-chip-1', 'ver-chip-1'));
+    expect(chipThumb.getAttribute('src')).not.toContain('blob:');
+  });
+
+  it('does not mark Marketing Studio used on guest submit and scopes first-visit default per account', async () => {
+    const chrome = makeChrome();
+    hubMockState.cloudGuest = true;
+    hubMockState.account = null;
+
+    await renderHub(chrome);
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('.om-sume-composer-input')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(textarea, 'https://example.com/serum');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const submitBtn = host.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!;
+    await act(async () => {
+      submitBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Guest submit must NOT mark Marketing Studio as used in localStorage.
+    expect(safeLocalStorage()?.length ?? 0).toBe(0);
+
+    // Clear draft so we inspect the clean first-visit default when a brand-new paid account signs in.
+    clearAdsHeroGuestDraft();
+    hubMockState.cloudGuest = false;
+    hubMockState.accountEpoch = 1;
+    hubMockState.account = { state: 'signed-in', userId: 'user-brand-new', plan: 'pro', hasBalance: true };
+    await renderHub(chrome);
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+
+    // Submit once as authenticated user-brand-new -> marks ONLY user-brand-new.
+    await act(async () => {
+      setValue.call(textarea, 'Authenticated launch brief');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(safeLocalStorage()?.getItem('om.marketingStudio.used.v2:user-brand-new')).toBe('1');
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('All-channel kit');
+
+    // Switching to another brand-new paid account on the same browser resets back to Hero Visual.
+    hubMockState.accountEpoch = 2;
+    hubMockState.account = { state: 'signed-in', userId: 'user-second-account', plan: 'pro', hasBalance: true };
+    await renderHub(chrome);
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+  });
+
+  it('aligns "Build full 6-piece kit in this style" CTA across guest, free, zero-balance paid, and funded paid users', async () => {
+    // (a) Guest user -> stays on Hero Visual + shows sign-in guidance with action button
+    const latestToast = () => Array.from(document.querySelectorAll('.motion-feedback-layer [role="status"]')).at(-1)!;
+
+    const guestChrome = makeChrome();
+    hubMockState.cloudGuest = true;
+    hubMockState.account = null;
+    await renderHub(guestChrome);
+    await openFirstTemplateAndClickFullKit();
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+    const guestToast = latestToast();
+    expect(guestToast?.textContent).toContain('sign in to unlock full 6-piece kits');
+    const guestActionBtn = guestToast.querySelector<HTMLButtonElement>('button')!;
+    await act(async () => {
+      guestActionBtn.click();
+    });
+    expect(guestChrome.startGuestSignIn).toHaveBeenCalledTimes(1);
+
+    // (b) Free signed-in user -> stays on Hero Visual + shows upgrade guidance with action button
+    const freeChrome = makeChrome();
+    hubMockState.cloudGuest = false;
+    hubMockState.accountEpoch = 1;
+    hubMockState.account = { state: 'signed-in', userId: 'user-free', plan: 'free', hasBalance: true };
+    await renderHub(freeChrome);
+    await openFirstTemplateAndClickFullKit();
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+    const freeToast = latestToast();
+    expect(freeToast?.textContent).toContain('upgrade to build a full 6-piece kit');
+    await act(async () => {
+      freeToast.querySelector<HTMLButtonElement>('button')!.click();
+    });
+    expect(freeChrome.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+
+    // (c) Zero-balance paid user -> stays on Hero Visual (consistent with zero-balance rule) + shows top-up guidance
+    const zeroBalChrome = makeChrome();
+    hubMockState.accountEpoch = 2;
+    hubMockState.account = { state: 'signed-in', userId: 'user-zero-bal', plan: 'pro', hasBalance: false };
+    await renderHub(zeroBalChrome);
+    await openFirstTemplateAndClickFullKit();
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+    const zeroBalToast = latestToast();
+    expect(zeroBalToast?.textContent).toContain('add credits to build a full 6-piece kit');
+    await act(async () => {
+      zeroBalToast.querySelector<HTMLButtonElement>('button')!.click();
+    });
+    expect(zeroBalChrome.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+
+    // (d) Funded paid user -> switches directly to All-channel kit
+    const fundedChrome = makeChrome();
+    hubMockState.accountEpoch = 3;
+    hubMockState.account = { state: 'signed-in', userId: 'user-funded', plan: 'pro', hasBalance: true };
+    await renderHub(fundedChrome);
+    const toastCountBeforeFunded = document.querySelectorAll('.motion-feedback-layer [role="status"]').length;
+    await openFirstTemplateAndClickFullKit();
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('All-channel kit');
+    expect(document.querySelectorAll('.motion-feedback-layer [role="status"]').length).toBeLessThanOrEqual(toastCountBeforeFunded);
+  });
+
+  it('resets hero channel back to Hero Visual on direct same-tier account switch and when full-kit fallback toast appears after manual channel change', async () => {
+    const chrome = makeChrome();
+    hubMockState.cloudGuest = false;
+    hubMockState.accountEpoch = 10;
+    hubMockState.account = { state: 'signed-in', userId: 'user-free-a', plan: 'free', hasBalance: true };
+    await renderHub(chrome);
+
+    // Manually switch channel from Hero Visual to Short Video
+    const trigger = host.querySelector<HTMLButtonElement>('[data-hero-channel-select]')!;
+    await act(async () => {
+      trigger.click();
+    });
+    const shortVideoOption = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(el => el.textContent?.includes('Short Video'));
+    expect(shortVideoOption).toBeTruthy();
+    await act(async () => {
+      shortVideoOption!.click();
+    });
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('TikTok / Reels');
+
+    // Clicking "Build full 6-piece kit" as a free user shows Hero Visual fallback toast AND resets selector to Hero Visual
+    await openFirstTemplateAndClickFullKit();
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+
+    // Manually switch to Short Video again, then switch directly to another account with identical plan & balance
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-hero-channel-select]')!.click();
+    });
+    const shortVideoOptionAgain = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(el => el.textContent?.includes('Short Video'));
+    await act(async () => {
+      shortVideoOptionAgain!.click();
+    });
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('TikTok / Reels');
+
+    hubMockState.accountEpoch = 11;
+    hubMockState.account = { state: 'signed-in', userId: 'user-free-b', plan: 'free', hasBalance: true };
+    await renderHub(chrome);
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+  });
+});

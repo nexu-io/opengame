@@ -5,6 +5,7 @@ import { buildResendTurnOptions, resolveFallbackCloudModel, type TurnRecoveryMod
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
 import { resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
 export { resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
+import { buildMarketingKitExpandPrompt, DIRECT_KEEP_ATTACHMENTS_OPTS } from './marketingKitExpand';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -3735,11 +3736,8 @@ export function ConversationStream({
               onChooseModel={() => setModelMenuOpen(true)}
               fallbackCloudModel={fallbackCloudModel}
               onRecoverTurn={recoverTurn}
-              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
-                interactionTrack: 'direct',
-                supportsChoiceCard: false,
-                keepDraftAttachments: true,
-              })}
+              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), DIRECT_KEEP_ATTACHMENTS_OPTS)}
+              onExpandMarketingKit={heroArtifact => void onSend(buildMarketingKitExpandPrompt(heroArtifact.title, t), DIRECT_KEEP_ATTACHMENTS_OPTS)}
               onSubmitChoiceCard={async submission => {
                 const prevDraft = activeChoiceCardDraftRef.current;
                 activeChoiceCardDraftRef.current = null;

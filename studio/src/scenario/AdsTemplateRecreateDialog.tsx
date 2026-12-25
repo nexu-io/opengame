@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import type { AssetReference } from '../../../shared/asset-library';
+import { assetMediaUrl, type AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useI18n } from '../i18n/I18n';
+import { uploadLibraryAsset } from '../motion/assetClient';
 import '../motion/sceneDiscovery.css';
 import { reportAdsClick, reportAdsRecreateModalShown } from './adsTracking';
 import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { MARKETPLACE_TEMPLATE_IDS } from './marketplaceImageTemplates';
-import { RiArrowLeftSLine, RiArrowRightSLine, RiCheckLine, RiCloseLine, RiFileCopyLine } from 'open-design-ui/icons';
+import { RiArrowDownSLine, RiArrowLeftSLine, RiArrowRightSLine, RiArrowUpSLine, RiCheckLine, RiCloseLine, RiFileCopyLine, RiImageLine } from 'open-design-ui/icons';
 
 const RATIO_META: Record<string, { css: string; portrait?: boolean }> = {
   '3:4': { css: '3 / 4', portrait: true },
@@ -81,11 +82,79 @@ export function AdsTemplateRecreateDialog({
     : (template.promptEn || (template.subEn ? t(template.subEn) : ''));
   const [promptText, setPromptText] = useState(defaultPrompt);
   const [copied, setCopied] = useState(false);
+  const [promptExpanded, setPromptExpanded] = useState(false);
+  const [productPhoto, setProductPhoto] = useState<{
+    previewUrl: string;
+    name: string;
+    uploading: boolean;
+    uploaded: { reference: AssetReference; name: string } | null;
+    error: string | null;
+    file: File | null;
+  } | null>(() => {
+    const existing = draft?.current?.uploadedReference;
+    return existing
+      ? {
+          previewUrl: assetMediaUrl(existing.reference.assetId, existing.reference.versionId),
+          name: existing.name,
+          uploading: false,
+          uploaded: existing,
+          error: null,
+          file: null,
+        }
+      : null;
+  });
+  const productInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setPromptText(defaultPrompt);
     setCopied(false);
   }, [template.id, defaultPrompt]);
+
+  useEffect(() => {
+    return () => {
+      if (productPhoto?.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(productPhoto.previewUrl);
+      }
+    };
+  }, [productPhoto?.previewUrl]);
+
+  const uploadProductFile = async (file: File, reusePreviewUrl?: string) => {
+    const displayName = file.name?.trim() || t('pasted-product.png');
+    let previewUrl = reusePreviewUrl;
+    if (!previewUrl) {
+      if (productPhoto?.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(productPhoto.previewUrl);
+      }
+      previewUrl = URL.createObjectURL(file);
+    }
+    setProductPhoto({ previewUrl, name: displayName, uploading: true, uploaded: null, error: null, file });
+    try {
+      const asset = await uploadLibraryAsset(file);
+      const uploaded = {
+        reference: { type: 'asset' as const, assetId: asset.id, versionId: asset.currentVersionId },
+        name: asset.name || displayName,
+      };
+      setProductPhoto(prev =>
+        prev && prev.previewUrl === previewUrl
+          ? { ...prev, uploading: false, uploaded, error: null, file: null }
+          : prev,
+      );
+    } catch {
+      const errorMessage = t('Could not upload {name}', { name: displayName });
+      setProductPhoto(prev =>
+        prev && prev.previewUrl === previewUrl
+          ? { ...prev, uploading: false, uploaded: null, error: errorMessage }
+          : prev,
+      );
+    }
+  };
+
+  const handleProductFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    await uploadProductFile(file);
+  };
 
   useEffect(() => {
     if (shownTemplateRef.current === template.id) return;
@@ -151,7 +220,16 @@ export function AdsTemplateRecreateDialog({
     sellingPoint: '',
     priceTag: '',
     aspect,
+    customProductPreview: productPhoto?.uploaded
+      ? assetMediaUrl(productPhoto.uploaded.reference.assetId, productPhoto.uploaded.reference.versionId)
+      : null,
+    uploadedReference: productPhoto?.uploaded ?? null,
   };
+  const productUploadPendingOrFailed = Boolean(
+    productPhoto && (productPhoto.uploading || !productPhoto.uploaded),
+  );
+  const isSingleVideoPrimary = isVideoTemplate && template.createModality === 'video';
+  const durationBadgeLabel = isSingleVideoPrimary ? null : t('~1 min');
 
   const modal = (
     <div
@@ -255,13 +333,96 @@ export function AdsTemplateRecreateDialog({
               <div className="om-hub-lightbox-chips">
                 <span>{sourceChip}</span>
                 <span>{displayRatio}</span>
-                <span>{t('6-piece kit')}</span>
+                {durationBadgeLabel ? (
+                  <span className="om-ads-lightbox-chip--fast">{durationBadgeLabel}</span>
+                ) : null}
               </div>
             </div>
 
-            <div className="om-hub-lightbox-prompt-box">
+            <div
+              className="om-ads-lightbox-upload"
+              data-filled={productPhoto ? 'true' : undefined}
+              data-error={productPhoto && !productPhoto.uploading && !productPhoto.uploaded ? 'true' : undefined}
+            >
+              {productPhoto ? (
+                <div className="om-ads-lightbox-upload-filled">
+                  <img
+                    src={productPhoto.previewUrl}
+                    alt={productPhoto.name}
+                    className="om-ads-lightbox-upload-thumb"
+                    draggable={false}
+                  />
+                  <div className="om-ads-lightbox-upload-copy">
+                    <strong>{productPhoto.name}</strong>
+                    {productPhoto.uploading ? (
+                      <small>{t('Uploading…')}</small>
+                    ) : productPhoto.uploaded ? (
+                      <small>{t('Your product will replace the template subject')}</small>
+                    ) : (
+                      <small className="om-ads-lightbox-upload-error" role="alert">
+                        {productPhoto.error || t('Could not upload {name}', { name: productPhoto.name })}
+                      </small>
+                    )}
+                  </div>
+                  {!productPhoto.uploading && !productPhoto.uploaded && productPhoto.file && (
+                    <Button
+                      type="button"
+                      variant="plain"
+                      className="om-ads-lightbox-upload-retry"
+                      onClick={() => void uploadProductFile(productPhoto.file!, productPhoto.previewUrl)}
+                    >
+                      {t('Retry')}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-ads-lightbox-upload-remove"
+                    aria-label={t('Remove product photo')}
+                    onClick={() => setProductPhoto(null)}
+                  >
+                    <RiCloseLine size={14} aria-hidden="true" />
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="plain"
+                  className="om-ads-lightbox-upload-trigger"
+                  onClick={() => productInputRef.current?.click()}
+                >
+                  <span className="om-ads-lightbox-upload-icon" aria-hidden="true">
+                    <RiImageLine size={16} />
+                  </span>
+                  <span className="om-ads-lightbox-upload-copy">
+                    <strong>{t('Upload your product photo (optional)')}</strong>
+                    <small>{t('Leave empty to preview this look right away')}</small>
+                  </span>
+                </Button>
+              )}
+              <input
+                ref={productInputRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={event => void handleProductFileChange(event)}
+              />
+            </div>
+
+            <div className="om-hub-lightbox-prompt-box" data-collapsed={!promptExpanded ? 'true' : undefined}>
               <div className="om-hub-lightbox-prompt-head">
-                <span>{t('Prompt')}</span>
+                <Button
+                  type="button"
+                  variant="plain"
+                  className="om-ads-lightbox-prompt-toggle"
+                  aria-expanded={promptExpanded}
+                  onClick={() => setPromptExpanded(prev => !prev)}
+                >
+                  <span>{t('Prompt')}</span>
+                  {promptExpanded
+                    ? <RiArrowUpSLine size={13} aria-hidden="true" />
+                    : <RiArrowDownSLine size={13} aria-hidden="true" />}
+                </Button>
                 <Button
                   type="button"
                   variant="plain"
@@ -274,6 +435,7 @@ export function AdsTemplateRecreateDialog({
               </div>
               <div
                 className="om-hub-lightbox-prompt-field"
+                hidden={!promptExpanded}
                 onMouseDown={event => {
                   if (event.target === event.currentTarget) {
                     event.preventDefault();
@@ -285,43 +447,77 @@ export function AdsTemplateRecreateDialog({
                   className="om-hub-lightbox-prompt"
                   value={promptText}
                   onChange={event => setPromptText(event.target.value)}
-                  rows={6}
+                  rows={5}
                   aria-label={t('Prompt')}
                 />
               </div>
             </div>
 
             <div className="om-hub-lightbox-actions om-ads-lightbox-actions">
-              <Button
-                type="button"
-                variant="plain"
-                className="om-hub-lightbox-cta om-ads-recreate-primary"
-                onClick={() => {
-                  reportAdsClick('ads_recreate', 'open_studio', {
-                    templateId: template.id,
-                    sceneId: targetScenarioId,
-                  });
-                  if (draft) draft.current = null;
-                  onUpgradeToKit(targetScenarioId, styleOnlyPayload);
-                }}
-              >
-                <span>{t('Remix this look')}</span>
-              </Button>
-              {onCreateSingle && (
+              {onCreateSingle ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="plain"
+                    disabled={productUploadPendingOrFailed}
+                    className="om-hub-lightbox-cta om-ads-recreate-primary"
+                    onClick={() => {
+                      reportAdsClick('ads_recreate', 'open_studio', {
+                        templateId: template.id,
+                        sceneId: targetScenarioId,
+                        templateAction: 'open_edit',
+                        modality: isSingleVideoPrimary ? 'video' : 'image',
+                        promptEdited: promptWasEdited,
+                      });
+                      onCreateSingle({
+                        ...styleOnlyPayload,
+                        brand: productPhoto?.uploaded?.name
+                          ? productPhoto.uploaded.name.replace(/\.[^.]+$/, '')
+                          : template.brand,
+                      });
+                    }}
+                  >
+                    <span>
+                      {isSingleVideoPrimary
+                        ? t('Generate this short video')
+                        : t('Generate this look (~1 min)')}
+                    </span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="plain"
+                    disabled={productUploadPendingOrFailed}
+                    className="om-ads-lightbox-secondary"
+                    onClick={() => {
+                      reportAdsClick('ads_recreate', 'open_studio', {
+                        templateId: template.id,
+                        sceneId: targetScenarioId,
+                        templateAction: 'recreate_submit',
+                        promptEdited: promptWasEdited,
+                      });
+                      if (draft) draft.current = null;
+                      onUpgradeToKit(targetScenarioId, styleOnlyPayload);
+                    }}
+                  >
+                    {t('Build full 6-piece kit in this style')}
+                  </Button>
+                </>
+              ) : (
                 <Button
                   type="button"
                   variant="plain"
-                  className="om-ads-lightbox-secondary"
+                  disabled={productUploadPendingOrFailed}
+                  className="om-hub-lightbox-cta om-ads-recreate-primary"
                   onClick={() => {
-                    onCreateSingle({
-                      ...styleOnlyPayload,
-                      brand: template.brand,
+                    reportAdsClick('ads_recreate', 'open_studio', {
+                      templateId: template.id,
+                      sceneId: targetScenarioId,
                     });
+                    if (draft) draft.current = null;
+                    onUpgradeToKit(targetScenarioId, styleOnlyPayload);
                   }}
                 >
-                  {isVideoTemplate && template.createModality === 'video'
-                    ? t('Open video generator only')
-                    : t('Generate this single asset only')}
+                  <span>{t('Remix this look')}</span>
                 </Button>
               )}
             </div>

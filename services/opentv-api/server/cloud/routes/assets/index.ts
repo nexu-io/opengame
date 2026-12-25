@@ -5,11 +5,11 @@ import type { Storage } from '../../storage/index.ts';
 import { body, digest, name, router, tvProjectReadableSql } from '../projects/common.ts';
 import { assetFile, listAssets, resolveAssetLookupCandidates, signed, stores, type CloudAssetMetadata, type Media } from './media.ts';
 import { scheduleCleanup } from './objects.ts';
-import { uploads } from './uploads.ts';
+import { uploads, type UploadsOptions } from './uploads.ts';
 
 const ALLOWED_ASSET_KINDS = new Set<CloudAssetMetadata['kind']>(['image', 'video', 'audio', 'script', 'model3d', 'other']);
 
-export function assets(db: Pool, storage: Storage) {
+export function assets(db: Pool, storage: Storage, options?: UploadsOptions) {
   const app = router();
   const current = stores.get(db);
   if (current && current !== storage) throw new Error('Pool already bound to another storage client');
@@ -17,7 +17,7 @@ export function assets(db: Pool, storage: Storage) {
     stores.set(db, storage);
     scheduleCleanup(db, storage);
   }
-  app.route('/uploads', uploads(db, storage));
+  app.route('/uploads', uploads(db, storage, options));
   app.get('/', async c => {
     const rawKind = c.req.query('kind')?.trim().toLowerCase();
     const kind = rawKind && ALLOWED_ASSET_KINDS.has(rawKind as CloudAssetMetadata['kind'])

@@ -425,7 +425,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     expect(settingsGeneral?.arrivalKey).toBe('settings');
     expect(settingsModels?.arrivalKey).toBe(settingsGeneral?.arrivalKey);
 
-    // Rule 3: EntitlementModalHost emits element_viewed ONCE; inner EntitlementPromoModal only emits direct button clicks
+    // Rule 3: EntitlementModalHost emits element_viewed ONCE; inner EntitlementPromoModal only emits direct handoff clicks
     const sent: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
       'fetch',
@@ -435,6 +435,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
         return Response.json({ ok: true });
       }),
     );
+    const assignSpy = vi.spyOn(location, 'assign').mockImplementation(() => {});
     configureTrackingV2(v2RuntimeConfig());
     await preloadEntitlementPromoModal();
 
@@ -447,9 +448,6 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
         rememberActiveTemplateAttribution({ gameId: 'game-template-4' });
         openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' });
       });
-      act(() => {
-        document.querySelector<HTMLButtonElement>('.om-epm-close')?.click();
-      });
       await flushTrackingV2();
 
       const views = sent.filter((e) => e.event_name === 'element_viewed');
@@ -461,9 +459,9 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       expect((views[0]!.properties as Record<string, unknown>).entry_id).toBe(
         (clicks[0]!.properties as Record<string, unknown>).entry_id,
       );
-      expect((clicks[0]!.properties as Record<string, unknown>).element).toBe('dismiss');
-      expect((clicks[0]!.properties as Record<string, unknown>).option_value).toBe('close_button');
+      expect((clicks[0]!.properties as Record<string, unknown>).element).toBe('sign_in');
     } finally {
+      assignSpy.mockRestore();
       clearActiveTemplateAttribution();
       act(() => root.unmount());
     }

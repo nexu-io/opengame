@@ -4,6 +4,7 @@ import {
   type SuperAgentArtifact,
   type SuperAgentContextTag,
   type SuperAgentDesignModuleId,
+  type SuperAgentEngine,
   type SuperAgentInteractionTrack,
   type SuperAgentResourceAttachment,
 } from './super-agent.ts';
@@ -274,6 +275,13 @@ export type SuperAgentHandoffPayload = {
   /** Optional session/turn dual-track binding for this handoff (templates/resources/quick-starts lock to 'direct'). */
   interactionTrack?: SuperAgentInteractionTrack;
   supportsChoiceCard?: boolean;
+  /** Optional explicit runtime/engine/model choice made in a studio launcher before entering Super Agent. */
+  agentSelection?: {
+    runtimeId?: string;
+    engine: SuperAgentEngine;
+    model: string;
+    reasoning: string;
+  };
 };
 
 export function capabilityRefToAttachment(ref: CapabilityResourceRef): SuperAgentResourceAttachment | null {

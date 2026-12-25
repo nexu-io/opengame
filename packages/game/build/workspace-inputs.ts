@@ -48,6 +48,4 @@ export const workspaceInputs = new Set([
   "p2Deferred.ts", "useCoveredTemplates.ts", "templateCollectionRoutes.ts", "templateCollections.ts",
   "templateDiscovery.ts", "templateDiscoveryTaxonomy.ts", "templatePurposeAliases.json",
   "waveform.ts",
-  // Presentation of the production guest sign-in dialog. The mount owns sign-in and tracking.
-  "EntitlementPromoView.tsx", "EntitlementPromoMedia.tsx", "EntitlementPromoModal.css",
 ].map((name) => normalizePath(resolve(motion, name))));

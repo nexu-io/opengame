@@ -85,6 +85,8 @@ export type DeliverablesTurnGroupProps = Omit<
   preserveIndividualCards?: boolean;
   chatTitle?: string;
   activeViewerArtifactId?: string | null;
+  onExpandToFullKit?: (heroArtifact: SuperAgentArtifact) => void;
+  expandDisabled?: boolean;
 };
 
 function DeliverableKitBundleCard({
@@ -403,6 +405,8 @@ export function DeliverablesTurnGroup({
   onOpenInMotionStudio,
   onOpenInAssets,
   onOpenInBrandKit,
+  onExpandToFullKit,
+  expandDisabled = false,
 }: DeliverablesTurnGroupProps) {
   if (deliverableArtifacts.length === 0) return null;
   const useKitBundle = shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
@@ -423,6 +427,9 @@ export function DeliverablesTurnGroup({
     }
     return useHeroSingleLayout ? 'hero' : 'default';
   };
+  const singleHeroForExpand = !useKitBundle && heroDeliverables.length === 1 && onExpandToFullKit
+    ? heroDeliverables[0]
+    : null;
 
   return (
     <div
@@ -473,6 +480,14 @@ export function DeliverablesTurnGroup({
         </div>
       ) : null}
 
+      {singleHeroForExpand && onExpandToFullKit && (
+        <MarketingKitExpandCard
+          heroArtifact={singleHeroForExpand}
+          disabled={expandDisabled}
+          onExpand={() => onExpandToFullKit(singleHeroForExpand)}
+        />
+      )}
+
       {supportingAssets.length > 0 && (
         <SupportingAssetsSection
           assets={supportingAssets}
@@ -482,5 +497,49 @@ export function DeliverablesTurnGroup({
         />
       )}
     </div>
+  );
+}
+
+function MarketingKitExpandCard({
+  heroArtifact,
+  disabled,
+  onExpand,
+}: {
+  heroArtifact: SuperAgentArtifact;
+  disabled: boolean;
+  onExpand: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <section
+      className="om-sa-kit-expand"
+      data-kit-expand-card=""
+      aria-label={t('Expand to full 6-piece marketing kit')}
+    >
+      <div className="om-sa-kit-expand-copy">
+        <div className="om-sa-kit-expand-title">
+          <RemixIcon name="sparkling-line" size={14} aria-hidden="true" />
+          <span>{t('Like this look? Expand into a full 6-piece channel kit')}</span>
+        </div>
+        <div className="om-sa-kit-expand-pills">
+          <span>{t('9:16 TikTok Reel')}</span>
+          <span>{t('Storefront PDP')}</span>
+          <span>{t('Social Carousel')}</span>
+          <span>{t('ZIP Pack')}</span>
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="plain"
+        size="sm"
+        disabled={disabled}
+        className="om-sa-kit-bundle-cta"
+        aria-label={`${t('Expand to 6-piece kit')}: ${heroArtifact.title}`}
+        onClick={onExpand}
+      >
+        <span>{t('Expand to 6-piece kit')}</span>
+        <RemixIcon name="arrow-right-line" size={13} aria-hidden="true" />
+      </Button>
+    </section>
   );
 }

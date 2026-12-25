@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { normalizePath } from "vite";
 import { mediaDigest } from "../../../shared/repository-media.ts";
 import { COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE } from "../../../shared/community-games.ts";
-import { inlineArtwork, mediaUrl, promoMedia, root } from "./media-path.ts";
+import { inlineArtwork, mediaUrl, root } from "./media-path.ts";
 
 const creators = new Map([...CURATED_COMMUNITY_SHOWCASE, ...COMMUNITY_MORE_GAMES].map(item => [item.id, item]));
 // The same artwork can be both a genre cover and a figure.
@@ -18,7 +18,6 @@ const sources = [
   "studio/src/super-agent/art/{brass-screw,pegboard,wooden-plank}.webp",
   "studio/src/super-agent/starter-thumbs/{apex-drift-3d,archero-bow-legend,ninja-parkour-run,watermelon-merge-3d}.webp",
   "templates/games/{catch-fish,catch-piggy,snow-dash-runner,ball-match}/cover.webp",
-  ...promoMedia,
 ];
 const videoTypes = { webm: "video/webm", mp4: "video/mp4" };
 

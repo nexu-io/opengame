@@ -6744,11 +6744,8 @@
     "od/no-product-token": {
       "count": 1
     },
-    "od/no-raw-fetch": {
-      "count": 2
-    },
     "od/no-swallowed-catch": {
-      "count": 2
+      "count": 1
     },
     "od/no-window-bus": {
       "count": 6
@@ -8480,9 +8477,6 @@
   "studio/src/motion/exploreClarity.ts": {
     "od/no-product-token": {
       "count": 5
-    },
-    "od/no-swallowed-catch": {
-      "count": 4
     }
   },
   "studio/src/motion/exploreTracking.ts": {
@@ -10584,9 +10578,6 @@
   "studio/src/scenario/adsStudioSeed.ts": {
     "od/no-raw-storage": {
       "count": 7
-    },
-    "od/no-swallowed-catch": {
-      "count": 3
     }
   },
   "studio/src/scenario/curatedAdTemplates.ts": {
@@ -11799,7 +11790,7 @@
   },
   "studio/src/utils/legacyDesktopHost.ts": {
     "od/no-product-token": {
-      "count": 2
+      "count": 1
     },
     "od/no-swallowed-catch": {
       "count": 4
@@ -13321,7 +13312,7 @@
   },
   "tests/cloud/one-tap-routes.test.ts": {
     "od/no-api-path-literal": {
-      "count": 8
+      "count": 7
     },
     "od/no-process-env": {
       "count": 4
