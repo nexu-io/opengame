@@ -90,7 +90,7 @@ export function RecentProjectTrack({ items, expanded, label }: {
           const label = `${t.app.open} ${item.name} ${timestamp}`;
           const content = (
             <>
-              <ProjectCover sources={item.sources} loading={!expanded || idx < 8 ? 'eager' : 'lazy'} />
+              <ProjectCover sources={item.sources} loading={idx < 8 ? 'eager' : 'lazy'} />
               <span className="otv-recent-copy">
                 <strong className="otv-truncate">{item.name}</strong>
                 {timestamp && <time dateTime={item.updatedAt}>{timestamp}</time>}

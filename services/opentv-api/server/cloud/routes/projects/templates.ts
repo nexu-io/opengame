@@ -638,14 +638,15 @@ export async function extractCloudTemplateBundle(
 function pickSummaryLocalizations(
   i18n: WorkflowTemplate['i18n'],
   locale: string | undefined,
-  stripHeavyFields: boolean,
+  stripHeavyOnDirectMatch: boolean,
+  stripHeavyOnFallback: boolean,
 ): WorkflowTemplate['i18n'] {
   if (!i18n) return undefined;
   const entries = Object.entries(i18n);
   if (entries.length === 0) return undefined;
 
   const picked: Record<string, NonNullable<WorkflowTemplate['i18n']>[string]> = {};
-  const addMatching = (target: string) => {
+  const addMatching = (target: string, stripHeavy: boolean) => {
     const lower = target.trim().toLowerCase();
     if (!lower) return false;
     const base = lower.split(/[-_]/)[0] ?? '';
@@ -654,7 +655,7 @@ function pickSummaryLocalizations(
       (base ? entries.find(([k]) => k.toLowerCase().split(/[-_]/)[0] === base) : undefined);
     if (!match) return false;
     const value = match[1];
-    if (stripHeavyFields) {
+    if (stripHeavy) {
       const { creationPrompt: _cp, beats: _b, ...compact } = value;
       picked[match[0]] = compact;
     } else {
@@ -664,14 +665,14 @@ function pickSummaryLocalizations(
   };
 
   if (locale?.trim()) {
-    const matched = addMatching(locale);
+    const matched = addMatching(locale, stripHeavyOnDirectMatch);
     // Keep English fallback only when requested locale is non-Chinese and wasn't directly matched.
     if (!matched && !locale.trim().toLowerCase().startsWith('zh')) {
-      addMatching('en-US');
+      addMatching('en-US', stripHeavyOnFallback);
     }
   } else {
-    addMatching('zh-CN');
-    addMatching('en-US');
+    addMatching('zh-CN', stripHeavyOnDirectMatch);
+    addMatching('en-US', stripHeavyOnFallback);
   }
   return Object.keys(picked).length > 0 ? picked : undefined;
 }
@@ -682,9 +683,10 @@ export function summarizeTemplateForList(
 ): WorkflowTemplate {
   const nodeCount = template.nodeCount ?? template.nodes.length;
   const hasBundle = Boolean(template.bundleSha256);
-  // Strip creationPrompt/beats inside i18n for bundled templates (hydrated on modal open via /preview)
-  // and avoid duplicating top-level creationPrompt inside i18n for single-locale non-bundle summaries.
-  const summaryI18n = pickSummaryLocalizations(template.i18n, locale, true);
+  // Strip creationPrompt/beats inside i18n on direct matches (top-level already carries them for
+  // non-bundle templates; bundled templates hydrate lazily from /preview), while preserving English
+  // fallback prompts/beats on non-bundle templates for locales absent from the publication.
+  const summaryI18n = pickSummaryLocalizations(template.i18n, locale, true, hasBundle);
   let models = template.models;
   if (hasBundle && template.nodes.length > 0) {
     const merged = new Set<string>(models ?? []);
