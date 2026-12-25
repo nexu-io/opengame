@@ -19,8 +19,24 @@ test('README installation instructions and executable examples retain their full
   assert.notEqual(documentationContract('~~~sh\nnode a.mjs\n~~~'), documentationContract('~~~sh\nnode b.mjs\n~~~'));
 });
 
+test('Japanese quick-start and introduction headings retain their full gate', () => {
+  const before = '# 概要\n元の概要\n## ⚡ クイックスタート\n元の案内\n### 手順\n設定を保持します。\n## はじめに\n元の導入文\n## ショーケース\n作品集\n';
+  // Outside a protected section, prose is not part of the contract.
+  assert.equal(documentationContract(before), documentationContract(before.replace('元の概要', '新しい概要')));
+  assert.equal(documentationContract(before), documentationContract(before.replace('作品集', '作品一覧')));
+  // Inside the quick start, its subsections and the introduction, it is.
+  assert.notEqual(documentationContract(before), documentationContract(before.replace('元の案内', '新しい案内')));
+  assert.notEqual(documentationContract(before), documentationContract(before.replace('設定を保持します。', '設定を削除します。')));
+  assert.notEqual(documentationContract(before), documentationContract(before.replace('元の導入文', '新しい導入文')));
+});
+
 test('presentation documents and game template content skip product regressions', () => {
   assert.equal(classifyChanges(['README.md', 'docs/README.ja.md']).full, false);
+  assert.equal(classifyChanges(['README.ja.md']).full, false);
+  assert.deepEqual(classifyChanges(['README.ja.md']), {
+    full: false, maintainability: false, documents: ['README.ja.md'], gameRules: false, dockerSmoke: false,
+    gamePackage: false, windowsShim: false,
+  });
   assert.equal(classifyChanges(['README.md']).maintainability, false);
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
     full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
@@ -68,7 +84,7 @@ test('Harness compares the checked-out merge with its first parent and cancels s
 });
 
 test('documentation checks validate real local references and reject product inputs', async () => {
-  await checkDocs(['README.md', 'README.zh-CN.md', 'docs/README.md', 'docs/README.ja.md', 'docs/README.zh-CN.md']);
+  await checkDocs(['README.md', 'README.zh-CN.md', 'README.ja.md', 'docs/README.md', 'docs/README.ja.md', 'docs/README.zh-CN.md']);
   await assert.rejects(checkDocs(['install.md']), /Not a presentation document/);
 });
 
