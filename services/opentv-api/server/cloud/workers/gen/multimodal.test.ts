@@ -2444,7 +2444,7 @@ describe('OPEND-8361 generation recovery', () => {
   });
 
   it('OPEND-9139: auto-stitch dispatch preserves 5-shot vertical column order from graph/node_positions with scrambled node IDs', async () => {
-    const f = fixture('editor');
+    const f = fixture('video');
     const enqueuedMedia: Array<{ clips: string[]; clipConfigs?: Array<{ assetId: string }>; subtitles?: unknown[] }> = [];
     const graphNodes = [
       { id: 'v-zeta', type: 'video', position: { x: 960, y: 0 }, data: { label: 'S1 办公室甩锅', outputAssets: [{ id: 'shot-1.mp4', relativePath: 'shot-1.mp4', kind: 'video' }] } },

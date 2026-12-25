@@ -639,7 +639,7 @@ test('OPEND-9126: POST/GET /stitch persists and returns exportOptions + download
       async get(key: string) { return redisStore.get(key) ?? null; },
       async set(key: string, value: string) { redisStore.set(key, value); return 'OK'; },
     },
-  } as unknown as Transport;
+  } as unknown as Parameters<typeof canvases>[1] extends infer O ? O extends { bus?: infer B } ? B : never : never;
 
   const app = createActorApp();
   app.route(
