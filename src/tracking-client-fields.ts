@@ -18,6 +18,28 @@ const SERVER_OWNED_CLIENT_FIELDS = ['attribution_scope'] as const;
 const MAX_STRIPPED_FIELD_LOG_KEYS = 256;
 const strippedFieldLogKeys = new Set<string>();
 
+const CLIENT_SPOOFED_IDENTITY_KEYS: ReadonlySet<string> = new Set([
+  'app_user_id',
+  'user_id',
+  'account_id',
+  'distinct_id',
+  'amr_user_id',
+  'workspace_id',
+  'is_internal',
+  'is_bot',
+]);
+
+export function findSpoofedIdentityKey(
+  item: Record<string, unknown>,
+  nestedProps: Record<string, unknown> | null,
+): string | undefined {
+  const isIdentityKey = (key: string) => CLIENT_SPOOFED_IDENTITY_KEYS.has(key);
+  return (
+    Object.keys(item).find(isIdentityKey) ??
+    (nestedProps ? Object.keys(nestedProps).find(isIdentityKey) : undefined)
+  );
+}
+
 function clientVersionLabel(item: Record<string, unknown>): string {
   const version = typeof item.app_version === 'string' ? item.app_version.trim().slice(0, 64) : '';
   const commit = typeof item.app_commit === 'string' ? item.app_commit.trim().slice(0, 16) : '';

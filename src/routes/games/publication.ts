@@ -17,6 +17,7 @@ import {
   type V2WorkType,
 } from '../../../tracking/v2/enums.ts';
 import { normalizeClientApp } from '../../../tracking/v2/contract.ts';
+import { readTrackingGeoHeaders } from '../../../tracking/v2/ingest-helpers.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
 import { resolveAuthClientAppRaw, type AuthContext } from '../../contracts/auth.ts';
 import { CloudError } from '../../contracts/errors.ts';
@@ -849,19 +850,7 @@ export function publicPreviewRoutes(
     if (sanitizedEvents.length === 0) {
       return c.json({ ok: true, acceptedCount: 0, droppedCount: rawEvents.length }, 202);
     }
-    const geoHeaders: Record<string, string | undefined> = {
-      'cf-ipcountry': c.req.header('cf-ipcountry'),
-      'x-vercel-ip-country': c.req.header('x-vercel-ip-country'),
-      'cloudfront-viewer-country': c.req.header('cloudfront-viewer-country'),
-      'x-geo-country': c.req.header('x-geo-country'),
-      'x-country-code': c.req.header('x-country-code'),
-      'cf-region-code': c.req.header('cf-region-code'),
-      'cf-region': c.req.header('cf-region'),
-      'x-vercel-ip-country-region': c.req.header('x-vercel-ip-country-region'),
-      'cloudfront-viewer-country-region': c.req.header('cloudfront-viewer-country-region'),
-      'x-geo-region': c.req.header('x-geo-region'),
-      'x-region-code': c.req.header('x-region-code'),
-    };
+    const geoHeaders = readTrackingGeoHeaders(c.req.raw.headers);
     const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
     const resolvedHost = forwardedHost || c.req.header('host') || new URL(c.req.url).host;
     const acceptedCount = cloudTracking.acceptBrowserBatch(

@@ -12,7 +12,12 @@ import {
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
-import { stripServerOwnedClientFields, v2AttributionContext } from './tracking-client-fields.ts';
+import {
+  findSpoofedIdentityKey,
+  stripServerOwnedClientFields,
+  v2AttributionContext,
+} from './tracking-client-fields.ts';
+import { botEntry, type BotEntry, type TrackingBotSignals } from './tracking-bot-policy.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
@@ -105,16 +110,6 @@ const CLIENT_ALLOWED_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'utc_offset_minutes',
   'properties',
 ]);
-const CLIENT_SPOOFED_IDENTITY_KEYS: ReadonlySet<string> = new Set([
-  'app_user_id',
-  'user_id',
-  'account_id',
-  'distinct_id',
-  'amr_user_id',
-  'workspace_id',
-  'is_internal',
-  'is_bot',
-]);
 
 export interface CloudTrackingRequestContext {
   readonly traceId?: string | null;
@@ -144,6 +139,7 @@ export interface BrowserBatchContext {
   readonly email?: string | null;
   readonly deviceId?: string | null;
   readonly userAgent?: string | null;
+  readonly botSignals?: TrackingBotSignals;
   readonly origin?: string | null;
   readonly host?: string | null;
   readonly headers?: Record<string, string | string[] | undefined>;
@@ -778,6 +774,8 @@ export function createCloudTracking(
 
       const now = new Date();
       const uaInfo = parseClientUserAgent(context.userAgent);
+      const isBot = uaInfo.isBot || context.botSignals?.edgeBot === true;
+      let entry: BotEntry | null = null;
       const geo = context.headers ? extractCoarseGeoFromHeaders(context.headers) : { country: null, region: null };
       const accountId = sanitizeV2EntityId(context.accountId) ?? null;
       const workspaceId = accountId ? (sanitizeV2EntityId(context.externalWorkspaceId) ?? null) : null;
@@ -809,9 +807,7 @@ export function createCloudTracking(
 
         // Fail-closed privacy & identity anti-spoofing guard: reject any client event
         // claiming server-authoritative identity keys or forbidden/unknown private keys.
-        const spoofedIdentityKey =
-          Object.keys(item).find((k) => CLIENT_SPOOFED_IDENTITY_KEYS.has(k)) ??
-          (nestedProps ? Object.keys(nestedProps).find((k) => CLIENT_SPOOFED_IDENTITY_KEYS.has(k)) : undefined);
+        const spoofedIdentityKey = findSpoofedIdentityKey(item, nestedProps);
         if (spoofedIdentityKey) {
           options.onDroppedEvent?.('client_spoofed_identity_key', { eventName, key: spoofedIdentityKey });
           continue;
@@ -934,7 +930,7 @@ export function createCloudTracking(
             deviceId,
             email: context.email ?? null,
           }),
-          is_bot: uaInfo.isBot,
+          is_bot: isBot,
           ...v2AttributionContext(eventName, item.studio, item.work_type, privateProps),
           device_id: deviceId,
           visit_id: visitId,
@@ -959,9 +955,13 @@ export function createCloudTracking(
 
         if (enqueueValidated(record)) {
           accepted += 1;
+          if (context.botSignals?.sample && eventName === 'page_viewed') {
+            entry ??= botEntry(privateProps.page, privateProps.scene);
+          }
         }
       }
 
+      if (accepted && (entry || uaInfo.botMatch)) void context.botSignals?.sample?.(entry, uaInfo.botMatch);
       return accepted;
     },
 

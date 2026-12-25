@@ -244,6 +244,7 @@ import {
   type LocalAgentUtmContent,
   type LocalAgentUtmOptions,
 } from '../../tracking/v2/contract.ts';
+import { readTrackingGeoHeaders } from '../../tracking/v2/ingest-helpers.ts';
 import { createPilotTurnTokenIssuer, type PilotTurnTokenIssuer } from '../auth/pilot-turn-grants.ts';
 import { respondCompletedCutoverStatus } from '../infra/cutover.ts';
 import { CUTOVER_GENERATION_HEADER } from '../../shared/cutover-status.ts';
@@ -367,6 +368,7 @@ import {
 } from '../infra/node-lens.ts';
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
+import { createTrackingBotPolicy } from '../tracking-bot-policy.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
@@ -4438,6 +4440,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       globalLimit: TRACKING_GLOBAL_LIMIT_PER_MIN,
     });
 
+  const inspectTrackingBots = createTrackingBotPolicy(config, deps.rateLimiter);
   app.get('/motion-api/tracking', (c) => {
     return c.json(cloudTracking.browserConfig());
   });
@@ -4526,21 +4529,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       cookies[V2_COOKIE_NAMES.deviceId] ??
       c.req.header('x-openmotion-device-id');
 
-    // Only pass coarse edge geo headers to collector (raw IP is NEVER stored or forwarded).
-    const geoHeaders: Record<string, string | undefined> = {
-      'cf-ipcountry': c.req.header('cf-ipcountry'),
-      'x-vercel-ip-country': c.req.header('x-vercel-ip-country'),
-      'cloudfront-viewer-country': c.req.header('cloudfront-viewer-country'),
-      'x-geo-country': c.req.header('x-geo-country'),
-      'x-country-code': c.req.header('x-country-code'),
-      'cf-region-code': c.req.header('cf-region-code'),
-      'cf-region': c.req.header('cf-region'),
-      'x-vercel-ip-country-region': c.req.header('x-vercel-ip-country-region'),
-      'cloudfront-viewer-country-region': c.req.header('cloudfront-viewer-country-region'),
-      'x-geo-region': c.req.header('x-geo-region'),
-      'x-region-code': c.req.header('x-region-code'),
-    };
+    const geoHeaders = readTrackingGeoHeaders(c.req.raw.headers);
     const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
+    const doNotTrack = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1';
     const acceptedCount = cloudTracking.acceptBrowserBatch(body, {
       accountId: optionalAuth ? (optionalAuth.appUserId ?? optionalAuth.userId) : null,
       externalWorkspaceId: optionalAuth?.externalWorkspaceId ?? null,
@@ -4553,7 +4544,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       headers: geoHeaders,
       traceId: c.req.header(V2_HEADER_NAMES.traceId) ?? c.req.header('x-request-id') ?? null,
       surface: 'cloud_web',
-      doNotTrack: c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1',
+      doNotTrack,
+      botSignals: doNotTrack ? undefined : await inspectTrackingBots(c.req.raw.headers, () => c.req.text()),
     });
     return c.json({ ok: true, accepted: acceptedCount > 0, acceptedCount }, 202);
   });

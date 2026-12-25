@@ -13,6 +13,8 @@ import type { V2DeviceType, V2Env } from './enums.ts';
 
 export interface ParsedClientUa {
   isBot: boolean;
+  /** First matching literal from BOT_UA_RE, never surrounding client text. */
+  botMatch: string | null;
   deviceType: V2DeviceType;
   os: string | null;
   browser: string | null;
@@ -23,10 +25,10 @@ const BOT_UA_RE =
 
 export function parseClientUserAgent(ua: string | null | undefined): ParsedClientUa {
   if (!ua || !ua.trim()) {
-    return { isBot: false, deviceType: 'unknown', os: null, browser: null };
+    return { isBot: false, botMatch: null, deviceType: 'unknown', os: null, browser: null };
   }
   const s = ua.trim();
-  const isBot = BOT_UA_RE.test(s);
+  const botMatch = BOT_UA_RE.exec(s)?.[0].toLowerCase() ?? null;
 
   let deviceType: V2DeviceType = 'desktop';
   if (/ipad|tablet|playbook|silk|(?:android(?!.*mobi))/i.test(s)) {
@@ -65,12 +67,35 @@ export function parseClientUserAgent(ua: string | null | undefined): ParsedClien
     browser = 'safari';
   }
 
-  return { isBot, deviceType, os, browser };
+  return { isBot: botMatch !== null, botMatch, deviceType, os, browser };
 }
 
 export interface CoarseGeo {
   country: string | null;
   region: string | null;
+}
+
+const TRACKING_GEO_HEADERS = [
+  'cf-ipcountry',
+  'x-vercel-ip-country',
+  'cloudfront-viewer-country',
+  'x-geo-country',
+  'x-country-code',
+  'cf-region-code',
+  'cf-region',
+  'x-vercel-ip-country-region',
+  'cloudfront-viewer-country-region',
+  'x-geo-region',
+  'x-region-code',
+] as const;
+
+// Keep IP addresses and other request headers out of the browser event context.
+export function readTrackingGeoHeaders(headers: Headers): Record<string, string | undefined> {
+  const geo: Record<string, string | undefined> = {};
+  for (const name of TRACKING_GEO_HEADERS) {
+    geo[name] = headers.get(name) ?? undefined;
+  }
+  return geo;
 }
 
 export function extractCoarseGeoFromHeaders(
