@@ -19,7 +19,7 @@
 
 **3 分钟口播，剪出 30 秒重点。**
 
-[观看参考片：Ali Abdaal · 5 tools I use every day](../library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-reference.mp4)
+[观看参考片：Ali Abdaal · 5 tools I use every day](https://releases.open-design.ai/open-game/media/sha256/3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4.mp4)
 
 ![AI 口播精剪](readme/examples/talking-head.jpg)
 
@@ -29,7 +29,7 @@
 
 ```text
 使用 OpenMotion。创作参考: hf-reference-aroll-ali-abdaal-workflow
-../library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4.mp4
 
 把我提供的 3 分钟口播和带时间码字幕，剪成 30 秒、9:16 的版本。
 用最有力的完整结论开场，只删去字幕中确认的重复与停顿，保留我的意思和口吻。
@@ -45,7 +45,7 @@
 
 **把零散片段，剪成一段 100 天故事。**
 
-[100 days with stickers and photo cards · Hyperframes catalog](https://www.instagram.com/reel/Dd6vHlQgpok/) · [▶ 完整参考](readme/media/hundred-days-story-reference.mp4)
+[100 days with stickers and photo cards · Hyperframes catalog](https://www.instagram.com/reel/Dd6vHlQgpok/) · [▶ 完整参考](https://releases.open-design.ai/open-game/media/sha256/a1ff0527348c3c263a1cdafe58016354fc1e1d243057fe8f64505ca2fc24d8d4.mp4)
 
 ![AI 素材重组与改稿](readme/examples/story-recut.jpg)
 
@@ -55,7 +55,7 @@
 
 ```text
 使用 OpenMotion。创作参考: hf-reference-aroll-hundred-days-story
-readme/media/hundred-days-story-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/a1ff0527348c3c263a1cdafe58016354fc1e1d243057fe8f64505ca2fc24d8d4.mp4
 
 用我提供的片段、照片和旁白，为「我的 100 天计划」剪一支 25 秒、9:16 的故事。
 结构是：决定开始、遇到阻碍、发生改变。
@@ -96,7 +96,7 @@ readme/media/hundred-days-story-reference.mp4
 
 **复刻节奏与结构，换成你的表达。**
 
-[观看参考片：Lovable: Aesthetics Update · @lovable_dev](readme/media/jake-lovable-reference.mp4)
+[观看参考片：Lovable: Aesthetics Update · @lovable_dev](https://releases.open-design.ai/open-game/media/sha256/25826e91aacf3dca8a614d0705c18f7b88cb878782c642e256b7e0d9bf73c031.mp4)
 
 ![Viral video 复刻](readme/examples/viral-remix.jpg)
 
@@ -106,7 +106,7 @@ readme/media/hundred-days-story-reference.mp4
 
 ```text
 使用 OpenMotion。创作参考: hf-reference-jake-lovable
-readme/media/jake-lovable-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/25826e91aacf3dca8a614d0705c18f7b88cb878782c642e256b7e0d9bf73c031.mp4
 
 分析这支参考，为「我的产品或观点」制作一支 12 秒、16:9 的新视频。
 先拆解开场、字体变化、画面对比和转场时间，列出逐镜头方案，内容换成我的文案、图片与 Brandkit。
@@ -121,7 +121,7 @@ readme/media/jake-lovable-reference.mp4
 
 **一个复杂流程，讲成三个清楚步骤。**
 
-[观看参考片：Authorize Once, Everyone Connected](readme/media/remix-authorize-once-reference.mp4)
+[观看参考片：Authorize Once, Everyone Connected](https://releases.open-design.ai/open-game/media/sha256/cb51a15c72609873799d9aa234c364c963878b2d4f579778962e0e4d2da8f484.mp4)
 
 ![讲解与教程](readme/examples/explainer.jpg)
 
@@ -131,7 +131,7 @@ readme/media/jake-lovable-reference.mp4
 
 ```text
 使用 OpenMotion。创作参考: hf-reference-remix-authorize-once
-readme/media/remix-authorize-once-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/cb51a15c72609873799d9aa234c364c963878b2d4f579778962e0e4d2da8f484.mp4
 
 把「我的操作流程」讲成 20 秒、16:9、三个步骤的视频。
 先给出用户问题，再展示三次操作，最后展示结果。
@@ -147,7 +147,7 @@ readme/media/remix-authorize-once-reference.mp4
 
 **让数字有重点，让变化被看见。**
 
-[Animated comparison bars · @Vintage_god](https://x.com/Vintage_god/status/2106817967967056165) · [▶ 完整参考](readme/media/M1128-clip.mp4)
+[Animated comparison bars · @Vintage_god](https://x.com/Vintage_god/status/2106817967967056165) · [▶ 完整参考](https://releases.open-design.ai/open-game/media/sha256/8292acef41dc801d2910fe39d0d0bd3aab120d8d19afc0b6bf72d4b3e53512d5.mp4)
 
 ![数据故事与动态图表](readme/examples/data-story.jpg)
 
@@ -157,7 +157,7 @@ readme/media/remix-authorize-once-reference.mp4
 
 ```text
 使用 OpenMotion。创作参考: hf-moment-M1128
-readme/media/M1128-clip.mp4
+https://releases.open-design.ai/open-game/media/sha256/8292acef41dc801d2910fe39d0d0bd3aab120d8d19afc0b6bf72d4b3e53512d5.mp4
 
 把我提供的数据做成 15 秒、16:9 的数据故事：先给基线，再展示变化，最后突出一个有数据支持的结论。
 参考圆角条形、克制的运动与大号数值。
@@ -173,7 +173,7 @@ readme/media/M1128-clip.mp4
 
 **让一段音乐，长出自己的视觉。**
 
-[Lyria 3 visual sequence · @GoogleAI](https://x.com/GoogleAI/status/2024154215182926027) · [▶ 完整参考](readme/media/M1139-clip.mp4)
+[Lyria 3 visual sequence · @GoogleAI](https://x.com/GoogleAI/status/2024154215182926027) · [▶ 完整参考](https://releases.open-design.ai/open-game/media/sha256/5f59af9d5b5552f10a74f9ea163932007637c4f0aa4c258f9df1203a526e09e0.mp4)
 
 ![音乐与艺术视觉](readme/examples/music-visual.jpg)
 
@@ -183,7 +183,7 @@ readme/media/M1128-clip.mp4
 
 ```text
 使用 OpenMotion。创作参考: hf-moment-M1139
-readme/media/M1139-clip.mp4
+https://releases.open-design.ai/open-game/media/sha256/5f59af9d5b5552f10a74f9ea163932007637c4f0aa4c258f9df1203a526e09e0.mp4
 
 为我的音轨制作一段 10 秒、16:9 的视觉片段。
 使用我提供的节拍标记，或先提出提示点让我确认。
