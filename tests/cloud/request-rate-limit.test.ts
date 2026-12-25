@@ -6,35 +6,40 @@ import {
   type RateLimitConsumer,
 } from '../../src/infra/request-rate-limit.ts';
 
-const headers = (values: Record<string, string>): { get(name: string): string | null } => ({
-  get(name: string) {
-    return values[name.toLowerCase()] ?? null;
-  },
-});
-
 describe('resolveTrustedClientIp', () => {
-  it('counts trusted hops from the right of X-Forwarded-For and keeps the nearest proxy address', () => {
-    const forwarded = headers({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1, 10.0.0.2' });
-    assert.equal(resolveTrustedClientIp(forwarded, { trustProxyHops: 1, fallback: 'direct' }), '10.0.0.2');
-    assert.equal(resolveTrustedClientIp(forwarded, { trustProxyHops: 2, fallback: 'direct' }), '10.0.0.1');
-    assert.equal(resolveTrustedClientIp(forwarded, { trustProxyHops: 3, fallback: 'direct' }), '203.0.113.7');
-    // More trusted hops than entries must not read past the list.
-    assert.equal(resolveTrustedClientIp(forwarded, { trustProxyHops: 9, fallback: 'direct' }), '203.0.113.7');
+  const peer = '10.0.0.9';
+  const context = (forwarded?: string) => {
+    const headers = new Headers({ 'x-real-ip': '198.51.100.24', 'cf-connecting-ip': '198.51.100.25' });
+    if (forwarded !== undefined) headers.set('x-forwarded-for', forwarded);
+    return {
+      req: { raw: new Request('https://example.test', { headers }) },
+      env: { incoming: { socket: { remoteAddress: peer } } },
+    };
+  };
+
+  it('counts trusted hops from the right and ignores the untrusted prefix', () => {
+    for (const prefix of ['198.51.100.1', '198.51.100.2, , invalid']) {
+      const c = context(`${prefix}, 2001:db8::7, 192.0.2.1, 10.0.0.2`);
+      assert.equal(resolveTrustedClientIp(c, 0), peer);
+      assert.equal(resolveTrustedClientIp(c, 1), '10.0.0.2');
+      assert.equal(resolveTrustedClientIp(c, 2), '192.0.2.1');
+      assert.equal(resolveTrustedClientIp(c, 3), '2001:db8::7');
+    }
   });
 
-  it('falls back to X-Real-IP so a proxy that only sets that header still yields per-client buckets', () => {
-    const realIpOnly = headers({ 'x-real-ip': '198.51.100.24' });
-    assert.equal(resolveTrustedClientIp(realIpOnly, { trustProxyHops: 1, fallback: 'direct' }), '198.51.100.24');
-    assert.equal(resolveTrustedClientIp(realIpOnly, { trustProxyHops: 1, fallback: 'local' }), '198.51.100.24');
-    // An empty forwarded list is not an address: keep looking.
-    const blankForwarded = headers({ 'x-forwarded-for': ' , ', 'x-real-ip': '198.51.100.25' });
-    assert.equal(resolveTrustedClientIp(blankForwarded, { trustProxyHops: 1, fallback: 'direct' }), '198.51.100.25');
+  it('uses the socket for missing, short or malformed trusted suffixes, ignoring single-IP headers', () => {
+    for (const forwarded of [
+      undefined, '', '203.0.113.7', '203.0.113.7, , 192.0.2.1',
+      '203.0.113.7, 192.0.2.1, ', 'invalid, 192.0.2.1', '203.0.113.7, invalid',
+    ]) {
+      assert.equal(resolveTrustedClientIp(context(forwarded), 2), peer);
+    }
   });
 
-  it('ignores proxy headers entirely when no hop is trusted and keeps the caller vocabulary', () => {
-    const spoofed = headers({ 'x-forwarded-for': '203.0.113.7', 'x-real-ip': '198.51.100.24' });
-    assert.equal(resolveTrustedClientIp(spoofed, { trustProxyHops: 0, fallback: 'direct' }), 'direct');
-    assert.equal(resolveTrustedClientIp(headers({}), { trustProxyHops: 1, fallback: 'local' }), 'local');
+  it('retains the route fallback without a socket or a usable proxy chain', () => {
+    const { req } = context();
+    assert.equal(resolveTrustedClientIp({ req }, 1, 'direct'), 'direct');
+    assert.equal(resolveTrustedClientIp({ req }, 0), 'local');
   });
 });
 
