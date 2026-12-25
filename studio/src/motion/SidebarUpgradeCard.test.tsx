@@ -11,6 +11,7 @@ import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
+import { SidebarLoginBonusCard, resetSignupGrantActiveCardDismissal } from './SidebarLoginBonusCard';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { trackMotion } from './tracking';
 
@@ -22,6 +23,7 @@ let container: HTMLDivElement;
 
 beforeEach(async () => {
   safeLocalStorage()!.clear();
+  resetSignupGrantActiveCardDismissal();
   resetAccountSummaryCacheForTest();
   await preloadAllLocales();
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -34,8 +36,9 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(false);
+  resetSignupGrantActiveCardDismissal();
+  resetAccountSummaryCacheForTest();
   window.history.replaceState(null, '', '/');
   safeSessionStorage()!.clear();
   act(() => root.unmount());
@@ -280,4 +283,77 @@ it('hides the sidebar upgrade card for team workspace non-owners (OPEND-9135)', 
   await act(async () => { await Promise.resolve(); });
   expect(container.querySelector('section[data-campaign="year-end"]')).toBeNull();
   expect(container.textContent).toBe('');
+});
+
+it('stays mutually exclusive with active post-login $0.1 signup grant card and reappears on dismiss or exhaustion', async () => {
+  setCachedCloudDisklessMode(true);
+  const activeAccountPayload = {
+    authenticated: true,
+    user: { id: 'free-grant-user' },
+    billing: {
+      plan: 'free',
+      balanceUsd: '0.1',
+      hasBalance: true,
+      signupGrantUsage: {
+        enabled: true,
+        status: 'active',
+        balanceUsd: '0.1',
+        expiresAt: '2026-12-25T08:00:00Z',
+        defaultImageModelId: 'seedream-5.5',
+        models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+      },
+    },
+  };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(activeAccountPayload)));
+  const exploreRoute = {
+    arrival: { arrivalKey: 'explore', page: 'explore' as const, scene: 'gallery' as const, studio: 'none' as const, workType: 'none' as const },
+    suppressed: false,
+  };
+
+  await render(
+    <V2RouteContext.Provider value={exploreRoute}>
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
+      <SidebarUpgradeCard trackingPage="explore" />
+    </V2RouteContext.Provider>,
+    'en',
+  );
+
+  // Active $0.1 signup grant card is shown; SidebarUpgradeCard MUST hide (zero stacking)
+  expect(container.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).not.toBeNull();
+  expect(container.querySelector('section[aria-label="Upgrade plan"]')).toBeNull();
+
+  // Dismissing the active $0.1 card reactively restores SidebarUpgradeCard
+  const dismissBtn = container.querySelector<HTMLButtonElement>('[data-testid="sidebar-signup-grant-active-card"] button[aria-label="Dismiss"]');
+  expect(dismissBtn).not.toBeNull();
+  await act(async () => {
+    dismissBtn!.click();
+  });
+  expect(container.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+  expect(container.querySelector('section[aria-label="Upgrade plan"]')).not.toBeNull();
+
+  // Once the grant is exhausted, SidebarUpgradeCard renders cleanly even without dismissal
+  resetSignupGrantActiveCardDismissal();
+  resetAccountSummaryCacheForTest();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    ...activeAccountPayload,
+    billing: {
+      ...activeAccountPayload.billing,
+      balanceUsd: '0.00',
+      hasBalance: false,
+      signupGrantUsage: {
+        ...activeAccountPayload.billing.signupGrantUsage,
+        status: 'exhausted',
+        balanceUsd: '0.00',
+      },
+    },
+  })));
+  await render(
+    <V2RouteContext.Provider value={exploreRoute}>
+      <SidebarLoginBonusCard key="exhausted-bonus" guest={false} oneTapSettled page="explore" />
+      <SidebarUpgradeCard key="exhausted-upgrade" trackingPage="explore" />
+    </V2RouteContext.Provider>,
+    'en',
+  );
+  expect(container.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+  expect(container.querySelector('section[aria-label="Upgrade plan"]')).not.toBeNull();
 });

@@ -168,7 +168,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "含 20 个任务并发与托管图 / 视 / 音模型。",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "当前团队空间需升级更高套餐才能使用此功能。请联系空间 Owner 升级，完成后点击「立即检测」继续。",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "仅「{workspace}」空间的 Owner 可升级套餐或管理账单，请联系 Owner 处理。",
-    "Only the workspace owner can upgrade the plan or manage billing.": "仅空间 Owner 可升级套餐或管理账单，请联系 Owner 处理。"
+    "Only the workspace owner can upgrade the plan or manage billing.": "仅空间 Owner 可升级套餐或管理账单，请联系 Owner 处理。",
+    "Free AI image trial ready": "免费 AI 生图体验已就绪",
+    "Try free image": "立即免费生图",
+    "${amount} left": "剩余 ${amount}",
+    "{days}d left": "剩 {days} 天",
+    "{hours}h left": "剩 {hours} 小时",
+    "You still have {amount} free AI image credit → Try free image": "你还有 {amount} 免费 AI 生图额度未用 → 先去免费生图",
+    "Free Generate": "免费生成",
+    "Upgrade to Plus for hosted AI image, video & audio": "升级 Plus 解锁云端 AI 图像、视频与音频生成"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -339,7 +347,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "同時実行20件とホスト型の画像・動画・音声モデルが含まれます。",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "この機能を使うにはチームワークスペースのプランアップグレードが必要です。オーナーにアップグレードを依頼し、「今すぐ確認」を押して続行してください。",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "「{workspace}」のオーナーのみがプランのアップグレードと請求管理を行えます。",
-    "Only the workspace owner can upgrade the plan or manage billing.": "ワークスペースオーナーのみがプランのアップグレードと請求管理を行えます。"
+    "Only the workspace owner can upgrade the plan or manage billing.": "ワークスペースオーナーのみがプランのアップグレードと請求管理を行えます。",
+    "Free AI image trial ready": "無料 AI 画像生成トライアルの準備完了",
+    "Try free image": "無料で画像を生成",
+    "${amount} left": "残り ${amount}",
+    "{days}d left": "残り {days} 日",
+    "{hours}h left": "残り {hours} 時間",
+    "You still have {amount} free AI image credit → Try free image": "まだ {amount} の無料 AI 画像クレジットが残っています → 無料で画像を生成",
+    "Free Generate": "無料で生成",
+    "Upgrade to Plus for hosted AI image, video & audio": "Plus にアップグレードしてクラウド AI 画像・動画・音声生成を利用"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -510,7 +526,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "20개 동시 작업 및 호스팅 이미지·비디오·오디오 모델 포함.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "이 기능을 사용하려면 팀 워크스페이스 플랜 업그레이드가 필요합니다. 소유자에게 업그레이드를 요청한 뒤 지금 확인을 눌러 계속하세요.",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "\"{workspace}\" 워크스페이스 소유자만 플랜을 업그레이드하거나 결제를 관리할 수 있습니다.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "워크스페이스 소유자만 플랜을 업그레이드하거나 결제를 관리할 수 있습니다."
+    "Only the workspace owner can upgrade the plan or manage billing.": "워크스페이스 소유자만 플랜을 업그레이드하거나 결제를 관리할 수 있습니다.",
+    "Free AI image trial ready": "무료 AI 이미지 체험 준비 완료",
+    "Try free image": "무료 이미지 생성",
+    "${amount} left": "${amount} 남음",
+    "{days}d left": "{days}일 남음",
+    "{hours}h left": "{hours}시간 남음",
+    "You still have {amount} free AI image credit → Try free image": "아직 {amount}의 무료 AI 이미지 크레딧이 남아 있습니다 → 무료 이미지 생성",
+    "Free Generate": "무료 생성",
+    "Upgrade to Plus for hosted AI image, video & audio": "Plus로 업그레이드해 클라우드 AI 이미지·비디오·오디오 생성 이용"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -681,7 +705,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "Enthält 20 parallele Aufgaben sowie gehostete Bild-, Video- und Audiomodelle.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Dieser Team-Workspace benötigt einen höheren Tarif für diese Funktion. Bitte den Workspace-Inhaber um ein Upgrade und klicke dann auf „Jetzt prüfen“.",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Nur der Inhaber von „{workspace}“ kann den Tarif upgraden oder die Abrechnung verwalten.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "Nur der Workspace-Inhaber kann den Tarif upgraden oder die Abrechnung verwalten."
+    "Only the workspace owner can upgrade the plan or manage billing.": "Nur der Workspace-Inhaber kann den Tarif upgraden oder die Abrechnung verwalten.",
+    "Free AI image trial ready": "Kostenloser KI-Bildtest bereit",
+    "Try free image": "Kostenloses Bild erstellen",
+    "${amount} left": "noch ${amount}",
+    "{days}d left": "noch {days} T.",
+    "{hours}h left": "noch {hours} Std.",
+    "You still have {amount} free AI image credit → Try free image": "Du hast noch {amount} kostenloses KI-Bildguthaben → Kostenloses Bild erstellen",
+    "Free Generate": "Kostenlos generieren",
+    "Upgrade to Plus for hosted AI image, video & audio": "Auf Plus upgraden für Cloud-KI-Bilder, -Videos & -Audio"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -852,7 +884,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "Inclut 20 tâches simultanées et les modèles d’image, de vidéo et d’audio hébergés.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Cet espace d’équipe nécessite un forfait supérieur pour cette fonctionnalité. Contactez le propriétaire pour passer au forfait supérieur, puis cliquez sur Vérifier maintenant.",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Seul le propriétaire de « {workspace} » peut changer de forfait ou gérer la facturation.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "Seul le propriétaire de l’espace de travail peut changer de forfait ou gérer la facturation."
+    "Only the workspace owner can upgrade the plan or manage billing.": "Seul le propriétaire de l’espace de travail peut changer de forfait ou gérer la facturation.",
+    "Free AI image trial ready": "Essai gratuit d’images IA prêt",
+    "Try free image": "Essayer l’image gratuite",
+    "${amount} left": "${amount} restants",
+    "{days}d left": "{days} j restants",
+    "{hours}h left": "{hours} h restantes",
+    "You still have {amount} free AI image credit → Try free image": "Il vous reste {amount} de crédit d’image IA gratuit → Essayer l’image gratuite",
+    "Free Generate": "Générer gratuitement",
+    "Upgrade to Plus for hosted AI image, video & audio": "Passez à Plus pour la génération IA cloud d’images, de vidéos et d’audio"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -1023,7 +1063,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "Включает 20 параллельных задач и облачные модели для изображений, видео и аудио.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Для этой функции требуется более высокий тариф командного пространства. Обратитесь к владельцу для обновления тарифа, затем нажмите «Проверить сейчас».",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Только владелец пространства «{workspace}» может обновлять тариф и управлять оплатой.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "Только владелец рабочего пространства может обновлять тариф и управлять оплатой."
+    "Only the workspace owner can upgrade the plan or manage billing.": "Только владелец рабочего пространства может обновлять тариф и управлять оплатой.",
+    "Free AI image trial ready": "Бесплатная генерация ИИ-изображений готова",
+    "Try free image": "Создать бесплатно",
+    "${amount} left": "осталось ${amount}",
+    "{days}d left": "осталось {days} дн.",
+    "{hours}h left": "осталось {hours} ч.",
+    "You still have {amount} free AI image credit → Try free image": "У вас осталось {amount} на бесплатные ИИ-изображения → Создать бесплатно",
+    "Free Generate": "Создать бесплатно",
+    "Upgrade to Plus for hosted AI image, video & audio": "Перейдите на Plus для облачной ИИ-генерации изображений, видео и аудио"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -1194,7 +1242,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "Incluye 20 tareas simultáneas y modelos alojados de imagen, video y audio.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Este espacio de equipo necesita un plan superior para esta función. Contacta al propietario para mejorar el plan y luego haz clic en Comprobar ahora.",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Solo el propietario de \"{workspace}\" puede mejorar el plan o gestionar la facturación.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "Solo el propietario del espacio de trabajo puede mejorar el plan o gestionar la facturación."
+    "Only the workspace owner can upgrade the plan or manage billing.": "Solo el propietario del espacio de trabajo puede mejorar el plan o gestionar la facturación.",
+    "Free AI image trial ready": "Prueba gratuita de imágenes IA lista",
+    "Try free image": "Probar imagen gratis",
+    "${amount} left": "queda ${amount}",
+    "{days}d left": "quedan {days} d",
+    "{hours}h left": "quedan {hours} h",
+    "You still have {amount} free AI image credit → Try free image": "Aún tienes {amount} de crédito gratuito para imágenes IA → Probar imagen gratis",
+    "Free Generate": "Generar gratis",
+    "Upgrade to Plus for hosted AI image, video & audio": "Actualiza a Plus para generación IA en la nube de imágenes, video y audio"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1365,7 +1421,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "Inclui 20 tarefas simultâneas e modelos hospedados de imagem, vídeo e áudio.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Este espaço de equipe precisa de um plano superior para este recurso. Peça ao proprietário para fazer upgrade e clique em Verificar agora.",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Apenas o proprietário de \"{workspace}\" pode fazer upgrade do plano ou gerenciar a cobrança.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "Apenas o proprietário do espaço de trabalho pode fazer upgrade do plano ou gerenciar a cobrança."
+    "Only the workspace owner can upgrade the plan or manage billing.": "Apenas o proprietário do espaço de trabalho pode fazer upgrade do plano ou gerenciar a cobrança.",
+    "Free AI image trial ready": "Teste grátis de imagens com IA pronto",
+    "Try free image": "Gerar imagem grátis",
+    "${amount} left": "resta ${amount}",
+    "{days}d left": "restam {days} d",
+    "{hours}h left": "restam {hours} h",
+    "You still have {amount} free AI image credit → Try free image": "Você ainda tem {amount} de crédito grátis para imagens IA → Gerar imagem grátis",
+    "Free Generate": "Gerar grátis",
+    "Upgrade to Plus for hosted AI image, video & audio": "Faça upgrade para Plus para geração IA na nuvem de imagens, vídeos e áudio"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1536,7 +1600,15 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "Include 20 attività simultanee e modelli ospitati di immagine, video e audio.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Questo workspace di team richiede un piano superiore per questa funzione. Chiedi al proprietario di effettuare l’upgrade, quindi fai clic su Controlla ora.",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Solo il proprietario di \"{workspace}\" può aggiornare il piano o gestire la fatturazione.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "Solo il proprietario del workspace può aggiornare il piano o gestire la fatturazione."
+    "Only the workspace owner can upgrade the plan or manage billing.": "Solo il proprietario del workspace può aggiornare il piano o gestire la fatturazione.",
+    "Free AI image trial ready": "Prova gratuita di immagini IA pronta",
+    "Try free image": "Prova immagine gratis",
+    "${amount} left": "${amount} residui",
+    "{days}d left": "{days} g rimasti",
+    "{hours}h left": "{hours} h rimaste",
+    "You still have {amount} free AI image credit → Try free image": "Hai ancora {amount} di credito gratuito per immagini IA → Prova immagine gratis",
+    "Free Generate": "Genera gratis",
+    "Upgrade to Plus for hosted AI image, video & audio": "Passa a Plus per la generazione IA in cloud di immagini, video e audio"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1707,6 +1779,14 @@
     "Includes 20 concurrent tasks and hosted image, video & audio models.": "20 eşzamanlı görev ile barındırılan görsel, video ve ses modelleri içerir.",
     "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Bu özellik için ekip çalışma alanının daha üst bir plana geçmesi gerekir. Yükseltme için çalışma alanı sahibine başvurun, ardından Şimdi kontrol et’e tıklayın.",
     "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Yalnızca \"{workspace}\" çalışma alanının sahibi planı yükseltebilir veya faturalandırmayı yönetebilir.",
-    "Only the workspace owner can upgrade the plan or manage billing.": "Yalnızca çalışma alanı sahibi planı yükseltebilir veya faturalandırmayı yönetebilir."
+    "Only the workspace owner can upgrade the plan or manage billing.": "Yalnızca çalışma alanı sahibi planı yükseltebilir veya faturalandırmayı yönetebilir.",
+    "Free AI image trial ready": "Ücretsiz YZ görsel denemesi hazır",
+    "Try free image": "Ücretsiz görsel dene",
+    "${amount} left": "${amount} kaldı",
+    "{days}d left": "{days} gün kaldı",
+    "{hours}h left": "{hours} sa kaldı",
+    "You still have {amount} free AI image credit → Try free image": "Hâlâ {amount} ücretsiz YZ görsel krediniz var → Ücretsiz görsel dene",
+    "Free Generate": "Ücretsiz oluştur",
+    "Upgrade to Plus for hosted AI image, video & audio": "Bulut YZ görsel, video ve ses üretimi için Plus'a yükseltin"
   }
 }

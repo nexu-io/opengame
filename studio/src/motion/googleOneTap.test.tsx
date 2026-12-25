@@ -1395,7 +1395,7 @@ it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonu
   expect(onPromptSettled.mock.calls).toEqual([[false]]);
   if (outcome === 'dismiss') {
     act(() => moment?.({ isDismissedMoment: () => true }));
-    expect(onPromptSettled.mock.calls).toEqual([[false]]);
+    expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
     act(() => moment?.({ isSkippedMoment: () => true }));
     expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
     expect(refreshAccount).not.toHaveBeenCalled();
@@ -1412,6 +1412,25 @@ it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonu
     expect(navigateToPricing).not.toHaveBeenCalled();
     expect(tracked.at(-1)?.properties.post_login_action).toBe('in_place');
   }
+});
+
+it.each(['user_cancel', 'tap_outside'] as const)('settles without sign-in on One Tap %s dismissal so signup grant card can render', async reason => {
+  let moment: ((notification: GooglePromptMomentNotification) => void) | undefined;
+  window.google = { accounts: { id: {
+    initialize: vi.fn(),
+    prompt: listener => { moment = listener; },
+    cancel: vi.fn(),
+  } } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'dismiss', nonce: 'dismiss-nonce', clientId: 'client' });
+    throw new Error('Unexpected One Tap fixture request');
+  }));
+  const onPromptSettled = vi.fn();
+  mountOneTap({ onPromptSettled, pageAgeMs: () => MOTION_ONETAP_DELAY_MS + 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(onPromptSettled.mock.calls).toEqual([[false]]);
+  act(() => moment?.({ isDismissedMoment: () => true, getDismissedReason: () => reason }));
+  expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
 });
 
 it('ends a stalled One Tap challenge at the configured deadline', async () => {

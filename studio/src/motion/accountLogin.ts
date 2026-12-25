@@ -145,7 +145,7 @@ export function isSignupGrantLanding({ pathname, search }: Pick<Location, 'pathn
 export function startSignupGrantLogin(
   hookId: 'header_signin' | 'studio_generate' | 'explore_grant_float_card',
   page: Fields<'ui_click'>['page_name'],
-  entryId = newTrackingId(),
+  entryId: string = newTrackingId(),
 ) {
   send('ui_click', {
     page_name: page,
