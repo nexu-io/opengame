@@ -130,7 +130,6 @@ export function cloudApp(
     return handleCloudRouteError(error, c, silentErrorLogger);
   });
   app.use('*', async (c, next) => {
-    c.header('Cache-Control', 'private, no-store');
     const host = c.req.header('host');
     if (!host || !/^(?:[\w.-]+|\[[\da-f:.]+\])(?::\d+)?$/i.test(host)) return c.body(null, 400);
     const incoming = URL.parse('https://' + host);
@@ -138,12 +137,17 @@ export function cloudApp(
     if (hostname(incoming) === previewHost) {
       if (incoming.port !== previewUrl.port) return c.notFound();
       if (!c.req.path.startsWith(`${OPENTV_PREVIEW_PREFIX}/`)) {
+        c.header('Cache-Control', 'private, no-store');
         c.header('Set-Cookie', undefined);
         return c.json({ code: 'PREVIEW_ORIGIN_ISOLATED', error: 'Preview origin only serves published releases' }, 403);
       }
+      c.header('Cache-Control', 'private, no-store');
       return preview(c, db);
     }
     await next();
+    if (!c.res.headers.has('Cache-Control')) {
+      c.header('Cache-Control', 'private, no-store');
+    }
   });
 
   // Handshake-aligned probes (`/api/health/live`, `/api/health/ready`) + legacy `/api/opentv/health/*`.

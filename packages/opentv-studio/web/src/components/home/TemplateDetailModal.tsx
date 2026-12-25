@@ -602,10 +602,14 @@ export function TemplateDetailModal({
     }
   }, [item]);
 
-  const [hydratedPreview, setHydratedPreview] = useState<{ id: string; nodes: CanvasNode[] } | null>(null);
+  const [hydratedPreview, setHydratedPreview] = useState<{
+    id: string;
+    nodes: CanvasNode[];
+    creationPrompt?: string;
+  } | null>(null);
 
   useEffect(() => {
-    if (!item || (item.nodes && item.nodes.length > 0) || item.buildGraph || !item.hasBundle || !item.serverTemplateId) {
+    if (!item || (item.nodes && item.nodes.length > 0 && item.creationPrompt) || item.buildGraph || !item.hasBundle || !item.serverTemplateId) {
       return undefined;
     }
     const controller = new AbortController();
@@ -615,8 +619,9 @@ export function TemplateDetailModal({
       .then((res) => {
         if (controller.signal.aborted) return;
         const nodes = (res.canvases ?? []).flatMap((canvas) => (Array.isArray(canvas.nodes) ? canvas.nodes : []));
-        if (nodes.length > 0) {
-          setHydratedPreview({ id: targetId, nodes });
+        const creationPrompt = res.template?.creationPrompt;
+        if (nodes.length > 0 || creationPrompt) {
+          setHydratedPreview({ id: targetId, nodes, creationPrompt });
         }
       })
       .catch(() => {
@@ -630,15 +635,17 @@ export function TemplateDetailModal({
   const canOpenCanvas = mode === 'canvas';
   const canPreviewCanvas = Boolean(item && canPreviewTemplateCanvas(item));
 
+  const hydratedMatch = item && hydratedPreview && hydratedPreview.id === item.id ? hydratedPreview : null;
+
   const allPreviewNodes = useMemo<CanvasNode[]>(() => {
     if (!item) return [];
     if (item.nodes && item.nodes.length > 0) return item.nodes;
-    if (hydratedPreview && hydratedPreview.id === item.id && hydratedPreview.nodes.length > 0) {
-      return hydratedPreview.nodes;
+    if (hydratedMatch && hydratedMatch.nodes.length > 0) {
+      return hydratedMatch.nodes;
     }
     if (item.buildGraph) return item.buildGraph().nodes;
     return [];
-  }, [item, hydratedPreview]);
+  }, [item, hydratedMatch]);
 
   const previewNodes = useMemo<CanvasNode[]>(
     () => (showAllNodes ? allPreviewNodes : allPreviewNodes.slice(0, 10)),
@@ -666,10 +673,20 @@ export function TemplateDetailModal({
     return out.slice(0, 8);
   }, [item, liveModels, previewNodes]);
 
-  const resolvedPrompt = useMemo(
-    () => (item ? buildTemplateRemixPrompt(allPreviewNodes.length > 0 && !item.nodes?.length ? { ...item, nodes: allPreviewNodes } : item, locale) : ''),
-    [item, allPreviewNodes, locale],
-  );
+  const resolvedPrompt = useMemo(() => {
+    if (!item) return '';
+    const hydratedItem =
+      (allPreviewNodes.length > 0 && !item.nodes?.length) || (hydratedMatch?.creationPrompt && !item.creationPrompt)
+        ? {
+            ...item,
+            ...(allPreviewNodes.length > 0 && !item.nodes?.length ? { nodes: allPreviewNodes } : {}),
+            ...(hydratedMatch?.creationPrompt && !item.creationPrompt
+              ? { creationPrompt: hydratedMatch.creationPrompt }
+              : {}),
+          }
+        : item;
+    return buildTemplateRemixPrompt(hydratedItem, locale);
+  }, [item, allPreviewNodes, hydratedMatch, locale]);
 
   const locCopy = useMemo(
     () => (item ? resolveFeaturedCaseCopy(item, locale) : null),

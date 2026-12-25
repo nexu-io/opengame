@@ -14,6 +14,17 @@ export function inlinePreviewCacheControl(expiresInSec: number): string {
   return `private, max-age=${maxAge}, immutable`;
 }
 
+/**
+ * Floors inline preview presign timestamps to a fixed time bucket so repeated
+ * loads within the same window emit identical S3 URLs and hit browser disk
+ * cache, while always preserving at least 2/3 of `expiresInSec` validity.
+ */
+export function alignPresignDate(nowMs: number, expiresInSec: number): Date {
+  const bucketSec = Math.max(60, Math.min(300, Math.floor(expiresInSec / 3)));
+  const bucketMs = bucketSec * 1000;
+  return new Date(Math.floor(nowMs / bucketMs) * bucketMs);
+}
+
 export function blobKey(workspaceId: string, sha256: string) {
   if (!/^[\w-]+$/.test(workspaceId) || !/^[a-f0-9]{64}$/.test(sha256)) throw new Error('Invalid blob key');
   return 'ws/' + workspaceId + '/blobs/' + sha256;
@@ -73,13 +84,16 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
         responseContentDisposition?: string;
         responseContentType?: string;
         responseCacheControl?: string;
+        signingDate?: Date;
       },
     ) {
+      const isInlineBlob = !options?.responseContentDisposition && BLOB_KEY_RE.test(Key);
       const responseCacheControl =
         options?.responseCacheControl ??
-        (!options?.responseContentDisposition && BLOB_KEY_RE.test(Key)
-          ? inlinePreviewCacheControl(expiresIn)
-          : undefined);
+        (isInlineBlob ? inlinePreviewCacheControl(expiresIn) : undefined);
+      const signingDate =
+        options?.signingDate ??
+        (isInlineBlob ? alignPresignDate(Date.now(), expiresIn) : undefined);
       return getSignedUrl(
         signer,
         new GetObjectCommand({
@@ -95,7 +109,7 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
             ? { ResponseCacheControl: responseCacheControl }
             : {}),
         }),
-        { expiresIn },
+        { expiresIn, ...(signingDate ? { signingDate } : {}) },
       );
     },
     async exists(Key: string) {

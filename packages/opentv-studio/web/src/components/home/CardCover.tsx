@@ -123,13 +123,19 @@ export function useProjectCovers(
   }, [projects, images, templates]);
 }
 
-export function ProjectCover({ sources }: { sources: string[] }) {
+export function ProjectCover({
+  sources,
+  loading = 'lazy',
+}: {
+  sources: string[];
+  loading?: 'lazy' | 'eager';
+}) {
   const [failed, setFailed] = useState<string[]>([]);
   const src = sources.find(url => !failed.includes(url));
   if (!src) return null;
   const template = FEATURED_CANVAS_CASES.find(item => item.coverImage === src);
   return (
-    <img key={src} src={productMediaUrl(src)} alt="" loading="lazy" decoding="async"
+    <img key={src} src={productMediaUrl(src)} alt="" loading={loading} decoding="async"
       style={{ objectPosition: template?.coverPosition }}
       onError={() => setFailed(previous => [...previous, src])} />
   );

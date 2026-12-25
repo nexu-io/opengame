@@ -84,13 +84,13 @@ export function RecentProjectTrack({ items, expanded, label }: {
   return (
     <div className="otv-recent-projects" role="group" aria-label={label ?? t.home.recentProjects} data-expanded={expanded || undefined}>
       <div className="otv-recent-track" ref={track} data-fade-right={!expanded && edges.right || undefined}>
-        {items.map(item => {
+        {items.map((item, idx) => {
           const updated = Date.parse(item.updatedAt);
           const timestamp = Number.isFinite(updated) ? date.format(updated) : '';
           const label = `${t.app.open} ${item.name} ${timestamp}`;
           const content = (
             <>
-              <ProjectCover sources={item.sources} />
+              <ProjectCover sources={item.sources} loading={!expanded || idx < 8 ? 'eager' : 'lazy'} />
               <span className="otv-recent-copy">
                 <strong className="otv-truncate">{item.name}</strong>
                 {timestamp && <time dateTime={item.updatedAt}>{timestamp}</time>}

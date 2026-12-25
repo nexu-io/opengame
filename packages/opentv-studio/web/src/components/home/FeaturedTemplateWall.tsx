@@ -561,6 +561,7 @@ export function FeaturedTemplateWall({
                 metaLine={metaLine}
                 coverImage={item.coverImage}
                 coverPosition={item.coverPosition}
+                coverLoading={idx < 6 ? 'eager' : 'lazy'}
                 posterGradient={item.posterGradient}
                 hasSample={!!sample}
                 preview={{

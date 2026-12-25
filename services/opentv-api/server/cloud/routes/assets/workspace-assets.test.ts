@@ -124,8 +124,8 @@ test('workspace-assets skips trashed entries and validates safe same-origin file
   assert.equal(inferUploadMimeType('untitled', undefined, 'video'), 'video/mp4');
 });
 
-test('storage.signGet emits immutable private Cache-Control for inline blob previews and computeSignedUrlExpiresAt parses X-Amz-Date', async () => {
-  const { blobKey, storage } = await import('../../storage/index.ts');
+test('storage.signGet emits immutable private Cache-Control and bucket-aligned deterministic URLs for inline blob previews', async () => {
+  const { alignPresignDate, blobKey, storage } = await import('../../storage/index.ts');
   const { computeSignedUrlExpiresAt } = await import('./media.ts');
 
   const store = storage({
@@ -137,6 +137,17 @@ test('storage.signGet emits immutable private Cache-Control for inline blob prev
     S3_PRESIGN_GET_TTL_SEC: '900',
   });
   const key = blobKey('ws_1', 'a'.repeat(64));
+
+  const t1 = Date.UTC(2026, 11, 25, 2, 11, 12);
+  const t2 = Date.UTC(2026, 11, 25, 2, 14, 59);
+  const t3 = Date.UTC(2026, 11, 25, 2, 15, 0);
+  assert.equal(alignPresignDate(t1, 900).toISOString(), '2026-12-25T02:10:00.000Z');
+  assert.equal(alignPresignDate(t2, 900).toISOString(), '2026-12-25T02:10:00.000Z');
+  assert.equal(alignPresignDate(t3, 900).toISOString(), '2026-12-25T02:15:00.000Z');
+
+  const urlA = await store.signGet(key, { signingDate: alignPresignDate(t1, 900) });
+  const urlB = await store.signGet(key, { signingDate: alignPresignDate(t2, 900) });
+  assert.equal(urlA, urlB, 'requests within the same time bucket must emit identical presigned URLs for browser caching');
 
   const previewUrl = new URL(await store.signGet(key));
   assert.equal(previewUrl.searchParams.get('response-cache-control'), 'private, max-age=900, immutable');

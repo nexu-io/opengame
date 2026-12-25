@@ -12,6 +12,7 @@ interface FeaturedTemplateCardProps {
   metaLine: string;
   coverImage?: string;
   coverPosition?: string;
+  coverLoading?: 'lazy' | 'eager';
   posterGradient?: string;
   hasSample: boolean;
   preview?: { label: string; testId: string; showPlay: boolean; onOpen: () => void };
@@ -23,7 +24,7 @@ interface FeaturedTemplateCardProps {
 }
 
 export function FeaturedTemplateCard({
-  mode, title, subtitle, metaLine, coverImage, coverPosition, posterGradient, hasSample,
+  mode, title, subtitle, metaLine, coverImage, coverPosition, coverLoading = 'lazy', posterGradient, hasSample,
   preview, actionTestId, actionLabel, disabled, loading, onUse,
 }: FeaturedTemplateCardProps) {
   const t = useI18n();
@@ -39,7 +40,7 @@ export function FeaturedTemplateCard({
     <article className="otv-featured-card" data-has-sample={hasSample} data-mode={mode}>
       <div className="otv-featured-cover" style={{ background: posterGradient }}>
         {coverImage ? (
-          <TemplateCoverImage src={coverImage} objectPosition={coverPosition} fallback={fallback} />
+          <TemplateCoverImage src={coverImage} objectPosition={coverPosition} loading={coverLoading} fallback={fallback} />
         ) : fallback}
         <Button
           type="button"

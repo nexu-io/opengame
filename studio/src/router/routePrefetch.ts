@@ -116,6 +116,11 @@ export function scheduleIdleRouteWarmup(): () => void {
         prefetchIntegrationInfo();
       }
     },
+    () => {
+      if (!isKnownCloudGuest()) {
+        prefetchTvStudioResources();
+      }
+    },
   ];
 
   let index = 0;

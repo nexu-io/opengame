@@ -637,7 +637,8 @@ export async function extractCloudTemplateBundle(
 
 function pickSummaryLocalizations(
   i18n: WorkflowTemplate['i18n'],
-  locale?: string,
+  locale: string | undefined,
+  stripHeavyFields: boolean,
 ): WorkflowTemplate['i18n'] {
   if (!i18n) return undefined;
   const entries = Object.entries(i18n);
@@ -646,20 +647,32 @@ function pickSummaryLocalizations(
   const picked: Record<string, NonNullable<WorkflowTemplate['i18n']>[string]> = {};
   const addMatching = (target: string) => {
     const lower = target.trim().toLowerCase();
-    if (!lower) return;
+    if (!lower) return false;
     const base = lower.split(/[-_]/)[0] ?? '';
     const match =
       entries.find(([k]) => k.toLowerCase() === lower) ??
       (base ? entries.find(([k]) => k.toLowerCase().split(/[-_]/)[0] === base) : undefined);
-    if (match) picked[match[0]] = match[1];
+    if (!match) return false;
+    const value = match[1];
+    if (stripHeavyFields) {
+      const { creationPrompt: _cp, beats: _b, ...compact } = value;
+      picked[match[0]] = compact;
+    } else {
+      picked[match[0]] = value;
+    }
+    return true;
   };
 
   if (locale?.trim()) {
-    addMatching(locale);
+    const matched = addMatching(locale);
+    // Keep English fallback only when requested locale is non-Chinese and wasn't directly matched.
+    if (!matched && !locale.trim().toLowerCase().startsWith('zh')) {
+      addMatching('en-US');
+    }
   } else {
     addMatching('zh-CN');
+    addMatching('en-US');
   }
-  addMatching('en-US');
   return Object.keys(picked).length > 0 ? picked : undefined;
 }
 
@@ -669,7 +682,9 @@ export function summarizeTemplateForList(
 ): WorkflowTemplate {
   const nodeCount = template.nodeCount ?? template.nodes.length;
   const hasBundle = Boolean(template.bundleSha256);
-  const summaryI18n = pickSummaryLocalizations(template.i18n, locale);
+  // Strip creationPrompt/beats inside i18n for bundled templates (hydrated on modal open via /preview)
+  // and avoid duplicating top-level creationPrompt inside i18n for single-locale non-bundle summaries.
+  const summaryI18n = pickSummaryLocalizations(template.i18n, locale, true);
   let models = template.models;
   if (hasBundle && template.nodes.length > 0) {
     const merged = new Set<string>(models ?? []);
@@ -679,13 +694,18 @@ export function summarizeTemplateForList(
     }
     if (merged.size > 0) models = [...merged];
   }
-  return {
+  const base: WorkflowTemplate = {
     ...template,
     nodeCount,
     ...(models ? { models } : {}),
     ...(summaryI18n ? { i18n: summaryI18n } : { i18n: undefined }),
     ...(hasBundle ? { nodes: [], edges: [] } : {}),
   };
+  if (hasBundle) {
+    delete base.creationPrompt;
+    delete base.beats;
+  }
+  return base;
 }
 
 export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
