@@ -22,6 +22,7 @@ import { useHref } from 'react-router';
 import type { CanvasNode, TemplateBeat } from '@shared/types';
 import { streamPreviews } from '@/data/examplePreviews';
 import { useMediaScrubber } from '@/components/common/useMediaScrubber';
+import { api } from '../../api/client';
 import { productMediaUrl } from '../../api/transport';
 import { cloudEnabled } from '../../api/cloud';
 import {
@@ -613,6 +614,29 @@ export function TemplateDetailModal({
     }
   }, [item]);
 
+  const [hydratedPreview, setHydratedPreview] = useState<{ id: string; nodes: CanvasNode[] } | null>(null);
+
+  useEffect(() => {
+    if (!item || (item.nodes && item.nodes.length > 0) || item.buildGraph || !item.hasBundle || !item.serverTemplateId) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const targetId = item.id;
+    void api
+      .getTemplatePreview(item.serverTemplateId, { locale, signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const nodes = (res.canvases ?? []).flatMap((canvas) => (Array.isArray(canvas.nodes) ? canvas.nodes : []));
+        if (nodes.length > 0) {
+          setHydratedPreview({ id: targetId, nodes });
+        }
+      })
+      .catch(() => {
+        // fail-open: fallback beats and creationPrompt remain available
+      });
+    return () => controller.abort();
+  }, [item, locale]);
+
   const mode: ResolvedTemplateMode = item ? resolveTemplateMode(item) : 'agent-remix';
   const hasWorkflow = mode === 'canvas' || mode === 'reference';
   const canOpenCanvas = mode === 'canvas';
@@ -621,9 +645,12 @@ export function TemplateDetailModal({
   const allPreviewNodes = useMemo<CanvasNode[]>(() => {
     if (!item) return [];
     if (item.nodes && item.nodes.length > 0) return item.nodes;
+    if (hydratedPreview && hydratedPreview.id === item.id && hydratedPreview.nodes.length > 0) {
+      return hydratedPreview.nodes;
+    }
     if (item.buildGraph) return item.buildGraph().nodes;
     return [];
-  }, [item]);
+  }, [item, hydratedPreview]);
 
   const previewNodes = useMemo<CanvasNode[]>(
     () => (showAllNodes ? allPreviewNodes : allPreviewNodes.slice(0, 10)),
@@ -652,8 +679,8 @@ export function TemplateDetailModal({
   }, [item, liveModels, previewNodes]);
 
   const resolvedPrompt = useMemo(
-    () => (item ? buildTemplateRemixPrompt(item, locale) : ''),
-    [item, locale],
+    () => (item ? buildTemplateRemixPrompt(allPreviewNodes.length > 0 && !item.nodes?.length ? { ...item, nodes: allPreviewNodes } : item, locale) : ''),
+    [item, allPreviewNodes, locale],
   );
 
   const locCopy = useMemo(

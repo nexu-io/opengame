@@ -670,9 +670,19 @@ export function summarizeTemplateForList(
   const nodeCount = template.nodeCount ?? template.nodes.length;
   const hasBundle = Boolean(template.bundleSha256);
   const summaryI18n = pickSummaryLocalizations(template.i18n, locale);
+  let models = template.models;
+  if (hasBundle && template.nodes.length > 0) {
+    const merged = new Set<string>(models ?? []);
+    for (const node of template.nodes) {
+      const m = (node.data as { model?: unknown } | undefined)?.model;
+      if (typeof m === 'string' && m.trim()) merged.add(m.trim());
+    }
+    if (merged.size > 0) models = [...merged];
+  }
   return {
     ...template,
     nodeCount,
+    ...(models ? { models } : {}),
     ...(summaryI18n ? { i18n: summaryI18n } : { i18n: undefined }),
     ...(hasBundle ? { nodes: [], edges: [] } : {}),
   };

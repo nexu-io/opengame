@@ -779,7 +779,7 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
         ja: { name: 'ショートドラマ', description: '日本語' },
         de: { name: 'Kurzdrama', description: 'Deutsch' },
       },
-      nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: { label: 'S1', nodeType: 'text', status: 'idle' } }],
+      nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: { label: 'S1', nodeType: 'text', status: 'idle', model: 'nano-banana-3' } }],
       edges: [{ id: 'e1', source: 'n1', target: 'n2' }],
       createdAt: '2026-12-24T00:00:00.000Z',
     },
@@ -788,6 +788,7 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
   assert.equal(bundledTemplate.coverImageUrl, 'https://r.open-design.ai/files/cover-1.webp');
   assert.equal(bundledTemplate.previewVideoUrl, 'https://r.open-design.ai/files/preview-1.mp4');
   assert.equal(bundledTemplate.nodeCount, 8);
+  assert.deepEqual(bundledTemplate.models, ['nano-banana-3']);
   assert.deepEqual(bundledTemplate.nodes, []);
   assert.deepEqual(bundledTemplate.edges, []);
   assert.deepEqual(Object.keys(bundledTemplate.i18n ?? {}).sort(), ['en', 'zh-CN']);
