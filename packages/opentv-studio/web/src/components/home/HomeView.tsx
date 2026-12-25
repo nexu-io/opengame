@@ -33,7 +33,7 @@ import { PortalContainer } from '../../productRoot';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { useLocation, useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
-import { getAgentModelItems, matchSupportedReasoning } from '@shared/agent-utils';
+import { getAgentModelItems } from '@shared/agent-utils';
 import {
   HOME_IMPORT_ACCEPT,
   PROJECT_IMPORT_ACCEPT,
@@ -134,13 +134,6 @@ export function HomeView() {
       return '';
     }
   });
-  const [cloudSelectedReasoning, setCloudSelectedReasoning] = useState<string>(() => {
-    try {
-      return drafts.get('opentv.cloud.agentReasoning') ?? '';
-    } catch {
-      return '';
-    }
-  });
   const effectiveCloudModel = useMemo(() => {
     if (!cloudAgentModels.length) return null;
     return (
@@ -149,16 +142,10 @@ export function HomeView() {
       ?? cloudAgentModels[0]
     );
   }, [cloudAgentModels, cloudSelectedModelId, cloudDefaultAgentModelId]);
-  const effectiveCloudReasoning = useMemo(() => {
-    if (!effectiveCloudModel) return undefined;
-    return matchSupportedReasoning(effectiveCloudModel.reasoning, cloudSelectedReasoning || undefined) ?? undefined;
-  }, [effectiveCloudModel, cloudSelectedReasoning]);
   const handleSelectCloudModel = useCallback((next: { agentId: string; modelId: string; reasoning?: string }) => {
     setCloudSelectedModelId(next.modelId);
-    setCloudSelectedReasoning(next.reasoning ?? '');
     try {
       drafts.set('opentv.cloud.agentModelId', next.modelId);
-      drafts.set('opentv.cloud.agentReasoning', next.reasoning ?? '');
     } catch {
       // ignore storage quota errors
     }
@@ -753,7 +740,6 @@ export function HomeView() {
         executionMode,
         permissionMode,
         ...(effectiveCloudModel ? { modelId: effectiveCloudModel.id } : {}),
-        ...(effectiveCloudReasoning ? { reasoning: effectiveCloudReasoning } : {}),
         createProject,
         navigate,
         setCreating,
@@ -1317,7 +1303,6 @@ export function HomeView() {
                     cloudMode
                     agentId="cloud"
                     modelId={effectiveCloudModel.id}
-                    reasoning={effectiveCloudReasoning}
                     side="bottom"
                     align="start"
                     disabled={busy}

@@ -51,7 +51,7 @@ export function TvStudioPage({
       ?? runtimes.find(rt => rt.status === 'online');
     if (!pilotRuntime) return null;
     const seen = new Set<string>();
-    const models: Array<{ id: string; label: string; provider?: string; reasoning?: string[] }> = [];
+    const models: Array<{ id: string; label: string; provider?: string }> = [];
     let defaultModelId: string | undefined;
     for (const agent of pilotRuntime.agents ?? []) {
       for (const m of agent.models ?? []) {
@@ -60,16 +60,10 @@ export function TvStudioPage({
         seen.add(id);
         const slashIdx = id.indexOf('/');
         const provider = slashIdx > 0 ? id.slice(0, slashIdx) : undefined;
-        const reasoning = Array.isArray(m.reasoning)
-          ? m.reasoning
-              .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
-              .map(r => r.trim())
-          : undefined;
         models.push({
           id,
           label: (typeof m.label === 'string' && m.label.trim()) || id,
           ...(provider ? { provider } : {}),
-          ...(reasoning?.length ? { reasoning } : {}),
         });
         if (m.default && !defaultModelId) {
           defaultModelId = id;

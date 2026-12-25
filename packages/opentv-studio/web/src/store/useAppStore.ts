@@ -791,7 +791,7 @@ export interface AppState extends ConfirmationState {
   canLogin: boolean;
   canLogout: boolean;
   modelDefaults: Record<string, string>;
-  cloudAgentModels: Array<{ id: string; label: string; provider?: string; reasoning?: string[] }>;
+  cloudAgentModels: Array<{ id: string; label: string; provider?: string }>;
   cloudDefaultAgentModelId: string | null;
   localAgents: LocalAgentInfo[];
   allLocalAgents: LocalAgentInfo[];

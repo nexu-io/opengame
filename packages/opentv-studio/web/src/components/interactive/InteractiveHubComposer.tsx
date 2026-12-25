@@ -10,7 +10,6 @@ import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiShieldCheckLine from 'open-design-ui/icons/shield-check-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { defaultAgentId } from '@shared/agent-selection';
-import { matchSupportedReasoning } from '@shared/agent-utils';
 import type { AgentPermissionMode } from '@shared/agent-types';
 import type { StoryAspectRatio } from '@shared/interactive-types';
 import { cloudScope, isCloud } from '@/api/cloud';
@@ -33,7 +32,6 @@ import { launchCloudPrompt } from '../home/cloudLaunch';
 import { RatioPicker } from './ScriptImportDialog';
 
 const modelKey = 'opentv.cloud.agentModelId';
-const reasoningKey = 'opentv.cloud.agentReasoning';
 const fileId = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
 
 export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImport }: {
@@ -83,13 +81,7 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
   const [cloudModel, setCloudModel] = useState(() => {
     try { return preferences.get(modelKey); } catch { return null; }
   });
-  const [cloudReasoning, setCloudReasoning] = useState(() => {
-    try { return preferences.get(reasoningKey); } catch { return null; }
-  });
   const effectiveCloudModel = models.find(m => m.id === cloudModel) ?? models.find(m => m.id === defaultModel) ?? models[0];
-  const effectiveCloudReasoning = effectiveCloudModel
-    ? matchSupportedReasoning(effectiveCloudModel.reasoning, cloudReasoning ?? undefined) ?? undefined
-    : undefined;
   const selected = useAppStore(s => s.lastAgentSelection ?? s.userSettings.defaultAgent);
   const agentId = defaultAgentId(selected?.agentId);
   const { selectedModelId, canUseModel } = useAgentTextModels(agentId, selected?.modelId, undefined, 'session');
@@ -145,7 +137,7 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
       if (isCloud()) {
         await launchCloudPrompt({
           ...common, prompt: content, files, aspectRatioSource: ratio ? 'explicit' : 'default',
-          modelId: effectiveCloudModel?.id, reasoning: effectiveCloudReasoning, navigate, createProject, setCreating, onSuccess: clear,
+          modelId: effectiveCloudModel?.id, navigate, createProject, setCreating, onSuccess: clear,
           onError: message => pushToast(message, 'error'), fallbackError: hub.operationFailed,
         });
         return;
@@ -238,7 +230,6 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
                 cloudMode
                 agentId="cloud"
                 modelId={effectiveCloudModel.id}
-                reasoning={effectiveCloudReasoning}
                 side="bottom"
                 align="start"
                 disabled={disabled}
@@ -246,10 +237,8 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
                 testId="interactive-cloud-model-picker"
                 onSelect={next => {
                   setCloudModel(next.modelId);
-                  setCloudReasoning(next.reasoning ?? null);
                   try {
                     preferences.set(modelKey, next.modelId);
-                    preferences.set(reasoningKey, next.reasoning ?? '');
                   } catch { /* Keep the session selection. */ }
                 }}
               />

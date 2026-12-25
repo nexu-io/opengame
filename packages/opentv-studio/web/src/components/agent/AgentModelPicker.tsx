@@ -219,7 +219,6 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
       return {
         id: m.id,
         label: m.label,
-        ...(m.reasoning?.length ? { reasoning: m.reasoning } : {}),
         source: 'alias',
       };
     });
@@ -263,10 +262,12 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
     [activeAgentModels, modelId],
   );
 
-  const explicitReasoning = reasoning && reasoning !== 'default' ? reasoning : null;
-  const activeReasoningMatched = selectedModelMeta
-    ? matchSupportedReasoning(selectedModelMeta.reasoning, reasoning)
-    : explicitReasoning;
+  const explicitReasoning = !cloudMode && reasoning && reasoning !== 'default' ? reasoning : null;
+  const activeReasoningMatched = cloudMode
+    ? null
+    : selectedModelMeta
+      ? matchSupportedReasoning(selectedModelMeta.reasoning, reasoning)
+      : explicitReasoning;
 
   const isFavoritesTab = !cloudMode && activeTab === FAVORITES_TAB_ID;
   const browsingAgent = cloudMode
@@ -282,6 +283,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
     levels: string[];
     activeLevel: string;
   } | null>(() => {
+    if (cloudMode) return null;
     if (selectedModelMeta?.reasoning?.length) {
       return {
         agent: activeAgent,
@@ -307,7 +309,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
 
     // Keep the compact 2-zone picker cleanly aligned within the chat panel when space permits
     const baseWidth = cloudMode
-      ? (hasThinkingColumn ? 452 : 308)
+      ? 308
       : hasThinkingColumn
         ? 492
         : panelRect

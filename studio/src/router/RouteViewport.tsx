@@ -932,7 +932,6 @@ export function RouteViewport({
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
                   ...(launch.modelId ? { modelId: launch.modelId } : {}),
-                  ...(launch.reasoning ? { reasoning: launch.reasoning } : {}),
                   interactionTrack: turn.interactionTrack,
                   supportsChoiceCard: turn.supportsChoiceCard,
                   ...(hasTvCanvas
