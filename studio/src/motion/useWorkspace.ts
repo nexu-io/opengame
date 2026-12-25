@@ -36,7 +36,7 @@ export type ActiveAgentTurn = { chatId: string; state: 'running' | 'waiting' };
 type Job = { id: string; state: 'pending' | 'running' | 'completed' | 'failed'; error?: string };
 export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; activeAgentTurn?: ActiveAgentTurn | null; sessionId?: string;
   historyRestoreError?: { requestId: string; message: string } | null };
-export type ProjectCatalog = { activeId: string; projects: SavedProject[]; sessions?: CreativeSession[]; activeSessionId?: string };
+export type ProjectCatalog = { activeId: string; projects: SavedProject[]; trashedProjects?: SavedProject[]; sessions?: CreativeSession[]; activeSessionId?: string };
 const workspaceStatusPath = '/project/status?view=summary';
 
 export type MotionApiError = Error & {
@@ -230,9 +230,10 @@ export function useWorkspace(
   }, [effectiveProjectId, sessionWithoutProject]);
   const request = useCallback(<T,>(path: string, init?: RequestInit) => motionApi<T>(path, init, effectiveProjectId), [effectiveProjectId]);
   const updateCatalog = useCallback((catalog: ProjectCatalog) => {
-    if (!hasProjectCatalog(catalog)) return;
-    // The catalog keeps project order; opening a project must not move its sidebar row.
-    const ordered = catalog.projects;
+    // Cloud splits trash into a separate list. Local catalogs already include it in projects.
+    const ordered = Array.isArray(catalog.trashedProjects)
+      ? [...catalog.projects, ...catalog.trashedProjects]
+      : catalog.projects;
     knownCatalog.current = ordered;
     setActiveProjectId(catalog.activeId ?? null);
     setProjects(previous => JSON.stringify(previous) === JSON.stringify(ordered) ? previous : ordered);
@@ -244,6 +245,7 @@ export function useWorkspace(
       sessions: nextSessions,
       activeSessionId: catalog.activeSessionId,
     });
+    return ordered;
   }, []);
   useEffect(() => {
     if (navigate === navigateWorkspace || externalHistoryGuard) return;
@@ -336,13 +338,13 @@ export function useWorkspace(
       if (accountEpoch !== getPrivateCacheEpoch()) return 0;
       setAuthRequired(false);
       setCatalogLoaded(true);
-      updateCatalog(catalog);
+      const catalogProjects = updateCatalog(catalog);
       const awaitingArtifact = sessionWithoutProject
         && !isStandaloneSpaPath(studioPathname(), location.search, location.hash)
         && !isNotFoundSpaPath(studioPathname(), location.search, location.hash);
       if (awaitingArtifact) {
         const saved = catalog.sessions?.find(item => item.id === sessionWithoutProject);
-        const session = saved && availableSession(saved, new Set(catalog.projects.filter(project => project.trashedAt).map(project => project.id)));
+        const session = saved && availableSession(saved, new Set(catalogProjects.filter(project => project.trashedAt).map(project => project.id)));
         const generated = session?.artifacts.find(item => item.id === session.activeArtifactId) ?? session?.artifacts.at(-1);
         if (generated && !acting.current) {
           navigate(sessionHref(sessionWithoutProject!, generated.projectId, true), true);

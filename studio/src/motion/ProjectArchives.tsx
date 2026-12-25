@@ -1,6 +1,6 @@
 import { IconButton } from 'open-design-ui/icon-button';
 import * as tracking from './pageTracking';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -10,6 +10,8 @@ import { Popover } from '../components/ui/Popover';
 import { Tabs, TabsList, Tab, TabPanel } from '../components/ui/Tabs';
 import { Skeleton } from '../components/ui/Skeleton';
 import { StudioToastViewport } from '../components/StudioToastViewport';
+import { useMountEffect } from '../hooks/useMountEffect';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import { useToast } from '../hooks/useToast';
 import { SettingsDialog } from './settingsPrimitives';
 import { motionApi, type useWorkspace } from './useWorkspace';
@@ -22,8 +24,13 @@ import type { ProjectLocation, ProjectManagementInput } from '../../../shared/pr
 type Workspace = ReturnType<typeof useWorkspace>;
 type ExportResult = { archiveId: string; downloadUrl: string; filename: string; projects: { projectId: string }[] };
 type LifecycleAction = 'trash' | 'restore' | 'delete';
-type ProjectTarget = { projectId: string; title: string };
+type ProjectTarget = { projectId: string; title: string; trashedAt?: number };
 type LifecycleRequest = ProjectTarget & { requestId: string };
+
+function matchesTrashEntry(times: ReadonlyMap<string, number | undefined>, { projectId, trashedAt }: ProjectTarget) {
+  return trashedAt !== undefined && times.get(projectId) === trashedAt;
+}
+
 type RenameDraft = { projectId: string; title: string; expectedTitle: string; returnFocus: HTMLElement | null };
 const manage = <T,>(input: ProjectManagementInput) => motionApi<T>('/phase1/call', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ name: 'openmotion_manage_project', arguments: input }) });
@@ -56,12 +63,45 @@ export function useProjectArchives(
   const [opened, setOpened] = useState(false);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'projects' | 'trash'>('projects');
-  const [selection, setSelection] = useState<Set<string>>(() => new Set());
+  const [selection, setSelection] = useState<Map<string, number | undefined>>(() => new Map());
   const [deleteDraft, setDeleteDraft] = useState<{ projects: ProjectTarget[]; returnFocus?: HTMLElement | null } | null>(null);
+  const trashTimes = useMemo(
+    () => new Map(workspace.trashedProjects.map(item => [item.id, item.trashedAt])),
+    [workspace.trashedProjects],
+  );
+  // A restore and a second move to Trash reuse the project ID, even if we miss the intervening catalog.
+  const currentTrash = useRef(trashTimes);
+  useLayoutEffect(() => {
+    currentTrash.current = trashTimes;
+    setDeleteDraft(draft => draft && !draft.projects.every(item => matchesTrashEntry(trashTimes, item)) ? null : draft);
+    setSelection(previous => {
+      const retained = [...previous].filter(([id, stamp]) => stamp === undefined || trashTimes.get(id) === stamp);
+      return retained.length === previous.size ? previous : new Map(retained);
+    });
+  }, [trashTimes]);
+  const isCurrentEntry = (item: ProjectTarget) => matchesTrashEntry(currentTrash.current, item);
   const returnFocus = useRef<HTMLElement | null>(null);
+  // Bind callbacks to the originating account and workspace, including delayed saves and retries.
+  const storageEpoch = getPrivateStorageEpoch();
+  const isCurrentScope = () => isCurrentPrivateStorageEpoch(storageEpoch);
+  const finishAction = () => {
+    if (!isCurrentScope()) return;
+    acting.current = false;
+    setBusy(null);
+  };
+  useMountEffect(() => subscribePrivateStorageInvalidation(() => {
+    setDeleteDraft(null);
+    setRenameDraft(null);
+    setName('');
+    setSelection(new Map());
+    setQuery('');
+    toast.clearToasts();
+    acting.current = false;
+    setBusy(null);
+  }));
   const showManager = () => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTab('projects'); setSelection(new Set()); setOpened(true); onManagerOpen();
+    setTab('projects'); setSelection(new Map()); setOpened(true); onManagerOpen();
     tracking.reportProjectsPageView(Boolean(workspace.status?.projectId));
   };
   const chooseImport = () => input.current?.click();
@@ -77,25 +117,28 @@ export function useProjectArchives(
   };
   const exportProject = (projectId?: string) => exportProjects(projectId ? [projectId] : undefined);
   async function exportProjects(projectIds?: string[], requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     acting.current = true; setBusy('export');
     try {
       await waitForSaves();
+      if (!isCurrentScope()) return;
       const result = await motionApi<ExportResult>('/phase1/call', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         name: 'openmotion_project_archive', arguments: { action: 'export', requestId, ...(projectIds ? { projectIds } : { all: true }) },
       }) });
+      if (!isCurrentScope()) return;
       download(result);
       // The archive service may skip projects (an uninitialised default); report what the ZIP holds.
       tracking.reportProjectManage('export', 'success', Array.isArray(result.projects) ? result.projects.length : projectIds?.length ?? workspace.projects.length);
       toast.showToast(t('Project ZIP ready'), 'info', 'feedback', { label: t('Download'), key: requestId, onClick: () => download(result) });
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage('export', 'failure', projectIds?.length ?? workspace.projects.length);
       toast.showToast(t('Could not export projects: {message}', { message: archiveErrorMessage(error) }), 'error', 'feedback',
         { label: t('Retry'), key: requestId, onClick: () => exportProjects(projectIds, requestId) });
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   async function importProject(file: File, requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     if (!file.name.toLowerCase().endsWith('.zip') || file.size > PROJECT_ARCHIVE_LIMITS.bytes) {
       toast.showToast(t('Choose a ZIP file up to 500 MB.'), 'error', 'feedback'); return;
     }
@@ -104,6 +147,7 @@ export function useProjectArchives(
       type ImportedProjects = { projectId: string }[];
       const result = await motionApi<{ imported: ImportedProjects }>('/project-archives/import?requestId=' + requestId,
         { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
+      if (!isCurrentScope()) return;
       const imported = result.imported;
       workspace.retryConnection();
       tracking.reportProjectManage('import', 'success', imported.length);
@@ -111,6 +155,7 @@ export function useProjectArchives(
       if (!opened) showManager();
       toast.showToast(t('Imported {count} projects as new copies.', { count: imported.length }), 'info', 'feedback');
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage('import', 'failure', 0);
       const message = archiveErrorMessage(error);
       if (message.startsWith('INVALID_PROJECT_ARCHIVE')) {
@@ -124,38 +169,43 @@ export function useProjectArchives(
         toast.showToast(t('Could not import projects: {message}', { message }), 'error', 'feedback',
           { label: t('Retry'), key: requestId, onClick: () => importProject(file, requestId) });
       }
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   async function beginRename(projectId: string, title: string, trigger: HTMLElement | null) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     acting.current = true; setBusy('info');
     try {
       const info = await manage<ProjectLocation>({ action: 'info', projectId });
+      if (!isCurrentScope()) return;
       setName(info.titleKey ? t(info.titleKey) : info.title); setRenameDraft({ projectId, title, expectedTitle: info.title, returnFocus: trigger });
-    } catch (error) { toast.showToast(t('Project action failed: {message}', { message: (error as Error).message }), 'error', 'feedback'); }
-    finally { acting.current = false; setBusy(null); }
+    } catch (error) {
+      if (!isCurrentScope()) return;
+      toast.showToast(t('Project action failed: {message}', { message: (error as Error).message }), 'error', 'feedback');
+    } finally { finishAction(); }
   }
   async function renameProject(draft: RenameDraft, title: string, requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     if (!title.trim() || title.trim().length > 100 || /[\x00-\x1f]/.test(title)) {
       toast.showToast(t('Use a project name with 1–100 characters.'), 'error', 'feedback'); return;
     }
     acting.current = true; setBusy('rename');
     try {
       await manage({ action: 'rename', projectId: draft.projectId, title: title.trim(), expectedTitle: draft.expectedTitle, requestId });
+      if (!isCurrentScope()) return;
       workspace.retryConnection(); setRenameDraft(null);
       tracking.reportProjectManage('rename', 'success', 1);
       toast.showToast(t('Project renamed'), 'info', 'feedback');
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage('rename', 'failure', 1);
       const conflict = (error as Error).message.startsWith('PROJECT_NAME_CONFLICT');
       toast.showToast(conflict ? t('The project name changed. Reload it before renaming.') : t('Project action failed: {message}', { message: (error as Error).message }), 'error', 'feedback',
         { label: t('Retry'), key: requestId, onClick: () => conflict ? beginRename(draft.projectId, title, draft.returnFocus) : renameProject(draft, title, requestId) });
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   async function projectAction(action: 'duplicate' | 'info' | 'reveal' | LifecycleAction, projectId: string, title: string, trigger?: HTMLElement | null) {
-    if (acting.current || disabled) return;
-    const targets = [{ projectId, title }];
+    if (!isCurrentScope() || acting.current || disabled) return;
+    const targets = [{ projectId, title, trashedAt: trashTimes.get(projectId) }];
     if (action === 'delete') { setDeleteDraft({ projects: targets, returnFocus: trigger }); return; }
     if (action === 'trash' || action === 'restore') return runLifecycle(action, targets);
     await performProjectAction(action, projectId, title);
@@ -167,17 +217,29 @@ export function useProjectArchives(
     }
     return applyLifecycle(action, projects.map(project => ({ ...project, requestId: crypto.randomUUID() })));
   };
-  async function applyLifecycle(action: LifecycleAction, requests: LifecycleRequest[]) {
-    if (acting.current || disabled || !requests.length) return;
+  async function applyLifecycle(action: LifecycleAction, batch: LifecycleRequest[], attempt: 'initial' | 'retry' = 'initial') {
+    if (!isCurrentScope() || acting.current || disabled) return;
+    // The initial confirmation covers the entire selection. Failed entries can be retried independently.
+    const eligible = (items: LifecycleRequest[]) => {
+      if (action === 'trash') return items;
+      if (attempt === 'retry') return items.filter(isCurrentEntry);
+      return items.every(isCurrentEntry) ? items : [];
+    };
+    let requests = eligible(batch);
+    if (!requests.length) return;
     acting.current = true; setBusy(action);
     const completed = new Set<string>(), failed: LifecycleRequest[] = [];
     let fallback: string | undefined, failure: string | undefined;
     const current = workspace.status?.projectId;
     try {
       await waitForSaves();
+      requests = eligible(requests);
+      if (!requests.length) return;
       // Move the displayed project last so the fallback cannot be another selected row.
       const ordered = action === 'trash' ? [...requests].sort((a, b) => Number(a.projectId === current) - Number(b.projectId === current)) : requests;
       for (const request of ordered) {
+        if (!isCurrentScope()) return;
+        if (action !== 'trash' && !isCurrentEntry(request)) continue;
         try {
           const result = await manage<{ activeProjectId: string }>({ action, projectId: request.projectId, requestId: request.requestId });
           completed.add(request.projectId);
@@ -191,54 +253,59 @@ export function useProjectArchives(
       failed.push(...requests);
       failure = (error as Error).message;
     } finally {
-      acting.current = false; setBusy(null);
-      workspace.retryConnection();
+      finishAction();
     }
+    if (!isCurrentScope()) return;
+    workspace.retryConnection();
     tracking.reportProjectManage(action, failed.length === 0 ? 'success' : completed.size ? 'partial' : 'failure', requests.length, failed.length);
     if (completed.size) {
-      setSelection(previous => new Set([...previous].filter(id => !completed.has(id))));
+      setSelection(previous => new Map([...previous].filter(([id]) => !completed.has(id))));
       if (!failed.length) toast.showToast(t(requests.length > 1 ? 'Projects updated: {count}' : action === 'trash' ? 'Project moved to trash' : action === 'restore' ? 'Project restored' : 'Project permanently deleted', { count: completed.size }), 'info', 'feedback');
     }
     if (failed.length) {
       const message = completed.size
         ? t('Updated {count}; {failed} failed: {message}', { count: completed.size, failed: failed.length, message: failure ?? '' })
         : t('Project action failed: {message}', { message: failure ?? '' });
-      toast.showToast(message, 'error', 'feedback', { label: t('Retry'), key: requests[0].requestId, onClick: () => applyLifecycle(action, failed) });
+      toast.showToast(message, 'error', 'feedback', { label: t('Retry'), key: requests[0].requestId, onClick: () => applyLifecycle(action, failed, 'retry') });
     }
     if (fallback && fallback !== current) workspace.followActiveProject(fallback);
   }
   async function performProjectAction(action: 'duplicate' | 'info' | 'reveal', projectId: string, title: string, requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     acting.current = true; setBusy(action);
     try {
       if (action === 'duplicate') {
         await waitForSaves();
+        if (!isCurrentScope()) return;
         const result = await manage<{ projectId: string }>({ action, projectId, requestId, title: t('{title} (copy)', { title: title.slice(0, 80) }).slice(0, 100) });
+        if (!isCurrentScope()) return;
         workspace.retryConnection();
         toast.showToast(t('Project duplicated'), 'info', 'feedback', { label: t('Open project'), key: requestId, onClick: () => { void workspace.open('projects', result.projectId).then(open => { if (open) setOpened(false); }); } });
       } else {
         const info = await manage<ProjectLocation>({ action, projectId });
+        if (!isCurrentScope()) return;
         if (action === 'info') await navigator.clipboard.writeText(info.path);
         toast.showToast(t(action === 'info' ? 'Project path copied' : 'Opened in file manager'), 'info', 'feedback');
       }
       tracking.reportProjectManage(action === 'info' ? 'copy_path' : action, 'success', 1);
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage(action === 'info' ? 'copy_path' : action, 'failure', 1);
       toast.showToast(t('Project action failed: {message}', { message: archiveErrorMessage(error) }), 'error', 'feedback',
         { label: t('Retry'), key: requestId, onClick: () => performProjectAction(action, projectId, title, requestId) });
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   const locked = disabled || Boolean(busy);
   const actions: ProjectMenuActions = { locked, exportProject, beginRename, projectAction };
   const catalog = tab === 'trash' ? workspace.trashedProjects : workspace.projects;
   const filter = query.trim();
   const visible = rankSearchResults(catalog, filter, project => ({ id: project.id, title: project.title })).map(r => r.item);
-  const selected = catalog.filter(project => selection.has(project.id)).map(({ id, title }) => ({ projectId: id, title }));
+  const selected = catalog.filter(project => selection.has(project.id)).map(({ id, title }) => ({ projectId: id, title, trashedAt: selection.get(id) }));
   const visibleSelected = visible.filter(project => selection.has(project.id)).length;
   const allVisibleSelected = visible.length > 0 && visibleSelected === visible.length;
   const toggleSelection = (ids: string[], checked: boolean) => setSelection(previous => {
-    const next = new Set(previous);
-    for (const id of ids) { if (checked) next.add(id); else next.delete(id); }
+    const next = new Map(previous);
+    for (const id of ids) { if (checked) next.set(id, tab === 'trash' ? trashTimes.get(id) : undefined); else next.delete(id); }
     return next;
   });
   const loading = !workspace.status && !workspace.error && !workspace.projects.length;
@@ -248,7 +315,7 @@ export function useProjectArchives(
     }} />
     <StudioToastViewport {...toast} />
     {opened && <SettingsDialog title={t('All projects')} className="om-project-manager-dialog" onClose={() => setOpened(false)} returnFocus={returnFocus.current}>
-      <Tabs value={tab} onValueChange={value => { tracking.reportProjectsClick('manager_tab', { manager_tab: value === 'trash' ? 'trash' : 'projects' }); setTab(value as typeof tab); setSelection(new Set()); setQuery(''); }} className="om-project-manager">
+      <Tabs value={tab} onValueChange={value => { tracking.reportProjectsClick('manager_tab', { manager_tab: value === 'trash' ? 'trash' : 'projects' }); setTab(value as typeof tab); setSelection(new Map()); setQuery(''); }} className="om-project-manager">
         <div className="om-project-manager-toolbar">
           <TabsList aria-label={t('All projects')}><Tab value="projects">{t('Projects')}</Tab><Tab value="trash">{t('Trash')}</Tab></TabsList>
           {tab === 'projects' && <div className="om-settings-actions">
@@ -267,7 +334,7 @@ export function useProjectArchives(
             <div className="om-settings-actions">
               <Checkbox aria-label={t('Select visible projects')} checked={allVisibleSelected} mixed={visibleSelected > 0 && !allVisibleSelected} disabled={locked || !visible.length} onCheckedChange={checked => toggleSelection(visible.map(project => project.id), checked)} />
               <span className="om-muted" aria-live="polite">{t('{count} selected', { count: selected.length })}</span>
-              {selected.length > 0 && <Button variant="ghost" size="sm" disabled={locked} onClick={() => setSelection(new Set())}>{t('Clear project selection')}</Button>}
+              {selected.length > 0 && <Button variant="ghost" size="sm" disabled={locked} onClick={() => setSelection(new Map())}>{t('Clear project selection')}</Button>}
             </div>
             <div className="om-settings-actions">
               {tab === 'projects' ? <>

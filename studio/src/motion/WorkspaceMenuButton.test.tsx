@@ -10,6 +10,7 @@ vi.mock('./useWorkspace', () => ({
   navigateWorkspace: vi.fn(),
   useWorkspace: () => ({
     status: { projectId: 'demo' }, projects: [{ id: 'demo', title: 'Demo' }], busy: false,
+    trashedProjects: [],
     error: '', errorSource: 'connection', clearError: vi.fn(), open: vi.fn(), openSession: vi.fn(),
     startSession: vi.fn(), create: vi.fn(), home: vi.fn(), rename: vi.fn(),
   }),

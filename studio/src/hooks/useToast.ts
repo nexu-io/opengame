@@ -114,10 +114,16 @@ export function useToast() {
     }
   }, [toasts, dismissToast, removeToast]);
 
-  useMountEffect(() => () => {
+  const clearTimers = useCallback(() => {
     for (const timer of timersRef.current.values()) clearTimeout(timer);
     timersRef.current.clear();
-  });
+  }, []);
+  useMountEffect(() => clearTimers);
 
-  return { toasts, showToast, dismissToast };
+  const clearToasts = useCallback(() => {
+    clearTimers();
+    setToasts([]);
+  }, [clearTimers]);
+
+  return { toasts, showToast, dismissToast, clearToasts };
 }
