@@ -17,6 +17,7 @@ export interface SuperAgentHandoffPayload extends TvSuperAgentLaunchOptions {
   executionMode?: SuperAgentExecutionMode;
   permissionMode?: SuperAgentPermissionMode;
   modelId?: string;
+  reasoning?: string;
 }
 
 export type SuperAgentMessage = {
@@ -105,6 +106,7 @@ export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): Super
   if (payload.executionMode) msg.executionMode = payload.executionMode;
   if (payload.permissionMode) msg.permissionMode = payload.permissionMode;
   if (payload.modelId) msg.modelId = payload.modelId;
+  if (payload.reasoning) msg.reasoning = payload.reasoning;
   return msg;
 }
 

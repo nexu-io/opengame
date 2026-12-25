@@ -8,7 +8,15 @@ import { recordAuthReturnExpectation } from './authRecoveryStore';
 
 const workspace = { id: 'first', effectiveWriteAccess: 'read_only' };
 let mockAccount: Record<string, unknown> = { activeWorkspace: workspace };
-const runtimes = [{ status: 'online', agents: [{ models: [{ id: 'test/model', label: 'Model' }] }] }];
+const runtimes = [{
+  status: 'online',
+  agents: [{
+    models: [
+      { id: 'test/model', label: 'Model' },
+      { id: 'anthropic/claude-opus-4.8', label: 'claude-opus-4.8', reasoning: ['low', 'medium', 'high'] },
+    ],
+  }],
+}];
 vi.mock('./useAgentRuntimes', () => ({ useAgentRuntimes: () => ({ data: { runtimes } }) }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: mockAccount }) }));
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ locale: 'en', t: (s: string) => s }) }));
@@ -53,7 +61,11 @@ it('keeps frame controls host-owned on load, history traversal, workspace switch
     };
     report({ type: 'opentv:host-ready' });
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: 'opentv:host-sync', agentModels: [{ id: 'test/model', label: 'Model', provider: 'test' }],
+      type: 'opentv:host-sync',
+      agentModels: [
+        { id: 'test/model', label: 'Model', provider: 'test' },
+        { id: 'anthropic/claude-opus-4.8', label: 'claude-opus-4.8', provider: 'anthropic', reasoning: ['low', 'medium', 'high'] },
+      ],
       defaultAgentModelId: 'test/model', workspaceId: 'first', effectiveWriteAccess: 'read_only',
     }), window.location.origin);
     const message = { type: 'opentv:route', path: featured + forged };

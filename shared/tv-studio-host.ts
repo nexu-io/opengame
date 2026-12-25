@@ -80,6 +80,7 @@ export interface TvHostAgentModelOption {
   id: string;
   label: string;
   provider?: string;
+  reasoning?: readonly string[];
 }
 
 export interface TvHostAgentModelsSync {
@@ -111,6 +112,7 @@ export function bindTvHostSync(
                 id: m.id,
                 label: m.label,
                 ...(m.provider ? { provider: m.provider } : {}),
+                ...(m.reasoning?.length ? { reasoning: [...m.reasoning] } : {}),
               })),
               ...(agentModels.defaultModelId ? { defaultAgentModelId: agentModels.defaultModelId } : {}),
             }
@@ -664,6 +666,7 @@ export type TvSuperAgentLaunchPayload = TvSuperAgentLaunchOptions & {
   executionMode?: TvSuperAgentExecutionMode;
   permissionMode?: TvSuperAgentPermissionMode;
   modelId?: string;
+  reasoning?: string;
 };
 
 export function resolveTvLaunchTurn(launch: TvSuperAgentLaunchPayload, t: (key: string) => string) {
@@ -755,6 +758,9 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   const modelId = typeof payload.modelId === 'string' && payload.modelId.trim()
     ? payload.modelId.trim().slice(0, 128)
     : undefined;
+  const reasoning = typeof payload.reasoning === 'string' && payload.reasoning.trim()
+    ? payload.reasoning.trim().slice(0, 32)
+    : undefined;
   const files = Array.isArray(payload.files)
     ? payload.files.filter(isFileLike)
     : undefined;
@@ -780,6 +786,7 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     ...(executionMode ? { executionMode } : {}),
     ...(permissionMode ? { permissionMode } : {}),
     ...(modelId ? { modelId } : {}),
+    ...(reasoning ? { reasoning } : {}),
   };
 }
 

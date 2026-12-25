@@ -183,6 +183,23 @@ it('hands off interactive intent without client instructions or adaptation metad
   });
 });
 
+it('forwards selected cloud modelId and reasoning effort in Super Agent handoff messages', async () => {
+  const { buildSuperAgentMessage } = await import('../web/src/components/home/superAgentHandoff.ts');
+  assert.deepEqual(
+    buildSuperAgentMessage({
+      prompt: 'Create a 30s cyberpunk trailer',
+      modelId: 'anthropic/claude-opus-4.8',
+      reasoning: 'high',
+    }),
+    {
+      type: 'opentv:super-agent',
+      prompt: 'Create a 30s cyberpunk trailer',
+      modelId: 'anthropic/claude-opus-4.8',
+      reasoning: 'high',
+    },
+  );
+});
+
 describe('Home composer model mentions and cloud handoff prompt composition', () => {
   it('strips only a trailing @ trigger when selecting a model chip without injecting raw @model tokens', () => {
     assert.equal(stripTrailingMentionTrigger(''), '');

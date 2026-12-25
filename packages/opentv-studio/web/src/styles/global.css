@@ -2109,6 +2109,11 @@ button.otv-recent-project:disabled {
   border-radius: var(--otv-radius-pill);
 }
 
+.otv-composer-settings .otv-picker-trigger[data-cloud] {
+  max-width: min(100%, 240px);
+  background: var(--otv-inset);
+}
+
 .otv-composer-settings .otv-select-trigger {
   max-width: min(100%, 260px);
   border-radius: var(--otv-radius-pill);

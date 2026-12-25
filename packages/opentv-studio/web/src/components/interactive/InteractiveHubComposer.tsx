@@ -3,16 +3,14 @@ import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
 import RiAddLine from 'open-design-ui/icons/add-line';
-import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
 import RiAttachment2 from 'open-design-ui/icons/attachment-2';
-import RiBrainLine from 'open-design-ui/icons/brain-line';
-import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiShieldCheckLine from 'open-design-ui/icons/shield-check-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { defaultAgentId } from '@shared/agent-selection';
+import { matchSupportedReasoning } from '@shared/agent-utils';
 import type { AgentPermissionMode } from '@shared/agent-types';
 import type { StoryAspectRatio } from '@shared/interactive-types';
 import { cloudScope, isCloud } from '@/api/cloud';
@@ -35,6 +33,7 @@ import { launchCloudPrompt } from '../home/cloudLaunch';
 import { RatioPicker } from './ScriptImportDialog';
 
 const modelKey = 'opentv.cloud.agentModelId';
+const reasoningKey = 'opentv.cloud.agentReasoning';
 const fileId = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
 
 export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImport }: {
@@ -84,7 +83,13 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
   const [cloudModel, setCloudModel] = useState(() => {
     try { return preferences.get(modelKey); } catch { return null; }
   });
+  const [cloudReasoning, setCloudReasoning] = useState(() => {
+    try { return preferences.get(reasoningKey); } catch { return null; }
+  });
   const effectiveCloudModel = models.find(m => m.id === cloudModel) ?? models.find(m => m.id === defaultModel) ?? models[0];
+  const effectiveCloudReasoning = effectiveCloudModel
+    ? matchSupportedReasoning(effectiveCloudModel.reasoning, cloudReasoning ?? undefined) ?? undefined
+    : undefined;
   const selected = useAppStore(s => s.lastAgentSelection ?? s.userSettings.defaultAgent);
   const agentId = defaultAgentId(selected?.agentId);
   const { selectedModelId, canUseModel } = useAgentTextModels(agentId, selected?.modelId, undefined, 'session');
@@ -140,7 +145,7 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
       if (isCloud()) {
         await launchCloudPrompt({
           ...common, prompt: content, files, aspectRatioSource: ratio ? 'explicit' : 'default',
-          modelId: effectiveCloudModel?.id, navigate, createProject, setCreating, onSuccess: clear,
+          modelId: effectiveCloudModel?.id, reasoning: effectiveCloudReasoning, navigate, createProject, setCreating, onSuccess: clear,
           onError: message => pushToast(message, 'error'), fallbackError: hub.operationFailed,
         });
         return;
@@ -228,23 +233,27 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
                 <DropdownItem icon={<RiFileTextLine />} onClick={onImport}>{hub.importDirect}</DropdownItem>
               </DropdownContent>
             </Dropdown>
-            {isCloud() && effectiveCloudModel && <Dropdown>
-              <DropdownTrigger render={<Button variant="plain" type="button" className="otv-mode-status-chip"
-                disabled={disabled} aria-label={hub.model + ' · ' + effectiveCloudModel.label} style={{ maxWidth: 180 }}>
-                <RiBrainLine size={12} /><span className="otv-truncate">{effectiveCloudModel.label}</span><RiArrowDownSLine size={12} />
-              </Button>} />
-              <DropdownContent container={portal} placement="bottom-start" positionerClassName="otv-od-positioner"
-                style={{ maxHeight: 280, overflowY: 'auto' }}>
-                {models.map(model => <DropdownItem key={model.id} data-selected={model.id === effectiveCloudModel.id || undefined}
-                  onClick={() => {
-                    setCloudModel(model.id);
-                    try { preferences.set(modelKey, model.id); } catch { /* Keep the session selection. */ }
-                  }}>
-                  <span className="otv-truncate">{model.label}</span>
-                  {model.id === effectiveCloudModel.id && <RiCheckLine size={13} />}
-                </DropdownItem>)}
-              </DropdownContent>
-            </Dropdown>}
+            {isCloud() && effectiveCloudModel && (
+              <AgentModelPicker
+                cloudMode
+                agentId="cloud"
+                modelId={effectiveCloudModel.id}
+                reasoning={effectiveCloudReasoning}
+                side="bottom"
+                align="start"
+                disabled={disabled}
+                isZh={zh}
+                testId="interactive-cloud-model-picker"
+                onSelect={next => {
+                  setCloudModel(next.modelId);
+                  setCloudReasoning(next.reasoning ?? null);
+                  try {
+                    preferences.set(modelKey, next.modelId);
+                    preferences.set(reasoningKey, next.reasoning ?? '');
+                  } catch { /* Keep the session selection. */ }
+                }}
+              />
+            )}
             {!isCloud() && <AgentModelPicker agentId={agentId} modelId={selectedModelId || 'default'} reasoning={selected?.reasoning}
               side="bottom" align="start" disabled={disabled} isZh={zh}
               onOpen={() => void useAppStore.getState().refreshAgents()}

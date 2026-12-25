@@ -10,12 +10,10 @@ import agentPanelCss from '../agent/agent-panel.css?inline';
 import { appendCloudMentionContext, launchCloudPrompt, stripTrailingMentionTrigger } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
-import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
 import RiAtLine from 'open-design-ui/icons/at-line';
 import RiAttachment2 from 'open-design-ui/icons/attachment-2';
 import RiBrainLine from 'open-design-ui/icons/brain-line';
-import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCompass3Line from 'open-design-ui/icons/compass-3-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
@@ -35,7 +33,7 @@ import { PortalContainer } from '../../productRoot';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { useLocation, useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
-import { getAgentModelItems } from '@shared/agent-utils';
+import { getAgentModelItems, matchSupportedReasoning } from '@shared/agent-utils';
 import {
   HOME_IMPORT_ACCEPT,
   PROJECT_IMPORT_ACCEPT,
@@ -136,6 +134,13 @@ export function HomeView() {
       return '';
     }
   });
+  const [cloudSelectedReasoning, setCloudSelectedReasoning] = useState<string>(() => {
+    try {
+      return drafts.get('opentv.cloud.agentReasoning') ?? '';
+    } catch {
+      return '';
+    }
+  });
   const effectiveCloudModel = useMemo(() => {
     if (!cloudAgentModels.length) return null;
     return (
@@ -144,14 +149,20 @@ export function HomeView() {
       ?? cloudAgentModels[0]
     );
   }, [cloudAgentModels, cloudSelectedModelId, cloudDefaultAgentModelId]);
-  const handleSelectCloudModel = useCallback((modelId: string) => {
-    setCloudSelectedModelId(modelId);
+  const effectiveCloudReasoning = useMemo(() => {
+    if (!effectiveCloudModel) return undefined;
+    return matchSupportedReasoning(effectiveCloudModel.reasoning, cloudSelectedReasoning || undefined) ?? undefined;
+  }, [effectiveCloudModel, cloudSelectedReasoning]);
+  const handleSelectCloudModel = useCallback((next: { agentId: string; modelId: string; reasoning?: string }) => {
+    setCloudSelectedModelId(next.modelId);
+    setCloudSelectedReasoning(next.reasoning ?? '');
     try {
-      drafts.set('opentv.cloud.agentModelId', modelId);
+      drafts.set('opentv.cloud.agentModelId', next.modelId);
+      drafts.set('opentv.cloud.agentReasoning', next.reasoning ?? '');
     } catch {
       // ignore storage quota errors
     }
-    trackUiClick('home_composer', 'open_agent_picker', { model_id: modelId });
+    trackUiClick('home_composer', 'open_agent_picker', { model_id: next.modelId });
   }, [drafts]);
   const location = useLocation();
   const accountScope = agentDraftScope(accountStatus);
@@ -742,6 +753,7 @@ export function HomeView() {
         executionMode,
         permissionMode,
         ...(effectiveCloudModel ? { modelId: effectiveCloudModel.id } : {}),
+        ...(effectiveCloudReasoning ? { reasoning: effectiveCloudReasoning } : {}),
         createProject,
         navigate,
         setCreating,
@@ -1301,47 +1313,20 @@ export function HomeView() {
                   }} onSelect={handlePickerSelect}
                 />}
                 {isCloud() && effectiveCloudModel && (
-                  <Dropdown>
-                    <DropdownTrigger
-                      render={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="otv-mode-status-chip"
-                          disabled={busy}
-                          data-testid="home-cloud-model-picker"
-                          title={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
-                          aria-label={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
-                          style={{ maxWidth: 180 }}
-                        >
-                          <RiBrainLine size={12} aria-hidden="true" />
-                          <span className="otv-truncate">{effectiveCloudModel.label}</span>
-                          <RiArrowDownSLine size={12} aria-hidden="true" />
-                        </Button>
-                      }
-                    />
-                    <DropdownContent
-                      container={portalContainer}
-                      placement="bottom-start"
-                      positionerClassName="otv-od-positioner"
-                      style={{ maxHeight: 280, overflowY: 'auto', minWidth: 200 }}
-                    >
-                      {cloudAgentModels.map((model) => {
-                        const isSelected = model.id === effectiveCloudModel.id;
-                        return (
-                          <DropdownItem
-                            key={model.id}
-                            onClick={() => handleSelectCloudModel(model.id)}
-                            data-selected={isSelected || undefined}
-                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
-                          >
-                            <span className="otv-truncate">{model.label}</span>
-                            {isSelected && <RiCheckLine size={13} aria-hidden="true" />}
-                          </DropdownItem>
-                        );
-                      })}
-                    </DropdownContent>
-                  </Dropdown>
+                  <AgentModelPicker
+                    cloudMode
+                    agentId="cloud"
+                    modelId={effectiveCloudModel.id}
+                    reasoning={effectiveCloudReasoning}
+                    side="bottom"
+                    align="start"
+                    disabled={busy}
+                    isZh={isZh}
+                    testId="home-cloud-model-picker"
+                    trackingArea="home_composer"
+                    onOpen={closePopovers}
+                    onSelect={handleSelectCloudModel}
+                  />
                 )}
               </div>
 

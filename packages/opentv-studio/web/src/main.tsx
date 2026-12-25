@@ -140,17 +140,27 @@ function startApp() {
         });
       }
       if (Array.isArray(data.agentModels)) {
-        const parsedModels: Array<{ id: string; label: string; provider?: string }> = [];
+        const parsedModels: Array<{ id: string; label: string; provider?: string; reasoning?: string[] }> = [];
         const seen = new Set<string>();
         for (const item of data.agentModels) {
           if (!item || typeof item !== 'object') continue;
-          const rec = item as { id?: unknown; label?: unknown; provider?: unknown };
+          const rec = item as { id?: unknown; label?: unknown; provider?: unknown; reasoning?: unknown };
           const id = typeof rec.id === 'string' ? rec.id.trim() : '';
           if (!id || seen.has(id)) continue;
           seen.add(id);
           const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : id;
           const provider = typeof rec.provider === 'string' && rec.provider.trim() ? rec.provider.trim() : undefined;
-          parsedModels.push({ id, label, ...(provider ? { provider } : {}) });
+          const reasoning = Array.isArray(rec.reasoning)
+            ? rec.reasoning
+                .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+                .map((r) => r.trim())
+            : undefined;
+          parsedModels.push({
+            id,
+            label,
+            ...(provider ? { provider } : {}),
+            ...(reasoning?.length ? { reasoning } : {}),
+          });
         }
         const defaultId =
           typeof data.defaultAgentModelId === 'string' && data.defaultAgentModelId.trim()

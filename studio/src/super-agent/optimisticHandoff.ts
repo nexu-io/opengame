@@ -93,6 +93,7 @@ export function buildAutoSendTurnPayload(params: {
     : Boolean(hidden);
   const effectiveSelection = payload.agentSelection ?? selection;
   const effectiveTurnModel = payload.modelId?.trim() || (payload.agentSelection ? payload.agentSelection.model : turnModel);
+  const effectiveTurnReasoning = payload.reasoning?.trim() || effectiveSelection.reasoning;
   const handoffTrack: SuperAgentInteractionTrack =
     reuse || existingChatId || payload.initialArtifact || handoffAttachments.length > 0 || requiresDirect
       ? 'direct'
@@ -116,7 +117,7 @@ export function buildAutoSendTurnPayload(params: {
       ...(effectiveSelection.runtimeId ? { runtimeId: effectiveSelection.runtimeId } : {}),
       engine: effectiveSelection.engine,
       model: effectiveTurnModel,
-      reasoning: effectiveSelection.reasoning,
+      reasoning: effectiveTurnReasoning,
       permissionMode,
     }),
     attachments: handoffAttachments,

@@ -828,6 +828,13 @@
   overscroll-behavior: contain;
 }
 
+.otv-picker-section-label {
+  padding: var(--od-space-6) var(--od-space-8) var(--od-space-2);
+  color: var(--otv-text-3);
+  font-size: var(--od-text-xs);
+  font-weight: 600;
+}
+
 .otv-picker-cap-note {
   display: flex;
   align-items: flex-start;

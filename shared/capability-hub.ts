@@ -261,6 +261,8 @@ export type SuperAgentHandoffPayload = {
   permissionMode?: 'on-request' | 'auto';
   /** Optional per-handoff cloud Agent LLM model override chosen in a Studio home composer (OPEND-8768). */
   modelId?: string;
+  /** Optional per-handoff reasoning effort override chosen alongside `modelId`. */
+  reasoning?: string;
   title?: string;
   autoSend?: boolean;
   /** Caller-owned idempotency key for deduplicating new-chat sends and manual retries. */
