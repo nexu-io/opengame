@@ -1,3 +1,4 @@
+import { requireIndependentReviewer } from './reviewer-accounts.ts';
 import { sha256Canonical } from '../../../shared/idempotency-key.ts';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { HtmlBundleOptimizationSummary } from '../../../shared/html-bundle-treeshake.ts';
@@ -777,17 +778,13 @@ export class HtmlCommunityService {
     reason?: string | null; editorialRank?: number | null; providedToken?: string;
   }): Promise<{ submission: HtmlCommunityItem }> {
     this.assertAdminToken(input.providedToken);
-    // Commit the decision and its audit entry together.
     return this.store.withUserLock(input.actorId, async store => {
       const existing = await store.getSubmission(input.itemId);
       if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
-      if (existing.authorId === input.actorId) {
-        throw new HtmlCommunityError(403, 'SELF_REVIEW', 'Another reviewer must review this publication.');
-      }
+      requireIndependentReviewer(existing, input.actorId);
       const now = Date.now();
       const updated: HtmlCommunityItem = {
-        ...existing,
-        moderationStatus: input.decision,
+        ...existing, moderationStatus: input.decision,
         moderationReason: input.reason?.trim().slice(0, 500) || null,
         reviewedAt: now,
         editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
