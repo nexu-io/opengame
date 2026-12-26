@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../../utils/motionLane';
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
@@ -91,6 +92,7 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
   const [rating, setRating] = useState<number | null>(null);
   const [followUp, setFollowUp] = useState<FollowUpQuestion>(FAILURE_FOLLOW_UP);
   const [comment, setComment] = useState("");
+  useUnsentDraft(Boolean(request && step === "comment" && comment.trim()));
   /** Explanation of the chip under the pointer, shown on the reserved line. */
   const [hint, setHint] = useState<string | null>(null);
   const [exiting, setExiting] = useState(false);

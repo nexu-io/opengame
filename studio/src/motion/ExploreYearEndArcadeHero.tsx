@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { createPortal } from 'react-dom';
 import {
@@ -466,6 +467,7 @@ export function ExploreYearEndArcadeHero({
       ? pending?.instruction ?? '' : '';
   });
   const [ideasOpen, setIdeasOpen] = useState(false);
+  useUnsentDraft(Boolean(promptValue.trim()));
   const [emptyNudge, setEmptyNudge] = useState(false);
   const [heroPromptScrolledOut, setHeroPromptScrolledOut] = useState(false);
   const [dockDismissed, setDockDismissed] = useState(() => readFloatingPromptDismissed());

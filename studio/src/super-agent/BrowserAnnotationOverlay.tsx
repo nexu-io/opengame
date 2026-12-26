@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -186,6 +187,7 @@ export function BrowserAnnotationOverlay({
   const [strokes, setStrokes] = useState<StrokeItem[]>([]);
   const [activeStroke, setActiveStroke] = useState<StrokeItem | null>(null);
   const [comment, setComment] = useState('');
+  useUnsentDraft(Boolean(comment.trim()));
   const [submission, setSubmission] = useState<'attach' | 'send' | null>(null);
   const submitting = submission !== null;
   const [layoutTick, setLayoutTick] = useState(0);

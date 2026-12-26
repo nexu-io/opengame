@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 // The hero row of the remix panel: the look's own hero, two ready-made ones, an upload, and "draw one
 // with AI". Ready-made and uploaded heroes swap in at once without an account. Drawing uses the account's
 // image models (motion/game/heroDrawing.ts) and the same account rules as media generation: when sign-in
@@ -44,6 +45,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   const [uploadFailed, setUploadFailed] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
+  useUnsentDraft(Boolean(aiOpen && prompt.trim()));
   const [drawing, setDrawing] = useState<'idle' | 'checking' | 'busy'>('idle');
   const [failure, setFailure] = useState<Failure | null>(null);
   const [justDrawn, setJustDrawn] = useState(false);

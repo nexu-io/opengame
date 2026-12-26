@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
@@ -52,6 +53,9 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
   const reason = props.home ? undefined : props.reason;
   const onOpenSkill = props.home ? undefined : props.onOpenSkill;
   const expanded = props.home || (props.visible && props.expanded);
+  useUnsentDraft(Boolean(expanded && (importing || (mode === 'describe'
+    ? description.trim() && description !== query
+    : mode === 'reference' && (referenceNotes.trim() || (source === 'local' ? localVideo : reference.trim()))))));
   const recommendedSkills = useMemo(
     () => (reason === 'no_results' && query.trim() && onOpenSkill ? matchingSkillsForQuery(query, t, 3) : []),
     [reason, query, onOpenSkill, t],

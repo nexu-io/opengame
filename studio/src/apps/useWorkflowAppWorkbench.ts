@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import {
@@ -131,6 +132,16 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     () => apps.find((item) => item.slug === activeSlug) ?? BUILTIN_WORKFLOW_APPS[0],
     [apps, activeSlug],
   );
+  const [sentScripts, setSentScripts] = useState(new Map<string, DraftScriptItem>());
+  const [sentNote, setSentNote] = useState('');
+  const [sentForm, setSentForm] = useState<{ title: string; values: Record<string, string> }>();
+  const unsentScript = drafts.some(draft => {
+    const sent = sentScripts.get(draft.id);
+    return (draft.script.trim() || draft.title.trim()) && (sent?.script !== draft.script || sent.title !== draft.title);
+  });
+  useUnsentDraft(activeApp.uiMode === 'schema_form'
+    ? schemaFormDirtyRef.current && (sentForm?.title !== formTitle || sentForm.values !== formValues)
+    : Boolean(unsentScript || castAdjustNote.trim() || (adaptationNote.trim() && adaptationNote !== sentNote)));
   const activeDraft = useMemo(
     () => drafts.find((item) => item.id === activeDraftId) ?? drafts[0] ?? null,
     [drafts, activeDraftId],
@@ -520,6 +531,12 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         },
         dramaDraftSessionOwner,
       );
+      setSentScripts(previous => {
+        const next = new Map(previous);
+        for (const draft of selectedDrafts) next.set(draft.id, draft);
+        return next;
+      });
+      setSentNote(adaptationNote);
       applyRunChanges(res.runs, 'insert');
       setQueueOpen(true);
       if (!stageOpen) setSelectedRunId(res.runs[0]?.runId ?? null);
@@ -552,6 +569,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         },
         schemaFormSessionOwner,
       );
+      setSentForm({ title: formTitle, values: formValues });
       applyRunChanges(res.runs, 'insert');
       setSelectedRunId(res.runs[0]?.runId ?? null);
       notify(t('Queued cloud run {runId}. Safe to close this page.', { runId: res.runs[0]?.runId ?? '' }));

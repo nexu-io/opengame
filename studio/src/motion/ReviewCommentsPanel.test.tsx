@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -330,4 +331,20 @@ it('keeps written feedback when switching a whole-video draft to the drawing too
   expect(document.querySelector('textarea')).toBeNull();
   await act(async () => useReviewPresentationStore.getState().compose({ x: 0.5, y: 0.5 }));
   expect(document.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Keep this overall feedback');
+});
+
+it('guards unsent review text in a Motion lane until save, cancellation or project change', async () => {
+  installMotionLane();
+  const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  await render();
+  for (const action of ['Save comment', 'Cancel', 'Switch project']) {
+    await chooseReviewAction('Comment here');
+    await type('Review this frame');
+    expect(canLeave()).toBe(false);
+    if (action === 'Switch project') {
+      state.projectId = 'another-project';
+      await render();
+    } else await click(action);
+    expect(canLeave()).toBe(true);
+  }
 });

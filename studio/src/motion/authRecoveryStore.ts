@@ -85,20 +85,27 @@ export function hadAuthenticatedSession(): boolean {
   }
 }
 
-export function readPersistedStudioDrafts<T = Record<string, unknown>>(): Record<string, T> {
+// Mutations must preserve every other scene's wire representation. Hydrating
+// their clean markers before a write would serialize duplicate reference arrays.
+function readStoredScenes(): Record<string, Record<string, unknown>> {
   if (typeof window === 'undefined') return {};
   try {
     const raw = studioSessionStorage()?.getItem(STUDIO_DRAFTS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    for (const draft of Object.values(parsed)) {
-      if (draft?.cleanInput === true) draft.cleanInput = { prompt: draft.prompt, references: draft.references };
-    }
-    return parsed as Record<string, T>;
+    return parsed as Record<string, Record<string, unknown>>;
   } catch {
     return {};
   }
+}
+
+export function readPersistedStudioDrafts<T = Record<string, unknown>>(): Record<string, T> {
+  const scenes = readStoredScenes();
+  for (const draft of Object.values(scenes)) {
+    if (draft?.cleanInput === true) draft.cleanInput = { prompt: draft.prompt, references: draft.references };
+  }
+  return scenes as Record<string, T>;
 }
 
 function hasMeaningfulStudioDraft(draft: unknown): boolean {
@@ -125,7 +132,7 @@ function hasMeaningfulStudioDraft(draft: unknown): boolean {
 export function savePersistedStudioDraft(key: string, draft: unknown): void {
   if (typeof window === 'undefined' || !key) return;
   try {
-    const current = readPersistedStudioDrafts<Record<string, unknown>>();
+    const current = readStoredScenes();
     if (!hasMeaningfulStudioDraft(draft)) {
       if (!(key in current)) return;
       delete current[key];
@@ -165,7 +172,7 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
 export function clearPersistedStudioDraft(key: string): void {
   if (typeof window === 'undefined' || !key) return;
   try {
-    const current = readPersistedStudioDrafts<Record<string, unknown>>();
+    const current = readStoredScenes();
     if (!(key in current)) return;
     delete current[key];
     if (Object.keys(current).length === 0) {

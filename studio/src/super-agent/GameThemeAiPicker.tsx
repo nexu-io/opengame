@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 // "Draw a theme with AI" in the theme row of the remix panel. The player describes a theme in one sentence;
 // the account's image models draw every picture the template swaps for a theme (motion/game/themeDrawing.ts),
@@ -42,6 +43,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
   const parts = template.themeAi?.parts ?? [];
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
+  useUnsentDraft(Boolean(open && prompt.trim()));
   const [drawing, setDrawing] = useState<'idle' | 'checking' | 'busy'>('idle');
   const [progress, setProgress] = useState<ThemeProgress | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);

@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../../utils/motionLane';
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { useState, useCallback, useMemo, useRef } from "react";
@@ -49,6 +50,7 @@ export function EditPopover({ rangeStart, rangeEnd, anchorX, anchorY, onClose, i
   // Persist the typed prompt per range so Escape/outside-click doesn't destroy it.
   const storageKey = draftKey(start, end);
   const [prompt, setPromptState] = useState(() => initialPrompt || readDraft(storageKey));
+  useUnsentDraft(Boolean(prompt.trim()));
   const setPrompt = (value: string) => {
     setPromptState(value);
     writeDraft(storageKey, value);

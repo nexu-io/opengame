@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { resolveLiveMediaStudioId } from './chatStudioId';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
@@ -2498,6 +2499,7 @@ export function ExecutionTimeline({
   const { t, locale } = useI18n();
   const [localTurnFeedback, setLocalTurnFeedback] = useState<Record<string, SuperAgentTurnFeedback | null>>({});
   const [openFeedback, setOpenFeedback] = useState<OpenTurnFeedbackState | null>(null);
+  useUnsentDraft(Boolean(openFeedback?.note.trim()));
   const feedbackSeqRef = useRef<Record<string, number>>({});
 
   useEffect(() => {

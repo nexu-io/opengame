@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
@@ -8,12 +9,15 @@ import { useNativeCaptionWrite } from './useNativeCaptionWrite';
 export function ManualTextPanel({ kind = 'text', allowSubtitleImport = false }: { kind?: 'text' | 'caption'; allowSubtitleImport?: boolean }) {
   const { t } = useI18n(), shell = useStudioShellContext(), { write, disabled } = useNativeCaptionWrite();
   const [text, setText] = useState(''), [duration, setDuration] = useState(3);
+  const [inserted, setInserted] = useState('');
+  useUnsentDraft(Boolean(text.trim() && text !== inserted));
   const input = useRef<HTMLTextAreaElement>(null), subtitleInput = useRef<HTMLInputElement>(null);
   const add = async () => {
     const content = text.trim() || t('Default text');
     const lines = kind === 'caption' ? content.split(/\n+/).filter(Boolean) : [content];
     const ok = await write({ command: 'caption_add', textKind: kind, timelineStart: usePlayerStore.getState().currentTime,
       segments: lines.map((text, index) => ({ id: `cue-${index + 1}`, text, start: index * duration, end: (index + 1) * duration })) });
+    if (ok) setInserted(text);
     if (ok && kind === 'caption') setText(current => current === text ? '' : current);
   };
   const importSubtitles = async (file: File) => {

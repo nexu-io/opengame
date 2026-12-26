@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { artifactKindFromContentType } from './artifactContentType';
 import { SessionActionsInViewer } from '../contexts/SessionActions';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
@@ -3751,6 +3752,7 @@ export function SuperAgentWorkspace({
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackRating, setFeedbackRating] = useState<'positive' | 'negative' | 'note'>('note');
   const [feedbackNote, setFeedbackNote] = useState('');
+  useUnsentDraft(Boolean(feedbackOpen && feedbackNote.trim()));
   const [feedbackIncludeLogs, setFeedbackIncludeLogs] = useState(true);
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
 

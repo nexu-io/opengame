@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
@@ -60,6 +61,7 @@ export function FeedbackPopover({
   const contactId = useId();
 
   const trimmedMessage = message.trim();
+  useUnsentDraft(Boolean(open && view === 'form' && (trimmedMessage || sourceOther.trim() || contact.trim())));
   const canSubmit = trimmedMessage.length > 0 && !submitting;
 
   const resetForm = () => {

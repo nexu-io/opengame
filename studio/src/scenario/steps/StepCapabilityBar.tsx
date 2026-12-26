@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -143,6 +144,7 @@ export function StepCapabilityBar({
 
   useEffect(() => {
     setQuickOpen(false);
+    setSubmitted(undefined);
     setModality(defaultModality);
     setRefIds([]);
     setPromptTouched(false);
@@ -201,6 +203,9 @@ export function StepCapabilityBar({
   );
   const activeRefIds = useMemo(() => refItems.map(item => item.id), [refItems]);
 
+  const [submitted, setSubmitted] = useState<{ prompt: string; refs: string[] }>();
+  useUnsentDraft(Boolean(active && quickOpen && (quickPrompt !== submitted?.prompt || refIds !== submitted.refs)
+    && (activeRefIds.length || (promptTouched && quickPrompt.trim() && quickPrompt !== fallbackPrompt))));
   const pendingJobs = countStepPendingJobs(state);
   const noProvider = (catalog !== undefined && availableModels.length === 0) || providerUnavailable;
 
@@ -286,6 +291,7 @@ export function StepCapabilityBar({
         prompt: trimmed,
         ...(modality !== 'audio' && activeRefIds.length ? { referencePoolItemIds: activeRefIds } : {}),
       });
+      setSubmitted({ prompt: quickPrompt, refs: refIds });
       toast.showToast(
         t('Generation started. New outputs will appear in Assets.'),
         'info',

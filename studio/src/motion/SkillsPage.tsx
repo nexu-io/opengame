@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -94,6 +95,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
   const briefInput = useRef<HTMLTextAreaElement>(null);
   const studioDefaults = useMemo<SkillParameters>(() => studioSkillDefaults(studio?.id), [studio]);
   const [parameters, setParameters] = useState<SkillParameters>(studioDefaults), [manualCopy, setManualCopy] = useState<{ text: string; surface: 'instruction' | 'command' } | null>(null);
+  useUnsentDraft(Boolean(skillId && (parameters.reference || (parameters.subject.trim() && parameters.subject !== studioDefaults.subject) || (parameters.style.trim() && parameters.style !== studioDefaults.style))));
   // Same install guide as template instructions; cloud web points at /install.md, local falls back to the repository guide.
   const [cloudMcp, setCloudMcp] = useState(() => getCachedCloudDisklessMode());
   const [installUrl, setInstallUrl] = useState(() => (

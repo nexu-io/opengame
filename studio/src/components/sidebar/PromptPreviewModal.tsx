@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../../utils/motionLane';
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
@@ -15,6 +16,7 @@ export function PromptPreviewModal({
 }) {
   const { t } = useI18n();
   const [value, setValue] = useState(prompt);
+  useUnsentDraft(Boolean(value.trim() && value !== prompt));
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [entered, setEntered] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);

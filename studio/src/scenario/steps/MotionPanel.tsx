@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../../utils/motionLane';
 import { appendScenarioCreativeContext } from '../../../../shared/scenario-prompts';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
@@ -138,6 +139,7 @@ export function MotionPanel({
   }, [linkProjectId, workspaceProjects]);
 
   const linkedMotionProjectId = state.links.motionProjectId ?? null;
+  useUnsentDraft(Boolean(!linkedMotionProjectId && (requirements.trim() || (title.trim() && title !== defaultTitle))));
   const linkedProjectLabel = useMemo(() => {
     if (!linkedMotionProjectId) return null;
     const ws = workspaceProjects.find(p => p.id === linkedMotionProjectId);

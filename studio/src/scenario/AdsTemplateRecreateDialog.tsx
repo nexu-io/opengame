@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -231,6 +232,7 @@ export function AdsTemplateRecreateDialog({
 
   const targetScenarioId: ScenarioId = template.scenarioId ?? 'black-friday';
   const promptWasEdited = promptText !== defaultPrompt;
+  useUnsentDraft(Boolean(productPhoto || (promptWasEdited && promptText.trim())));
   const styleOnlyPayload: RecreateSinglePayload = {
     template: {
       ...template,

@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { lazy, Suspense, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
@@ -100,6 +101,7 @@ export function AdsHeroComposer({
   onSubmit,
 }: AdsHeroComposerProps) {
   const { t } = useI18n();
+  useUnsentDraft(Boolean(active && (heroUrl.trim() || heroPhoto)));
 
   return (
     <div className="om-sume-composer om-sume-composer--kit">

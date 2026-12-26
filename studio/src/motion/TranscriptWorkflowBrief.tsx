@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { subtitleLanguages } from '../../../shared/subtitle-languages';
 import { useEffect, useRef, useState } from 'react';
 import type { TranscriptDocument } from '../../../shared/transcript';
@@ -20,6 +21,7 @@ export function TranscriptWorkflowBrief({ projectId, sourcePaths, transcript }: 
   const [links, setLinks] = useState(''), [otherPlatforms, setOtherPlatforms] = useState(''), [otherLanguages, setOtherLanguages] = useState(''), [notes, setNotes] = useState('');
   const [goal, setGoal] = useState<'highlights' | 'adapt'>('highlights'), [busy, setBusy] = useState(false), [manual, setManual] = useState('');
   const [more, setMore] = useState(false);
+  useUnsentDraft(Boolean(notes.trim() || links.trim() || otherPlatforms.trim() || otherLanguages.trim()));
   const alive = useRef(true), lock = useRef(false);
   const sourceIdentity = JSON.stringify(sourcePaths);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);

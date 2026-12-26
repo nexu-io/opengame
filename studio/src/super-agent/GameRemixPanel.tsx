@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 // The remix side panel beside a game: pick a prebuilt look, drag numbers, drop in a hero picture,
 // make it mine, then hand the copy to the Agent. See motion/game/gameSkins.ts for what the service does not store yet.
 import { useMemo, useState, type ReactNode } from 'react';
@@ -313,13 +314,18 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
   ) : null;
   const summary = selectionSummary(template, effective, t, remix.aiThemes, gameId);
   const [subject, setSubject] = useState('');
+  const [sentSubject, setSentSubject] = useState('');
+  useUnsentDraft(Boolean(subject.trim() && subject !== sentSubject));
   const suggestions = useMemo(() => remixSuggestions(template?.id ?? game?.remixOf), [game?.remixOf, template?.id]);
 
   const send = (prompt: string, kind: GameAgentEdit['kind']) => {
     if (!props.onSendPrompt) return;
     startAgentEdit(gameId, { prompt, kind });
     // A request that never left gives the panel back instead of waiting on a turn that does not exist.
-    void Promise.resolve(props.onSendPrompt(prompt)).then(sent => { if (sent === false) clearAgentEdit(gameId); }, () => clearAgentEdit(gameId));
+    void Promise.resolve(props.onSendPrompt(prompt)).then(sent => {
+      if (sent === false) clearAgentEdit(gameId);
+      else if (kind === 'swap') setSentSubject(subject);
+    }, () => clearAgentEdit(gameId));
   };
   // A trial has no conversation yet: drawing first keeps it as the player's copy, then asks that copy's Agent.
   const ask = (prompt: string) => (mode === 'trial' ? props.onMakeMine?.(prompt) : send(prompt, 'draw'));

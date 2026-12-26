@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { reviewCommentsPrompt, type ReviewAnchor, type ReviewComment } from '../../../shared/review-comments';
@@ -53,6 +54,7 @@ function ProjectReviewComments() {
   const [manualCopy, setManualCopy] = useState('');
   const [locating, setLocating] = useState<ReviewComment | null>(null);
   const markup = useReviewMarkupStore(state => state.draft?.projectId === projectId ? state.draft : null);
+  useUnsentDraft(Boolean(text.trim() || markup?.label.trim() || markup?.annotation.marks.length || markup?.inProgress));
   const currentComposition = useRef(activeCompPath); currentComposition.current = activeCompPath;
   const alive = useRef(true), editor = useRef<HTMLTextAreaElement>(null), copyFallback = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { alive.current = true; useReviewMarkupStore.getState().reset(); return () => { alive.current = false; useReviewMarkupStore.getState().reset(); useReviewPresentationStore.setState({ drafting: false, busy: false, count: 0, intent: null, mode: null, composerOpen: false, placement: null, frame: null }); }; }, []);

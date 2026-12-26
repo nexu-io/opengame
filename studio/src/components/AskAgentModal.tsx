@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../i18n/I18n";
@@ -47,6 +48,7 @@ export function AskAgentModal({
   const { t } = useI18n();
   const embeddedInSuperAgent = Boolean(getSuperAgentMotionEmbedConfig());
   const [value, setValue] = useState("");
+  useUnsentDraft(Boolean(value.trim()));
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const modalPositionStyle = getAgentModalPositionStyle(anchorPoint);
