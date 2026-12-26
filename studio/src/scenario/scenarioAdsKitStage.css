@@ -14,10 +14,10 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  font-size: clamp(32px, 3.6vw, 46px);
-  font-weight: 650;
-  line-height: 1.14;
-  letter-spacing: -0.034em;
+  font-size: var(--motion-creation-home-title-size);
+  font-weight: var(--motion-weight-semibold);
+  line-height: 1.18;
+  letter-spacing: -0.025em;
   color: var(--motion-strong);
 }
 
@@ -42,7 +42,8 @@
 /* Seamless Borderless Tonal-Surface Composer */
 .om-sume-composer {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
   width: 100%;
   max-width: 780px;
 }
@@ -52,6 +53,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  flex: 0 0 auto;
   gap: 10px;
   width: 100%;
   min-width: 0;
@@ -331,6 +333,15 @@
   background: color-mix(in srgb, var(--motion-strong) 5.5%, transparent);
 }
 
+.om-sume-ghost-select-meta {
+  margin-left: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--motion-accent);
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .om-sume-select-caret {
   opacity: 0.6;
 }
@@ -360,6 +371,24 @@
 
 .om-sume-select-menu--rich {
   min-width: 268px;
+}
+
+.om-sume-select-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.om-sume-select-group + .om-sume-select-group {
+  margin-top: 8px;
+}
+
+.om-sume-select-group-label {
+  padding: 4px 10px 3px !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--motion-strong) 42%, transparent) !important;
 }
 
 .om-sume-select-item {
@@ -438,6 +467,29 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-sume-composer-actions .om-sa-model-trigger[data-compact],
+.om-sume-composer-actions .om-sa-model-trigger[data-compact] {
+  height: 34px;
+  min-height: 34px;
+  padding-inline: 11px;
+  gap: 6px;
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 82%, transparent);
+}
+
+.om-sume-composer-actions .om-sa-model-trigger[data-compact] .om-sa-model-trigger-name {
+  max-width: 156px;
+  font-weight: 500;
+  color: inherit;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-sume-composer-actions .om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']),
+.om-sume-composer-actions .om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--motion-strong) 12%, transparent);
+  color: var(--motion-strong);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sume-tool-btn,

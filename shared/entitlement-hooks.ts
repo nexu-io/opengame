@@ -27,6 +27,9 @@ export const ENTITLEMENT_HOOK_IDS = [
   'mcp_plan_upgrade',
   'template_prep_ai_media',
   'export_done_upsell',
+  'sidebar_grant_activate_card',
+  'balance_gate_grant_rescue',
+  'my_works_deliverable_upgrade',
   'community_signin',
   'game_remix_signin',
   // Not a paywall: attributes sign-ins synced in the background from an existing OpenDesign session.

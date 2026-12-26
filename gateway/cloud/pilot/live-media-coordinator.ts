@@ -126,12 +126,27 @@ export function scheduleLocalQueueGraceTimer(input: {
   if (active.stopped || active.deleted) return;
   const timers = (active.liveMediaTimers ??= new Map());
   if (timers.has(key)) return;
-  const delayMs = Math.max(0, LOCAL_QUEUE_CONFIRM_GRACE_MS - Math.max(0, Date.now() - acceptedAt));
-  const timer = setTimeout(() => {
-    if (timers.get(key) === timer) timers.delete(key);
+  const schedule = (remaining: number) => {
+    // A large clock rollback can overflow Node's timer and turn the wait into a 1 ms retry loop.
+    const delay = Math.min(LOCAL_QUEUE_CONFIRM_GRACE_MS, Math.max(1, remaining));
+    const timer = setTimeout(() => {
+      if (timers.get(key) !== timer) return;
+      timers.delete(key);
+      checkGrace();
+    }, delay);
+    timer.unref?.();
+    timers.set(key, timer);
+  };
+  const checkGrace = () => {
     if (active.stopped || active.deleted) return;
     const current = active.liveMediaJobs?.get(key);
     if (!current || current.stage !== 'submitting') return;
+    // The timer can beat the wall clock, or acceptance can move while it is pending.
+    const remaining = LOCAL_QUEUE_CONFIRM_GRACE_MS - (Date.now() - (current.acceptedAt ?? acceptedAt));
+    if (remaining > 0) {
+      schedule(remaining);
+      return;
+    }
     if (input.isUuid) {
       void input.getJob(jobId).then(
         fresh => {
@@ -149,9 +164,8 @@ export function scheduleLocalQueueGraceTimer(input: {
       return;
     }
     input.onFallbackQueued();
-  }, delayMs);
-  timer.unref?.();
-  timers.set(key, timer);
+  };
+  schedule(LOCAL_QUEUE_CONFIRM_GRACE_MS - (Date.now() - acceptedAt));
 }
 
 export function resolveLocalGatewayJobPatch(input: {
@@ -222,6 +236,7 @@ export function resolveLocalGatewayJobPatch(input: {
     patch: {
       modality: resolvedModality,
       ...(updated.capabilityId ? { capabilityId: updated.capabilityId } : {}),
+      ...(updated.model?.provider ? { provider: updated.model.provider } : {}),
       ...(updated.idempotencyKey ? { requestId: updated.idempotencyKey } : {}),
       state,
       stage,
@@ -315,6 +330,7 @@ export function applyObservedPilotMediaBatch(input: {
     const res = upsert(
       ev.jobKey,
       {
+        provider: 'opendesign',
         state: ev.state,
         stage: ev.stage,
         remoteTaskId: ev.remoteTaskId,

@@ -8,6 +8,8 @@
  * duplicate check below only owns duplicates within one registration set.
  */
 
+import { authSurfaceMounted } from "../../../packages/observability/auth-privacy";
+import { toolFailure } from "./toolResult";
 import type { ModelContext, ModelContextTool } from "./types";
 import { trackWebMcpRegistration, withWebMcpTracking } from "./tracking";
 
@@ -70,7 +72,16 @@ async function registerOne(
   }
 
   try {
-    await modelContext.registerTool(tool, { signal });
+    // Registration can outlive a dialog. Check cached callbacks before tracking and before delivery.
+    await modelContext.registerTool({
+      ...tool,
+      async execute(input, options) {
+        const blocked = () => toolFailure("blocked", "Sign-in in progress");
+        if (authSurfaceMounted()) return blocked();
+        const result = await tool.execute(input, options);
+        return authSurfaceMounted() ? blocked() : result;
+      },
+    }, { signal });
     return { status: "registered" };
   } catch (error) {
     // A mount-cleanup-mount cycle (React StrictMode in dev) aborts the signal in

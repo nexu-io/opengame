@@ -1,5 +1,12 @@
+import type { AppConfig } from './config.ts';
 import { communityGames } from '../../shared/community-games.ts';
 import { EXTERNAL_PLAYABLE_PROVIDER_HOSTS } from '../../shared/external-playable-feed.ts';
+
+export function studioCspEnforced(config: Pick<AppConfig, 'STUDIO_CSP_ENFORCE' | 'STUDIO_CSP_ENFORCE_ORIGIN'>, publicOrigin: string): boolean {
+  return config.STUDIO_CSP_ENFORCE_ORIGIN
+    ? config.STUDIO_CSP_ENFORCE_ORIGIN === publicOrigin
+    : config.STUDIO_CSP_ENFORCE === true;
+}
 
 // Reject whitespace, CSP delimiters, quotes, controls, wildcards, backslashes, userinfo, query/hash, and `%`.
 const UNSAFE_CSP_ORIGIN_CHARS_RE = /[\s;,"'\x00-\x1f\x7f*\\@?#%]/;

@@ -2,6 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
+import { reportAdsClick } from './adsTracking';
 import type { CinemaLightboxState } from './AdsCinemaLightbox';
 import type { AgentTask } from './useScenarioAgentTask';
 
@@ -22,6 +23,7 @@ type EditorialKitSlot = {
 };
 
 export function AdsEditorialBlueprint({
+  scenarioId,
   outputFilterTab,
   onSelectFilterTab,
   productPreviewThumb,
@@ -32,6 +34,7 @@ export function AdsEditorialBlueprint({
   onOpenStudioScene,
   onOpenLightbox,
 }: {
+  scenarioId?: string;
   outputFilterTab: OutputFilterTab;
   onSelectFilterTab: (tab: OutputFilterTab) => void;
   productPreviewThumb: string | null;
@@ -132,8 +135,13 @@ export function AdsEditorialBlueprint({
       size: slot.size,
     }));
 
-  const openRefineInMediaStudio = (kind: 'image' | 'video', channel: string, size: string) => {
+  const openRefineInMediaStudio = (kind: 'image' | 'video', channel: string, size: string, slotId?: string) => {
     if (!onOpenStudioScene) return;
+    reportAdsClick('ads_workbench', 'open_in_studio', {
+      sceneId: scenarioId,
+      filterValue: slotId,
+      modality: kind,
+    });
     const prompt = t('Refine {channel} ({size}) for {product}', {
       channel,
       size,
@@ -148,15 +156,21 @@ export function AdsEditorialBlueprint({
   const openSlotLightbox = (slot: EditorialKitSlot) => {
     const idx = previewableItems.findIndex(entry => entry.id === slot.id);
     if (idx >= 0) {
+      reportAdsClick('ads_workbench', 'expand_preview', {
+        sceneId: scenarioId,
+        filterValue: slot.id,
+        modality: slot.video ? 'video' : 'image',
+      });
       onOpenLightbox({ items: previewableItems, index: idx });
       return;
     }
     if (agentWorking && agentTask && onOpenAgentChat) {
+      reportAdsClick('ads_workbench', 'continue_in_agent', { sceneId: scenarioId, filterValue: slot.id });
       onOpenAgentChat(agentTask.chatId);
       return;
     }
     const refineKind: 'image' | 'video' = slot.video || slot.category === 'video' ? 'video' : 'image';
-    openRefineInMediaStudio(refineKind, slot.channel, slot.size);
+    openRefineInMediaStudio(refineKind, slot.channel, slot.size, slot.id);
   };
 
   const renderEditorialSlot = (slot: EditorialKitSlot) => {
@@ -199,7 +213,7 @@ export function AdsEditorialBlueprint({
                     data-refine-in-studio="video"
                     onClick={event => {
                       event.stopPropagation();
-                      openRefineInMediaStudio('video', slot.channel, slot.size);
+                      openRefineInMediaStudio('video', slot.channel, slot.size, slot.id);
                     }}
                   >
                     <RemixIcon name="movie-line" size={12} />
@@ -223,7 +237,7 @@ export function AdsEditorialBlueprint({
                     data-refine-in-studio="image"
                     onClick={event => {
                       event.stopPropagation();
-                      openRefineInMediaStudio('image', slot.channel, slot.size);
+                      openRefineInMediaStudio('image', slot.channel, slot.size, slot.id);
                     }}
                   >
                     <RemixIcon name="edit-line" size={12} />
@@ -271,7 +285,12 @@ export function AdsEditorialBlueprint({
               role="tab"
               aria-selected={outputFilterTab === tab.id}
               className="om-ads-ed-tab"
-              onClick={() => onSelectFilterTab(tab.id)}
+              onClick={() => {
+                if (tab.id !== outputFilterTab) {
+                  reportAdsClick('ads_workbench', 'category_select', { sceneId: scenarioId, filterValue: tab.id });
+                }
+                onSelectFilterTab(tab.id);
+              }}
             >
               <span>{tab.label}</span>
             </Button>

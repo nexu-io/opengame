@@ -1,3 +1,4 @@
+import { AUTH_REQUEST } from '../../../packages/observability/auth-privacy';
 import { apiRelativePath } from '../../../shared/api-paths';
 import { currentTrackingContext } from '../../../tracking/browser-attribution';
 
@@ -20,12 +21,12 @@ export function trackingContextForRequest(input: RequestInfo | URL): string | un
   if (typeof window === 'undefined') return undefined;
   let url: URL;
   try {
-    url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, window.location.href);
+    url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, document.baseURI);
   } catch {
     return undefined;
   }
   const path = apiRelativePath(url.pathname);
-  if (url.origin !== window.location.origin || !path || redirectingAssetRoutes.some(route => route.test(path))) return undefined;
+  if (url.origin !== window.location.origin || !path || AUTH_REQUEST.test(url.href) || redirectingAssetRoutes.some(route => route.test(path))) return undefined;
   return currentTrackingContext();
 }
 

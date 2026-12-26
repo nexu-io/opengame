@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import type { Context } from 'hono';
 import {
   workflowAssetContentPath,
@@ -11,8 +12,9 @@ import {
   type WorkflowAppVisibility,
 } from '../../shared/workflow-apps.ts';
 import type { AuthContext } from '../contracts/auth.ts';
-import { CloudError } from '../contracts/errors.ts';
+import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { StoragePort } from '../contracts/storage.ts';
+import { singleByteRange } from '../infra/byte-range.ts';
 import type { WorkflowAppAssetByteReader } from '../services/workflow-app-runner.ts';
 import {
   WORKFLOW_APP_LIMITS,
@@ -421,21 +423,109 @@ export async function buildRunExportZipResponse(
   });
 }
 
+export type WorkflowAppArtifactStorage = Pick<StoragePort, 'getObjectBuffer'> &
+  Partial<Pick<StoragePort, 'getObjectStream' | 'headObject'>>;
+
+function etagMatches(headerValue: string | undefined, etag: string | undefined): boolean {
+  if (!headerValue || !etag) return false;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return false;
+  if (trimmed === '*') return true;
+  const stripWeak = (v: string) => v.trim().replace(/^W\//i, '');
+  const target = stripWeak(etag);
+  return trimmed.split(',').some((part) => stripWeak(part) === target);
+}
+
+function s3HttpStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  if (isCloudError(error)) return error.status;
+  const err = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
+  if (typeof err.$metadata?.httpStatusCode === 'number') return err.$metadata.httpStatusCode;
+  if (err.name === 'InvalidRange' || err.Code === 'InvalidRange') return 416;
+  if (err.name === 'NoSuchKey' || err.name === 'NotFound' || err.Code === 'NoSuchKey') return 404;
+  return undefined;
+}
+
+function parseSingleRangeRequest(header: string | undefined): { kind: 'none' } | { kind: 'valid'; value: string } | { kind: 'invalid' } {
+  if (!header) return { kind: 'none' };
+  const trimmed = header.trim();
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(trimmed);
+  if (!match || (!match[1] && !match[2])) return { kind: 'none' };
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: 'invalid' };
+    return { kind: 'valid', value: trimmed };
+  }
+  const start = Number(match[1]);
+  if (!Number.isSafeInteger(start) || start < 0) return { kind: 'invalid' };
+  if (match[2]) {
+    const end = Number(match[2]);
+    if (!Number.isSafeInteger(end) || end < start) return { kind: 'invalid' };
+  }
+  return { kind: 'valid', value: trimmed };
+}
+
+function buildArtifactHeaders(opts: {
+  mimeType: string;
+  filename: string;
+  download: boolean;
+  contentLength?: number;
+  contentRange?: string;
+  etag?: string;
+}): Record<string, string> {
+  return {
+    'Content-Type': opts.mimeType,
+    'Accept-Ranges': 'bytes',
+    'Content-Disposition': `${opts.download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(opts.filename)}`,
+    // Inline media can live in the browser's private cache and revalidate via If-None-Match so
+    // every revisit still passes workspace auth before returning 304 (OPEND-6234).
+    'Cache-Control': opts.download ? 'private, no-store' : 'private, no-cache',
+    ...(opts.download ? {} : { Vary: 'Cookie, Authorization' }),
+    'X-Content-Type-Options': 'nosniff',
+    ...(opts.contentLength !== undefined ? { 'Content-Length': String(opts.contentLength) } : {}),
+    ...(opts.contentRange ? { 'Content-Range': opts.contentRange } : {}),
+    ...(opts.etag ? { ETag: opts.etag } : {}),
+  };
+}
+
+function notModifiedResponse(etag: string): Response {
+  return new Response(null, {
+    status: 304,
+    headers: {
+      ETag: etag,
+      'Cache-Control': 'private, no-cache',
+      Vary: 'Cookie, Authorization',
+    },
+  });
+}
+
+function rangeNotSatisfiableResponse(totalSize?: number): Response {
+  return new Response(null, {
+    status: 416,
+    headers: {
+      'Accept-Ranges': 'bytes',
+      ...(totalSize !== undefined ? { 'Content-Range': `bytes */${totalSize}` } : {}),
+      'Cache-Control': 'private, no-store',
+    },
+  });
+}
+
 export async function serveRunArtifactResponse(
   c: Context,
   run: WorkflowAppRunRecord,
   slot: string,
   download: boolean,
-  storage?: Pick<StoragePort, 'getObjectBuffer'>,
+  storage?: WorkflowAppArtifactStorage,
 ): Promise<Response> {
   if (slot === 'subtitles') {
     const srt = run.state.plan?.srt;
     if (!srt) throw new CloudError('NOT_FOUND', 'Subtitle artifact not ready', { status: 404 });
     const filename = sanitizeDownloadFilename(`${run.title}_subtitles`, 'srt');
-    return new Response(srt, {
+    return new Response(c.req.method === 'HEAD' ? null : srt, {
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': String(Buffer.byteLength(srt, 'utf8')),
         'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
         'Cache-Control': 'private, no-store',
       },
@@ -445,11 +535,13 @@ export async function serveRunArtifactResponse(
   if (slot === 'storyboard') {
     const plan = run.state.plan;
     if (!plan) throw new CloudError('NOT_FOUND', 'Storyboard artifact not ready', { status: 404 });
+    const payload = JSON.stringify(plan, null, 2);
     const filename = sanitizeDownloadFilename(`${run.title}_storyboard`, 'json');
-    return new Response(JSON.stringify(plan, null, 2), {
+    return new Response(c.req.method === 'HEAD' ? null : payload, {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(Buffer.byteLength(payload, 'utf8')),
         'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
         'Cache-Control': 'private, no-store',
       },
@@ -460,41 +552,116 @@ export async function serveRunArtifactResponse(
   if (!artifact) throw new CloudError('NOT_FOUND', `Artifact slot "${slot}" not found`, { status: 404 });
 
   if (artifact.storageKey && storage) {
-    const bytes = await storage.getObjectBuffer(artifact.storageKey);
     const ext = artifact.kind === 'video' ? 'mp4' : artifact.kind === 'image' ? 'png' : 'bin';
     const filename = sanitizeDownloadFilename(`${run.title}_${slot}`, ext);
-    const total = bytes.byteLength;
-    const rangeHeader = !download ? c.req.header('Range') : undefined;
-    if (rangeHeader && total > 0) {
-      const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
-      if (match) {
-        const start = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2] || 0));
-        const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
-        if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end < total) {
-          const slice = bytes.subarray(start, end + 1);
-          return new Response(new Uint8Array(slice), {
-            status: 206,
-            headers: {
-              'Content-Type': artifact.mimeType,
-              'Accept-Ranges': 'bytes',
-              'Content-Range': `bytes ${start}-${end}/${total}`,
-              'Content-Length': String(slice.byteLength),
-              'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
-              'Cache-Control': 'private, no-store',
-            },
-          });
+    const isHead = c.req.method === 'HEAD';
+    const ifNoneMatch = !download ? c.req.header('If-None-Match') : undefined;
+
+    if (isHead && storage.headObject) {
+      const head = await storage.headObject(artifact.storageKey);
+      if (!head) throw new CloudError('NOT_FOUND', `Artifact "${slot}" object not found`, { status: 404 });
+      if (head.etag && etagMatches(ifNoneMatch, head.etag)) return notModifiedResponse(head.etag);
+      return new Response(null, {
+        status: 200,
+        headers: buildArtifactHeaders({
+          mimeType: artifact.mimeType,
+          filename,
+          download,
+          contentLength: head.contentLength,
+          etag: head.etag,
+        }),
+      });
+    }
+
+    if (storage.getObjectStream) {
+      const parsedRange = !download ? parseSingleRangeRequest(c.req.header('Range')) : { kind: 'none' as const };
+      if (parsedRange.kind === 'invalid') {
+        const totalSize = artifact.bytes ?? (storage.headObject ? (await storage.headObject(artifact.storageKey))?.contentLength : undefined);
+        return rangeNotSatisfiableResponse(totalSize);
+      }
+      const rangeValue = parsedRange.kind === 'valid' ? parsedRange.value : undefined;
+
+      if (!rangeValue && ifNoneMatch && storage.headObject) {
+        const head = await storage.headObject(artifact.storageKey);
+        if (!head) throw new CloudError('NOT_FOUND', `Artifact "${slot}" object not found`, { status: 404 });
+        if (head.etag && etagMatches(ifNoneMatch, head.etag)) return notModifiedResponse(head.etag);
+      }
+
+      let opened;
+      try {
+        opened = await storage.getObjectStream(artifact.storageKey, rangeValue);
+      } catch (error) {
+        const status = s3HttpStatus(error);
+        if (status === 416) {
+          const totalSize = artifact.bytes ?? (storage.headObject ? (await storage.headObject(artifact.storageKey))?.contentLength : undefined);
+          return rangeNotSatisfiableResponse(totalSize);
         }
+        if (status === 404) {
+          throw new CloudError('NOT_FOUND', `Artifact "${slot}" object not found`, { status: 404 });
+        }
+        throw error;
+      }
+
+      if (!rangeValue && opened.etag && etagMatches(ifNoneMatch, opened.etag)) {
+        opened.stream.destroy();
+        return notModifiedResponse(opened.etag);
+      }
+      if (isHead) {
+        opened.stream.destroy();
+        return new Response(null, {
+          status: 200,
+          headers: buildArtifactHeaders({
+            mimeType: artifact.mimeType,
+            filename,
+            download,
+            contentLength: opened.contentLength,
+            etag: opened.etag,
+          }),
+        });
+      }
+
+      return new Response(Readable.toWeb(opened.stream) as ReadableStream<Uint8Array>, {
+        status: opened.contentRange ? 206 : 200,
+        headers: buildArtifactHeaders({
+          mimeType: artifact.mimeType,
+          filename,
+          download,
+          contentLength: opened.contentLength,
+          contentRange: opened.contentRange,
+          etag: opened.etag,
+        }),
+      });
+    }
+
+    const bytes = await storage.getObjectBuffer(artifact.storageKey);
+    const total = bytes.byteLength;
+    if (isHead) {
+      return new Response(null, {
+        status: 200,
+        headers: buildArtifactHeaders({ mimeType: artifact.mimeType, filename, download, contentLength: total }),
+      });
+    }
+    const rangeHeader = !download ? c.req.header('Range') : undefined;
+    if (rangeHeader) {
+      const slice = singleByteRange(rangeHeader, total);
+      if (slice === null) return rangeNotSatisfiableResponse(total);
+      if (slice) {
+        const chunk = bytes.subarray(slice.start, slice.end);
+        return new Response(new Uint8Array(chunk), {
+          status: 206,
+          headers: buildArtifactHeaders({
+            mimeType: artifact.mimeType,
+            filename,
+            download: false,
+            contentLength: chunk.byteLength,
+            contentRange: slice.contentRange,
+          }),
+        });
       }
     }
     return new Response(new Uint8Array(bytes), {
       status: 200,
-      headers: {
-        'Content-Type': artifact.mimeType,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': String(total),
-        'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
-        'Cache-Control': 'private, no-store',
-      },
+      headers: buildArtifactHeaders({ mimeType: artifact.mimeType, filename, download, contentLength: total }),
     });
   }
 

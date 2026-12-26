@@ -187,17 +187,11 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     // Popup mode must NOT write a redirect pending draft upfront (prevents WorkspaceFrame double-replay).
     expect(readAuthPendingDraft()).toBeNull();
 
-    // Modal is open with "Sign in now" CTA (await lazy-loaded EntitlementPromoModal).
-    let signInCta: HTMLButtonElement | null = null;
+    // Direct popup sign-in starts immediately without rendering the retired .om-epm-modal marketing wall.
     await vi.waitFor(() => {
-      signInCta = host.querySelector<HTMLButtonElement>('.om-epm-cta');
-      expect(signInCta).not.toBeNull();
+      expect(openSpy).toHaveBeenCalledTimes(1);
     });
-    expect(signInCta!.textContent).toContain('Sign in now');
-
-    // User clicks "Sign in now" -> opens /auth/login?...&popup=1&popup_id=<attemptId>... in a centered popup.
-    act(() => signInCta!.click());
-    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.om-epm-modal')).toBeNull();
     const openedUrl = String(openSpy.mock.calls[0]?.[0] ?? '');
     expect(openedUrl).toContain('/auth/login?');
     expect(openedUrl).toContain('popup=1');
@@ -296,13 +290,10 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     expect(likeBtn.getAttribute('aria-pressed')).toBe('false');
     expect(reactionBodies).toEqual([{ value: 1, source: 'template' }]);
 
-    let signInCta: HTMLButtonElement | null = null;
     await vi.waitFor(() => {
-      signInCta = host.querySelector<HTMLButtonElement>('.om-epm-cta');
-      expect(signInCta).not.toBeNull();
+      expect(openSpy).toHaveBeenCalledTimes(1);
     });
     const readsBeforePopupSignIn = interactionReads;
-    act(() => signInCta!.click());
     const openedUrl = String(openSpy.mock.calls[0]?.[0] ?? '');
     const attemptId = new URL(openedUrl, window.location.origin).searchParams.get('popup_id');
 
@@ -355,14 +346,9 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     await flush();
 
     act(() => host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!.click());
-    await flush(10);
-
-    let signInCta: HTMLButtonElement | null = null;
     await vi.waitFor(() => {
-      signInCta = host.querySelector<HTMLButtonElement>('.om-epm-cta');
-      expect(signInCta).not.toBeNull();
+      expect(assignSpy).toHaveBeenCalledTimes(1);
     });
-    act(() => signInCta!.click());
     await flush(6);
 
     expect(assignSpy).toHaveBeenCalledTimes(1);
@@ -403,19 +389,17 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     });
     await flush();
 
+    const mockPopup = { closed: false, close: vi.fn(), focus: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(mockPopup as unknown as Window);
     act(() => host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!.click());
-    await flush(10);
-    expect(readAuthPendingDraft()).toBeNull();
-
-    let closeBtn: HTMLButtonElement | null = null;
     await vi.waitFor(() => {
-      closeBtn = host.querySelector<HTMLButtonElement>('.om-epm-close');
-      expect(closeBtn).not.toBeNull();
+      expect(openSpy).toHaveBeenCalledTimes(1);
     });
-    act(() => closeBtn!.click());
-    await flush(4);
+    expect(readAuthPendingDraft()).toBeNull();
+    mockPopup.closed = true;
+    await flush(10);
 
-    expect(host.querySelector('.om-epm-cta')).toBeNull();
+    expect(host.querySelector('.om-epm-modal')).toBeNull();
     expect(readAuthPendingDraft()).toBeNull();
   });
 
@@ -472,14 +456,9 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     await flush();
 
     act(() => host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!.click());
-    await flush(8);
-
-    let signInCta: HTMLButtonElement | null = null;
     await vi.waitFor(() => {
-      signInCta = host.querySelector<HTMLButtonElement>('.om-epm-cta');
-      expect(signInCta).not.toBeNull();
+      expect(openSpy).toHaveBeenCalledTimes(1);
     });
-    act(() => signInCta!.click());
     const openedUrl = String(openSpy.mock.calls[0]?.[0] ?? '');
     const attemptId = new URL(openedUrl, window.location.origin).searchParams.get('popup_id');
 
@@ -631,14 +610,9 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     expect(mountsBefore).toBeGreaterThan(0);
 
     act(() => host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!.click());
-    await flush(10);
-
-    let signInCta: HTMLButtonElement | null = null;
     await vi.waitFor(() => {
-      signInCta = host.querySelector<HTMLButtonElement>('.om-epm-cta');
-      expect(signInCta).not.toBeNull();
+      expect(openSpy).toHaveBeenCalledTimes(1);
     });
-    act(() => signInCta!.click());
     const openedUrl = String(openSpy.mock.calls[0]?.[0] ?? '');
     const attemptId = new URL(openedUrl, window.location.origin).searchParams.get('popup_id');
 
@@ -707,18 +681,12 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     });
     await flush(10);
 
-    act(() => host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!.click());
-    await flush(10);
-
-    let signInCta: HTMLButtonElement | null = null;
-    await vi.waitFor(() => {
-      signInCta = host.querySelector<HTMLButtonElement>('.om-epm-cta');
-      expect(signInCta).not.toBeNull();
-    });
-
     vi.useFakeTimers();
     try {
-      act(() => signInCta!.click());
+      act(() => host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!.click());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
 
       // User closes the OIDC popup without signing in.
       mockPopup.closed = true;
@@ -729,7 +697,7 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
       // Must probe /auth/session (200) and never fire /motion-api/account/summary (which would 401).
       expect(requestedPaths).toContain('/auth/session');
       expect(requestedPaths.filter(p => p.endsWith('/account/summary'))).toEqual([]);
-      expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
+      expect(host.querySelector('.om-epm-modal')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

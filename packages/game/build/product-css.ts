@@ -40,6 +40,11 @@ export function productCss(): Plugin {
     postcssPlugin: "game:product-css",
     Once(root) {
       root.walkAtRules("layer", (rule) => {
+        if (rule.params === "game-odui-tokens") {
+          // Keep the host's color scheme and compatibility aliases intact.
+          rule.walkDecls(/^(?:color-scheme$|--(?:motion|design)-)/, decl => { decl.remove(); });
+          rule.params = "theme";
+        }
         if (rule.params === "theme") rule.walkDecls(/^--timeline-/, decl => { decl.remove(); });
         if (rule.params === "game-controls" || rule.params === "game-home-controls") retainControls(rule);
       });

@@ -1,5 +1,5 @@
 import guideMessages from '../../shared/template-guide-messages.json' with { type: 'json' };
-import { prepareMotionGuide, prismGuideFiles } from '../../shared/template-motion-guide-document.ts';
+import { guideBridgeScript, prepareMotionGuide, prismGuideFiles } from '../../shared/template-motion-guide-document.ts';
 import { jsonForHtml } from '../../shared/template-guide.ts';
 
 /** Only the isolated preview host serves this document. Never proxy a caller-supplied URL. */
@@ -7,6 +7,7 @@ export function motionGuidePreview(appOrigin: string, file: string | undefined, 
   if (!file || !/^[a-f0-9]{64}$/.test(file)) return new Response(null, { status: 400 });
   const html = `<!doctype html><meta charset="utf-8"><script>{
     const prepare = ${prepareMotionGuide.toString()};
+    const bridge = ${guideBridgeScript.toString()};
     const url = ${jsonForHtml(prismGuideFiles + file)};
     const messages = ${jsonForHtml(guideMessages)};
     window.addEventListener('message', async function receive(event) {
@@ -17,7 +18,7 @@ export function motionGuidePreview(appOrigin: string, file: string | undefined, 
       try {
         const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
         if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Guide unavailable');
-        const guide = prepare(await response.text(), response.url, appearance, locale, expanded, messages);
+        const guide = prepare(await response.text(), response.url, appearance, locale, expanded, bridge(expanded, messages));
         document.open();
         document.write(guide);
         document.close();

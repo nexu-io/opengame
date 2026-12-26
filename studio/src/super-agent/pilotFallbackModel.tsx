@@ -1,12 +1,10 @@
-import { Button } from 'open-design-ui/button';
 import { classifyMonetizationGateError } from '../../../shared/monetization-gate';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import type { SuperAgentEngine, SuperAgentMessage } from '../../../shared/super-agent';
-import { useI18n } from '../i18n/I18n';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 
 export type FallbackCloudModel = { id: string; label: string };
-export type SwitchModelRetryMode = 'retry' | 'continue';
+export type TurnRecoveryMode = 'retry' | 'continue';
 
 export function resolveFallbackCloudModel({
   runtimeId,
@@ -29,9 +27,9 @@ export function resolveFallbackCloudModel({
   return candidate ? { id: candidate.id, label: candidate.label || candidate.id } : undefined;
 }
 
-export function resolveSwitchFallbackMode(
+export function resolveTurnRecoveryMode(
   lastTurn?: { assistantItems: readonly SuperAgentMessage[]; workItems: readonly unknown[]; artifacts: readonly unknown[] },
-): SwitchModelRetryMode {
+): TurnRecoveryMode {
   const hasVisibleAssistant = Boolean(lastTurn?.assistantItems.some(
     item => Boolean(item.text.trim() || item.choiceCard || item.artifactIds?.length),
   ));
@@ -44,34 +42,6 @@ export function trackRetryTaskClick(studioId?: 'game' | 'motion' | 'design' | 's
   trackV2ElementClicked(
     { page: 'chat', area: 'chat_action_card', element: 'retry_task' },
     studioId ? { studio: studioId } : undefined,
-  );
-}
-
-export function FallbackModelSwitchButton({
-  fallbackModel,
-  disabled,
-  studioId,
-  onClick,
-}: {
-  fallbackModel: FallbackCloudModel;
-  disabled?: boolean;
-  studioId?: 'game' | 'motion' | 'design' | 'super_agent';
-  onClick: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <Button
-      variant="plain"
-      className="om-sa-continue-btn"
-      data-primary
-      disabled={disabled}
-      onClick={() => {
-        trackRetryTaskClick(studioId);
-        onClick();
-      }}
-    >
-      <span>{t('Switch to {model} & retry', { model: fallbackModel.label })}</span>
-    </Button>
   );
 }
 

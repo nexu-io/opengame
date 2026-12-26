@@ -213,6 +213,32 @@ function normalizeDependencyOp(op: string): string {
 /** Product prefix for metric names exported by this service. */
 export const METRIC_NAME_PREFIX = 'opengame_';
 
+export const previewDocumentBytes = new Histogram({
+  name: `${METRIC_NAME_PREFIX}preview_document_bytes`,
+  help: 'UTF-8 bytes of compiled preview HTML before request-specific substitutions.',
+  buckets: [64 * 1024, 256 * 1024, ...[1, 4, 8, 16, 32, 64, 128].map(mib => mib * 1024 * 1024)],
+  registers: [metricsRegistry],
+});
+
+export const previewBuildDuration = new Histogram({
+  name: `${METRIC_NAME_PREFIX}preview_build_duration_seconds`,
+  help: 'Preview compilation time including failed builds, excluding queue wait.',
+  buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60],
+  registers: [metricsRegistry],
+});
+
+export const previewCacheOversize = new Counter({
+  name: `${METRIC_NAME_PREFIX}preview_cache_oversize_total`,
+  help: 'Preview documents skipped because one entry exceeds the cache budget.',
+  registers: [metricsRegistry],
+});
+
+export const previewFontFallback = new Counter({
+  name: `${METRIC_NAME_PREFIX}preview_font_fallback_total`,
+  help: 'Preview documents returned with degraded font loading.',
+  registers: [metricsRegistry],
+});
+
 export const httpRequestsTotal = new Counter({
   name: `${METRIC_NAME_PREFIX}http_requests_total`,
   help: 'Total HTTP requests served by opengame-api.',

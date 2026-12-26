@@ -15,3 +15,7 @@ export const loadExplorePage = cachedPageImport(() =>
 export const loadSuperAgentPage = cachedPageImport(() =>
   import('../super-agent/SuperAgentWorkspace').then(module => ({ default: module.SuperAgentWorkspace })),
 );
+
+export const loadStudioLauncherModelPicker = cachedPageImport(() =>
+  import('../super-agent/StudioLauncherModelPicker').then(module => ({ default: module.StudioLauncherModelPicker })),
+);

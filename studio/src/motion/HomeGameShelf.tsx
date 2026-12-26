@@ -2,6 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { GameCard } from '../../../shared/game-contract';
 import { gameBadge, gameTag, gameTagLabel } from '../../../shared/game-tags';
+import { isHomepageEligibleGame } from '../../../shared/template-display-policy';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
@@ -22,6 +23,7 @@ import {
   styleLabels,
 } from './game/gameCatalogRuntime';
 import { buildGameLeaderboards, LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
+import type { ExploreGameLeaderboardConfig } from './explorePageClient';
 import { clearCommunityTabRequest } from './game/gameCommunityNavigation';
 import leaderboardTrophy from './game/art/leaderboard-trophy.webp';
 import { bundledMarketTrendsSnapshot, detectDefaultTrendRegion, type MarketTrendRegion } from './game/gameMarketTrends';
@@ -103,12 +105,13 @@ function buildTrendRankMap(region: MarketTrendRegion): Map<string, number> {
 export function sortHomeGames(
   games: readonly GameCard[],
   region: MarketTrendRegion,
+  locale = 'en',
 ): { ordered: GameCard[]; hotBadgeIds: Set<string> } {
   const trendRank = buildTrendRankMap(region);
 
   const isViralEmbeddableCommunity = (game: GameCard) =>
     game.source === 'community'
-    && Boolean(game.external?.embeddable)
+    && isHomepageEligibleGame(game, locale)
     && (communityPostViews.get(game.id) ?? 0) >= HOT_COMMUNITY_VIEWS_THRESHOLD;
 
   const isHotTemplate = (game: GameCard) =>
@@ -118,6 +121,7 @@ export function sortHomeGames(
   const hotCommunity: GameCard[] = [];
   const topEarningTemplates: GameCard[] = [];
   const otherCommunity: GameCard[] = [];
+  const demotedCommunity: GameCard[] = [];
   const restTemplates: GameCard[] = [];
 
   for (const game of games) {
@@ -128,7 +132,8 @@ export function sortHomeGames(
     } else if (game.source !== 'community' && isTopEarningGame(game)) {
       topEarningTemplates.push(game);
     } else if (game.source === 'community') {
-      otherCommunity.push(game);
+      if (isHomepageEligibleGame(game, locale)) otherCommunity.push(game);
+      else demotedCommunity.push(game);
     } else {
       restTemplates.push(game);
     }
@@ -156,7 +161,7 @@ export function sortHomeGames(
   const hotBadgeIds = new Set<string>(tier1.slice(0, MAX_HOT_BADGES).map(game => game.id));
   const tier2 = interleaveLists(topEarningTemplates, otherCommunity.filter(game => (communityPostViews.get(game.id) ?? 0) > 0), 4);
   const seenTier2 = new Set(tier2.map(game => game.id));
-  const remainingCommunity = otherCommunity.filter(game => !seenTier2.has(game.id));
+  const remainingCommunity = [...otherCommunity.filter(game => !seenTier2.has(game.id)), ...demotedCommunity];
   const ordered = [...tier1, ...tier2, ...restTemplates, ...remainingCommunity];
   return { ordered, hotBadgeIds };
 }
@@ -249,14 +254,38 @@ function markPortraitCover(img: HTMLImageElement | null) {
   else img.removeAttribute('data-portrait');
 }
 
+function applyPinnedOrder(games: readonly GameCard[], pinnedIds: readonly string[] | undefined, catalogById: ReadonlyMap<string, GameCard>, excluded: ReadonlySet<string>): GameCard[] {
+  if (!pinnedIds?.length) return games.slice(0, LEADERBOARD_LIMIT);
+  const ordered: GameCard[] = [];
+  const seen = new Set<string>();
+  for (const id of pinnedIds) {
+    if (excluded.has(id) || seen.has(id)) continue;
+    const game = catalogById.get(id);
+    if (game) {
+      ordered.push(game);
+      seen.add(id);
+    }
+  }
+  for (const game of games) {
+    if (!seen.has(game.id) && !excluded.has(game.id)) {
+      ordered.push(game);
+      seen.add(game.id);
+    }
+    if (ordered.length >= LEADERBOARD_LIMIT) break;
+  }
+  return ordered.slice(0, LEADERBOARD_LIMIT);
+}
+
 function HomeGameLeaderboardCard({
   active = true,
   catalog,
+  leaderboardConfig,
   onOpenGame,
   onOpenAll,
 }: {
   active?: boolean;
   catalog: GameCard[] | null;
+  leaderboardConfig?: ExploreGameLeaderboardConfig;
   onOpenGame: (id: string) => void;
   onOpenAll: () => void;
 }) {
@@ -275,14 +304,22 @@ function HomeGameLeaderboardCard({
 
   const gamesByTab = useMemo(() => {
     if (!catalog) return null;
-    const boards = buildGameLeaderboards(catalog);
+    const excluded = new Set<string>(LEADERBOARD_IP_EXCLUDED);
+    for (const id of leaderboardConfig?.excludedGameIds ?? []) excluded.add(id);
+    const filteredCatalog = catalog.filter(game => !excluded.has(game.id));
+    const catalogById = new Map(filteredCatalog.map(game => [game.id, game]));
+    const boards = buildGameLeaderboards(filteredCatalog);
     const gamesOn = (id: 'monetize' | 'social') =>
-      (boards.find(board => board.id === id)?.entries ?? []).slice(0, LEADERBOARD_LIMIT).map(entry => entry.game);
-    const templates = catalog
-      .filter(game => game.source === 'template' && isMarketGame(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id))
+      (boards.find(board => board.id === id)?.entries ?? []).map(entry => entry.game);
+    const templates = filteredCatalog
+      .filter(game => game.source === 'template' && isMarketGame(game))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return { money: gamesOn('monetize'), play: gamesOn('social'), make: templates.slice(0, LEADERBOARD_LIMIT) };
-  }, [catalog]);
+    return {
+      money: applyPinnedOrder(gamesOn('monetize'), leaderboardConfig?.pinnedByTab?.money, catalogById, excluded),
+      play: applyPinnedOrder(gamesOn('social'), leaderboardConfig?.pinnedByTab?.play, catalogById, excluded),
+      make: applyPinnedOrder(templates, leaderboardConfig?.pinnedByTab?.make, catalogById, excluded),
+    };
+  }, [catalog, leaderboardConfig]);
 
   const playLabel = t('Play', undefined, 'game');
   const viewAll = t('View all');
@@ -567,7 +604,13 @@ export function HomeGameCard({
  * Game templates on home, in the same shelf as Motion templates: title + "All templates",
  * fine-grained genre chips, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
  */
-export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active?: boolean; onOpenGame: (id: string) => void; onOpenAll: () => void }) {
+export function HomeGameShelf({ active = true, leaderboardConfig, onOpenGame, onOpenAll }: {
+  active?: boolean;
+  /** `undefined` = Prism not loaded (keep default); `null` or `enabled === false` = hide leaderboard card. */
+  leaderboardConfig?: ExploreGameLeaderboardConfig | null;
+  onOpenGame: (id: string) => void;
+  onOpenAll: () => void;
+}) {
   const { t, locale, formatNumber } = useI18n();
   const [catalog, setCatalog] = useState<GameCard[] | null>(null);
   const [category, setCategory] = useState<HomeGameCategoryId>('all');
@@ -607,7 +650,7 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
     () => (catalog ?? []).filter(game => isMarketGame(game) && coverUrl(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id)),
     [catalog],
   );
-  const { ordered: games } = useMemo(() => sortHomeGames(eligible, region), [eligible, region]);
+  const { ordered: games } = useMemo(() => sortHomeGames(eligible, region, locale), [eligible, region, locale]);
   const categories = useMemo(
     () => buildHomeGameCategories(games, locale, t),
     [games, locale, t],
@@ -616,7 +659,10 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
     if (category === 'all') return games;
     return games.filter(game => resolveGameGenreId(game) === category);
   }, [games, category]);
-  const showLeaderboard = category === 'all';
+  const leaderboardEnabled = leaderboardConfig === undefined
+    ? true
+    : Boolean(leaderboardConfig && leaderboardConfig.enabled !== false);
+  const showLeaderboard = category === 'all' && leaderboardEnabled;
   useEffect(() => {
     if (!active || !catalog || games.length === 0) return;
     trackV2ElementViewed(
@@ -650,7 +696,7 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
     {catalog && <span className="sr-only" role="status">{t('{count} games', { count: matches.length })}</span>}
     <div className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
       {showLeaderboard && (
-        <HomeGameLeaderboardCard active={active} catalog={catalog} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
+        <HomeGameLeaderboardCard active={active} catalog={catalog} leaderboardConfig={leaderboardConfig ?? undefined} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
       )}
       {!catalog && Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}
       {matches.slice(0, limit).map((game, index) => (

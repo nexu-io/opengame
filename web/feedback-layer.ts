@@ -6,10 +6,11 @@ export function mountFeedbackLayer(element: HTMLElement): () => void {
   element.before(marker);
   const originalPopover = element.getAttribute('popover');
   const canPopover = typeof element.showPopover === 'function';
-  const modalSelector = 'dialog[open], [data-feedback-modal][data-open]';
+  const sharedDialog = ':is([data-feedback-modal], [data-odui-component="modal"][data-slot="modal-panel"])';
+  const modalSelector = `dialog[open], ${sharedDialog}[data-open]`;
   let dialogs = Array.from(doc.querySelectorAll<HTMLElement>(modalSelector));
   const isModal = (dialog: HTMLElement) => {
-    if (!(dialog instanceof HTMLDialogElement)) return dialog.matches('[data-feedback-modal][data-open]');
+    if (!(dialog instanceof HTMLDialogElement)) return dialog.matches(modalSelector);
     try { return dialog.matches(':modal'); } catch { return dialog.open; }
   };
   const refresh = () => {
@@ -28,7 +29,7 @@ export function mountFeedbackLayer(element: HTMLElement): () => void {
     let changed = false;
     for (const record of records) {
       if (record.type === 'attributes' && record.target instanceof HTMLElement
-        && (record.target instanceof HTMLDialogElement || record.target.hasAttribute('data-feedback-modal'))) {
+        && (record.target instanceof HTMLDialogElement || record.target.matches(sharedDialog))) {
         const dialog = record.target;
         dialogs = dialogs.filter(item => item !== dialog);
         if (dialog.matches(modalSelector)) dialogs.push(dialog);

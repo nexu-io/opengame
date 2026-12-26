@@ -31,6 +31,9 @@ it('filters direct generation and Agent conversations independently', async () =
   expect(document.querySelector('.om-task-history')).toBeNull();
   await click(button('Tasks'));
   expect(document.querySelectorAll('.om-task-item')).toHaveLength(2);
+  const heading = document.querySelector('.om-task-history-heading')!;
+  expect(heading.querySelector('[data-odui-icon="history-line"]')).not.toBeNull();
+  expect(heading.querySelector('.om-creation-icon, [data-tone="agent"]')).toBeNull();
   expect(container.querySelector('.om-task-history')).toBeNull(); // portal, not an inline disclosure
   await click(button('Agent'));
   expect(document.querySelectorAll('.om-task-item')).toHaveLength(1);

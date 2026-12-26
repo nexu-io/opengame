@@ -52,4 +52,19 @@ describe('Tracking v2 product attribution for route arrivals', () => {
     expect(checked).toBeGreaterThan(15);
     expect(gaps).toEqual([]);
   });
+
+  it('resolves /studios/ads specialty arrivals to studio:ads with motion studio attribution', () => {
+    const arrival = resolveV2PageArrival(readWorkspacePage('', '', '/studios/ads'), {
+      templatesPage: false,
+      standaloneMcp: false,
+      pathname: '/studios/ads',
+    });
+    expect(arrival).toEqual({
+      arrivalKey: 'studio:ads',
+      page: 'studio',
+      scene: 'workflows',
+      studio: 'motion',
+      workType: 'motion',
+    });
+  });
 });

@@ -31,7 +31,7 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { getHostedAccountState, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { getHostedAccountState, resetAccountSummaryCacheForTest, syncHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
 import { markOdSilentSignInResolved, resetOdSilentSignInForTest } from './odSilentSignIn';
 import { readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { STUDIO_DRAFT_OWNER_KEY } from '../../../shared/draft-carry';
@@ -221,5 +221,37 @@ it('ODSM-078 ignores a late login summary for A after the console switches to B'
     site.close();
     act(() => root.unmount());
     container.remove();
+  }
+});
+
+function checkPrivateOwners() {
+  const address = signedIn.user.email;
+  const owners = [safeLocalStorage()?.getItem('om:swr:v1:private-scope'), safeSessionStorage()?.getItem(STUDIO_DRAFT_OWNER_KEY)];
+  expect(owners.map(owner => Boolean(owner?.includes(address) || owner?.includes(encodeURIComponent(address))))).toEqual([false, false]);
+  expect(getPrivateSwrIdentity() === null).toBe(true);
+}
+
+it('rejects an unbound exchange before publishing the account or claiming drafts', async () => {
+  for (const id of [undefined, '  ', 99, signedIn.user.email, encodeURIComponent(signedIn.user.email)]) {
+    hooks.request.mockResolvedValueOnce({ ...signedIn, user: { ...signedIn.user, id } });
+    const result = await syncHostedAccountAfterSignIn(() => true);
+    checkPrivateOwners();
+    expect(result === null).toBe(true);
+    expect(getHostedAccountState() === 'signed-in').toBe(false);
+  }
+});
+
+it('keeps the signed-in menu on a full-page return without using the email as a private identity', async () => {
+  const { ApplicationAccountMenu } = await import('./ApplicationChrome');
+  hooks.request.mockResolvedValue({ ...signedIn, user: { ...signedIn.user, id: undefined } });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn(), trackingPage: 'studio' })));
+    expect(container.querySelector('[aria-label="Account menu"]')?.textContent === 'A').toBe(true);
+    expect(getHostedAccountState()).toBe('signed-in');
+    checkPrivateOwners();
+  } finally {
+    act(() => root.unmount());
   }
 });

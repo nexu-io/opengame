@@ -57,13 +57,13 @@ it('shows a provider failure without a success result or automatic retry', async
 });
 
 it.each([
-  ['insufficient_balance', 'Your OpenDesign balance is too low for this request.', 'Top up credits'],
-  ['quota_exceeded', 'You have used up your OpenDesign plan quota.', 'Upgrade plan'],
-  ['billing_past_due', 'Your OpenDesign payment is overdue.', 'View billing'],
-  ['rate_limited', 'Too many requests to OpenDesign.', undefined],
-  ['upstream_timeout', 'The OpenDesign media request timed out.', undefined],
-  ['provider_error', 'The upstream model failed while checking quota.', undefined],
-] as const)('shows the image failure and the recovery action for %s', async (code, message, label) => {
+  ['insufficient_balance', 'Your OpenDesign balance is too low for this request.'],
+  ['quota_exceeded', 'You have used up your OpenDesign plan quota.'],
+  ['billing_past_due', 'Your OpenDesign payment is overdue.'],
+  ['rate_limited', 'Too many requests to OpenDesign.'],
+  ['upstream_timeout', 'The OpenDesign media request timed out.'],
+  ['provider_error', 'The upstream model failed while checking quota.'],
+] as const)('shows the image failure without inline failure-card gate buttons for %s', async (code, message) => {
   const openBilling = vi.fn();
   const job: GenerationJob = {
     ...initial, state: 'failed', phase: 'failed', error: message,
@@ -74,12 +74,7 @@ it.each([
     <AssetGenerationPlaceholder job={job} onCancel={cancel} onView={view} onOpenBilling={openBilling} />,
   ));
   expect(container.querySelector('.om-placeholder-error')?.textContent).toBe(message);
-  const action = container.querySelector<HTMLButtonElement>('[data-monetization-gate]');
-  expect(action?.textContent).toBe(label);
-  if (code === 'billing_past_due') {
-    await act(async () => action?.click());
-    expect(openBilling).toHaveBeenCalledOnce();
-  }
+  expect(container.querySelector<HTMLButtonElement>('[data-monetization-gate]')).toBeNull();
 });
 it('distinguishes missing proxy credentials from general Codex authorization failures', async () => {
   await render({ ...initial, state: 'failed', error: 'CODEX_IMAGE_PROXY_AUTH_REQUIRED: upstream detail' });
@@ -155,7 +150,7 @@ it('continues the original account image download with progress and guards dupli
   expect(container.textContent).not.toContain('Continue download');
 });
 
-it('hides Check original task on terminal balance/entitlement failures and shows a direct billing recovery action', async () => {
+it('hides Check original task on terminal balance/entitlement failures without inline failure-card buttons', async () => {
   const resume = vi.fn(async () => {});
   const openBilling = vi.fn();
   const insufficientBalanceJob: GenerationJob = {
@@ -169,9 +164,6 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     result: { error: { code: 'insufficient_balance', outcomeUnknown: false } },
   };
 
-  // Both AssetGenerationPlaceholder and AssetGenerationCard hide Check original task and show FailureCardGateButton.
-  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
-  closeMonetizationGate();
   await act(async () => root.render(
     <AssetGenerationPlaceholder
       job={insufficientBalanceJob}
@@ -182,11 +174,7 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  const topUpBtn = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up credits'))!;
-  expect(topUpBtn).toBeTruthy();
-  await act(async () => topUpBtn.click());
-  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
-  closeMonetizationGate();
+  expect(container.querySelector('[data-monetization-gate]')).toBeNull();
 
   // Even when a legacy payload omits remoteTerminal, result.error.outcomeUnknown === false still suppresses resume.
   const legacyOutcomeKnownJob: GenerationJob = { ...insufficientBalanceJob, remoteTerminal: undefined };
@@ -200,13 +188,9 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  const cardTopUp = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up credits'))!;
-  expect(cardTopUp).toBeTruthy();
-  await act(async () => cardTopUp.click());
-  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
-  closeMonetizationGate();
+  expect(container.querySelector('[data-monetization-gate]')).toBeNull();
 
-  // Plan entitlement failure shows Upgrade plan instead of Check original task.
+  // Plan entitlement failure suppresses Check original task without inline upgrade button.
   const planJob: GenerationJob = {
     ...insufficientBalanceJob,
     errorCode: 'tier_model_not_entitled',
@@ -223,55 +207,5 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  expect(container.textContent).toContain('Upgrade plan');
-});
-
-it('passes the native modelId (not composite catalogue id) to the insufficient-balance failure gate', async () => {
-  const { subscribeEntitlementModal } = await import('./entitlementModalBus');
-  const modalRequests: Array<{ mode: string; hookId: string; attribution?: { modelId?: string; modelProvider?: string; modality?: string; gateReason?: string } }> = [];
-  const unsubscribe = subscribeEntitlementModal(req => modalRequests.push(req));
-  try {
-    const failedJob: GenerationJob = {
-      id: 'job-composite-model-id',
-      modality: 'image',
-      prompt: 'Product studio shot',
-      model: {
-        id: 'opendesign:seedream-5.5',
-        provider: 'opendesign',
-        modelId: 'seedream-5.5',
-        label: 'Seedream 5.5',
-        modality: 'image',
-        source: 'live',
-      },
-      parameters: {},
-      references: [],
-      state: 'failed',
-      createdAt: '2026-11-26T00:00:00Z',
-      updatedAt: '2026-11-26T00:00:01Z',
-      error: 'Insufficient credits to run this generation.',
-    };
-    await act(async () => root.render(
-      <AssetGenerationCard
-        job={failedJob}
-        onCancel={vi.fn()}
-        onView={vi.fn()}
-      />,
-    ));
-    const addCreditsBtn = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Add credits'))!;
-    expect(addCreditsBtn).toBeTruthy();
-    await act(async () => addCreditsBtn.click());
-    expect(modalRequests).toHaveLength(1);
-    expect(modalRequests[0]).toMatchObject({
-      mode: 'upgrade',
-      hookId: 'failure_card_topup',
-      attribution: {
-        modelId: 'seedream-5.5',
-        modelProvider: 'opendesign',
-        modality: 'image',
-        gateReason: 'insufficient_credits',
-      },
-    });
-  } finally {
-    unsubscribe();
-  }
+  expect(container.querySelector('[data-monetization-gate]')).toBeNull();
 });

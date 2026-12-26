@@ -56,6 +56,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { Button as McpButton } from 'open-design-ui-studio/button';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
 import type { SoundTabId } from './soundTabs';
@@ -70,7 +71,6 @@ import './sidebarFlyout.css';
 import './appSidebarMotion.css';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
-
 function cachedMenuLoader<T>(importer: () => Promise<{ default: T }>) {
   let pending: Promise<{ default: T }> | null = null;
   return () => {
@@ -1100,11 +1100,11 @@ export function AppSidebar({
       return (
         <>
           <h2 lang="en">Generate with Open Design MCP</h2>
-          <div className="om-mcp-client-grid">
+          <div className="om-mcp-client-grid" data-odui-surface="mcp">
             {mcpClients.filter(supportsLocalConnection).map(client => (
-              <Button
-                variant="plain"
-                className="om-nav-item"
+              <McpButton
+                variant="ghost"
+                className="h-auto min-w-0 justify-start"
                 key={client.id}
                 onClick={() => {
                   reportCreativeClick(trackingPage, 'creative_nav', 'select_client', { navTarget: 'mcp', inOverflow: false, client: client.id });
@@ -1112,8 +1112,8 @@ export function AppSidebar({
                 }}
               >
                 <McpClientAvatar client={client} />
-                <span>{t(client.name)}</span>
-              </Button>
+                <span className="truncate">{t(client.name)}</span>
+              </McpButton>
             ))}
           </div>
         </>

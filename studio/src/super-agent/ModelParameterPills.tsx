@@ -39,6 +39,9 @@ export function ModelParameterPills({
   popoverClassName = 'om-sa-ssot-popover',
   openMenu,
   disabled,
+  isLockedResolution,
+  onLockedResolutionClick,
+  onLockedResolutionViewed,
   onOpenMenuChange,
   onChange,
 }: {
@@ -51,6 +54,9 @@ export function ModelParameterPills({
   popoverClassName?: string;
   openMenu: string | null;
   disabled?: boolean;
+  isLockedResolution?: (value: string) => boolean;
+  onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
+  onLockedResolutionViewed?: () => void;
   onOpenMenuChange: (menu: ModelParamMenuKey | null) => void;
   onChange: (nextValues: Record<string, unknown>, chosenField?: string) => void;
 }) {
@@ -86,6 +92,20 @@ export function ModelParameterPills({
   useEffect(() => {
     setAdvancedOpen(defaultAdvancedOpen);
   }, [model?.id, modality, defaultAdvancedOpen]);
+
+  const hasVisibleLockedResolution = Boolean(
+    isLockedResolution
+      && (inline || openMenu === 'param-all')
+      && schema.fields.some(field =>
+        field.kind === 'choice'
+        && (field.key === 'resolution' || field.standardKey === 'resolution')
+        && (field.choices ?? []).some(option => typeof option.value === 'string' && isLockedResolution(option.value)),
+      ),
+  );
+
+  useEffect(() => {
+    if (hasVisibleLockedResolution) onLockedResolutionViewed?.();
+  }, [hasVisibleLockedResolution, onLockedResolutionViewed]);
 
   // Track active sibling requirements across current effective values
   const activeConstraints: Record<string, string | number> = {};
@@ -146,6 +166,11 @@ export function ModelParameterPills({
         ? [{ value: undefined, label: t('Smart') }, ...visibleChoices.filter(choice => choice !== defaultChoice)]
         : visibleChoices;
       const selectedValue = currentVal === defaultChoice?.value ? undefined : currentVal;
+      const isResolutionField =
+        field.key === 'resolution'
+        || field.standardKey === 'resolution'
+        || field.key === 'size'
+        || field.standardKey === 'size';
 
       return (
         <div key={field.key} className="om-sa-mode-field">
@@ -157,11 +182,15 @@ export function ModelParameterPills({
           >
             {choices.map(option => {
               const isSmart = option.value === undefined;
-              const activeOption = selectedValue === option.value;
+              const locked = Boolean(
+                !isSmart && isResolutionField && typeof option.value === 'string' && isLockedResolution?.(option.value),
+              );
+              const activeOption = !locked && selectedValue === option.value;
               const blockedByReq = activeConstraints[field.key] !== undefined && activeConstraints[field.key] !== option.value;
               const rawLabel = option.label ?? String(option.value);
               const displayLabel = isSmart ? option.label
                 : option.value === -1 ? t('Auto') : formatParamDisplayValue(field, option.value, t);
+              const formattedLabel = isResolutionField ? formatResolutionLabel(displayLabel) : displayLabel;
               const box = isRatioTiles ? ratioPreviewBox(rawLabel) : null;
               return (
                 <Button
@@ -171,8 +200,14 @@ export function ModelParameterPills({
                   className="om-sa-popover-pill"
                   aria-pressed={activeOption}
                   data-active={activeOption || undefined}
+                  data-locked={locked || undefined}
                   disabled={blockedByReq}
                   onClick={() => {
+                    if (locked && typeof option.value === 'string') {
+                      onOpenMenuChange(null);
+                      onLockedResolutionClick?.(option.value, formattedLabel);
+                      return;
+                    }
                     updateField(field, option.value);
                     if (options?.autoClose) onOpenMenuChange(null);
                   }}
@@ -187,8 +222,9 @@ export function ModelParameterPills({
                     <RemixIcon name={isSmart ? 'fullscreen-line' : 'layout-line'} size={16} />
                   ) : null}
                   <span>
-                    {inline && field.standardKey === 'resolution' ? formatResolutionLabel(displayLabel) : displayLabel}
+                    {inline && field.standardKey === 'resolution' ? formattedLabel : displayLabel}
                   </span>
+                  {locked && <RemixIcon name="lock-line" size={11} aria-hidden="true" />}
                 </Button>
               );
             })}

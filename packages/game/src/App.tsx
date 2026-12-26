@@ -150,7 +150,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     const popupSignIn = await createPopupSignIn(ctx.bridge, sdk, signal);
     const account = await createGameAccount({
       session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"), popupSignIn,
-      signInChrome: attempt => withInvokeOptions(sdk, { signal: AbortSignal.any([signal, attempt]) }).chrome,
+      signInChrome: attempt => withInvokeOptions(sdk, { signal: attempt }).chrome,
       billingReturn: entry.billingReturn,
       onUnavailable(kind) {
         if (feedback.unavailable) feedback.unavailable(kind);

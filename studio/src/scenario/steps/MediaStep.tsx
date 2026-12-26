@@ -3,7 +3,7 @@ import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type 
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
 import { modelReferenceLimit } from '../../../../shared/gateway';
 import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
-import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
+import { durationKeys, findUpstreamScript, pickMinimalFields, secondsDurationField, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
 import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
 import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
@@ -20,7 +20,7 @@ import { uploadLibraryAsset } from '../../motion/assetClient';
 import { needsImage, sceneDestination, studioScenes } from '../../motion/creativeStudios';
 import { DurationControl } from '../../motion/GenerationParameters';
 import { providerDisplayName } from '../../motion/imageMenuModels';
-import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
+import { handleMediaStepGateError } from './MediaStepMonetization';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
@@ -50,28 +50,6 @@ function AudioPreviewCard({ src }: { src: string }) {
     );
   }
   return <AssetAudioPreview src={src} onError={() => setFailed(true)} />;
-}
-
-function findUpstreamScript(run: ScenarioRun | null): string {
-  if (!run) return '';
-  for (const stepState of Object.values(run.steps)) {
-    const active = stepState.iterations.find(iter => iter.id === stepState.activeIterationId);
-    const activeScript = active?.outputs.find((out): out is { type: 'script'; text: string } => out.type === 'script');
-    if (activeScript?.text.trim()) return activeScript.text;
-    for (let i = stepState.iterations.length - 1; i >= 0; i -= 1) {
-      const out = stepState.iterations[i].outputs.find((item): item is { type: 'script'; text: string } => item.type === 'script');
-      if (out?.text.trim()) return out.text;
-    }
-  }
-  return '';
-}
-
-function secondsDurationField(field: GenerationOption): GenerationOption | undefined {
-  if (!durationKeys.has(field.key)) return;
-  if (field.kind === 'choice' && field.choices?.every(choice => typeof choice.value === 'number')) return field;
-  if (field.kind !== 'number' || field.min === undefined || field.max === undefined || field.max <= field.min) return;
-  if (field.key !== 'music_length_ms') return field;
-  return { ...field, min: field.min / 1000, max: field.max / 1000, step: (field.step ?? 1000) / 1000 };
 }
 
 export function MediaStep(props: StepProps) {
@@ -292,8 +270,8 @@ export function MediaStep(props: StepProps) {
     );
 
     setGenerating(true);
+    const model = availableModels.find(item => item.id === targetModel);
     try {
-      const model = availableModels.find(model => model.id === targetModel);
       if (!model) throw new Error('Selected model is not available.');
       const validatedParams = prepareScenarioMediaParameters(model, chosenParams, targetRefs.some(id => pool.byId.get(id)?.kind === 'image'));
       await api.mutate(`generate:${step.id}`, 'generate', {
@@ -309,6 +287,7 @@ export function MediaStep(props: StepProps) {
       });
       toast.showToast(t('Generation started'), 'info', 'feedback');
     } catch (error) {
+      if (handleMediaStepGateError(error, modality, model?.provider, scenario)) return;
       if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
         setProviderUnavailable(true);
         toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
@@ -882,11 +861,6 @@ export function MediaStep(props: StepProps) {
 
           {activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling') ? (
             <div className="om-step-job-progress" role="status" aria-live="polite">
-              <ConcurrencyQueueUpgradeBar
-                jobs={state.iterations.flatMap(it => (it.job ? [it.job] : []))}
-                pageName="creative_studio"
-                studioId="motion"
-              />
               <div className="om-step-job-stage" data-modality={modality} data-state={activeIteration.job.state}>
                 <div className="om-step-job-stage-icon" aria-hidden="true">
                   <RemixIcon name="loader-4-line" size={22} className="om-scenario-spin" />

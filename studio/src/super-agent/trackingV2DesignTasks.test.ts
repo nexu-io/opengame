@@ -135,7 +135,7 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     });
 
     const deckButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-design-deck-card'));
-    expect(deckButtons.length).toBeGreaterThanOrEqual(9);
+    expect(deckButtons).toHaveLength(5);
     await act(async () => { deckButtons[0]!.click(); });
     await flushTrackingV2();
     expect(events.filter(e => e.event_name === 'element_clicked')).toHaveLength(0);
@@ -143,7 +143,7 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     await act(async () => {
       deckButtons[2]!.click();
       deckButtons[1]!.click();
-      deckButtons[7]!.click();
+      deckButtons[4]!.click();
     });
     await flushTrackingV2();
 
@@ -250,7 +250,7 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
       area: 'composer',
       element: 'design_module_select',
       option_value: 'web_clone',
-      position: 5,
+      position: 6,
     });
     expect(allClicks[4]!.properties).toMatchObject({
       page: 'studio',

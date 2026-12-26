@@ -13,7 +13,7 @@ export const AUTH_POPUP_CHANNEL_NAME = 'om_auth_popup_v1' as const;
 export const AUTH_POPUP_STORAGE_KEY = 'om_auth_popup_signal_v1' as const;
 export const AUTH_POPUP_ATTEMPT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
-export type AuthPopupStatus = 'success' | 'cancelled' | 'error';
+export type AuthPopupStatus = 'success' | 'cancelled' | 'error' | 'provider-error';
 
 export interface AuthPopupResultMessage {
   readonly type: typeof AUTH_POPUP_MESSAGE_TYPE;
@@ -33,7 +33,7 @@ export function isAuthPopupResultMessage(value: unknown): value is AuthPopupResu
   const record = value as Record<string, unknown>;
   if (
     record.type !== AUTH_POPUP_MESSAGE_TYPE ||
-    (record.status !== 'success' && record.status !== 'cancelled' && record.status !== 'error') ||
+    (record.status !== 'success' && record.status !== 'cancelled' && record.status !== 'error' && record.status !== 'provider-error') ||
     typeof record.ts !== 'number' ||
     !Number.isFinite(record.ts)
   ) {

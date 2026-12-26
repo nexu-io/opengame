@@ -1,6 +1,6 @@
+import { RiArrowDownSLine, RiArrowLeftLine, RiArrowRightSLine, RiArrowRightUpLine, RiFileCopyLine, RiInformationLine, RiPlugLine } from 'open-design-ui-studio/icons';
 import { buildCursorDeeplink, DSH_PLUGIN_URL } from './mcpInstallLinks';
-import { Collapsible } from '@base-ui/react/collapsible';
-import { Button } from 'open-design-ui/button';
+import { Button } from 'open-design-ui-studio/button';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
 import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt } from '../../../shared/integration';
@@ -10,13 +10,12 @@ import { reviewCommentsPrompt } from '../../../shared/review-comments';
 import { findScenario, scenarioAgentPrompt } from '../../../shared/scenarios';
 import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { brand, designSystemAsset } from '../../../packages/design-system/index.js';
-import { Tabs, TabsIndicator, TabsList, Tab } from '../components/ui/Tabs';
-import { Skeleton } from '../components/ui/Skeleton';
+import { Tabs, TabsIndicator, TabsList, Tab } from 'open-design-ui-studio/tabs';
+import { SkeletonBlock as Skeleton } from 'open-design-ui-studio/skeleton';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCommunityLink } from './CommunityLink';
 import { HorizontalRail } from './HorizontalRail';
@@ -39,16 +38,14 @@ import { SiteFooter, type SiteFooterNavigation } from './SiteFooter';
 import * as tracking from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { SettingsError, SettingsLoading } from './settingsPrimitives';
+import { McpError, McpLoading } from './McpLoadState';
 import { localizedSkillPrompt, motionSkills, skillShotPrompt, studioSkillDefaults } from './skillCatalog';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import { readWorkspacePage, type WorkspacePage } from './workspacePageRouting';
 import type { WorkspaceChrome } from './WorkspaceChromeContext';
 import { useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
-import { McpPostCopyUpsellCard } from './monetization/McpPostCopyUpsellCard';
 import { isDesktopApp } from '../utils/platformHost';
-import '../../../packages/design-system/studio/mcp.css';
 import './McpConnectionPage.css';
 
 const cloudFaqQuestions = new Set<string>([
@@ -96,7 +93,6 @@ export function McpConnectionPage({
   const clientGridId = useId();
   const primaryClients = httpTransport || hostedGame ? clients : clients.filter(supportsLocalConnection);
   const [manualScenario, setManualScenario] = useState<{ id: string; text: string } | null>(null);
-  const [postCopyCount, setPostCopyCount] = useState(0);
   const [localRoute, setLocalRoute] = useState(() => readWorkspacePage(location.search, location.hash, location.pathname));
   const [setupResult, setSetupResult] = useState<{ clientId: McpClient; fallbackPrompt?: string; copied?: boolean } | null>(null);
 
@@ -233,7 +229,6 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(text))) throw new Error('Clipboard copy failed');
       toast.showToast(successMessage, 'info', 'feedback');
-      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult(report.kind, 'clipboard_written', clientKey, extra);
       return true;
     } catch {
@@ -284,7 +279,6 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(instruction))) throw new Error('Clipboard copy failed');
       toast.showToast(t('Copied. Paste into your Agent.'), 'info', 'feedback');
-      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult('capability_example', 'clipboard_written', clientKey, {
         capability: item.id,
         includesSetup: item.id !== 'platform-export' && item.id !== 'review-comments',
@@ -355,7 +349,7 @@ export function McpConnectionPage({
       : client.id === 'mcp'
         ? t('Copy Agent setup instruction')
         : t('Copy setup instructions for {agent}', { agent });
-  const primaryCtaIcon = desktop ? 'arrow-down-s-line' : cursorDeeplink ? 'arrow-right-up-line' : 'file-copy-line';
+  const PrimaryCtaIcon = desktop ? RiArrowDownSLine : cursorDeeplink ? RiArrowRightUpLine : RiFileCopyLine;
 
   const [heroLine1Before, heroLine1After = ''] = t('In {agent}', { agent: '__AGENT__' }).split('__AGENT__');
   const [heroLine2Before, heroLine2After = ''] = t(hostedGame ? 'Connect to {brand} MCP' : 'Create editable videos with {brand}', { brand: '__BRAND__' }).split('__BRAND__');
@@ -364,20 +358,20 @@ export function McpConnectionPage({
   const renderSetup = (controls: ReactNode) => hostedGame ? (
     <McpHostedGameSteps key={client.id} agent={agent} tools={availableCloudTools} enabled={Boolean(httpTransport && supported)}
       onCopy={(text, capability) => copy(text, { kind: 'starter', capability, includesSetup: false }, t('Copied. Paste into your Agent.'))}>
-      {failed ? <SettingsError retry={retry} /> : info && !httpTransport ? (
-        <p className="om-muted">{t('Remote connection unavailable')}</p>
+      {failed ? <McpError retry={retry} /> : info && !httpTransport ? (
+        <p className="text-(--od-muted)">{t('Remote connection unavailable')}</p>
       ) : controls}
     </McpHostedGameSteps>
   ) : controls;
 
   return (
-    <Tabs
+    <Tabs variant="sliding"
       value={client.id}
       onValueChange={handleSelectPrimaryTab}
       render={
         <Container
           ref={page}
-          className="om-mcp-page"
+          className="om-mcp-page" data-odui-surface="mcp"
           data-media-guide={hostedGame || undefined}
           data-in-settings={inSettings || undefined}
           aria-labelledby="mcp-title"
@@ -391,7 +385,7 @@ export function McpConnectionPage({
         <div className="om-mcp-entitlement-strip">
           <span className="om-mcp-entitlement-dot" aria-hidden="true" />
           <span>{entitlementBefore}<strong>{t('available models and usage')}</strong>{entitlementAfter}</span>
-          <Button variant="plain" className="om-mcp-entitlement-cta" onClick={() => {
+          <Button variant="plain" className="om-mcp-entitlement-cta font-medium text-(--od-accent) hover:underline" onClick={() => {
             click('mcp_resources', 'sign_in');
             if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
               openEntitlementModal({ mode: 'guest', hookId: 'mcp_oauth' });
@@ -400,7 +394,7 @@ export function McpConnectionPage({
             changeRoute({ settings: 'account', assets: false, skills: false, templates: false });
           }}>
             {t('Sign in')}
-            <RemixIcon name="arrow-right-s-line" size={15} aria-hidden="true" />
+            <RiArrowRightSLine size={15} aria-hidden="true" />
           </Button>
         </div>
       )}
@@ -411,14 +405,14 @@ export function McpConnectionPage({
 
         <div className="om-mcp-client-subbar">
           <HorizontalRail label="Agent client" viewportClassName="om-mcp-client-viewport" selection={client.id} plainArrows>
-            <TabsList className="om-mcp-client-dock" aria-label={t('Agent client')}>
+            <TabsList activateOnFocus className="om-mcp-client-dock" aria-label={t('Agent client')}>
               {primaryClients.map(item => (
-                <Tab value={item.id} key={item.id} className="om-mcp-client-tab">
+                <Tab value={item.id} key={item.id}>
                   <span className="om-mcp-client-ico"><McpClientAvatar client={item} inDock /></span>
                   <span>{t(item.name)}</span>
                 </Tab>
               ))}
-              <TabsIndicator className="om-mcp-tab-indicator" aria-hidden="true" />
+              <TabsIndicator aria-hidden="true" />
             </TabsList>
           </HorizontalRail>
         </div>
@@ -429,7 +423,7 @@ export function McpConnectionPage({
               <span className="om-mcp-h1-line">
                 {heroLine1Before.trim() ? <span>{heroLine1Before.trim()}</span> : null}
                 <span className="om-mcp-h1-name">
-                  <span className="om-mcp-h1-logo" aria-hidden="true"><McpClientAvatar client={client} /></span>
+                  <span className="om-mcp-h1-logo" aria-hidden="true"><McpClientAvatar client={client} size="fill" /></span>
                   <span className="om-mcp-h1-agent">{heroClientDisplay}</span>
                 </span>
                 {heroLine1After.trim() ? <span>{heroLine1After.trim()}</span> : null}
@@ -445,13 +439,13 @@ export function McpConnectionPage({
                 {heroLine2After.trim() ? <span>{heroLine2After.trim()}</span> : null}
               </span>
             </h1>
-            {hostedGame && <p className="om-muted om-mcp-media-lead">{t('Build games, share playable versions, and generate images, videos, and audio in your workspace.')}</p>}
+            {hostedGame && <p className="text-(--od-muted) om-mcp-media-lead">{t('Build games, share playable versions, and generate images, videos, and audio in your workspace.')}</p>}
             {renderSetup(<>
             {loadingHostedSetup && <div className="om-mcp-media-endpoint-loading" role="status" aria-label={t('Loading settings…')}><Skeleton className="size-full" /></div>}
             {httpTransport && (
-              <div className="om-settings-tags om-mcp-hero-endpoint" data-mcp-endpoint>
-                <span className="om-badge" data-active="true">Streamable HTTP · {httpTransport.url}</span>
-                <span className="om-badge">
+              <div className="flex flex-wrap items-center gap-2 om-mcp-hero-endpoint" data-mcp-endpoint>
+                <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)" data-active="true">Streamable HTTP · {httpTransport.url}</span>
+                <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)">
                   {httpTransport.auth.mode === 'dev'
                     ? t('Local Dev Mode')
                     : [httpTransport.auth.oauth2 && 'OAuth 2.1', httpTransport.auth.pat && 'PAT'].filter(Boolean).join(' · ')}
@@ -460,16 +454,15 @@ export function McpConnectionPage({
             )}
 
             {!supported && !loadingHostedSetup ? (
-              <div className="om-card om-mcp-unavailable om-mcp-unavailable-hero">
-                <RemixIcon name="information-line" size={28} />
+              <div className="om-mcp-unavailable om-mcp-unavailable-hero">
+                <RiInformationLine size={28} />
                 <h2>{t(httpTransport ? 'HTTPS required for ChatGPT Cloud' : 'Remote connection unavailable')}</h2>
                 <p>{t(httpTransport
                   ? 'ChatGPT Cloud requires a public HTTPS Streamable HTTP /mcp endpoint with OAuth 2.1 enabled. Use Codex, Claude Code, Cursor or DeepSeek Harness with this local HTTP endpoint, or deploy OpenMotion behind HTTPS.'
                   : 'ChatGPT cloud cannot connect to this local workspace. Choose a local Agent above.')}</p>
-                <pre className="om-code-block">{manual}</pre>
+                <pre className="overflow-auto whitespace-pre-wrap break-words bg-(--od-inset) p-3 rounded-(--od-radius-lg) text-(--od-strong)">{manual}</pre>
                 <Button
-                  variant="ghost"
-                  className="om-button h-auto"
+                  variant="outline"
                   onClick={() => {
                     click('mcp_setup', 'use_local_agent');
                     setClientId('codex');
@@ -480,10 +473,10 @@ export function McpConnectionPage({
               </div>
             ) : (
               <>
-                {hostedGame && !desktop && !manualOpen && <p className="om-muted">{t('Send this instruction to your Agent to register the Streamable HTTP /mcp server and verify your workspace.')}</p>}
+                {hostedGame && !desktop && !manualOpen && <p className="text-(--od-muted)">{t('Send this instruction to your Agent to register the Streamable HTTP /mcp server and verify your workspace.')}</p>}
                 <div className="om-mcp-hero-cta-row">
                   <Button
-                    variant="plain"
+                    variant="primary" size="lg"
                     className="om-mcp-btn-primary"
                     aria-label={primaryCtaLabel}
                     aria-expanded={desktop ? manualOpen : undefined}
@@ -493,12 +486,11 @@ export function McpConnectionPage({
                     onClick={() => void handlePrimarySetup()}
                   >
                     <span>{setupCopied ? t('Copied to clipboard') : primaryCtaLabel}</span>
-                    {!setupCopied && <RemixIcon name={primaryCtaIcon} size={16} />}
+                    {!setupCopied && <PrimaryCtaIcon size={16} />}
                   </Button>
                   {!desktop && (
                     <Button
-                      variant="plain"
-                      className="om-mcp-btn-secondary"
+                      variant="outline" size="lg"
                       disabled={loadingHostedSetup}
                       aria-expanded={manualOpen}
                       aria-controls={manualPanelId}
@@ -511,17 +503,15 @@ export function McpConnectionPage({
 
                 {httpTransport && !hostedGame && client.host !== 'chatgpt' && !desktop && (
                   <p className="om-mcp-hero-note" data-mcp-local-migration-hint>
-                    <RemixIcon name="information-line" size={14} aria-hidden="true" />
+                    <RiInformationLine size={14} aria-hidden="true" />
                     <span>{t('Upgrading from local OpenMotion? Paste the instruction above—your Agent will remove the legacy local MCP/plugin and switch to Cloud (local project files stay intact).')}</span>
                   </p>
                 )}
 
-                <McpPostCopyUpsellCard triggerCount={postCopyCount} account={account} clientKey={clientKey} />
-
                 {feedback?.fallbackPrompt && (
                   <div className="om-mcp-manual-pop">
                     <textarea
-                      className="om-field w-full"
+                      className="om-mcp-copy-text"
                       aria-label={t('Connection instruction')}
                       rows={5}
                       readOnly
@@ -531,13 +521,13 @@ export function McpConnectionPage({
                   </div>
                 )}
 
-                <Collapsible.Root open={manualOpen}>
-                  <Collapsible.Panel id={manualPanelId} className="om-mcp-manual-reveal" inert={!manualOpen}>
+                <div id={manualPanelId} hidden={!manualOpen} className="om-mcp-manual-reveal">
+                  {manualOpen && <>
                     <div className="om-mcp-manual-pop">
                       {failed ? (
-                        <SettingsError retry={retry} />
+                        <McpError retry={retry} />
                       ) : !info ? (
-                        <SettingsLoading />
+                        <McpLoading />
                       ) : (
                         <McpManualConfiguration
                           key={client.id}
@@ -567,7 +557,7 @@ export function McpConnectionPage({
                               onClick={() => click('mcp_setup', 'connection_guide', { setup_method: 'manual' })}
                             >
                               <span>{t('Connection guide')}</span>
-                              <RemixIcon name="arrow-right-up-line" size={14} />
+                              <RiArrowRightUpLine size={14} />
                             </a>
                           )}
                           {httpTransport?.auth.pat && (
@@ -605,7 +595,7 @@ export function McpConnectionPage({
                           <span>{t('Optional: embed the Studio editor right inside DeepSeek Harness with the standalone host plugin (remove the plain MCP entry above first).')}</span>
                           <a href={DSH_PLUGIN_URL} target="_blank" rel="noreferrer">
                             <span>{t('DSH workspace plugin')}</span>
-                            <RemixIcon name="arrow-right-up-line" size={14} />
+                            <RiArrowRightUpLine size={14} />
                           </a>
                         </div>
                       )}
@@ -616,8 +606,8 @@ export function McpConnectionPage({
                         </div>
                       )}
                     </div>
-                  </Collapsible.Panel>
-                </Collapsible.Root>
+                  </>}
+                </div>
               </>
             )}
             </>)}
@@ -647,43 +637,39 @@ export function McpConnectionPage({
           <section
             id={`mcp-example-${matchedExample.id}`}
             tabIndex={-1}
-            className="om-card om-card-stack"
+            className="rounded-(--od-radius-lg) bg-(--od-inset) grid gap-3"
             data-mcp-featured-example={matchedExample.id}
             aria-label={t(matchedExample.title)}
           >
-            <div className="om-settings-row">
-              <div className="om-control-row">
-                <span className="om-badge" data-active="true">{agent} · OpenMotion MCP</span>
-                {'tag' in matchedExample && typeof matchedExample.tag === 'string' && matchedExample.tag ? <span className="om-badge">{t(matchedExample.tag)}</span> : null}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)" data-active="true">{agent} · OpenMotion MCP</span>
+                {'tag' in matchedExample && typeof matchedExample.tag === 'string' && matchedExample.tag ? <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)">{t(matchedExample.tag)}</span> : null}
               </div>
               <Button
-                variant="plain"
-                className="om-nav-item"
+                variant="ghost"
                 onClick={() => changeRoute({ explore: true, settings: null, mcpExample: null })}
               >
-                <RemixIcon name="arrow-left-line" size={15} aria-hidden="true" />
+                <RiArrowLeftLine size={15} aria-hidden="true" />
                 {t('Back to Explore')}
               </Button>
             </div>
-            <h2 className="om-subtitle">{t(matchedExample.title)}</h2>
-            <p className="om-muted">{t(matchedExample.description)}</p>
-            <pre className="om-code-block">{capabilityPrompt(matchedExample)}</pre>
-            <div className="om-control-row">
+            <h2 className="text-[length:var(--od-text-heading)] font-medium text-(--od-strong)">{t(matchedExample.title)}</h2>
+            <p className="text-(--od-muted)">{t(matchedExample.description)}</p>
+            <pre className="overflow-auto whitespace-pre-wrap break-words bg-(--od-inset) p-3 rounded-(--od-radius-lg) text-(--od-strong)">{capabilityPrompt(matchedExample)}</pre>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
-                variant="ghost"
-                className="om-button h-auto"
-                data-primary
+                variant="primary" data-primary
                 onClick={() => void copyCapability(matchedExample)}
               >
-                <RemixIcon name="file-copy-line" size={15} aria-hidden="true" />
+                <RiFileCopyLine size={15} aria-hidden="true" />
                 {t('Copy prompt')}
               </Button>
               <Button
-                variant="ghost"
-                className="om-button h-auto"
+                variant="outline"
                 onClick={() => heading.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
               >
-                <RemixIcon name="plug-line" size={15} aria-hidden="true" />
+                <RiPlugLine size={15} aria-hidden="true" />
                 {t('Configure {agent}', { agent })}
               </Button>
             </div>
@@ -742,13 +728,13 @@ export function McpConnectionPage({
                 ? 'Connect, create, save and reuse—all in one guide.'
                 : 'Quick answers on setup, billing boundaries, local privacy and editable multi-track projects.')}</p>
               <div className="om-mcp-contact">
-                <a className="om-text-link" href={community.href} target="_blank" rel="noopener noreferrer" onClick={() => click('mcp_faq', 'community')}>
+                <a className="text-(--od-strong) hover:underline" href={community.href} target="_blank" rel="noopener noreferrer" onClick={() => click('mcp_faq', 'community')}>
                   {community.label}
-                  <RemixIcon name="arrow-right-up-line" size={14} />
+                  <RiArrowRightUpLine size={14} />
                 </a>
-                <a className="om-text-link" data-quiet href={`https://github.com/nexu-io/openmotion/issues/new/choose`} target="_blank" rel="noreferrer" onClick={() => click('mcp_faq', 'report_issue')}>
+                <a className="text-(--od-strong) hover:underline" data-quiet href={`https://github.com/nexu-io/openmotion/issues/new/choose`} target="_blank" rel="noreferrer" onClick={() => click('mcp_faq', 'report_issue')}>
                   {t('Report an issue')}
-                  <RemixIcon name="arrow-right-up-line" size={14} />
+                  <RiArrowRightUpLine size={14} />
                 </a>
               </div>
             </div>
@@ -764,7 +750,7 @@ export function McpConnectionPage({
                 >
                   <summary>
                     <span>{t(item.questionKey)}</span>
-                    <RemixIcon name="arrow-down-s-line" size={18} />
+                    <RiArrowDownSLine size={18} />
                   </summary>
                   <p className="om-mcp-faq-ans">{t(item.answerKey)}</p>
                 </details>

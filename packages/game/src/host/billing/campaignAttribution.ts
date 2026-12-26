@@ -8,11 +8,11 @@ import type { GameAccount } from '../account/session.ts';
 // Keep the tracking identifier without evaluating Studio's campaign and popup code.
 export const YEAR_END_CAMPAIGN = "year_end_2026";
 
-export type Source = CampaignEntrySource | 'header_pricing';
+export type Source = CampaignEntrySource | 'header_pricing' | 'publish_unlisted';
 
 function hookFor(source: Source) {
   if (source.endsWith('header_pricing')) return 'header_pricing';
-  if (source.endsWith('_publish_unlisted')) return 'game_publish_unlisted_upgrade';
+  if (source === 'publish_unlisted' || source.endsWith('_publish_unlisted')) return 'game_publish_unlisted_upgrade';
   if (source.endsWith('_agent_upgrade')) return 'studio_free_gate';
   if (source === 'balance_gate') return 'failure_card_topup';
   throw new Error('Unsupported upgrade entry');
@@ -95,6 +95,7 @@ export function campaignPlansAttribution(source: Source, entryId: string, contex
 export const newCampaignEntryId = () => crypto.randomUUID();
 // The shell assigns the product name. Keep the original header touchpoint.
 export const productCampaignSource = (kind: 'header_pricing') => kind;
+export const publishUnlistedSource: Source = 'publish_unlisted';
 
 // Legacy anchors read entry_id back on retry. Keep the href inside the product and
 // let routeUpgradeClick pass the actual destination decision to the shell.

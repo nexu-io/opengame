@@ -1,6 +1,5 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -20,6 +19,7 @@ import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV
 import { resolveRemixOutputRevision, useCopySyncedVersion } from '../motion/game/gameSkins';
 import { Popover } from './ui/Popover';
 import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPublishErrorKind, type WebPublishErrorKind } from './webPublishClient';
+import { buildShareQrDataUrl } from './webPublishQr';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
 import './webPublishPopover.css';
@@ -95,17 +95,6 @@ export function buildSharePitchText(
   return cleanTitle
     ? format('Check out "{title}" made with OpenDesign: {url}', { title: cleanTitle, url })
     : format('Check out what I made with OpenDesign: {url}', { url });
-}
-
-function buildShareQrDataUrl(url: string): string | null {
-  try {
-    const qr = qrcode(0, 'M');
-    qr.addData(url);
-    qr.make();
-    return qr.createDataURL(4, 2);
-  } catch {
-    return null;
-  }
 }
 
 function formatPublishError(err: unknown, fallback: string, t: (key: string) => string, hosted: boolean): string {

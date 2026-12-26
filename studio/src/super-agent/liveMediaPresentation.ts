@@ -103,3 +103,11 @@ export function formatLiveMediaStageLabel(
   }
   return base;
 }
+
+export function formatLiveMediaElapsed(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
+}

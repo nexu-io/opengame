@@ -1,3 +1,4 @@
+import { linkSignInSignal } from './signInSignal.ts';
 import type { HostCapabilityDescriptor, SignInRequest, UniversalHostBridge } from '@opendesignai/contracts';
 import { withInvokeOptions, type ShellSdk } from '@opendesignai/shell-sdk';
 import type { PopupSignIn } from './session.ts';
@@ -20,9 +21,14 @@ export async function createPopupSignIn(bridge: UniversalHostBridge, sdk: ShellS
   }
   mount.throwIfAborted();
   if (!Array.isArray(capabilities) || !offersPopupSignIn(capabilities)) return;
-  return (request, signal) => {
+  return async (request, signal) => {
     // The installed contract predates `popup`. The shell forwards the field unchanged.
     const params: SignInRequest & { popup: true } = { ...request, popup: true };
-    return withInvokeOptions(sdk, { signal: AbortSignal.any([mount, signal]) }).chrome.requestSignIn(params);
+    const link = linkSignInSignal(mount, signal);
+    try {
+      return await withInvokeOptions(sdk, { signal: link.signal }).chrome.requestSignIn(params);
+    } finally {
+      link.cleanup();
+    }
   };
 }

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
+import { RiFlashlightFill, RiFlashlightLine } from 'open-design-ui-studio/icons';
+import { buttonClasses, buttonSizes } from 'open-design-ui-studio/button';
+import { useAccountSummary, type CloudAccountSummary } from '../AccountSettings';
+import { getHostedSubscriptionAccount } from '../accountOffer';
+import { useCloudDisklessMode } from '../../utils/cloudRuntime';
+import { resolveWorkspaceBillingNotice } from './monetizationGateBus';
 import {
   campaignPricingUrl,
   newCampaignEntryId,
@@ -45,7 +50,7 @@ export interface StudioFreeGateCardProps {
 
 /**
  * Proactive pre-generation inline upgrade bar rendered inside editors when a Free account enters a studio.
- * Follows Layer B campaign violet-gradient styling during promotions and falls back to borderless dark + brand-green CTA outside campaigns.
+ * Keeps campaign pricing and attribution on a native checkout link.
  */
 export function StudioFreeGateCard({
   pageName,
@@ -59,6 +64,13 @@ export function StudioFreeGateCard({
   onUpgrade,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
+  const cloud = useCloudDisklessMode();
+  const { account } = useAccountSummary({ eager: false });
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
+  const awaitingCloudAccount = cloud && !account && !getHostedSubscriptionAccount();
+  const suppressImpressions = isTeamNonOwner || awaitingCloudAccount;
+  const suppressImpressionsRef = useRef(suppressImpressions);
+  suppressImpressionsRef.current = suppressImpressions;
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(() => externalEntryId ?? newCampaignEntryId());
   const entryIdRef = useRef(entryId);
@@ -85,7 +97,7 @@ export function StudioFreeGateCard({
   const yearEnd = yearEndFields('ye_10', { campaign, targetTier: 'plus' });
 
   useEffect(() => {
-    if (reportedRef.current) return;
+    if (suppressImpressions || reportedRef.current) return;
     reportedRef.current = true;
     tracking.reportEntitlementGateView(pageName, 'studio_free_gate', {
       studio_id: effectiveStudioId,
@@ -94,13 +106,13 @@ export function StudioFreeGateCard({
       entry_id: entryIdRef.current,
       ...yearEnd,
     });
-  }, [pageName, effectiveStudioId, modality, validGameId, campaign]);
+  }, [suppressImpressions, pageName, effectiveStudioId, modality, validGameId, campaign]);
 
   useEffect(() => {
-    if (suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
+    if (suppressImpressions || suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
     const emitV2View = () => {
       const currentRoute = routeCtxRef.current;
-      if (v2ReportedRef.current || currentRoute.suppressed) return;
+      if (suppressImpressionsRef.current || v2ReportedRef.current || currentRoute.suppressed) return;
       const result = trackV2ElementViewedWithEntryId(
         {
           page: currentRoute.page,
@@ -129,9 +141,15 @@ export function StudioFreeGateCard({
       return;
     }
     return onTrackingV2Activated(emitV2View);
-  }, [suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
+  }, [suppressImpressions, suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
+
+  if (isTeamNonOwner || awaitingCloudAccount) return null;
 
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const clickedId = entryIdRef.current;
     onUpgrade?.();
     trackV2ElementClicked(
@@ -189,7 +207,7 @@ export function StudioFreeGateCard({
     >
       <div className={styles.lead}>
         <span className={styles.icon} aria-hidden="true">
-          <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={13} />
+          {campaign ? <RiFlashlightFill size={13} /> : <RiFlashlightLine size={13} />}
         </span>
         <p className={styles.copy}>
           {campaign
@@ -199,14 +217,14 @@ export function StudioFreeGateCard({
               : t('Unlock AI image, audio & 3D generation with Plus')}
         </p>
         {campaign && (
-          <span className={styles.discount} aria-hidden="true" lang="en">
-            -60%
+          <span className={styles.discount} aria-hidden="true">
+            {t('60% off')}
           </span>
         )}
       </div>
       <div className={styles.actions}>
         <a
-          className={styles.cta}
+          className={buttonClasses('primary', buttonSizes.xs)}
           href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, {
             studioId: effectiveStudioId,
             modality: modality ?? 'all',

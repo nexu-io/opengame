@@ -126,7 +126,7 @@ test('resolveNodeProductId follows strict priority across env, build-info, GITHU
 
 test('currentProductId honors dynamic APP_PRODUCT overrides and injectRuntimeProduct scopes Studio HTML and ETag', async () => {
   const injected = injectRuntimeProduct('<!doctype html><html><head><title>Studio</title></head><body></body></html>', 'opengame');
-  assert.ok(injected.includes('<head><script>window.__OM_SOURCE_PRODUCT__="opengame";</script><title>Studio</title>'));
+  assert.ok(injected.includes('<head><script type="application/json" id="__OM_SOURCE_PRODUCT__">"opengame"</script><title>Studio</title>'));
 
   const previousEnv = process.env.APP_PRODUCT;
   try {
@@ -166,12 +166,12 @@ test('currentProductId honors dynamic APP_PRODUCT overrides and injectRuntimePro
         process.env.APP_PRODUCT = 'opengame';
         const gameRes = await fetchHtml('gzip');
         assert.equal(gameRes.status, 200);
-        assert.ok(gameRes.html.includes('window.__OM_SOURCE_PRODUCT__="opengame";'));
+        assert.ok(gameRes.html.includes('<script type="application/json" id="__OM_SOURCE_PRODUCT__">"opengame"</script>'));
 
         process.env.APP_PRODUCT = 'openmotion';
         const motionRes = await fetchHtml('gzip');
         assert.equal(motionRes.status, 200);
-        assert.ok(motionRes.html.includes('window.__OM_SOURCE_PRODUCT__="openmotion";'));
+        assert.ok(motionRes.html.includes('<script type="application/json" id="__OM_SOURCE_PRODUCT__">"openmotion"</script>'));
         assert.notEqual(gameRes.etag, motionRes.etag);
       } finally {
         await new Promise<void>(resolve => server.close(() => resolve()));
@@ -191,7 +191,7 @@ test('detectRequestCountry and injectRuntimeCountry forward valid CDN IP country
   assert.equal(detectRequestCountry({ headers: { 'cf-ipcountry': 'INVALID' } } as unknown as http.IncomingMessage), undefined);
 
   const injected = injectRuntimeCountry('<!doctype html><html><head><title>Studio</title></head><body></body></html>', 'US');
-  assert.ok(injected.includes('<head><script>window.__OM_IP_COUNTRY__="US";</script><title>Studio</title>'));
+  assert.ok(injected.includes('<head><script type="application/json" id="__OM_IP_COUNTRY__">"US"</script><title>Studio</title>'));
 
   if (existsSync(path.resolve('studio/build/index.html'))) {
     clearEditorStaticCache();
@@ -219,9 +219,9 @@ test('detectRequestCountry and injectRuntimeCountry forward valid CDN IP country
       const cnRes = await fetchWithHeaders({ 'Accept-Encoding': 'gzip', 'CF-IPCountry': 'CN' });
       const noneRes = await fetchWithHeaders({ 'Accept-Encoding': 'gzip' });
       assert.equal(usRes.status, 200);
-      assert.ok(usRes.html.includes('window.__OM_IP_COUNTRY__="US";'));
-      assert.ok(cnRes.html.includes('window.__OM_IP_COUNTRY__="CN";'));
-      assert.ok(!noneRes.html.includes('__OM_IP_COUNTRY__'));
+      assert.ok(usRes.html.includes('<script type="application/json" id="__OM_IP_COUNTRY__">"US"</script>'));
+      assert.ok(cnRes.html.includes('<script type="application/json" id="__OM_IP_COUNTRY__">"CN"</script>'));
+      assert.ok(!noneRes.html.includes('id="__OM_IP_COUNTRY__"'));
       assert.notEqual(usRes.etag, cnRes.etag);
       assert.notEqual(usRes.etag, noneRes.etag);
       assert.ok(usRes.vary.includes('CF-IPCountry'));

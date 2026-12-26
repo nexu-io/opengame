@@ -10,7 +10,7 @@ export function stageFilterBar(bar: HTMLElement | null) {
   };
   const measure = () => {
     const header = stage.querySelector<HTMLElement>(':scope > .om-stage-top-right-bar, :scope > .om-app-collapsed-bar:not([data-under-top-nav])');
-    const actions = header?.querySelector('.om-app-collapsed-bar-right') ?? header?.firstElementChild;
+    const actions = header?.querySelector('.om-app-collapsed-bar-right') ?? header?.querySelector(':scope > :not([data-media-tabs])');
     if (!header || !actions || scroller.closest('[data-viewer-open]')) {
       bar.removeAttribute('data-stage-filters');
       return;

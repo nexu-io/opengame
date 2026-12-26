@@ -11,7 +11,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
 import { startAccountLogin } from './accountLogin';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
 import { yearEndFields } from './yearEndTracking';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { BackToExploreButton } from './BackToExploreButton';
@@ -40,7 +40,7 @@ import {
   type FableCategoryId,
 } from './model-hubs/fableCollection';
 import type { ModelHub } from './modelHubs';
-import { openMonetizationGate } from './monetization/monetizationGateBus';
+import { openMonetizationGate, resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { newTrackingId } from './pageTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { useLocalAgents } from './useLocalAgents';
@@ -115,6 +115,7 @@ export function FableModelHubView({
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
   const [startingHostedSignIn, setStartingHostedSignIn] = useState(false);
   const hostedSignInAttempt = useRef<{ retryTimer?: number } | null>(null);
@@ -256,6 +257,7 @@ export function FableModelHubView({
 
   // Shown only to a signed-in account: opens the console plans dialog directly, falling back to Settings › Subscription.
   const openSubscriptionUpgrade = (area: 'hub_hero' | 'hub_availability') => {
+    if (isTeamNonOwner) return;
     const clickedId = newTrackingId();
     markPlansCheckoutReturn(clickedId);
     void openPlansDialogWith({ hookId: 'model_hub_upgrade', entryId: clickedId, studioId: 'game', modality: 'all', hubId: hub.id }).then(
@@ -356,6 +358,7 @@ export function FableModelHubView({
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', activeBfEntryId, { studioId: 'game', modality: 'all', hubId: hub.id });
   // The pill opens the console plans dialog; a guest signs in first and the dialog follows.
   const claimBfOffer = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (isTeamNonOwner) { event.preventDefault(); return; }
     const clickedId = activeBfEntryId;
     markBfPillCheckoutReturn(clickedId);
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId, {
@@ -442,16 +445,8 @@ export function FableModelHubView({
                 <RemixIcon name="sparkling-line" size={14} />
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
-              {bfActive && !isUltra && (
-                <a
-                  className="om-hub-promo-pill"
-                  href={pricingHref}
-                  {...pricingLinkTargetProps()}
-                  onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
-                  onClick={claimBfOffer}
-                >
-                  {t('Up to 60% Off')}
-                </a>
+              {bfActive && !isUltra && !isTeamNonOwner && (
+                <a className="om-hub-promo-pill" href={pricingHref} {...pricingLinkTargetProps()} onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }} onClick={claimBfOffer}>{t('Up to 60% Off')}</a>
               )}
             </div>
 
@@ -495,9 +490,9 @@ export function FableModelHubView({
               )}
             </div>
 
-            {!access.canBuildDirectly && (access.kind === 'plan-upgrade-required' || modelProvidersEnabled) && (
+            {!access.canBuildDirectly && ((access.kind === 'plan-upgrade-required' && !isTeamNonOwner) || modelProvidersEnabled) && (
               <div className="om-fable-access-hint" data-access-state={access.kind}>
-                {access.kind === 'plan-upgrade-required' && (
+                {access.kind === 'plan-upgrade-required' && !isTeamNonOwner && (
                   <Button
                     type="button"
                     variant="plain"

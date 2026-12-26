@@ -18,6 +18,10 @@ export type ProductId = 'openmotion' | 'opengame';
 export const LEGACY_STORAGE_NAMESPACE = 'openmotion' as const;
 const VALID_PRODUCTS = new Set<string>([LEGACY_STORAGE_NAMESPACE, 'opengame']);
 
+export function runtimeProductTag(product: ProductId): string {
+  return `<script type="application/json" id="__OM_SOURCE_PRODUCT__">${JSON.stringify(product).replaceAll('<', '\\u003c')}</script>`;
+}
+
 export function parseProductId(value: unknown): ProductId | undefined {
   if (typeof value !== 'string') return undefined;
   const normalized = value.trim().toLowerCase();

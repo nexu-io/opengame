@@ -270,3 +270,25 @@ export function renderRoutePreloadHints(
 
   return tags.join('');
 }
+
+export function createRoutePreloadManifestLoader(
+  readFileImpl: (filePath: string, encoding: 'utf8') => Promise<string>,
+  joinPath: (...parts: string[]) => string,
+): (studioBuildDir: string) => Promise<RoutePreloadManifest | null> {
+  let cached: RoutePreloadManifest | null = null;
+  let loaded = false;
+  return async (studioBuildDir: string): Promise<RoutePreloadManifest | null> => {
+    if (loaded) return cached;
+    try {
+      const raw = await readFileImpl(joinPath(studioBuildDir, 'route-preloads.json'), 'utf8');
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        cached = parsed as RoutePreloadManifest;
+      }
+      loaded = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') loaded = true;
+    }
+    return cached;
+  };
+}

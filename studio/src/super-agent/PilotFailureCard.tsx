@@ -113,7 +113,7 @@ export function PilotFailureCard({
           <strong>{title}</strong>
         </div>
       </div>
-      {message && <div className="om-sa-action-card-body om-sa-action-card-copy"><p>{t(message)}</p></div>}
+      {message && !(chooseOnly && hasQuickSwitch) && <div className="om-sa-action-card-body om-sa-action-card-copy"><p>{t(message)}</p></div>}
       <div className="om-sa-action-card-foot">
         <div className="om-sa-action-card-actions">
           {!chooseOnly && chrome?.openSubscriptionSettings && (
@@ -121,7 +121,7 @@ export function PilotFailureCard({
               {topUp ? t('Subscription & usage') : t('Upgrade plan')}
             </Button>
           )}
-          {hasQuickSwitch && onChooseModel && (
+          {!chooseOnly && hasQuickSwitch && onChooseModel && (
             <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" disabled={disabled} onClick={onChooseModel}>
               {t('Choose model')}
             </Button>

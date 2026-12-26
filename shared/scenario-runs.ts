@@ -68,6 +68,7 @@ export type StepIteration = {
     concurrencyLimit?: number;
     modality: 'image' | 'video' | 'audio';
     model: string;
+    provider?: string;
     error?: string;
   };
   design?: { projectId: string; versionId: string | null; revision: string };

@@ -114,7 +114,7 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     expect(card?.textContent).not.toContain('Current progress');
     expect(card?.textContent).not.toContain('Saved — continues automatically');
     expect(card?.textContent).toContain('Credits required to continue');
-    expect(card?.textContent).toContain('Your available balance is too low to continue calling multimodal tools.');
+    expect(card?.textContent).toContain('Your cloud model balance or plan quota is used up.');
 
     expect(viewSpy).toHaveBeenCalledWith(
       expect.objectContaining({
