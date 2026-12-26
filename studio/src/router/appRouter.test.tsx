@@ -51,8 +51,8 @@ afterEach(() => {
 
 describe('createAppRouter semantic route handles', () => {
   const cases: readonly [string, WorkspaceRouteId, boolean, boolean][] = [
-    ['/explore', 'explore', true, true],
-    ['/explore/product-films', 'explore', true, true],
+    ['/explore', 'explore', false, true],
+    ['/explore/product-films', 'explore', false, true],
     ['/create/text-to-image', 'studio', false, true],
     ['/motion', 'motion', false, true],
     ['/short-drama', 'short-drama', false, true],
@@ -69,8 +69,8 @@ describe('createAppRouter semantic route handles', () => {
     ['/studios/game/text-to-video', 'studio', false, true],
     ['/studios/game/image-to-video', 'studio', false, true],
     ['/game/app', 'game', false, true],
-    ['/studios/game/app/explore', 'explore', true, true],
-    ['/studios/game/explore', 'explore', true, true],
+    ['/studios/game/app/explore', 'explore', false, true],
+    ['/studios/game/explore', 'explore', false, true],
     ['/game/app/editor/book-1', 'editor', true, false],
     ['/studios/game/editor/book-1', 'editor', true, false],
     ['/game/play/lantern', 'game', false, true],
@@ -100,8 +100,8 @@ describe('createAppRouter semantic route handles', () => {
     ['/settings/providers', 'settings', false, true],
     ['/mcp-setup', 'mcp', false, true],
     ['/mcp-setup/claude', 'mcp', false, true],
-    ['/pricing', 'explore', true, true],
-    ['/en/pricing', 'explore', true, true],
+    ['/pricing', 'explore', false, true],
+    ['/en/pricing', 'explore', false, true],
     ['/en/studios/agent', 'agent', true, true],
     ['/templates', 'templates', false, true],
     ['/editor', 'editor', true, false],
@@ -196,31 +196,34 @@ describe('KeepAliveSlot and useKeepAliveVisited', () => {
     const exploreInput = container.querySelector<HTMLInputElement>('[aria-label="Explore filter"]')!;
     exploreInput.value = 'kept-explore';
 
-    // Visit Settings (non-KeepAlive) — Explore stays mounted but hidden + inert.
+    // Visit Settings (non-KeepAlive) — Explore also unmounts when leaving /explore.
     await act(async () => setActive('settings'));
-    expect(exploreSlot.hidden).toBe(true);
-    expect(exploreSlot.getAttribute('aria-hidden')).toBe('true');
-    expect(exploreSlot.inert).toBe(true);
+    expect(container.querySelector('.slot-explore')).toBeNull();
     const settingsInput = container.querySelector<HTMLInputElement>('[aria-label="Settings input"]')!;
     settingsInput.value = 'ephemeral';
 
-    // Switch to Assets — Settings must unmount, Explore stays preserved.
+    // Switch to Assets (KeepAlive) — Settings unmounts; Assets mounts active.
     await act(async () => setActive('assets'));
     expect(container.querySelector('.slot-settings')).toBeNull();
-    expect(container.querySelector('[aria-label="Explore filter"]')).toBe(exploreInput);
-    expect(exploreInput.value).toBe('kept-explore');
     const assetsSlot = container.querySelector<HTMLElement>('.slot-assets')!;
     expect(assetsSlot.hidden).toBe(false);
+    const assetsInput = container.querySelector<HTMLInputElement>('[aria-label="Assets filter"]')!;
+    assetsInput.value = 'kept-assets';
 
-    // Return to Settings — fresh input mounted (non-KeepAlive).
+    // Return to Settings — Assets stays mounted hidden + inert while Settings mounts fresh.
     await act(async () => setActive('settings'));
     expect(assetsSlot.hidden).toBe(true);
+    expect(assetsSlot.getAttribute('aria-hidden')).toBe('true');
+    expect(assetsSlot.inert).toBe(true);
+    expect(container.querySelector('[aria-label="Assets filter"]')).toBe(assetsInput);
+    expect(assetsInput.value).toBe('kept-assets');
     expect(container.querySelector<HTMLInputElement>('[aria-label="Settings input"]')?.value).toBe('initial');
   });
 
-  it('suspends effects via React Activity on explore while keeping agent and assets effects alive when hidden', async () => {
+  it('suspends effects via React Activity when suspendWhenHidden is enabled while keeping agent and assets effects alive when hidden', async () => {
     const events: string[] = [];
     let setActive!: (id: WorkspaceRouteId) => void;
+    let setExploreOverlayOpen!: (open: boolean) => void;
     let bumpExploreCounter!: () => void;
 
     function TrackedChild({ id, onExpose }: { id: string; onExpose?: (inc: () => void) => void }) {
@@ -237,11 +240,20 @@ describe('KeepAliveSlot and useKeepAliveVisited', () => {
 
     function Harness() {
       const [activeId, setActiveId] = useState<WorkspaceRouteId>('explore');
+      const [overlayOpen, setOverlayOpen] = useState(false);
       setActive = setActiveId;
+      setExploreOverlayOpen = setOverlayOpen;
       const visited = useKeepAliveVisited(activeId);
       return (
         <>
-          <KeepAliveSlot routeId="explore" active={activeId === 'explore'} visited={visited} className="slot-explore">
+          <KeepAliveSlot
+            routeId="explore"
+            active={activeId === 'explore' && !overlayOpen}
+            visited={visited}
+            keepMounted={activeId === 'explore'}
+            suspendWhenHidden
+            className="slot-explore"
+          >
             <TrackedChild id="explore" onExpose={fn => { bumpExploreCounter = fn; }} />
           </KeepAliveSlot>
           <KeepAliveSlot routeId="agent" active={activeId === 'agent'} visited={visited} className="slot-agent">
@@ -266,29 +278,40 @@ describe('KeepAliveSlot and useKeepAliveVisited', () => {
     await act(async () => bumpExploreCounter());
     expect(container.querySelector('[data-tracked="explore"]')?.textContent).toBe('1');
 
-    // Hiding explore cleans up its effects via <Activity mode="hidden">, while preserving its state.
-    await act(async () => setActive('agent'));
-    expect(events).toEqual(['mount:explore', 'cleanup:explore', 'mount:agent']);
+    // Covering explore with an overlay suspends its effects via <Activity mode="hidden"> while preserving state.
+    await act(async () => setExploreOverlayOpen(true));
+    expect(events).toEqual(['mount:explore', 'cleanup:explore']);
 
-    // Hiding agent (and visiting assets) must NOT tear down agent's live effects.
-    await act(async () => setActive('assets'));
-    expect(events).toEqual(['mount:explore', 'cleanup:explore', 'mount:agent', 'mount:assets']);
-
-    // Returning to explore re-attaches explore's effects, keeps preserved state, and leaves assets effects intact.
-    await act(async () => setActive('explore'));
-    expect(events).toEqual(['mount:explore', 'cleanup:explore', 'mount:agent', 'mount:assets', 'mount:explore']);
+    // Dismissing the overlay re-attaches explore's effects and keeps preserved state.
+    await act(async () => setExploreOverlayOpen(false));
+    expect(events).toEqual(['mount:explore', 'cleanup:explore', 'mount:explore']);
     expect(container.querySelector('[data-tracked="explore"]')?.textContent).toBe('1');
+
+    // Leaving explore for agent unmounts explore cleanly; hiding agent when visiting assets keeps agent's live effects.
+    await act(async () => setActive('agent'));
+    expect(events).toEqual(['mount:explore', 'cleanup:explore', 'mount:explore', 'cleanup:explore', 'mount:agent']);
+    expect(container.querySelector('.slot-explore')).toBeNull();
+
+    await act(async () => setActive('assets'));
+    expect(events).toEqual(['mount:explore', 'cleanup:explore', 'mount:explore', 'cleanup:explore', 'mount:agent', 'mount:assets']);
   });
 
-  it('remounts a disposed ScaledPreviewThumb iframe when Activity re-attaches explore effects', async () => {
-    let setActive!: (id: WorkspaceRouteId) => void;
+  it('remounts a disposed ScaledPreviewThumb iframe when Activity re-attaches explore effects under an overlay', async () => {
+    let setOverlayOpen!: (open: boolean) => void;
 
     function Harness() {
-      const [activeId, setActiveId] = useState<WorkspaceRouteId>('explore');
-      setActive = setActiveId;
-      const visited = useKeepAliveVisited(activeId);
+      const [overlayOpen, setOverlay] = useState(false);
+      setOverlayOpen = setOverlay;
+      const visited = useKeepAliveVisited('explore');
       return (
-        <KeepAliveSlot routeId="explore" active={activeId === 'explore'} visited={visited} className="slot-explore">
+        <KeepAliveSlot
+          routeId="explore"
+          active={!overlayOpen}
+          visited={visited}
+          keepMounted
+          suspendWhenHidden
+          className="slot-explore"
+        >
           <ScaledPreviewThumb src="/design/raw/demo" title="Demo preview" />
         </KeepAliveSlot>
       );
@@ -309,12 +332,12 @@ describe('KeepAliveSlot and useKeepAliveVisited', () => {
       expect(initialIframe?.getAttribute('src')).toBe('/design/raw/demo');
       const postMessage = vi.spyOn(initialIframe!.contentWindow!, 'postMessage');
 
-      // Hiding explore suspends its effects: the preserved frame stops its rAF/WebGL work.
-      await act(async () => setActive('assets'));
+      // Covering explore suspends its effects: the preserved frame stops its rAF/WebGL work.
+      await act(async () => setOverlayOpen(true));
       expect(postMessage).toHaveBeenCalledWith({ type: 'om:thumb-dispose' }, '*');
 
       // Re-attaching effects must mount a live frame instead of reusing the disposed one.
-      await act(async () => setActive('explore'));
+      await act(async () => setOverlayOpen(false));
       const restoredIframe = container.querySelector<HTMLIFrameElement>('iframe');
       expect(restoredIframe).toBeTruthy();
       expect(restoredIframe).not.toBe(initialIframe);

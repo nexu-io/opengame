@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { manualDraft, type ComposerExample } from './composerExample';
+import { hasManualComposerDraft, manualDraft, type ComposerExample } from './composerExample';
 import type { ComposerSnapshot } from './ComposerPromptEditor';
 
 const snapshot = (text: string): ComposerSnapshot => ({
@@ -22,4 +22,9 @@ it('leaves edited or manually typed example text alone', () => {
   expect(manualDraft(edited, example)).toBe(edited);
   const typed = snapshot(example.text);
   expect(manualDraft(typed, null)).toBe(typed);
+});
+
+it('retains manual drafts even when an appended example follows user-authored text', () => {
+  expect(hasManualComposerDraft(snapshot('Build my game\n' + example.text), example)).toBe(true);
+  expect(hasManualComposerDraft(snapshot('Build a racing game'), { source: 'game', text: 'Build a racing game' })).toBe(false);
 });

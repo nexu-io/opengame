@@ -2067,7 +2067,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
         { value: ctx },
         createElement(
           KeepAliveSlot,
-          { routeId: 'explore', active, visited, className: '' },
+          { routeId: 'explore', active, visited, keepMounted: true, suspendWhenHidden: true, className: '' },
           createElement(FrozenChild),
         ),
       );

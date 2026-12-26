@@ -1,4 +1,5 @@
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useReportKeepAliveState } from '../hooks/useReportKeepAliveState';
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { Input } from 'open-design-ui/input';
 import { SessionActions } from '../contexts/SessionActions';
@@ -185,7 +186,7 @@ import {
   subscribeRecoveredWorkspaceDraft,
   type RecoveredWorkspaceDraft,
 } from '../../../shared/workspace-switch-guard';
-import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
+import { hasManualComposerDraft, hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 import {
   formatPlaceholderTitle,
   isTvDeliverableArtifact,
@@ -358,11 +359,9 @@ export function ConversationStream({
   onOpenModelSettings,
   onOpenGameStudio,
   onOpenModelHub,
-  homeTemplates,
-  onOpenMcp,
-  onError,
+  homeTemplates, onOpenMcp, onError, onHasDraftChange,
 }: {
-  active?: boolean;
+  onHasDraftChange?: (hasDraft: boolean) => void; active?: boolean;
   catalogComposerRef?: Ref<(conversationId: string, prompt: string) => void>;
   chat: SuperAgentChat | null;
   externalPendingSubmission?: SuperAgentPendingSubmission | null;
@@ -916,6 +915,7 @@ export function ConversationStream({
   const mountComposer = useCallback((node: HTMLDivElement | null) => {
     if (node) node.appendChild(composerHost);
   }, [composerHost]);
+  useEffect(() => () => composerHost.remove(), [composerHost]);
   const focusEditor = useCallback(() => composerRef.current?.focus(), []);
   const focusModeComposer = useCallback(() => {
     if (dockRef.current) dockRef.current.focus();
@@ -1262,11 +1262,7 @@ export function ConversationStream({
         : snapshot.text.trim();
       const attachmentCount = attachmentsRef.current.length;
       if (!manualText && attachmentCount === 0) return null;
-      return {
-        label: 'super-agent-composer',
-        text: manualText,
-        attachmentCount,
-      };
+      return { label: 'super-agent-composer', text: manualText, attachmentCount };
     });
   }, [active, text, segments, inlineMentions]);
 
@@ -1451,6 +1447,7 @@ export function ConversationStream({
   const hasMotionMedia = motionTabs && (localMotionFiles.length > 0 || attachments.some(isMotionMedia));
   const hasDraft = Boolean(text.trim() || cloneUrl || hasMotionMedia) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
   useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
+  useReportKeepAliveState(Boolean(scaffoldingGame || effectivePendingSubmission || uploading || attachments.length > 0 || cloneUrl || localMotionFiles.length > 0 || hasGameStudioBrief || selectedStarter || hasManualComposerDraft({ text, segments, mentions: inlineMentions }, exampleDraftRef.current) || Array.from(studioDrafts.current.values()).some(draft => draft.attachments.length > 0 || Boolean(draft.starter || draft.modeOptions.gameTemplate || designReferenceUrl(draft.modeOptions)) || hasManualComposerDraft(draft, draft.example))), onHasDraftChange);
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;

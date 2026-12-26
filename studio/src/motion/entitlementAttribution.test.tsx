@@ -23,8 +23,11 @@ function Entries({ scoped }: { scoped: boolean }) {
   useCheckoutReturnRefresh('creative_studio', 'bf_banner', scoped ? { studioId: 'game', modality: 'all' } : undefined);
   return null;
 }
+function dispatchPlansOpened(detail: Record<string, unknown>) {
+  window.dispatchEvent(new CustomEvent(UPGRADE_PLANS_OPENED_EVENT, { detail }));
+}
 async function plansOpenedThenReturn(detail: Record<string, unknown>) {
-  await act(async () => { window.dispatchEvent(new CustomEvent(UPGRADE_PLANS_OPENED_EVENT, { detail })); });
+  await act(async () => { dispatchPlansOpened(detail); });
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   await act(async () => { window.dispatchEvent(new Event('focus')); });
 }
@@ -185,4 +188,47 @@ it('still reports a checkout started before the entry was disabled (the campaign
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(reported).toHaveBeenCalledOnce();
   expect(reported.mock.calls[0]!.slice(0, 3)).toEqual(['creative_studio', 'header_pricing', entryId]);
+});
+
+it('does not claim or leak focus/visibility listeners when unmounted before queued microtask runs', async () => {
+  const counts = new Map<string, number>();
+  const origWinAdd = window.addEventListener.bind(window);
+  const origWinRem = window.removeEventListener.bind(window);
+  const origDocAdd = document.addEventListener.bind(document);
+  const origDocRem = document.removeEventListener.bind(document);
+  const winAddSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, opts) => {
+    counts.set(`window:${type}`, (counts.get(`window:${type}`) ?? 0) + 1);
+    return origWinAdd(type, listener as EventListenerOrEventListenerObject, opts);
+  });
+  const winRemSpy = vi.spyOn(window, 'removeEventListener').mockImplementation((type, listener, opts) => {
+    counts.set(`window:${type}`, Math.max(0, (counts.get(`window:${type}`) ?? 0) - 1));
+    return origWinRem(type, listener as EventListenerOrEventListenerObject, opts);
+  });
+  const docAddSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, opts) => {
+    counts.set(`document:${type}`, (counts.get(`document:${type}`) ?? 0) + 1);
+    return origDocAdd(type, listener as EventListenerOrEventListenerObject, opts);
+  });
+  const docRemSpy = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, opts) => {
+    counts.set(`document:${type}`, Math.max(0, (counts.get(`document:${type}`) ?? 0) - 1));
+    return origDocRem(type, listener as EventListenerOrEventListenerObject, opts);
+  });
+  try {
+    await act(async () => { root.render(<Entries scoped />); });
+    const detail = { hookId: 'bf_banner', entryId, studioId: 'game', claimed: false };
+    // Dispatch and synchronously unmount before queued microtasks run.
+    act(() => {
+      dispatchPlansOpened(detail);
+      root.render(null);
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(detail.claimed).toBe(false);
+    expect(counts.get('window:focus') ?? 0).toBe(0);
+    expect(counts.get('document:visibilitychange') ?? 0).toBe(0);
+  } finally {
+    winAddSpy.mockRestore();
+    winRemSpy.mockRestore();
+    docAddSpy.mockRestore();
+    docRemSpy.mockRestore();
+  }
 });
