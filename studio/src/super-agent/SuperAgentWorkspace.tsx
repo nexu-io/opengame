@@ -1,3 +1,4 @@
+import { useReportKeepAliveState } from '../router/useKeepAliveRetain';
 import { DraftRecoveryContext } from '../../../packages/opendesign-studio/src/components/cloud/draftRecovery';
 import { Checkbox } from 'open-design-ui/checkbox';
 import { useDesignDraftRecovery } from '../opendesign/useDesignDraftRecovery';
@@ -687,9 +688,7 @@ function artifactToResourceAttachment(artifact: SuperAgentArtifact): SuperAgentR
 }
 
 export function SuperAgentWorkspace({
-  active,
-  chatId,
-  homeVisit,
+  active, onKeepAliveStateChange, chatId, homeVisit,
   requestedMode: routeMode = null,
   requestedModeExplicit = false,
   requestedDesignModule = null,
@@ -724,9 +723,7 @@ export function SuperAgentWorkspace({
   externalGameRemixSeed = null,
   externalSelectionSeed = null,
 }: {
-  active: boolean;
-  chatId: string | null;
-  homeVisit?: number;
+  active: boolean; onKeepAliveStateChange?: (retained: boolean) => void; chatId: string | null; homeVisit?: number;
   requestedMode?: SuperAgentCreationModeId | null;
   requestedModeExplicit?: boolean;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
@@ -2793,11 +2790,13 @@ export function SuperAgentWorkspace({
   }, [cancelPendingVisualPreviewProbe, registerLocalPreviewArtifact]);
 
   const openingDesignProjectRef = useRef<string | null>(null);
+  const [openingDesignProject, setOpeningDesignProject] = useState(false);
   const openDesignProjectInAgent = useCallback(async (targetProjectId: string, replace = false) => {
     const projectId = targetProjectId.trim();
     if (!projectId) return;
     if (openingDesignProjectRef.current === projectId) return;
     openingDesignProjectRef.current = projectId;
+    setOpeningDesignProject(true);
     void ArtifactBrowserPane.preload().catch(() => {});
 
     try {
@@ -2911,7 +2910,7 @@ export function SuperAgentWorkspace({
       });
     } finally {
       if (openingDesignProjectRef.current === projectId) {
-        openingDesignProjectRef.current = null;
+        openingDesignProjectRef.current = null; setOpeningDesignProject(false);
       }
     }
   }, [
@@ -3829,6 +3828,9 @@ export function SuperAgentWorkspace({
     if (current.projectId) return current.projectId;
     return current.id.startsWith('game:') ? current.id.slice('game:'.length).split('@')[0] : null;
   }, [viewerOpen, activeTabId, viewerArtifacts]);
+
+  const [hasComposerDraft, setHasComposerDraft] = useState(false);
+  useReportKeepAliveState(Boolean(chatId || activeChat || activeChatRunning || sending || pendingAutoSends.length > 0 || stoppingChatIds.size > 0 || openingTvCompanion || openingDesignProject || requestedDesignProjectId || requestedTvCanvas || (viewerOpen && previewArtifacts.length > 0) || playingGameId || latestRemixedGame || hasComposerDraft || attachments.length > 0 || draftSeed || externalPendingSubmission || gameTemplateSeed), onKeepAliveStateChange);
 
   useEffect(() => { onActiveGameChange?.(active ? playingGameId : null); }, [active, playingGameId, onActiveGameChange]);
   useEffect(() => () => onActiveGameChange?.(null), [onActiveGameChange]);
@@ -5164,10 +5166,7 @@ export function SuperAgentWorkspace({
       )}
 
         <div className="om-sa-center-slot" style={effectiveViewerOpen && viewerExpanded ? { display: 'none' } : undefined}>
-          <ConversationStream
-            catalogComposerRef={catalogComposerRef}
-            active={active}
-            chat={presentedChat}
+          <ConversationStream catalogComposerRef={catalogComposerRef} active={active} onHasDraftChange={setHasComposerDraft} chat={presentedChat}
             externalPendingSubmission={externalPendingSubmission}
             routedChatId={chatId}
             composerScopeKey={composerScopeKey}

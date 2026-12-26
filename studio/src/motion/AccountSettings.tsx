@@ -11,7 +11,7 @@ import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged, hasDocumentCloudAuthMeta, isCloudSignOutDispatch, isKnownCloudGuest, markInitialAccountHydrationEvent,
-  resolvePendingCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode, useIsKnownCloudGuest,
+  resolvePendingCloudDisklessMode, setCloudAuthHint, subscribeStudioWindowEvent, useCloudDisklessMode, useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
@@ -858,13 +858,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       void refresh(false, true);
     };
-    window.addEventListener('motion:account-changed', update);
-    window.addEventListener('motion:account-resync', resync);
-    return () => {
-      request.current++;
-      window.removeEventListener('motion:account-changed', update);
-      window.removeEventListener('motion:account-resync', resync);
-    };
+    const unsubChanged = subscribeStudioWindowEvent('motion:account-changed', update);
+    const unsubResync = subscribeStudioWindowEvent('motion:account-resync', resync);
+    return () => { request.current++; unsubChanged(); unsubResync(); };
   }, [enabled, eager, cloud, refresh]);
   useEffect(() => {
     if (!enabled || account?.state !== 'authorizing') return;

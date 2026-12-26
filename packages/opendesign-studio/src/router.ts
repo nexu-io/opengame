@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, type ReactNode } from 'react';
+import { createContext, createElement, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 
 export type OpenDesignRoute =
   | { kind: 'home'; view?: 'studio' | 'projects' | 'systems' }
@@ -19,7 +19,9 @@ interface RouterBridge {
 
 const guards = new Set<NavigationGuard>();
 
-let activeNavigate: ((next: OpenDesignRoute, options?: NavigateOptions) => void) | null = null;
+type NavigateHandler = (next: OpenDesignRoute, options?: NavigateOptions) => void;
+type MountedNavigateEntry = { handler: NavigateHandler | null };
+const mountedNavigates: MountedNavigateEntry[] = [];
 
 const RouteContext = createContext<RouterBridge>({
   route: { kind: 'home', view: 'studio' },
@@ -32,10 +34,30 @@ export function OpenDesignRouterProvider({
   children,
 }: {
   route: OpenDesignRoute;
-  onNavigate: (next: OpenDesignRoute, options?: NavigateOptions) => void;
+  onNavigate: NavigateHandler;
   children: ReactNode;
 }) {
-  activeNavigate = onNavigate;
+  const onNavigateRef = useRef<NavigateHandler>(onNavigate);
+  onNavigateRef.current = onNavigate;
+  const entryRef = useRef<MountedNavigateEntry | null>(null);
+  useLayoutEffect(() => {
+    const entry: MountedNavigateEntry = { handler: onNavigateRef.current };
+    entryRef.current = entry;
+    mountedNavigates.push(entry);
+    return () => {
+      entry.handler = null;
+      entryRef.current = null;
+      const idx = mountedNavigates.indexOf(entry);
+      if (idx !== -1) {
+        mountedNavigates.splice(idx, 1);
+      }
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (entryRef.current) {
+      entryRef.current.handler = onNavigate;
+    }
+  }, [onNavigate]);
   return createElement(RouteContext.Provider, { value: { route, navigate: onNavigate } }, children);
 }
 
@@ -58,5 +80,5 @@ export function navigate(next: OpenDesignRoute, options?: NavigateOptions): void
       return;
     }
   }
-  activeNavigate?.(next, options);
+  mountedNavigates[mountedNavigates.length - 1]?.handler?.(next, options);
 }

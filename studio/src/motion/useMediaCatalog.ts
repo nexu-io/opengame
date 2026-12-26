@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, subscribeStudioWindowEvent } from '../utils/cloudRuntime';
 import { gatewayRequest, invalidateGatewayCache, loadGateway } from './gatewayClient';
 import { getFreshCachedGateway, peekCachedMediaGateway } from './gatewayCache';
 
@@ -46,11 +46,11 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
     retry();
   }, [retry]);
   useEffect(() => {
-    window.addEventListener('motion:gateway-changed', retry);
-    window.addEventListener('motion:account-changed', reloadAccount);
+    const unsubGateway = subscribeStudioWindowEvent('motion:gateway-changed', retry);
+    const unsubAccount = subscribeStudioWindowEvent('motion:account-changed', reloadAccount);
     return () => {
-      window.removeEventListener('motion:gateway-changed', retry);
-      window.removeEventListener('motion:account-changed', reloadAccount);
+      unsubGateway();
+      unsubAccount();
     };
   }, [retry, reloadAccount]);
   useEffect(() => {

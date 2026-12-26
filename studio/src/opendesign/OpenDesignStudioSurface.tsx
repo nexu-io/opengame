@@ -1,5 +1,5 @@
 import { readPublicBase } from '../../../shared/public-base';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -10,7 +10,7 @@ import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { reportEditorSaveFailed, type EditorSaveMode } from '../motion/editorStability';
 import { trackV2ElementClicked } from '../motion/trackingV2';
-import { isInitialAccountHydrationEvent } from '../utils/cloudRuntime';
+import { isInitialAccountHydrationEvent, subscribeStudioWindowEvent } from '../utils/cloudRuntime';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
 import { CloudWorkspace, type CloudActiveProjectAccess } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
@@ -21,7 +21,7 @@ import type {
   designAttachments,
 } from '../../../packages/opendesign-studio/src/platform/design-companion';
 export type { CompanionScreenshotPayload };
-import { installWorkbenchHost, type WorkbenchHost, type WorkbenchSnapshot } from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
+import { retainWorkbenchHost, type WorkbenchHost, type WorkbenchHostRetention, type WorkbenchSnapshot } from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import { OpenDesignRouterProvider, type OpenDesignRoute } from '../../../packages/opendesign-studio/src/router';
 import type { DesignSystemSummary, DesignTemplate } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
@@ -160,15 +160,10 @@ export default function OpenDesignStudioSurface({
   onNavigateDesignRef.current = onNavigateDesign;
 
   // Keep Design workspace session in sync when the user switches workspaces in the global account menu.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onAccountChanged = (event: Event) => {
-      if (isInitialAccountHydrationEvent(event)) return;
-      void refresh();
-    };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
-  }, [refresh]);
+  useEffect(() => subscribeStudioWindowEvent('motion:account-changed', (event: Event) => {
+    if (isInitialAccountHydrationEvent(event)) return;
+    void refresh();
+  }), [refresh]);
 
   // Leave any open Design project from the previous workspace once the active workspace switches.
   useEffect(() => {
@@ -382,9 +377,21 @@ export default function OpenDesignStudioSurface({
     };
   }, [embedded, locale, theme, hasToggleFullscreen]);
 
-  installWorkbenchHost(hostBridge);
-  useEffect(() => {
-    installWorkbenchHost(hostBridge);
+  const [hostReady, setHostReady] = useState(false);
+  const hostBridgeRef = useRef(hostBridge);
+  hostBridgeRef.current = hostBridge;
+  const hostRetentionRef = useRef<WorkbenchHostRetention | null>(null);
+  useLayoutEffect(() => {
+    const handle = retainWorkbenchHost(hostBridgeRef.current);
+    hostRetentionRef.current = handle;
+    setHostReady(true);
+    return () => {
+      hostRetentionRef.current = null;
+      handle.release();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    hostRetentionRef.current?.update(hostBridge);
   }, [hostBridge]);
 
   const route = useMemo<OpenDesignRoute>(() => {
@@ -478,7 +485,7 @@ export default function OpenDesignStudioSurface({
           </Button>
         </div>
       )}
-      {runtime !== undefined ? (
+      {runtime !== undefined && hostReady ? (
         <OpenDesignLocaleProvider locale={locale}>
           <OpenDesignToolbarProvider>
             <OpenDesignRouterProvider route={route} onNavigate={handleRouteNavigate}>

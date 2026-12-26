@@ -149,7 +149,7 @@ test('Motion previews stop when a focused card leaves the message scroller', asy
   });
   expect(card.querySelector('video')?.getAttribute('src')).toBe('/film-0.mp4');
   await act(async () => visibility(false));
-  expect(card.querySelector('video')?.hasAttribute('src')).toBe(false);
+  expect(card.querySelector('video')).toBeNull();
 });
 
 test('recommendations group previews in category order and More removes the two-row cap', async () => {

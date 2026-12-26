@@ -50,10 +50,54 @@ export interface WorkbenchFrameElement extends HTMLIFrameElement {
   connectWorkbench?: (child: Window) => WorkbenchHost;
 }
 
-let runtime: WorkbenchHost | undefined;
+type MountedHostEntry = { host: WorkbenchHost };
 
-export function installWorkbenchHost(host: WorkbenchHost): void {
+export interface WorkbenchHostRetention {
+  update(next: WorkbenchHost): void;
+  release(): void;
+}
+
+let runtime: WorkbenchHost | undefined;
+const mountedHosts: MountedHostEntry[] = [];
+
+export function installWorkbenchHost(host: WorkbenchHost | undefined): void {
   runtime = host;
+  if (host === undefined) {
+    mountedHosts.length = 0;
+  }
+}
+
+/**
+ * Bind a mounted host bridge to the active runtime using a mount-scoped token.
+ * Updating the host in place preserves overlapping stack order; releasing on unmount
+ * restores the previously mounted host or clears the singleton when none remain.
+ */
+export function retainWorkbenchHost(host: WorkbenchHost): WorkbenchHostRetention {
+  const entry: MountedHostEntry = { host };
+  mountedHosts.push(entry);
+  runtime = host;
+  let released = false;
+  return {
+    update(next: WorkbenchHost) {
+      if (released) return;
+      const previous = entry.host;
+      entry.host = next;
+      if (mountedHosts[mountedHosts.length - 1] === entry || runtime === previous) {
+        runtime = next;
+      }
+    },
+    release() {
+      if (released) return;
+      released = true;
+      const idx = mountedHosts.indexOf(entry);
+      if (idx !== -1) {
+        mountedHosts.splice(idx, 1);
+      }
+      if (runtime === entry.host) {
+        runtime = mountedHosts[mountedHosts.length - 1]?.host;
+      }
+    },
+  };
 }
 
 export function workbenchHost(): WorkbenchHost | undefined {

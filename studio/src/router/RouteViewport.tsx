@@ -60,7 +60,8 @@ import {
   LazyTvStudioPage,
   LazyWorkflowAppPage,
 } from './lazyPages';
-import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
+import { KeepAliveSlot } from './KeepAliveOutlet';
+import { useWorkspaceKeepAlive } from './useKeepAliveRetain';
 import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
@@ -263,8 +264,7 @@ export function RouteViewport({
     };
   }, [tvStudioActive, activeTvWorkspaceId]);
   const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive || tvCanvasCompanionActive ? 'agent' : activeRoute.id;
-  const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
-    ...(page.explore ? (['explore'] as const) : []),
+  const { visited: keepAliveVisited, setAgentRetained, setAssetsRetained } = useWorkspaceKeepAlive(keepAliveRouteId, [
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') || designStudioCloudActive || tvCanvasCompanionActive ? (['agent'] as const) : []),
     ...(opentvCloudEnabled && page.specialty?.id === 'tv' && !tvCanvasCompanionActive ? (['tv'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
@@ -312,12 +312,7 @@ export function RouteViewport({
     <>
     <Suspense fallback={<RouteLoadingFallback />}>
       {page.notFound && !templatesPage && <RouteSurface><LazyNotFoundPage onExplore={openHome} /></RouteSurface>}
-      <KeepAliveSlot
-        routeId="explore"
-        active={page.explore && !templatesPage}
-        visited={keepAliveVisited}
-        className="om-explore-host"
-      >
+      <KeepAliveSlot routeId="explore" active={page.explore && !templatesPage} visited={keepAliveVisited} keepMounted={page.explore} suspendWhenHidden className="om-explore-host">
         <RouteSurface>
           <LazyExploreStudios
             campaign={exploreCampaign}
@@ -680,6 +675,7 @@ export function RouteViewport({
           <LazyAssetsPage
             hasProject={Boolean(projectId)}
             active={assetsOpen && !settings && !templatesPage}
+            onKeepAliveStateChange={setAssetsRetained}
             routeId={page.assetId}
             routeVersion={page.assetVersion}
             onAssetRoute={selectAssetRoute}
@@ -700,6 +696,7 @@ export function RouteViewport({
         <RouteSurface>
           <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
+            onKeepAliveStateChange={setAgentRetained}
             chatId={gameStudioActive || designStudioCloudActive || tvCanvasCompanionActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
             requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : designStudioCloudActive ? 'design' : tvCanvasCompanionActive ? 'tv' : page.superAgentMode))}

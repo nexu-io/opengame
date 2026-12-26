@@ -360,6 +360,66 @@ export function refreshEntitlementAfterCheckout(
 
 type TrackingPageName = NonNullable<Fields<'entitlement_refresh_result'>['page_name']>;
 
+const checkoutReturnListeners = new Set<() => void>();
+let checkoutReturnAttached = false;
+
+function handleSharedCheckoutReturn(): void {
+  for (const listener of Array.from(checkoutReturnListeners)) {
+    try {
+      listener();
+    } catch {
+      // fail-open: isolate independent checkout return trackers
+    }
+  }
+}
+
+function subscribeCheckoutReturn(listener: () => void): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
+  checkoutReturnListeners.add(listener);
+  if (!checkoutReturnAttached) {
+    checkoutReturnAttached = true;
+    window.addEventListener('focus', handleSharedCheckoutReturn);
+    document.addEventListener('visibilitychange', handleSharedCheckoutReturn);
+  }
+  return () => {
+    checkoutReturnListeners.delete(listener);
+    if (checkoutReturnListeners.size === 0 && checkoutReturnAttached) {
+      checkoutReturnAttached = false;
+      window.removeEventListener('focus', handleSharedCheckoutReturn);
+      document.removeEventListener('visibilitychange', handleSharedCheckoutReturn);
+    }
+  };
+}
+
+const upgradePlansOpenedListeners = new Set<(event: Event) => void>();
+let upgradePlansOpenedAttached = false;
+
+function handleSharedUpgradePlansOpened(event: Event): void {
+  for (const listener of Array.from(upgradePlansOpenedListeners)) {
+    try {
+      listener(event);
+    } catch {
+      // fail-open: isolate independent upgrade plans listeners
+    }
+  }
+}
+
+function subscribeUpgradePlansOpened(listener: (event: Event) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  upgradePlansOpenedListeners.add(listener);
+  if (!upgradePlansOpenedAttached) {
+    upgradePlansOpenedAttached = true;
+    window.addEventListener(UPGRADE_PLANS_OPENED_EVENT, handleSharedUpgradePlansOpened);
+  }
+  return () => {
+    upgradePlansOpenedListeners.delete(listener);
+    if (upgradePlansOpenedListeners.size === 0 && upgradePlansOpenedAttached) {
+      upgradePlansOpenedAttached = false;
+      window.removeEventListener(UPGRADE_PLANS_OPENED_EVENT, handleSharedUpgradePlansOpened);
+    }
+  };
+}
+
 /**
  * Arms one checkout return for a single touchpoint entry.
  *
@@ -383,24 +443,51 @@ export function useCheckoutReturnRefresh(
     trackingPage: TrackingPageName;
     prevPlanPromise?: Promise<string | undefined>;
   } | undefined>(undefined);
+  const returnUnsubRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
   const studioId = context?.studioId;
   const modality = context?.modality;
   const entryFrom = context?.entryFrom;
-
+  const onReturnRef = useRef<() => void>(() => {});
+  const disarmReturn = useCallback(() => {
+    returnUnsubRef.current?.();
+    returnUnsubRef.current = null;
+  }, []);
+  const armReturn = useCallback(() => {
+    if (!mountedRef.current || returnUnsubRef.current) return;
+    returnUnsubRef.current = subscribeCheckoutReturn(() => onReturnRef.current());
+  }, []);
   useEffect(() => {
-    if (!enabled && !armed) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      disarmReturn();
+    };
+  }, [disarmReturn]);
+
+  onReturnRef.current = () => {
+    const pending = pendingRef.current;
+    if (!pending?.prevPlanPromise || document.visibilityState !== 'visible') return;
+    const { prevPlanPromise } = pending;
+    pending.prevPlanPromise = undefined;
+    disarmReturn();
     const refreshContext: AttributionContext = {
       ...(studioId ? { studioId } : {}),
       ...(modality ? { modality } : {}),
       ...(entryFrom ? { entryFrom } : {}),
     };
-    const onReturn = () => {
-      const pending = pendingRef.current;
-      if (!pending?.prevPlanPromise || document.visibilityState !== 'visible') return;
-      const { prevPlanPromise } = pending;
-      pending.prevPlanPromise = undefined;
-      void refreshEntitlementAfterCheckout(pending.trackingPage, hookId, pending.entryId, prevPlanPromise, undefined, refreshContext);
-    };
+    void refreshEntitlementAfterCheckout(pending.trackingPage, hookId, pending.entryId, prevPlanPromise, undefined, refreshContext);
+  };
+
+  useEffect(() => {
+    if (!enabled && !armed) {
+      disarmReturn();
+      return;
+    }
+    let effectActive = true;
+    if (pendingRef.current?.prevPlanPromise) {
+      armReturn();
+    }
     // A guest's upgrade click opens the plans dialog only after sign-in; returning from the sign-in page spent the
     // pending refresh, so the dialog opening arms it again. One entry claims the event when several share a hook.
     const onPlansOpened = (event: Event) => {
@@ -409,7 +496,7 @@ export function useCheckoutReturnRefresh(
       const owns = pendingRef.current?.entryId === detail.entryId;
       if (!enabled && !owns) return;
       const claim = () => {
-        if (detail.claimed) return;
+        if (!effectActive || !mountedRef.current || detail.claimed) return;
         detail.claimed = true;
         const previous = pendingRef.current;
         pendingRef.current = {
@@ -417,6 +504,8 @@ export function useCheckoutReturnRefresh(
           trackingPage: previous?.entryId === detail.entryId ? previous.trackingPage : trackingPage,
           prevPlanPromise: captureCurrentPlan(),
         };
+        armReturn();
+        setArmed(true);
       };
       // The entry that holds this click takes it at once. Otherwise entries sharing a hook (the header banner and the
       // game feed banner) differ by studio: the clicked studio's entry next, an entry with no studio of its own last.
@@ -424,19 +513,18 @@ export function useCheckoutReturnRefresh(
       else if (studioId && detail.studioId) { if (studioId === detail.studioId) queueMicrotask(claim); }
       else queueMicrotask(() => queueMicrotask(claim));
     };
-    window.addEventListener('focus', onReturn);
-    document.addEventListener('visibilitychange', onReturn);
-    window.addEventListener(UPGRADE_PLANS_OPENED_EVENT, onPlansOpened);
+    const unsubscribePlansOpened = subscribeUpgradePlansOpened(onPlansOpened);
     return () => {
-      window.removeEventListener('focus', onReturn);
-      document.removeEventListener('visibilitychange', onReturn);
-      window.removeEventListener(UPGRADE_PLANS_OPENED_EVENT, onPlansOpened);
+      effectActive = false;
+      unsubscribePlansOpened();
+      disarmReturn();
     };
-  }, [enabled, armed, trackingPage, hookId, studioId, modality, entryFrom]);
+  }, [enabled, armed, trackingPage, hookId, studioId, modality, entryFrom, armReturn, disarmReturn]);
 
   return useCallback((entryId: string) => {
-    if (!enabled) return;
+    if (!enabled || !mountedRef.current) return;
     pendingRef.current = { entryId, trackingPage, prevPlanPromise: captureCurrentPlan() };
+    armReturn();
     setArmed(true);
-  }, [enabled, trackingPage]);
+  }, [enabled, trackingPage, armReturn]);
 }

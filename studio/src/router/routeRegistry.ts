@@ -90,8 +90,9 @@ export function resolveWorkspaceRouteRedirect(
 
 export type WorkspaceRouteDefinition = {
   id: WorkspaceRouteId;
-  /** Keep mounted once visited (hidden + inert while inactive) so edits/scroll persist. */
+  /** Keep mounted once visited (hidden + inert while inactive); policy sets pinned vs busy-aware LRU eviction. */
   keepAlive: boolean;
+  keepAlivePolicy?: 'pinned' | 'evictable';
   /**
    * Wrap hidden KeepAlive subtrees in React 19.2 `<Activity mode="hidden">` so
    * observers, timers, media decoders, and low-priority updates suspend while offscreen.
@@ -126,15 +127,14 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
   },
   {
     id: 'explore',
-    keepAlive: true,
-    suspendWhenHidden: true,
+    keepAlive: false,
     standalone: true,
     trackingPage: 'explore',
     matches: page => page.explore,
   },
   {
     id: 'agent',
-    keepAlive: true,
+    keepAlive: true, keepAlivePolicy: 'evictable',
     standalone: true,
     trackingPage: 'creative_studio',
     matches: page => page.superAgent,
@@ -239,7 +239,7 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
   },
   {
     id: 'tv',
-    keepAlive: true,
+    keepAlive: true, keepAlivePolicy: 'pinned',
     standalone: true,
     trackingPage: 'creative_studio',
     matches: page => page.specialty?.id === 'tv' && !page.skills,
@@ -260,14 +260,14 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
   },
   {
     id: 'assets',
-    keepAlive: true,
+    keepAlive: true, keepAlivePolicy: 'evictable',
     standalone: true,
     trackingPage: 'assets',
     matches: page => page.assets,
   },
   {
     id: 'editor',
-    keepAlive: true,
+    keepAlive: true, keepAlivePolicy: 'pinned',
     standalone: false,
     trackingPage: 'studio',
     matches: () => true,

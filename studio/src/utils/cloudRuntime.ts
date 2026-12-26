@@ -100,20 +100,99 @@ export function useIsKnownCloudGuest(): boolean {
   return guest;
 }
 
+type StudioWindowEventName =
+  | "motion:account-changed"
+  | "motion:account-resync"
+  | "motion:gateway-changed";
+type StudioWindowEventListener = (event: Event) => void;
+const studioWindowEventBuckets = new Map<StudioWindowEventName, {
+  listeners: Set<StudioWindowEventListener>;
+  dispatch: StudioWindowEventListener;
+}>();
+
+/**
+ * Subscribe to a shared studio window event using at most one DOM listener per event name,
+ * avoiding O(mounted components) window listener accumulation across route switches.
+ */
+export function subscribeStudioWindowEvent(
+  eventName: StudioWindowEventName,
+  listener: StudioWindowEventListener,
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  let bucket = studioWindowEventBuckets.get(eventName);
+  if (!bucket) {
+    const subscribers = new Set<StudioWindowEventListener>();
+    const dispatch: StudioWindowEventListener = (event) => {
+      for (const fn of Array.from(subscribers)) {
+        if (!subscribers.has(fn)) continue;
+        try {
+          fn(event);
+        } catch {
+          // fail-open: isolate independent studio window event subscribers
+        }
+      }
+    };
+    bucket = { listeners: subscribers, dispatch };
+    studioWindowEventBuckets.set(eventName, bucket);
+    window.addEventListener(eventName, dispatch);
+  }
+  const ownedBucket = bucket;
+  ownedBucket.listeners.add(listener);
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    const current = studioWindowEventBuckets.get(eventName);
+    if (!current || current !== ownedBucket) return;
+    current.listeners.delete(listener);
+    if (current.listeners.size === 0) {
+      studioWindowEventBuckets.delete(eventName);
+      window.removeEventListener(eventName, current.dispatch);
+    }
+  };
+}
+
+let cloudAccountEpoch = 0;
+const cloudAccountEpochListeners = new Set<() => void>();
+let unsubscribeCloudAccountEpoch: (() => void) | null = null;
+
+function handleSharedCloudAccountChanged(): void {
+  cloudAccountEpoch += 1;
+  for (const listener of Array.from(cloudAccountEpochListeners)) {
+    try {
+      listener();
+    } catch {
+      // fail-open: isolate independent cloud account epoch subscribers
+    }
+  }
+}
+
+function subscribeCloudAccountEpoch(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  cloudAccountEpochListeners.add(listener);
+  if (!unsubscribeCloudAccountEpoch) {
+    unsubscribeCloudAccountEpoch = subscribeStudioWindowEvent(
+      "motion:account-changed",
+      handleSharedCloudAccountChanged,
+    );
+  }
+  return () => {
+    cloudAccountEpochListeners.delete(listener);
+    if (cloudAccountEpochListeners.size === 0 && unsubscribeCloudAccountEpoch) {
+      const cleanup = unsubscribeCloudAccountEpoch;
+      unsubscribeCloudAccountEpoch = null;
+      cleanup();
+    }
+  };
+}
+
 /**
  * Monotonic counter that changes on every `motion:account-changed` event: popup or One Tap
  * sign-in, in-place sign-out and account switches. Depend on it to re-read per-account data
  * in components the shell keeps mounted (KeepAliveSlot), where a stale effect never re-runs.
  */
 export function useCloudAccountEpoch(): number {
-  const [epoch, setEpoch] = useState(0);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const bump = () => setEpoch((value) => value + 1);
-    window.addEventListener("motion:account-changed", bump);
-    return () => window.removeEventListener("motion:account-changed", bump);
-  }, []);
-  return epoch;
+  return useSyncExternalStore(subscribeCloudAccountEpoch, () => cloudAccountEpoch, () => 0);
 }
 
 /** Cache generation for retained private views that must reset sources at the account boundary. */

@@ -27,3 +27,9 @@ export function manualDraft(draft: ComposerSnapshot, example: ComposerExample | 
   else segments[segments.length - 1] = { type: 'text', text: last.text.slice(0, -length) };
   return { ...draft, text: draft.text.slice(0, -length), segments };
 }
+
+/** True when the draft contains user-authored text or mentions beyond any untouched example text. */
+export function hasManualComposerDraft(draft: ComposerSnapshot, example: ComposerExample | null): boolean {
+  const manual = manualDraft(draft, example);
+  return Boolean(manual.text.trim() || manual.mentions.length);
+}
