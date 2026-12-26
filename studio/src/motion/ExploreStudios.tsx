@@ -777,7 +777,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
             track('explore_tabs', 'template_library');
             openLibrary(event.currentTarget);
           }}>{t('Templates')}</Button>
-          <Button size="sm" type="button" variant="ghost" className="om-nav-item" icon={<RiPuzzleLine className="om-explore-nav-icon" size={16} />} onClick={event => {
+          <Button size="sm" type="button" variant="ghost" className="om-nav-item" data-skills-return-focus="nav" icon={<RiPuzzleLine className="om-explore-nav-icon" size={16} />} onClick={event => {
             track('explore_tabs', 'open_skills');
             openSkills(null, event.currentTarget);
           }}>{t('Skills')}</Button>

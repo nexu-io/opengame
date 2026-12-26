@@ -11,6 +11,37 @@ export type ExploreViewState = {
   scrollTopByKey?: Map<string, number>;
 };
 
+export type ReturnFocusTarget = { selector: string } | { element: HTMLElement };
+
+/**
+ * Capture a focus restoration target without retaining detached Explore DOM nodes across route unmounts.
+ */
+export function captureReturnFocusTarget(trigger?: HTMLElement | null): ReturnFocusTarget | null {
+  if (!trigger) return null;
+  const focusKey = trigger.getAttribute('data-skills-return-focus');
+  if (focusKey && trigger.closest('.om-explore-host')) {
+    return { selector: `.om-explore-host:not([hidden]) [data-skills-return-focus="${focusKey}"]` };
+  }
+  if (trigger.matches('.om-index-skills .om-subtitle button')) {
+    return { selector: '.om-explore-host:not([hidden]) .om-index-skills .om-subtitle button' };
+  }
+  if (trigger.matches('.om-explore-grid-action') && trigger.closest('.om-explore-shelf[aria-label="Skills"]')) {
+    return { selector: '.om-explore-host:not([hidden]) .om-explore-shelf[aria-label="Skills"] .om-explore-grid-action' };
+  }
+  if (trigger.closest('.om-explore-host')) {
+    return null;
+  }
+  return { element: trigger };
+}
+
+export function focusReturnTarget(target: ReturnFocusTarget | null): void {
+  if (!target) return;
+  const element = 'selector' in target
+    ? (typeof document !== 'undefined' ? document.querySelector<HTMLElement>(target.selector) : null)
+    : (target.element.isConnected ? target.element : null);
+  element?.focus({ preventScroll: true });
+}
+
 export function useExploreShelfFilters(
   viewStateRef: RefObject<ExploreViewState> | undefined,
   initialTemplateCollection?: TemplateCollection | null,

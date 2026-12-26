@@ -1167,8 +1167,9 @@ it.each([
   }
   await act(async () => { returnControl!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(location.href).toBe(origin);
-  expect(feed.querySelector(`.om-home-model[data-hub="${destination === 'model-hub' ? target : 'gemini-4'}"]`)).not.toBeNull();
-  expect(feed.scrollTop).toBe(56);
+  const restoredFeed = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
+  expect(restoredFeed).not.toBe(feed); expect(restoredFeed.scrollTop).toBe(56);
+  expect(restoredFeed.querySelector(`.om-home-model[data-hub="${destination === 'model-hub' ? target : 'gemini-4'}"]`)).not.toBeNull();
 });
 
 it.each([
@@ -1197,8 +1198,9 @@ it.each([
     await traverse(-1);
   }
   expect(location.href).toBe(origin);
-  expect(feed.querySelector('.om-capability-index')).not.toBeNull();
-  expect(feed.scrollTop).toBe(64);
+  const restoredFeed = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
+  expect(restoredFeed).not.toBe(feed); expect(restoredFeed.scrollTop).toBe(64);
+  expect(restoredFeed.querySelector('.om-capability-index')).not.toBeNull();
 });
 
 it('opens the design workflow directly while preserving the OpenAds game context', async () => {
@@ -2038,7 +2040,8 @@ it('opens image editing from top-bar Image tabs and returns to the same Explore 
   expect(breadcrumb()?.href).toBe(collection);
   await returnThroughBreadcrumb('Product films');
   expect(location.href).toBe(collection);
-  expect(feed.scrollTop).toBe(320);
+  const restoredFeed = container.querySelector<HTMLElement>('.om-explore')!;
+  expect(restoredFeed).not.toBe(feed); expect(restoredFeed.scrollTop).toBe(320);
 });
 
 it('opens a technique from the Explore footer Skills link and returns through history', async () => {
@@ -2401,6 +2404,7 @@ it('opens the same libraries from the home capability index and filtered Explore
     await act(async () => close.click());
     expect(page()).toMatchObject({ explore: true, skills: false });
     await waitForMount(getTrigger, 'Explore skills trigger');
+    expect(document.activeElement).toBe(getTrigger());
   };
   await openAndClose(footerSkills);
   // The Skills page keeps the top bar.

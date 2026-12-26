@@ -1,4 +1,5 @@
 import { WorkspaceSidebar } from './WorkspaceSidebar';
+import { captureReturnFocusTarget, focusReturnTarget, type ReturnFocusTarget } from './exploreViewState';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
@@ -326,14 +327,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   // A later visit through history or a pasted link has no control behind it.
   useEffect(() => { if (settings !== 'mcp') connectionEntry.current = 'direct_link'; }, [settings]);
   const libraryTrigger = useRef<HTMLElement | null>(null);
-  const skillsTrigger = useRef<HTMLElement | null>(null);
-  const skillsReturnFocus = useRef<HTMLElement | null>(null);
+  const skillsTrigger = useRef<ReturnFocusTarget | null>(null);
+  const skillsReturnFocus = useRef<ReturnFocusTarget | null>(null);
   useEffect(() => {
     if (skillsOpen) return;
-    const trigger = skillsReturnFocus.current;
-    skillsReturnFocus.current = null;
-    skillsTrigger.current = null;
-    if (page.explore && !page.templates) trigger?.focus({ preventScroll: true });
+    const target = skillsReturnFocus.current; skillsReturnFocus.current = null; skillsTrigger.current = null;
+    if (page.explore && !page.templates) focusReturnTarget(target);
   }, [skillsOpen, page.explore, page.templates]);
   const cardPreview = useRef<{ template: GalleryTemplate; locale: string } | null>(null);
   const closeStandalonePreview = () => {
@@ -422,7 +421,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openAssets = useCallback(() => { navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false }); }, [navigatePage]);
   const openAsset = useCallback((assetId: string, assetVersion: string | null) => { navigatePage({ assets: true, assetId, assetVersion, templates: false }); }, [navigatePage]);
   const openSkills = useCallback((skillCategory: SkillCategory | null = null, trigger?: HTMLElement) => {
-    skillsTrigger.current = trigger ?? null;
+    skillsTrigger.current = captureReturnFocusTarget(trigger);
     navigatePage({ skills: true, skill: null, skillCategory, templates: false });
   }, [navigatePage]);
   const openSettings = useCallback((section: SettingsSection, entry?: McpEntry) => {
