@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import {
   AmrIdentityClient,
   amrIdentityClientFromAppConfig,
+  amrIdentityCacheKey,
   InMemoryAuthCache,
   InMemoryAuthStore,
   buildOAuth21Config,
@@ -258,7 +259,7 @@ describe('AMR Identity Lookup, 60s Multi-Workspace Cache, Ban/503 Handling, DCR 
     assert.equal(lookupCalls.length, 2);
 
     // 4. Clear cache & ban Alice -> returns 401 auth_required
-    await cache.del('om:amr:id:auth-alice:amr-ws-a');
+    await cache.del(amrIdentityCacheKey('auth-alice', 'amr-ws-a'));
     amrStatus = 'banned';
     const rBanned = await app.request('/probe', {
       headers: { Cookie: `om_session=${session.token}` },

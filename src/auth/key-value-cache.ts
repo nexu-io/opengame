@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
 
-interface Revision {
+export interface Revision {
   generation: string;
   sequence: number;
+  applied: number;
+  previous?: string;
 }
 
 export interface IdentityCache {
+  isIdentityCurrent(key: string, revision: Revision, cached: boolean): Promise<boolean>;
   beginIdentityLookup(key: string, deadlineMs: number, bypass: boolean): Promise<{ value: string | null; revision: Revision }>;
   set(key: string, value: string, ttlSec: number, deadlineMs: number, revision: Revision): Promise<void>;
   del(key: string, deadlineMs: number, revision: Revision): Promise<void>;
 }
 
 export interface AuthKeyValueCache {
+  isIdentityCurrent?: IdentityCache['isIdentityCurrent'];
   beginIdentityLookup?: IdentityCache['beginIdentityLookup'];
   get(key: string): Promise<string | null>;
   /** Deadline-aware mutations must check the absolute Unix time at execution, including after reconnects. */
@@ -40,8 +44,13 @@ export class InMemoryAuthCache implements AuthKeyValueCache {
       setTimeout(expire, deadlineMs - Date.now()).unref();
     }
     state.expiresAt = Math.max(state.expiresAt, deadlineMs);
-    const revision = { generation: state.generation, sequence: ++state.issued };
+    const revision = { generation: state.generation, sequence: ++state.issued, applied: state.applied };
     return { revision, value: bypass ? null : await this.get(key) };
+  }
+
+  async isIdentityCurrent(key: string, revision: Revision, cached: boolean) {
+    const state = this.revisions.get(key);
+    return state?.generation === revision.generation && state.applied === (cached ? revision.applied : revision.sequence);
   }
 
   private canApply(key: string, deadlineMs?: number, revision?: Revision) {
@@ -104,9 +113,17 @@ if deadline > tonumber(redis.call('HGET', KEYS[2], 'deadline') or 0) then
   redis.call('HSET', KEYS[2], 'deadline', deadline)
   redis.call('PEXPIREAT', KEYS[2], deadline)
 end
-local value = false
-if ARGV[3] == 'read' then value = redis.call('GET', KEYS[1]) end
-return {redis.call('HGET', KEYS[2], 'generation'), sequence, value}
+local value = redis.call('GET', KEYS[1])
+local previous = value and string.match(value, '^([^\\n]+)\\n') or ''
+if ARGV[3] == 'bypass' then value = false
+elseif previous ~= '' then value = string.sub(value, #previous + 2) end
+return {redis.call('HGET', KEYS[2], 'generation'), sequence,
+  tonumber(redis.call('HGET', KEYS[2], 'applied') or 0), previous, value}
+`;
+
+const CHECK_IDENTITY = `
+if redis.call('HGET', KEYS[1], 'generation') ~= ARGV[1] then return 0 end
+return (redis.call('HGET', KEYS[1], 'applied') or '0') == ARGV[2] and 1 or 0
 `;
 
 function revisionKey(key: string) {
@@ -118,15 +135,29 @@ const MUTATE_BEFORE_DEADLINE = `
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 if now >= tonumber(ARGV[1]) then return 0 end
-local valueIndex = 2
-if #KEYS == 2 then
-  if redis.call('HGET', KEYS[2], 'generation') ~= ARGV[2] then return 0 end
-  if tonumber(redis.call('HGET', KEYS[2], 'applied') or 0) >= tonumber(ARGV[3]) then return 0 end
-  redis.call('HSET', KEYS[2], 'applied', ARGV[3])
-  valueIndex = 4
+if #KEYS == 1 then
+  if not ARGV[2] then return redis.call('DEL', KEYS[1]) end
+  return redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
 end
-if not ARGV[valueIndex] then return redis.call('DEL', KEYS[1]) end
-return redis.call('SET', KEYS[1], ARGV[valueIndex], 'EX', ARGV[valueIndex + 1])
+
+local generation = redis.call('HGET', KEYS[2], 'generation')
+local applied = tonumber(redis.call('HGET', KEYS[2], 'applied') or 0)
+if generation ~= ARGV[2] then
+  -- A lost revision must never authorize a write. A denial may still retire the
+  -- observed value or an earlier write from its own generation, never a newer one.
+  if ARGV[5] or applied > 0 then return 0 end
+  local value = redis.call('GET', KEYS[1])
+  if not value then return 0 end
+  local stamp = string.match(value, '^([^\\n]+)\\n') or ''
+  local origin, sequence = string.match(stamp, '^([^:]+):(%d+)$')
+  if stamp ~= ARGV[4] and not (origin == ARGV[2] and tonumber(sequence) < tonumber(ARGV[3])) then return 0 end
+  return redis.call('DEL', KEYS[1], KEYS[2])
+end
+if applied >= tonumber(ARGV[3]) then return 0 end
+redis.call('HSET', KEYS[2], 'applied', ARGV[3])
+if not ARGV[5] then return redis.call('DEL', KEYS[1]) end
+local stamp = ARGV[2] .. ':' .. ARGV[3]
+return redis.call('SET', KEYS[1], stamp .. '\\n' .. ARGV[5], 'EX', ARGV[6])
 `;
 
 export function createRedisAuthCache(redis: {
@@ -141,12 +172,17 @@ export function createRedisAuthCache(redis: {
     if (!redis.eval) throw new Error('Deadline-aware cache mutations require Redis scripting.');
     if (revision) {
       await redis.eval(MUTATE_BEFORE_DEADLINE, 2, key, revisionKey(key), String(deadlineMs),
-        revision.generation, String(revision.sequence), ...args);
+        revision.generation, String(revision.sequence), revision.previous ?? '', ...args);
     } else {
       await redis.eval(MUTATE_BEFORE_DEADLINE, 1, key, String(deadlineMs), ...args);
     }
   }
   return {
+    async isIdentityCurrent(key, revision, cached) {
+      if (!evaluate) throw new Error('Identity caching requires Redis scripting.');
+      return await evaluate(CHECK_IDENTITY, 1, revisionKey(key), revision.generation,
+        String(cached ? revision.applied : revision.sequence)) === 1;
+    },
     async beginIdentityLookup(key, deadlineMs, bypass) {
       if (!evaluate) throw new Error('Identity caching requires Redis scripting.');
       const result = await evaluate(BEGIN_IDENTITY_LOOKUP, 2, key, revisionKey(key), randomUUID(),
@@ -154,8 +190,8 @@ export function createRedisAuthCache(redis: {
       if (!Array.isArray(result) || typeof result[0] !== 'string' || !Number.isSafeInteger(result[1])) {
         throw new Error('Missing identity cache revision.');
       }
-      const [generation, sequence, value] = result;
-      return { revision: { generation, sequence }, value };
+      const [generation, sequence, applied, previous, value] = result;
+      return { revision: { generation, sequence, applied, previous }, value };
     },
     async get(key: string) {
       return redis.get(key);
@@ -196,7 +232,8 @@ export function createRedisAuthCache(redis: {
 export function protectIdentityCache(cache: AuthKeyValueCache): IdentityCache | undefined {
   // Adapters without atomic revisions can still serve other auth data. Verify identities live.
   const begin = cache.beginIdentityLookup?.bind(cache);
-  if (!begin) return undefined;
+  const current = cache.isIdentityCurrent?.bind(cache);
+  if (!begin || !current) return undefined;
 
   async function run<T>(command: () => Promise<T>): Promise<T> {
     try {
@@ -206,6 +243,7 @@ export function protectIdentityCache(cache: AuthKeyValueCache): IdentityCache | 
     }
   }
   return {
+    isIdentityCurrent: (...args) => run(() => current(...args)),
     beginIdentityLookup: (...args) => run(() => begin(...args)),
     set: (...args) => run(() => cache.set(...args)),
     del: (...args) => run(() => cache.del(...args)),

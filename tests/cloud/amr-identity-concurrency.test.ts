@@ -167,12 +167,15 @@ test('each bypass starts a fresh read and a late success cannot undo a newer rev
   requests[2]!.respond(Response.json({ active: false, status: 'banned', authUserId: 'alice' }));
   assert.equal((await latest).kind, 'inactive');
   for (const i of [1, 0]) requests[i]!.respond(Response.json(active()));
-  await Promise.all([earlier, first]);
+  await setImmediate();
+  assert.equal(requests.length, 5);
+  for (const i of [3, 4]) requests[i]!.respond(Response.json({ active: false }));
+  assert.deepEqual((await Promise.all([earlier, first])).map(r => r.kind), ['inactive', 'inactive']);
   assert.equal(await cache.get(amrIdentityCacheKey('alice', 'team')), null);
   const recheck = amr.lookupIdentity('alice', team);
   await setImmediate();
-  assert.equal(requests.length, 4);
-  requests[3]!.respond(Response.json({ error: 'workspace_not_found' }, { status: 404 }));
+  assert.equal(requests.length, 6);
+  requests[5]!.respond(Response.json({ error: 'workspace_not_found' }, { status: 404 }));
   assert.equal((await recheck).kind, 'workspace_not_found');
 });
 
@@ -287,7 +290,10 @@ test('a stuck cache read expires for all waiters and its late result cannot star
   t.mock.timers.tick(4_999);
   const last = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
   t.mock.timers.tick(1);
-  await Promise.all([first, last]);
+  await first;
+  // Both callers must observe the revision before joining. Each stalled read has its own deadline.
+  t.mock.timers.tick(4_999);
+  await last;
   assert.equal(requests.length, 0);
 
   cache.get = get;
@@ -315,6 +321,7 @@ test('time spent reading the cache reduces the AMR budget even if the transport 
   stuck.resolve(null);
   await setImmediate();
   const follower = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  await setImmediate();
   t.mock.timers.tick(999);
   assert.equal(requests[0]!.init?.signal?.aborted, false);
   t.mock.timers.tick(1);
@@ -351,6 +358,7 @@ test('a stalled cache write expires with its lookup and cannot overwrite a newer
   requests[0]!.respond(Response.json(active('alice', 'team', 'Old')));
   await setImmediate();
   const last = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  await setImmediate();
   t.mock.timers.tick(500);
   await Promise.all([first, last]);
 

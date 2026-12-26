@@ -1,15 +1,15 @@
 import type { AmrIdentityLookupResponse, AmrIdentityLookupResult } from './amr-identity.ts';
-import type { IdentityCache } from './key-value-cache.ts';
+import type { IdentityCache, Revision } from './key-value-cache.ts';
 
 export const MAX_AMR_IDENTITY_CACHE_TTL_SEC = 60;
 
 export function amrIdentityCacheKey(authUserId: string, externalWorkspaceId?: string | null): string {
-  // Preserve ordinary keys while distinguishing a literal "default" workspace and embedded delimiters.
+  // Older replicas do not check revisions and must not populate this namespace.
   const workspace = externalWorkspaceId || null;
   if (authUserId.includes(':') || workspace === 'default' || workspace?.includes(':')) {
-    return `om:amr:tuple:${JSON.stringify([authUserId, workspace])}`;
+    return `om:amr:v2:tuple:${JSON.stringify([authUserId, workspace])}`;
   }
-  return `om:amr:id:${authUserId}:${workspace ?? 'default'}`;
+  return `om:amr:v2:id:${authUserId}:${workspace ?? 'default'}`;
 }
 
 export interface LookupOptions {
@@ -50,10 +50,15 @@ interface IdentityLookupOptions {
   fetchIdentity: FetchIdentity;
 }
 
+interface PendingIdentity {
+  revision?: Revision;
+  result: Promise<AmrIdentityLookupResult>;
+}
+
 export class IdentityLookups {
   private readonly options: IdentityLookupOptions;
   // The client fixes the upstream origin and service credential. No end-user credentials go to AMR.
-  private readonly pending = new Map<string, Promise<AmrIdentityLookupResult>>();
+  private readonly pending = new Map<string, PendingIdentity>();
   private readonly cacheTtlSec: number;
 
   constructor(options: IdentityLookupOptions) {
@@ -69,35 +74,19 @@ export class IdentityLookups {
     { externalWorkspaceId, bypassCache = false, strictGame = false, signal }: LookupOptions = {},
   ): Promise<AmrIdentityLookupResult> {
     signal?.throwIfAborted();
-    const key = JSON.stringify([authUserId, externalWorkspaceId || null, strictGame]);
-    const current = this.pending.get(key);
-    if (current && !bypassCache) return waitForIdentity(current, signal);
-
-    // Forced reads neither consume nor supply a shared result. Detach older work without cancelling its callers.
-    if (bypassCache) this.pending.delete(key);
-    const lookup = this.runLookup(authUserId, { externalWorkspaceId, bypassCache, strictGame });
-    if (bypassCache) return waitForIdentity(lookup, signal);
-    const shared = lookup.finally(() => {
-      if (this.pending.get(key) === shared) this.pending.delete(key);
-    });
-    this.pending.set(key, shared);
-    return waitForIdentity(shared, signal);
+    return waitForIdentity(this.runLookup(authUserId, { externalWorkspaceId, bypassCache, strictGame }), signal);
   }
 
   private async runLookup(
     authUserId: string,
     options: Omit<LookupOptions, 'signal'>,
   ): Promise<AmrIdentityLookupResult> {
-    const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
     const controller = new AbortController();
     const { signal } = controller;
     const deadlineMs = Date.now() + this.options.timeoutMs;
     const timer = setTimeout(() => controller.abort(this.options.timeoutError()), this.options.timeoutMs);
     try {
-      // Redis commands and injected fetchers may never settle, even after the signal fires.
-      const lookup = this.readIdentity(authUserId, options, cacheKey, signal, deadlineMs);
-      const result = await waitForIdentity(lookup, signal);
-      // Timer callbacks can run after an already queued I/O completion.
+      const result = await waitForIdentity(this.readIdentity(authUserId, options, signal, deadlineMs), signal);
       if (Date.now() >= deadlineMs) throw this.options.timeoutError();
       return result;
     } finally {
@@ -108,34 +97,82 @@ export class IdentityLookups {
   private async readIdentity(
     authUserId: string,
     options: Omit<LookupOptions, 'signal'>,
-    cacheKey: string,
     signal: AbortSignal,
     deadlineMs: number,
   ): Promise<AmrIdentityLookupResult> {
-    const { cache, fetchIdentity } = this.options;
-    if (!cache || options.strictGame) return fetchIdentity(authUserId, options, signal);
-    // Reserve before reading. Only an authoritative result advances the applied revision.
-    const { value, revision } = await cache.beginIdentityLookup(cacheKey, deadlineMs, !!options.bypassCache);
-    signal.throwIfAborted();
-    if (value) {
-      try {
-        const parsed = JSON.parse(value) as AmrIdentityLookupResponse;
-        if (parsed?.active === true && parsed.authUserId === authUserId && parsed.workspace &&
-            (!options.externalWorkspaceId || parsed.workspace.workspaceId === options.externalWorkspaceId)) {
-          return { kind: 'ok', data: parsed };
-        }
-      } catch {
-        // fail-open: ignore malformed cache data and require a fresh AMR result before any mutation.
-      }
-    }
+    const key = JSON.stringify([authUserId, options.externalWorkspaceId || null, options.strictGame]);
+    const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
+    const cache = options.strictGame ? undefined : this.options.cache;
+    if (options.bypassCache) this.pending.delete(key);
 
-    const result = await fetchIdentity(authUserId, options, signal);
+    // Each caller observes the applied revision before joining, even when a different
+    // replica performed the refresh. Revalidation uses the original deadline.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal.throwIfAborted();
+      const entry = cache && await cache.beginIdentityLookup(cacheKey, deadlineMs, !!options.bypassCache || attempt > 0);
+      signal.throwIfAborted();
+      if (entry?.value && cache) {
+        const data = parseIdentity(entry.value, authUserId, options.externalWorkspaceId);
+        if (data) {
+          if (await cache.isIdentityCurrent(cacheKey, entry.revision, true)) return { kind: 'ok', data };
+          continue;
+        }
+      }
+
+      const revision = entry?.revision;
+      let flight = this.pending.get(key);
+      if (options.bypassCache || !flight || flight.revision?.generation !== revision?.generation ||
+          flight.revision?.applied !== revision?.applied) {
+        const result = waitForIdentity(
+          this.fetchAndCache(authUserId, options, signal, deadlineMs, cacheKey, cache, revision), signal,
+        );
+        flight = { revision, result };
+        if (!options.bypassCache) {
+          this.pending.set(key, flight);
+          const clear = () => {
+            if (this.pending.get(key) === flight) this.pending.delete(key);
+          };
+          void result.then(clear, clear);
+        }
+      }
+      const result = await flight.result;
+      signal.throwIfAborted();
+      // A forced denial is private to its caller. Replaying it could erase a newer grant.
+      if (options.bypassCache && result.kind !== 'ok') return result;
+      if (!cache || !flight.revision || await cache.isIdentityCurrent(cacheKey, flight.revision, false)) return result;
+    }
+    throw this.options.timeoutError();
+  }
+
+  private async fetchAndCache(
+    authUserId: string,
+    options: Omit<LookupOptions, 'signal'>,
+    signal: AbortSignal,
+    deadlineMs: number,
+    cacheKey: string,
+    cache?: IdentityCache,
+    revision?: Revision,
+  ): Promise<AmrIdentityLookupResult> {
+    const result = await this.options.fetchIdentity(authUserId, options, signal);
     signal.throwIfAborted();
-    if (result.kind === 'ok') {
-      await cache.set(cacheKey, JSON.stringify(result.data), this.cacheTtlSec, deadlineMs, revision);
-    } else {
-      await cache.del(cacheKey, deadlineMs, revision);
+    if (cache && revision) {
+      if (result.kind === 'ok') {
+        await cache.set(cacheKey, JSON.stringify(result.data), this.cacheTtlSec, deadlineMs, revision);
+      } else {
+        await cache.del(cacheKey, deadlineMs, revision);
+      }
     }
     return result;
   }
+}
+
+function parseIdentity(value: string, authUserId: string, workspace?: string | null) {
+  try {
+    const parsed = JSON.parse(value) as AmrIdentityLookupResponse;
+    if (parsed?.active === true && parsed.authUserId === authUserId && parsed.workspace &&
+        (!workspace || parsed.workspace.workspaceId === workspace)) return parsed;
+  } catch {
+    // fail-open: ignore malformed cache data and require a fresh AMR result before any mutation.
+  }
+  return null;
 }

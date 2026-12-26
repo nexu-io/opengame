@@ -77,16 +77,16 @@ test('a delayed cache miss cannot reserve a newer revision than a forced denial'
   const miss = Promise.withResolvers<null>();
   const get = cache.get.bind(cache);
   cache.get = () => miss.promise;
-  let denied = false;
+  let calls = 0;
   const client = new AmrIdentityClient({
     ...options, cache,
-    fetcher: async () => Response.json(denied ? owner('alice') : { active: false }),
+    fetcher: async () => Response.json(++calls === 2 ? owner('alice') : { active: false }),
   });
   const earlier = client.lookupIdentity('alice', team);
   assert.equal((await client.lookupIdentity('alice', refresh)).kind, 'inactive');
-  denied = true;
   miss.resolve(null);
-  assert.equal((await earlier).kind, 'ok');
+  assert.equal((await earlier).kind, 'inactive');
+  assert.equal(calls, 3);
   assert.equal(await get(amrIdentityCacheKey('alice', 'team')), null);
 });
 
@@ -117,9 +117,11 @@ test('Redis rejects a late eviction after another client confirms read_only', { 
   await started.promise;
   const confirmed = await reader.lookupIdentity(id, refresh);
   assert.equal(confirmed.kind, 'ok');
+  const saved = await a.get(amrIdentityCacheKey(id, 'team'));
+  assert.ok(saved);
   late.resolve(Response.json({ active: false, authUserId: id }));
   assert.equal((await pending).kind, 'inactive');
-  assert.equal(await a.get(amrIdentityCacheKey(id, 'team')), JSON.stringify(confirmed.data));
+  assert.equal(await a.get(amrIdentityCacheKey(id, 'team')), saved);
 });
 
 test('Redis rejects an older success after another client evicts a revoked identity', { skip: !redisUrl }, async t => {
@@ -129,9 +131,14 @@ test('Redis rejects an older success after another client evicts a revoked ident
   const id = randomUUID();
   const started = Promise.withResolvers<void>();
   const late = Promise.withResolvers<Response>();
+  let reads = 0;
   const reader = new AmrIdentityClient({
     ...options, cache: createRedisAuthCache(a),
-    fetcher() { started.resolve(); return late.promise; },
+    async fetcher() {
+      if (++reads > 1) return Response.json({ active: false });
+      started.resolve();
+      return late.promise;
+    },
   });
   const revoker = new AmrIdentityClient({
     ...options, cache: createRedisAuthCache(b),
@@ -141,7 +148,8 @@ test('Redis rejects an older success after another client evicts a revoked ident
   await started.promise;
   assert.equal((await revoker.lookupIdentity(id, refresh)).kind, 'inactive');
   late.resolve(Response.json(owner(id)));
-  assert.equal((await pending).kind, 'ok');
+  assert.equal((await pending).kind, 'inactive');
+  assert.equal(reads, 2);
   assert.equal(await b.get(amrIdentityCacheKey(id, 'team')), null);
   await assert.rejects(browser(revoker, id), { status: 401 });
 });
@@ -168,4 +176,102 @@ test('early identity errors release stalled HTTP responses', async t => {
   assert.equal(received, statuses.length);
   for (let i = 0; i < 50 && open; i++) await delay(10);
   assert.equal(open, 0);
+});
+
+test('a browser arriving after a remote revocation cannot join an older lookup', { skip: !redisUrl }, async t => {
+  const a = new Redis(redisUrl!);
+  const b = a.duplicate();
+  t.after(() => { a.disconnect(); b.disconnect(); });
+  const id = randomUUID();
+  const started = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<Response>();
+  let reads = 0;
+  const reader = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(a),
+    async fetcher() {
+      if (++reads > 1) return Response.json({ active: false });
+      started.resolve();
+      return late.promise;
+    },
+  });
+  const revoker = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(b), fetcher: async () => Response.json({ active: false }),
+  });
+  const first = reader.lookupIdentity(id, team);
+  await started.promise;
+  assert.equal((await revoker.lookupIdentity(id, refresh)).kind, 'inactive');
+  const next = browser(reader, id).then(auth => auth.scopes, error => error.status);
+  try {
+    assert.equal(await Promise.race([next, delay(500, 'still waiting for the old response')]), 401);
+  } finally {
+    late.resolve(Response.json(owner(id)));
+    await first;
+  }
+  assert.equal((await first).kind, 'inactive');
+  assert.equal(await a.get(amrIdentityCacheKey(id, 'team')), null);
+});
+
+test('losing the revision during a denial cannot leave a writable identity', { skip: !redisUrl }, async t => {
+  const a = new Redis(redisUrl!);
+  const b = a.duplicate();
+  t.after(() => { a.disconnect(); b.disconnect(); });
+  const id = randomUUID();
+  const key = amrIdentityCacheKey(id, 'team');
+  const reader = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(a), fetcher: async () => Response.json({ active: false }),
+  });
+  const revoker = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(b),
+    async fetcher() {
+      assert.equal(await a.del('om:amr:revision:' + key), 1);
+      return Response.json({ active: false });
+    },
+  });
+  const seed = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(a), fetcher: async () => Response.json(owner(id)),
+  });
+  assert.ok((await browser(seed, id)).scopes.includes('workspace:admin'));
+  assert.equal((await revoker.lookupIdentity(id, refresh)).kind, 'inactive');
+  await assert.rejects(browser(reader, id), { status: 401 });
+});
+
+test('a legacy replica cannot repopulate a revoked identity during rollout', { skip: !redisUrl }, async t => {
+  const legacy = new Redis(redisUrl!);
+  const current = legacy.duplicate();
+  t.after(() => { legacy.disconnect(); current.disconnect(); });
+  const id = randomUUID();
+  const client = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(current), fetcher: async () => Response.json({ active: false }),
+  });
+  assert.equal((await client.lookupIdentity(id, refresh)).kind, 'inactive');
+  await legacy.set(`om:amr:id:${id}:team`, JSON.stringify(owner(id)), 'EX', 60);
+  await assert.rejects(browser(client, id), { status: 401 });
+});
+
+test('a stale denial cannot delete an identical newer grant after losing the revision', { skip: !redisUrl }, async t => {
+  const a = new Redis(redisUrl!);
+  const b = a.duplicate();
+  t.after(() => { a.disconnect(); b.disconnect(); });
+  const id = randomUUID();
+  const key = amrIdentityCacheKey(id, 'team');
+  const started = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<Response>();
+  const revoker = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(a),
+    fetcher() { started.resolve(); return late.promise; },
+  });
+  let reads = 0;
+  const reader = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(b),
+    async fetcher() { reads++; return Response.json(owner(id)); },
+  });
+  await reader.lookupIdentity(id, refresh);
+  const pending = revoker.lookupIdentity(id, refresh);
+  await started.promise;
+  await reader.lookupIdentity(id, refresh);
+  assert.equal(await b.del('om:amr:revision:' + key), 1);
+  late.resolve(Response.json({ active: false }));
+  assert.equal((await pending).kind, 'inactive');
+  assert.ok((await browser(reader, id)).scopes.includes('workspace:admin'));
+  assert.equal(reads, 2);
 });
