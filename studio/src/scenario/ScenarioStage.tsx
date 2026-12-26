@@ -1,3 +1,4 @@
+import { previewSandbox } from '../utils/desktopJobs';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -709,7 +710,7 @@ export function ScenarioStage({
                 title={item.label}
                 src={previewUrl}
                 className="om-scenario-stage-iframe"
-                sandbox="allow-scripts allow-same-origin"
+                sandbox={previewSandbox(previewUrl, 'allow-scripts allow-same-origin')}
               />
             ) : (
               <CoverPlaceholder fill />

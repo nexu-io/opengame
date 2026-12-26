@@ -1,3 +1,4 @@
+import { previewSandbox } from '../utils/desktopJobs';
 import { sameBrowserUrl } from './browserUrlComparison';
 import { SessionActions } from '../contexts/SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
@@ -2216,7 +2217,7 @@ function GameProjectArtifactView({
       previewUrl={awaitingTrialPreview ? '' : canUseTuningBridge ? (bridge.bridgedPreviewUrl || previewUrl) : previewUrl}
       sandbox={
         isExternalGame
-          ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups'
+          ? previewSandbox(previewUrl, 'allow-scripts allow-same-origin allow-pointer-lock allow-popups')
           : `allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${isIsolatedGameFrame(previewUrl) ? ' allow-same-origin' : ''}`
       }
       allow="fullscreen; gamepad; autoplay; clipboard-write"

@@ -671,6 +671,29 @@ it('shows a localized sign-in gate without generic failure or English auth error
   }
 });
 
+it('shows localized access guidance for a denied desktop project without opening another project', async () => {
+  vi.stubGlobal('odJobsV1', { report: vi.fn() });
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Forbidden' }, { status: 403 })));
+  setCachedCloudDisklessMode(true);
+  history.replaceState(null, '', '/editor/96d90a40-7393-4041-8aa0-4752f676fadc');
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
+    expect(container.textContent).toContain('当前账号无权打开此项目');
+    expect(container.textContent).not.toContain('Forbidden');
+    expect(container.querySelector('[data-viewer-project]')).toBeNull();
+    expect(container.querySelector('a[href="/editor"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    history.replaceState(null, '', '/');
+    setCachedCloudDisklessMode(null);
+    vi.unstubAllGlobals();
+  }
+});
+
 it('shows localized workspace-mismatch guidance when an authenticated user opens a project from another workspace (OPEND-5719)', async () => {
   const projectUuid = '96d90a40-7393-4041-8aa0-4752f676fadc';
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {

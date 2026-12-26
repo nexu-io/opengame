@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { designRoutes } from '../../../shared/design-project';
 import { findScenario } from '../../../shared/scenarios';
 import { I18nProvider } from '../i18n/I18n';
 import { ScenarioStage } from './ScenarioStage';
 
-it('uses the design preview route and sandbox for a versioned page', () => {
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it.each([false, true])('uses the design preview route and sandbox for a versioned page (desktop %s)', desktop => {
+  if (desktop) vi.stubGlobal('odJobsV1', { report: vi.fn() });
   const scenario = findScenario('black-friday')!;
   const step = scenario.steps.find(candidate => candidate.id === 'detail-page')!;
   const projectId = 'fixture-design';
@@ -28,5 +31,5 @@ it('uses the design preview route and sandbox for a versioned page', () => {
   const expected = new URL(designRoutes.raw(projectId, 'index.html'), window.location.origin);
   expected.searchParams.set('version', 'v1');
   expect(new URL(frame.getAttribute('src')!, window.location.origin).href).toBe(expected.href);
-  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin');
+  expect(frame.getAttribute('sandbox')).toBe(desktop ? 'allow-scripts' : 'allow-scripts allow-same-origin');
 });

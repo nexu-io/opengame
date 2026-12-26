@@ -1,3 +1,4 @@
+import { previewSandbox } from '../utils/desktopJobs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -279,7 +280,7 @@ function FloatingGameHoverPreview({
             className="om-editorial-hover-frame"
             src={liveUrl}
             title={preview.pick.title}
-            sandbox="allow-scripts allow-same-origin"
+            sandbox={previewSandbox(liveUrl, 'allow-scripts allow-same-origin')}
             allow=""
             tabIndex={-1}
             aria-hidden="true"

@@ -1,3 +1,4 @@
+import { previewSandbox } from '../../utils/desktopJobs';
 import { preconnect } from 'react-dom';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { getPrivateCacheEpoch } from '../swrCache';
@@ -310,7 +311,7 @@ function GameFeedWarmSlot({
   }, [game.id, game.source, isLocalServiceGame, rawUrl, kind, publication, cacheVersion, privatePreviewEpoch, privatePreviewBlocked]);
 
   const sandbox = game.external
-    ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups'
+    ? previewSandbox(resolvedUrl, 'allow-scripts allow-same-origin allow-pointer-lock allow-popups')
     : `allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${isIsolatedGameFrame(resolvedUrl) ? ' allow-same-origin' : ''}`;
   const attemptIdentity = `${game.id}\0${effectiveReloadEpoch}`;
   const frameIdentity = `${game.id}\0${effectiveReloadEpoch}\0${resolvedUrl}\0${sandbox}`;

@@ -1,4 +1,5 @@
 import { redirectToLogin } from '../utils/motionLane';
+import { desktopJobsBridge } from '../utils/desktopJobs';
 import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { currentReturnToPath, type AuthRecoveryDetail } from './authRecoveryStore';
@@ -40,7 +41,7 @@ const LazyArtifactViewer = lazyWithChunkReload(() =>
 type MotionRouteError =
   | { kind: 'auth_required'; sessionExpired: boolean }
   | { kind: 'auth_unavailable' }
-  | { kind: 'workspace_not_found' }
+  | { kind: 'workspace_not_found'; denied?: boolean }
   | { kind: 'generic'; message: string };
 
 function classifyRouteError(err: unknown): MotionRouteError {
@@ -57,6 +58,9 @@ function classifyRouteError(err: unknown): MotionRouteError {
   }
   if (apiErr?.authRecovery?.kind === 'auth_unavailable') {
     return { kind: 'auth_unavailable' };
+  }
+  if (desktopJobsBridge() && (apiErr?.status === 403 || apiErr?.status === 404)) {
+    return { kind: 'workspace_not_found', denied: apiErr.status === 403 };
   }
   if (apiErr?.status === 404 && /not found in this workspace/i.test(message)) {
     return { kind: 'workspace_not_found' };
@@ -164,7 +168,7 @@ function MotionAppContent() {
     currentAttempt.reported = true;
     v2LastReportedRouteErrorRef.current = routeError;
     const durationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - currentAttempt.started)));
-    const failureCode = routeError.kind === 'workspace_not_found' ? 'not_found' : 'network_error';
+    const failureCode = routeError.kind === 'workspace_not_found' ? (routeError.denied ? 'forbidden' : 'not_found') : 'network_error';
     const failureCategory = routeError.kind === 'workspace_not_found' ? 'user' : 'upstream';
     trackV2WorkLoadFinished(
       {
@@ -268,7 +272,7 @@ function MotionAppContent() {
         ) : routeError?.kind === 'auth_unavailable' ? (
           <ProjectAuthUnavailableScreen onRetry={() => retry(value => value + 1)} />
         ) : routeError?.kind === 'workspace_not_found' ? (
-          <ProjectWorkspaceNotFoundScreen onRetry={() => retry(value => value + 1)} />
+          <ProjectWorkspaceNotFoundScreen denied={routeError.denied} onRetry={() => retry(value => value + 1)} />
         ) : routeError ? (
           <>
             <div className="motion-home-navigation"><WorkspaceMenuButton /></div>
@@ -356,7 +360,7 @@ function ProjectAuthUnavailableScreen({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function ProjectWorkspaceNotFoundScreen({ onRetry }: { onRetry: () => void }) {
+function ProjectWorkspaceNotFoundScreen({ denied, onRetry }: { denied?: boolean; onRetry: () => void }) {
   const { t } = useI18n();
   const { openAccountSettings } = useWorkspaceChrome();
   return (
@@ -366,9 +370,10 @@ function ProjectWorkspaceNotFoundScreen({ onRetry }: { onRetry: () => void }) {
         <div className="om-recovery-surface">
           <div className="om-recovery-content">
             <span className="motion-loading-mark om-recovery-mark" aria-hidden="true" />
-            <h1 className="om-title">{t('Project not in current workspace')}</h1>
+            <h1 className="om-title">{denied ? t('This account cannot open this project') : t('Project not in current workspace')}</h1>
             <p className="om-muted">
-              {t('This project is not in your current workspace. Switch workspaces or accounts in Account settings, then try again.')}
+              {denied ? t('Switch accounts in Account settings or ask the project owner for access.')
+                : t('This project is not in your current workspace. Switch workspaces or accounts in Account settings, then try again.')}
             </p>
             <div className="om-recovery-actions">
               {openAccountSettings && (
