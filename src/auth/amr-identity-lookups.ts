@@ -125,7 +125,7 @@ export class IdentityLookups {
           return { kind: 'ok', data: parsed };
         }
       } catch {
-        // Treat malformed entries as misses. Deleting here could supersede a valid refresh.
+        // fail-open: ignore malformed cache data and require a fresh AMR result before any mutation.
       }
     }
 

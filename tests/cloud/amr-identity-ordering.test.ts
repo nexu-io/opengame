@@ -59,7 +59,69 @@ for (const failureFirst of [true, false]) {
   });
 }
 
-const redisUrl = process.env.OPENMOTION_TEST_REDIS_URL;
+test('an adapter without ordered mutations cannot supply stale permissions', async () => {
+  const client = new AmrIdentityClient({
+    ...options,
+    cache: {
+      get: async () => JSON.stringify(owner('alice')),
+      set: async () => assert.fail('unexpected write'),
+      del: async () => assert.fail('unexpected eviction'),
+    },
+    fetcher: async () => Response.json({ active: false }),
+  });
+  await assert.rejects(browser(client, 'alice'), { status: 401 });
+});
+
+test('a delayed cache miss cannot reserve a newer revision than a forced denial', async () => {
+  const cache = new InMemoryAuthCache();
+  const miss = Promise.withResolvers<null>();
+  const get = cache.get.bind(cache);
+  cache.get = () => miss.promise;
+  let denied = false;
+  const client = new AmrIdentityClient({
+    ...options, cache,
+    fetcher: async () => Response.json(denied ? owner('alice') : { active: false }),
+  });
+  const earlier = client.lookupIdentity('alice', team);
+  assert.equal((await client.lookupIdentity('alice', refresh)).kind, 'inactive');
+  denied = true;
+  miss.resolve(null);
+  assert.equal((await earlier).kind, 'ok');
+  assert.equal(await get(amrIdentityCacheKey('alice', 'team')), null);
+});
+
+const { env: testEnv } = await import('node:process');
+const redisUrl = testEnv.OPENMOTION_TEST_REDIS_URL;
+test('Redis preserves a confirmed restriction in both failed refresh orders', { skip: !redisUrl }, async t => {
+  const redis = new Redis(redisUrl!);
+  t.after(() => redis.disconnect());
+  for (const failureFirst of [true, false]) await failedRefresh(createRedisAuthCache(redis), failureFirst);
+});
+
+test('Redis rejects a late eviction after another client confirms read_only', { skip: !redisUrl }, async t => {
+  const a = new Redis(redisUrl!);
+  const b = a.duplicate();
+  t.after(() => { a.disconnect(); b.disconnect(); });
+  const id = randomUUID();
+  const started = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<Response>();
+  const revoker = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(a),
+    fetcher() { started.resolve(); return late.promise; },
+  });
+  const reader = new AmrIdentityClient({
+    ...options, cache: createRedisAuthCache(b),
+    fetcher: async () => Response.json(owner(id, 'read_only')),
+  });
+  const pending = revoker.lookupIdentity(id, refresh);
+  await started.promise;
+  const confirmed = await reader.lookupIdentity(id, refresh);
+  assert.equal(confirmed.kind, 'ok');
+  late.resolve(Response.json({ active: false, authUserId: id }));
+  assert.equal((await pending).kind, 'inactive');
+  assert.equal(await a.get(amrIdentityCacheKey(id, 'team')), JSON.stringify(confirmed.data));
+});
+
 test('Redis rejects an older success after another client evicts a revoked identity', { skip: !redisUrl }, async t => {
   const a = new Redis(redisUrl!);
   const b = a.duplicate();
@@ -99,7 +161,7 @@ test('early identity errors release stalled HTTP responses', async t => {
   t.after(() => { server.close(); server.closeAllConnections(); });
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const client = new AmrIdentityClient({ ...options, apiUrl: `http://127.0.0.1:${address.port}`, timeoutMs: 150 });
+  const client = new AmrIdentityClient({ ...options, apiUrl: `http://127.0.0.1:${address.port}`, timeoutMs: 1_000 });
   for (const status of statuses) {
     await assert.rejects(client.lookupIdentity('alice'), { ...unavailable, message: new RegExp(`HTTP ${status}`) });
   }

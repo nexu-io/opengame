@@ -193,7 +193,11 @@ export function createRedisAuthCache(redis: {
 }
 
 // Redis errors can carry command arguments, including the entire serialized identity.
-export function protectIdentityCache(cache: AuthKeyValueCache): IdentityCache {
+export function protectIdentityCache(cache: AuthKeyValueCache): IdentityCache | undefined {
+  // Adapters without atomic revisions can still serve other auth data. Verify identities live.
+  const begin = cache.beginIdentityLookup?.bind(cache);
+  if (!begin) return undefined;
+
   async function run<T>(command: () => Promise<T>): Promise<T> {
     try {
       return await command();
@@ -202,10 +206,7 @@ export function protectIdentityCache(cache: AuthKeyValueCache): IdentityCache {
     }
   }
   return {
-    beginIdentityLookup: (...args) => run(() => {
-      if (!cache.beginIdentityLookup) throw new Error('Identity caching requires ordered mutations.');
-      return cache.beginIdentityLookup(...args);
-    }),
+    beginIdentityLookup: (...args) => run(() => begin(...args)),
     set: (...args) => run(() => cache.set(...args)),
     del: (...args) => run(() => cache.del(...args)),
   };
