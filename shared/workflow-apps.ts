@@ -373,6 +373,8 @@ export interface WorkflowAppAtomicTrace {
 
 export interface WorkflowAppRunInput {
   readonly title: string;
+  /** Pin the user's product photo across approval, rerolls and variant cloning. */
+  readonly productReference?: { readonly assetId: string; readonly versionId: string };
   readonly timingMode?: 'smart' | 'original';
   readonly script?: string;
   readonly adaptationNote?: string;

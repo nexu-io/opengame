@@ -382,7 +382,7 @@ export function createPgWorkflowAppsStore(db: Database): WorkflowAppsStore {
       return row ? toRunRecord(row) : null;
     },
 
-    async confirmRunsBatch(owner, appSlug, runIds, feedback) {
+    async confirmRunsBatch(owner, appSlug, runIds, feedback, preflight) {
       const rows = await db
         .select()
         .from(workflowAppRuns)
@@ -394,6 +394,7 @@ export function createPgWorkflowAppsStore(db: Database): WorkflowAppsStore {
             ...(runIds && runIds.length > 0 ? [inArray(workflowAppRuns.runId, [...runIds])] : []),
           ),
         );
+      if (preflight) await preflight(rows.map(row => toRunRecord(row).input));
       const updated: WorkflowAppRunRecord[] = [];
       for (const row of rows) {
         const res = await this.confirmRunCheckpoint(owner, appSlug, row.runId, feedback);

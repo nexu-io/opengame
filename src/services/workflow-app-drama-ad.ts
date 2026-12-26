@@ -1,4 +1,4 @@
-import { incompatibleDramaClip } from '../../shared/drama-ad-video.ts';
+import { incompatibleDramaClip, supportsDramaProductReference } from '../../shared/drama-ad-video.ts';
 import {
   DRAMA_AD_MODEL_PRESETS,
   findDramaAdModelPreset,
@@ -7,13 +7,15 @@ import {
   type WorkflowAppDefinition,
   type WorkflowAppDramaAdConfig,
   type WorkflowAppDramaPlan,
+  type WorkflowAppRunInput,
   type WorkflowAppRunRecord,
   type WorkflowAppRunState,
   type WorkflowAppShotState,
   type WorkflowAppStepStatus,
 } from '../../shared/workflow-apps.ts';
 import { resumableJob, type GenerationJob, type Model } from '../../shared/gateway.ts';
-import type { AuthContext } from '../contracts/auth.ts';
+import { hasScope, type AuthContext } from '../contracts/auth.ts';
+import { CloudError } from '../contracts/errors.ts';
 import type { Logger } from '../infra/logger.ts';
 import type { MediaJobPort } from '../routes/models.ts';
 import {
@@ -45,7 +47,14 @@ import type { WorkflowAppsStore } from './workflow-apps-store.ts';
 // Stagger dispatch by a poll interval, without waiting for earlier renders to finish.
 const MAX_NEW_ACTIVE_CLIPS_PER_TICK = 2;
 
+type ProductReference = NonNullable<WorkflowAppRunInput['productReference']>;
+
+export type ResolveDramaProducts = (
+  actor: AuthContext, references: readonly ProductReference[],
+) => Promise<readonly (ProductReference & { modality: string; mimeType: string; sizeBytes: number })[]>;
+
 export interface DramaAdRunnerContext {
+  readonly resolveProducts?: ResolveDramaProducts;
   readonly store: WorkflowAppsStore;
   readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'> & Partial<Pick<MediaJobPort, 'resumeJob'>>;
   readonly listModels?: (auth: AuthContext) => Promise<readonly Model[]>;
@@ -67,6 +76,70 @@ function stripProviderPrefix(raw?: string): string | undefined {
   if (!raw?.trim()) return undefined;
   const trimmed = raw.trim();
   return trimmed.includes(':') ? trimmed.slice(trimmed.indexOf(':') + 1).trim() || undefined : trimmed;
+}
+
+function dramaAdConfig(app: WorkflowAppDefinition, input: WorkflowAppRunInput): WorkflowAppDramaAdConfig {
+  return {
+    ...DEFAULT_DRAMA_AD_CONFIG,
+    ...app.config.dramaAd,
+    imageModel: stripProviderPrefix(input.imageModel) ?? app.config.dramaAd?.imageModel ?? DEFAULT_DRAMA_AD_CONFIG.imageModel,
+    videoModel: stripProviderPrefix(input.videoModel) ?? findDramaAdModelPreset(input.modelPresetId).modelId,
+  };
+}
+
+// Reuse the same ACL-aware resolver as mediaJobs. Never use the stitcher's
+// system/blob fallback to load a user-supplied reference. Check all items
+// before enqueueing, then recheck access and model support before paid steps.
+export async function preflightDramaProducts(
+  deps: Pick<DramaAdRunnerContext, 'resolveProducts' | 'listModels'>,
+  actor: AuthContext,
+  app: WorkflowAppDefinition,
+  inputs: readonly WorkflowAppRunInput[],
+  videoOnly = false,
+): Promise<readonly Model[]> {
+  const items = inputs.filter((input): input is WorkflowAppRunInput & { productReference: ProductReference } =>
+    Boolean(input.productReference));
+  if (!items.length) return [];
+  if (app.orchestratorKind !== 'drama_ad') {
+    throw new CloudError('INVALID_ARGUMENT', 'Product photos require a drama ad script.', { status: 400 });
+  }
+  if (!hasScope(actor, 'assets:read')) {
+    throw new CloudError('INSUFFICIENT_SCOPE', 'Missing required scope: assets:read', { status: 403 });
+  }
+  if (!deps.resolveProducts || !deps.listModels) {
+    throw new CloudError('SERVICE_UNAVAILABLE', 'Product photo validation is unavailable.', { status: 503 });
+  }
+  const key = (ref: ProductReference) => `${ref.assetId}/${ref.versionId}`;
+  const refs = new Map(items.map(({ productReference }) => [key(productReference), productReference]));
+  const resolved = await deps.resolveProducts(actor, [...refs.values()]);
+  const photos = new Map(resolved.map(asset => [key(asset), asset]));
+  for (const id of refs.keys()) {
+    const asset = photos.get(id);
+    if (!asset) throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Product photo unavailable.', { status: 404 });
+    if (asset.modality !== 'image' || !['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ||
+      !Number.isSafeInteger(asset.sizeBytes) || asset.sizeBytes < 1 || asset.sizeBytes > 10 * 1024 * 1024) {
+      throw new CloudError('INVALID_ARGUMENT', 'Use a JPEG, PNG or WebP product photo up to 10 MB.', { status: 400 });
+    }
+  }
+  const unavailable = (cause?: unknown) => new CloudError(
+    'SERVICE_UNAVAILABLE', 'Cannot check product photo model support. Please retry.', { status: 503, cause },
+  );
+  const models = await deps.listModels(actor).catch(cause => { throw unavailable(cause); });
+  if (!models.length) throw unavailable();
+  for (const item of items) {
+    const photo = photos.get(key(item.productReference));
+    const config = dramaAdConfig(app, item);
+    // A producer's reference must never be silently dropped or routed to another model.
+    const image = models.find(m => m.modality === 'image' && m.modelId === config.imageModel);
+    const video = models.find(m => m.modality === 'video' && m.modelId === config.videoModel);
+    if (!videoOnly && !supportsDramaProductReference(image, photo)) {
+      throw new CloudError('INVALID_ARGUMENT', 'Select an image model that accepts a product photo.', { status: 400 });
+    }
+    if (!supportsDramaProductReference(video, photo) || incompatibleDramaClip(video, [], config.aspectRatio) === 0) {
+      throw new CloudError('INVALID_ARGUMENT', 'Select a video model that accepts two reference images.', { status: 400 });
+    }
+  }
+  return models;
 }
 
 async function cancelOrphanJob(
@@ -103,14 +176,9 @@ export async function advanceDramaAdRun(
   actor: AuthContext,
 ): Promise<void> {
   const preset = findDramaAdModelPreset(run.input.modelPresetId);
-  const requestedImageModel = stripProviderPrefix(run.input.imageModel);
-  const requestedVideoModel = stripProviderPrefix(run.input.videoModel);
-  const cfg: WorkflowAppDramaAdConfig = {
-    ...DEFAULT_DRAMA_AD_CONFIG,
-    ...app.config.dramaAd,
-    ...(requestedImageModel ? { imageModel: requestedImageModel } : {}),
-    videoModel: requestedVideoModel ?? preset.modelId,
-  };
+  const cfg = dramaAdConfig(app, run.input);
+  const product = run.input.productReference;
+  const hasProductReference = Boolean(product);
   const nowIso = new Date().toISOString();
   let state: WorkflowAppRunState = run.state;
 
@@ -119,6 +187,7 @@ export async function advanceDramaAdRun(
     if (!(await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs))) {
       return;
     }
+    if (product) await preflightDramaProducts(ctx, actor, app, [run.input]);
     const requestId = `${run.runId}_llm_plan`;
     let plan;
     try {
@@ -126,6 +195,7 @@ export async function advanceDramaAdRun(
         title: run.title,
         script: run.input.script || run.title,
         timingMode: run.input.timingMode,
+        hasProductReference,
         adaptationNote: run.input.adaptationNote,
         config: cfg,
         requestId,
@@ -238,7 +308,7 @@ export async function advanceDramaAdRun(
       if (!(await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs))) {
         return;
       }
-      const liveModels = await loadLiveModels(ctx, actor);
+      const liveModels = product ? await preflightDramaProducts(ctx, actor, app, [run.input]) : await loadLiveModels(ctx, actor);
       // Check the whole locked plan before spending on a sheet. Recheck at
       // video submission because the catalog can change during review.
       if (state.plan.sourceTimeline) {
@@ -252,12 +322,13 @@ export async function advanceDramaAdRun(
           throw new Error(`The selected video model cannot ${detail}. Choose another model before generating.`);
         }
       }
-      const resolvedImage = resolveLiveImageModel(cfg.imageModel, liveModels, '3:2');
+      const resolvedImage = resolveLiveImageModel(cfg.imageModel, liveModels, '3:2', hasProductReference);
       const prompt = buildDramaAdTurnaroundPrompt({
         plan: state.plan,
         config: cfg,
         adaptationNote: run.input.adaptationNote,
         feedback: turnaround?.feedback,
+        hasProductReference,
       });
 
       const submitted = parseMediaJobPayload(
@@ -269,6 +340,7 @@ export async function advanceDramaAdRun(
           requestId,
           name: `${run.title} - Turnaround V${turnaroundVersion}`,
           parameters: resolvedImage.parameters,
+          ...(product ? { references: [product] } : {}),
         }),
       );
 
@@ -477,7 +549,10 @@ export async function advanceDramaAdRun(
   const allShotsDone = existingShots.length > 0 && existingShots.every((s) => s.status === 'succeeded');
 
   if (!allShotsDone) {
-    const liveModels = needsVideo ? await loadLiveModels(ctx, actor) : [];
+    let liveModels: readonly Model[] = [];
+    if (needsVideo) {
+      liveModels = product ? await preflightDramaProducts(ctx, actor, app, [run.input], true) : await loadLiveModels(ctx, actor);
+    }
     const { matchedVideoModel, resolvedVideoModelId, turnaroundRef, resolvedRatio, enableAudioToggle } =
       resolveDramaAdVideoTarget({
         liveModels,
@@ -489,6 +564,12 @@ export async function advanceDramaAdRun(
       });
     if (needsVideo && state.plan.sourceTimeline && incompatibleDramaClip(matchedVideoModel, [], cfg.aspectRatio) === 0) {
       throw new Error('The selected video model cannot use a turnaround reference for this aspect ratio.');
+    }
+    if (needsVideo && product) {
+      if (turnaroundRef.length !== 1 || turnaroundRef[0].role !== 'reference') {
+        throw new Error('Missing turnaround reference for the product shot.');
+      }
+      turnaroundRef.push({ ...product, role: 'reference' });
     }
     const currentPlan = state.plan;
     const turnaroundFeedback = state.turnaround.feedback;
@@ -514,6 +595,7 @@ export async function advanceDramaAdRun(
         shot,
         script: run.input.script,
         feedback: turnaroundFeedback,
+        hasProductReference,
       });
       return { ...duration, prompt };
     });
@@ -802,16 +884,22 @@ export async function advanceDramaAdRun(
       runId: run.runId,
       clips,
       srt: state.plan.srt,
+      finish: { shots: existingShots, keywords: state.plan.lockedKeywords },
     });
   } finally {
     clearInterval(renewTimer);
   }
 
+  // Keep downloads and the editor ZIP on the exact cue timings used by libass.
+  const srt = stitchResult.alignedSrt ?? state.plan.srt;
   const totalSec = stitchResult.durationSec ?? existingShots.reduce((acc, s) => acc + s.durationSec, 0);
   const finishedMs = Date.now();
   const finishedIso = new Date(finishedMs).toISOString();
   const outputs: Record<string, WorkflowAppArtifactRecord> = {
     ...state.outputs,
+    ...(state.outputs.subtitles ? {
+      subtitles: { ...state.outputs.subtitles, summary: `SRT · ${srt.match(/ --> /g)?.length ?? 0} cues` },
+    } : {}),
     final: {
       slot: 'final',
       label: 'Final Video',
@@ -827,9 +915,9 @@ export async function advanceDramaAdRun(
       label: 'Rough Cut',
       kind: 'video',
       mimeType: 'video/mp4',
-      storageKey: stitchResult.cleanStorageKey,
+      storageKey: stitchResult.roughCut?.storageKey ?? stitchResult.cleanStorageKey,
       url: `${runArtifactUrl(run.appSlug, run.runId, 'rough_cut')}?v=${finishedMs}`,
-      bytes: stitchResult.cleanBytes,
+      bytes: stitchResult.roughCut?.bytes ?? stitchResult.cleanBytes,
       summary: `${totalSec}s · auto assembly`,
     },
     clean: {
@@ -862,6 +950,7 @@ export async function advanceDramaAdRun(
   state = {
     ...state,
     outputs,
+    plan: { ...state.plan, srt },
     spentUsd,
     steps: upsertStep(state.steps, 'stitch', {
       status: 'succeeded',
@@ -873,12 +962,12 @@ export async function advanceDramaAdRun(
       id: `trace_${stitchRequestId}`,
       stepId: 'stitch',
       operation: 'atomic_stitch',
-      model: 'ffmpeg-concat-srt',
+      model: stitchResult.roughCut ? 'ffmpeg-drama-finish' : 'ffmpeg-concat-srt',
       requestId: stitchRequestId,
       status: 'succeeded',
       startedAt: nowIso,
       finishedAt: finishedIso,
-      detail: `${existingShots.length} clips -> clean.mp4 + final.mp4`,
+      detail: `${existingShots.length} clips -> ${stitchResult.roughCut ? 'rough.mp4 + ' : ''}clean.mp4 + final.mp4`,
     }),
   };
 

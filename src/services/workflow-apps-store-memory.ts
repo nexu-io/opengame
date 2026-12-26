@@ -312,7 +312,7 @@ export function createMemoryWorkflowAppsStore(): WorkflowAppsStore {
       return entry.run;
     },
 
-    async confirmRunsBatch(owner, appSlug, runIds, feedback) {
+    async confirmRunsBatch(owner, appSlug, runIds, feedback, preflight) {
       const targets = [...runRows.values()]
         .map((e) => e.run)
         .filter(
@@ -322,6 +322,7 @@ export function createMemoryWorkflowAppsStore(): WorkflowAppsStore {
             r.status === 'awaiting_confirmation' &&
             (!runIds || runIds.length === 0 || runIds.includes(r.runId)),
         );
+      if (preflight) await preflight(targets.map(run => run.input));
       const updated: WorkflowAppRunRecord[] = [];
       for (const r of targets) {
         const res = await this.confirmRunCheckpoint(owner, appSlug, r.runId, feedback);

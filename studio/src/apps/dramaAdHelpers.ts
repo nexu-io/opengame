@@ -1,5 +1,5 @@
 import { planDramaScript } from '../../../shared/drama-ad-timeline';
-import { incompatibleDramaClip } from '../../../shared/drama-ad-video';
+import { incompatibleDramaClip, supportsDramaProductReference } from '../../../shared/drama-ad-video';
 import {
   isModelRunnableOnProvider,
   type Model,
@@ -17,12 +17,25 @@ import {
 import { formatGenerationJobError } from '../motion/jobErrors';
 import type { Translate } from '../i18n/manifest';
 
+export type DraftProductPhoto =
+  | { readonly status: 'uploading'; readonly controller: AbortController }
+  | { readonly status: 'invalid' }
+  | { readonly status: 'failed'; readonly name?: string; readonly unconfirmed?: boolean }
+  | {
+      readonly status: 'ready';
+      readonly name: string;
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+      readonly reference: NonNullable<WorkflowAppRunInput['productReference']>;
+    };
+
 export interface DraftScriptItem {
   readonly id: string;
   readonly title: string;
   readonly script: string;
   readonly selected: boolean;
   readonly timingMode?: WorkflowAppRunInput['timingMode'];
+  readonly productPhoto?: DraftProductPhoto;
 }
 
 export type DramaAdQueueFilter = 'all' | 'review' | 'running' | 'done' | 'error';
@@ -93,6 +106,22 @@ export function dramaVideoWarning(model: Model | undefined, clips: readonly Time
   return sec === 0
     ? t('{model} cannot use a turnaround for portrait video. Choose a different video model.', { model: model.label })
     : t('{model} cannot render {sec}s clips. Choose a different video model.', { model: model.label, sec });
+}
+
+export function productPhotoWarning(
+  selectedDrafts: readonly DraftScriptItem[],
+  imageModel: Model | undefined,
+  videoModel: Model | undefined,
+  t: Translate,
+): string | undefined {
+  for (const { productPhoto } of selectedDrafts) {
+    if (!productPhoto) continue;
+    if (productPhoto.status === 'uploading') return t('Uploading reference...');
+    if (productPhoto.status !== 'ready') return t('Replace or remove the flagged product photo.');
+    if (!supportsDramaProductReference(imageModel, productPhoto)) return t('Choose a turnaround model that supports product photos.');
+    if (!supportsDramaProductReference(videoModel, productPhoto)) return t('Choose a video model that accepts both the cast and product photos.');
+  }
+  return undefined;
 }
 
 export function dramaJobError(error: string | null | undefined, t: Translate): string | undefined {

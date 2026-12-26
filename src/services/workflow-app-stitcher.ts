@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { finishDramaVideo, prepareDramaFinish, type DramaFinishingPlan } from './workflow-app-drama-finish.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Logger } from '../infra/logger.ts';
 import { buildRenderSubprocessEnv } from '../workers/render-env.ts';
@@ -65,6 +66,7 @@ export interface ProbedClipMeta {
   readonly height: number;
   readonly durationSec: number;
   readonly hasAudio: boolean;
+  readonly frameRate?: number;
   readonly videoCodec?: string;
   readonly pixFmt?: string;
   readonly audioCodec?: string;
@@ -239,6 +241,7 @@ async function probeVideoClip(filePath: string, env: Record<string, string>): Pr
     const parsed = JSON.parse(stdout) as {
       streams?: Array<{
         codec_type?: string;
+        avg_frame_rate?: string;
         codec_name?: string;
         pix_fmt?: string;
         width?: number;
@@ -258,12 +261,14 @@ async function probeVideoClip(filePath: string, env: Record<string, string>): Pr
     const height = Math.max(2, Math.floor((Number.isFinite(rawH) && rawH > 0 ? rawH : 1280) / 2) * 2);
     const rawDur = Number(parsed.format?.duration ?? video.duration ?? 5);
     const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 5;
+    const [num, den] = String(video.avg_frame_rate ?? '').split('/').map(Number);
     const audio = streams.find((s) => s.codec_type === 'audio');
     return {
       width,
       height,
       durationSec,
       hasAudio: Boolean(audio),
+      ...(den && Number.isFinite(num / den) ? { frameRate: num / den } : {}),
       videoCodec: video.codec_name,
       pixFmt: video.pix_fmt,
       audioCodec: audio?.codec_name,
@@ -352,6 +357,8 @@ export interface WorkflowAppStitchResult {
   readonly finalStorageKey: string;
   readonly finalBytes: number;
   readonly usedFfmpeg: boolean;
+  readonly alignedSrt?: string;
+  readonly roughCut?: { storageKey: string; bytes: number };
   readonly durationSec?: number;
 }
 
@@ -361,6 +368,7 @@ export interface WorkflowAppStitchPort {
     runId: string;
     clips: readonly { index: number; buffer: Buffer }[];
     srt: string;
+    finish?: DramaFinishingPlan;
   }): Promise<WorkflowAppStitchResult>;
 }
 
@@ -369,7 +377,7 @@ export function createFfmpegWorkflowAppStitcher(
   logger?: Logger,
 ): WorkflowAppStitchPort {
   return {
-    async stitchDramaAd({ workspaceId, runId, clips, srt }) {
+    async stitchDramaAd({ workspaceId, runId, clips, srt, finish }) {
       const cleanStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/clean.mp4`;
       const finalStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/final.mp4`;
 
@@ -387,10 +395,13 @@ export function createFfmpegWorkflowAppStitcher(
       }
 
       const ffmpegBin = resolveFfmpegBin();
+      const timeline = finish ? prepareDramaFinish(finish, sortedClips.map(c => c.index)) : undefined;
       const tempDir = await mkdtemp(path.join(os.tmpdir(), 'od-wf-stitch-'));
       let cleanBytesBuf: Buffer;
       let finalBytesBuf: Buffer;
       let durationSec: number | undefined;
+      let alignedSrt: string | undefined;
+      let roughCut: WorkflowAppStitchResult['roughCut'];
 
       try {
         await Promise.all([
@@ -419,8 +430,9 @@ export function createFfmpegWorkflowAppStitcher(
           probed.push(meta);
         }
 
+        const assemblyPath = timeline ? path.join(tempDir, 'rough.mp4') : cleanPath;
         if (clipPaths.length === 1) {
-          await execFileAsync(ffmpegBin, buildFfmpegSingleClipArgs(clipPaths[0], cleanPath), {
+          await execFileAsync(ffmpegBin, buildFfmpegSingleClipArgs(clipPaths[0], assemblyPath), {
             timeout: 120_000,
             maxBuffer: 16 * 1024 * 1024,
             env: subprocessEnv,
@@ -434,12 +446,12 @@ export function createFfmpegWorkflowAppStitcher(
             const concatLines = clipPaths.map((clipPath) => `file '${clipPath.replace(/'/g, "'\\''")}'`);
             await writeFile(concatPath, `${concatLines.join('\n')}\n`, 'utf8');
             try {
-              await execFileAsync(ffmpegBin, buildFfmpegConcatCopyArgs(concatPath, cleanPath), {
+              await execFileAsync(ffmpegBin, buildFfmpegConcatCopyArgs(concatPath, assemblyPath), {
                 timeout: 30_000,
                 maxBuffer: 16 * 1024 * 1024,
                 env: subprocessEnv,
               });
-              const copiedMeta = await probeVideoClip(cleanPath, subprocessEnv);
+              const copiedMeta = await probeVideoClip(assemblyPath, subprocessEnv);
               if (copiedMeta && copiedMeta.durationSec >= expectedTotalSec * 0.85) {
                 streamCopied = true;
               } else {
@@ -458,7 +470,7 @@ export function createFfmpegWorkflowAppStitcher(
           }
 
           if (!streamCopied) {
-            await execFileAsync(ffmpegBin, buildFfmpegNormalizeConcatArgs(clipPaths, probed, cleanPath), {
+            await execFileAsync(ffmpegBin, buildFfmpegNormalizeConcatArgs(clipPaths, probed, assemblyPath), {
               timeout: 180_000,
               maxBuffer: 16 * 1024 * 1024,
               env: subprocessEnv,
@@ -466,50 +478,75 @@ export function createFfmpegWorkflowAppStitcher(
           }
         }
 
-        cleanBytesBuf = await readFile(cleanPath);
-        const stitchedMeta = await probeVideoClip(cleanPath, subprocessEnv);
-        if (stitchedMeta?.durationSec) {
-          durationSec = Math.round(stitchedMeta.durationSec);
-        }
+        if (timeline) {
+          const font = timeline.cues.length ? await resolveCjkFontFamily(subprocessEnv) : null;
+          if (!font && timeline.cues.some(cue => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(cue.text))) {
+            throw new Error('Cannot finish drama subtitles without a CJK font.');
+          }
+          alignedSrt = await finishDramaVideo({
+            dir: tempDir, env: subprocessEnv, clips: clipPaths, metadata: probed, timeline,
+            font, fontsDir: resolveContainerFontsDir(), ffmpeg: ffmpegBin,
+          });
+          for (const output of [cleanPath, finalPath]) {
+            const result = await probeVideoClip(output, subprocessEnv);
+            if (!result?.hasAudio || result.width !== probed[0].width || result.height !== probed[0].height ||
+                Math.abs(result.durationSec - timeline.duration) > 0.09) {
+              throw new Error('Drama finishing failed: check output sound, dimensions and duration.');
+            }
+          }
+          durationSec = timeline.duration;
+          const roughBytes = await readFile(assemblyPath);
+          roughCut = { storageKey: `workspaces/${workspaceId}/workflow-apps/${runId}/rough.mp4`, bytes: roughBytes.length };
+          await storage?.putObject(roughCut.storageKey, roughBytes, 'video/mp4', roughBytes.length);
+          cleanBytesBuf = await readFile(cleanPath);
+          finalBytesBuf = await readFile(finalPath);
+        } else {
+          // Compatibility path for direct, pre-timed SRT-only stitch requests.
+          cleanBytesBuf = await readFile(cleanPath);
+          const stitchedMeta = await probeVideoClip(cleanPath, subprocessEnv);
+          if (stitchedMeta?.durationSec) {
+            durationSec = Math.round(stitchedMeta.durationSec);
+          }
 
-        const srtHasNonAscii = /[^\x00-\x7f]/.test(srt);
-        const cjkFontFamily =
-          srt.trim().length > 0 && srtHasNonAscii ? await resolveCjkFontFamily(subprocessEnv) : null;
-        const canBurnSubtitles = srt.trim().length > 0 && (!srtHasNonAscii || Boolean(cjkFontFamily));
-        const fontsDir = resolveContainerFontsDir();
-        if (canBurnSubtitles) {
-          try {
-            await execFileAsync(
-              ffmpegBin,
-              buildFfmpegSubtitleBurnArgs(cleanPath, srtPath, finalPath, {
-                ...(cjkFontFamily ? { fontName: cjkFontFamily } : {}),
-                ...(fontsDir ? { fontsDir } : {}),
-              }),
-              {
-                timeout: 180_000,
-                maxBuffer: 16 * 1024 * 1024,
-                env: subprocessEnv,
-              },
-            );
-            finalBytesBuf = await readFile(finalPath);
-          } catch (subErr) {
-            // fail-open: preserve clean stitched video if libass/subtitles filter is unavailable in container.
-            logger?.warn('FFmpeg subtitle burn-in failed; publishing clean stitched video as final output', {
-              runId,
-              cjkFontFamily,
-              fontsDir: fontsDir ?? null,
-              error: subErr instanceof Error ? subErr.message : String(subErr),
-            });
+          const srtHasNonAscii = /[^\x00-\x7f]/.test(srt);
+          const cjkFontFamily =
+            srt.trim().length > 0 && srtHasNonAscii ? await resolveCjkFontFamily(subprocessEnv) : null;
+          const canBurnSubtitles = srt.trim().length > 0 && (!srtHasNonAscii || Boolean(cjkFontFamily));
+          const fontsDir = resolveContainerFontsDir();
+          if (canBurnSubtitles) {
+            try {
+              await execFileAsync(
+                ffmpegBin,
+                buildFfmpegSubtitleBurnArgs(cleanPath, srtPath, finalPath, {
+                  ...(cjkFontFamily ? { fontName: cjkFontFamily } : {}),
+                  ...(fontsDir ? { fontsDir } : {}),
+                }),
+                {
+                  timeout: 180_000,
+                  maxBuffer: 16 * 1024 * 1024,
+                  env: subprocessEnv,
+                },
+              );
+              finalBytesBuf = await readFile(finalPath);
+            } catch (subErr) {
+              // fail-open: preserve clean stitched video if libass/subtitles filter is unavailable in container.
+              logger?.warn('FFmpeg subtitle burn-in failed; publishing clean stitched video as final output', {
+                runId,
+                cjkFontFamily,
+                fontsDir: fontsDir ?? null,
+                error: subErr instanceof Error ? subErr.message : String(subErr),
+              });
+              finalBytesBuf = cleanBytesBuf;
+            }
+          } else {
+            if (srt.trim().length > 0 && srtHasNonAscii) {
+              logger?.warn(
+                'Skipping CJK subtitle burn-in because no CJK font was detected by fc-list; publishing clean video as final output',
+                { runId, fontsDir: fontsDir ?? null },
+              );
+            }
             finalBytesBuf = cleanBytesBuf;
           }
-        } else {
-          if (srt.trim().length > 0 && srtHasNonAscii) {
-            logger?.warn(
-              'Skipping CJK subtitle burn-in because no CJK font was detected by fc-list; publishing clean video as final output',
-              { runId, fontsDir: fontsDir ?? null },
-            );
-          }
-          finalBytesBuf = cleanBytesBuf;
         }
       } finally {
         await rm(tempDir, { recursive: true, force: true }).catch((err) => {
@@ -531,6 +568,8 @@ export function createFfmpegWorkflowAppStitcher(
         finalStorageKey,
         finalBytes: finalBytesBuf.byteLength,
         usedFfmpeg: true,
+        ...(roughCut ? { roughCut } : {}),
+        ...(alignedSrt !== undefined ? { alignedSrt } : {}),
         ...(durationSec !== undefined ? { durationSec } : {}),
       };
     },

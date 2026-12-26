@@ -2,6 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
 import { Input } from 'open-design-ui/input';
 import { useId, useRef, type ChangeEvent, type DragEvent } from 'react';
+import { assetMediaUrl } from '../../../shared/asset-library';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import type { activeSignupGrant } from '../../../shared/signup-grant';
 import { MAX_BATCH_ITEMS, type DramaAdCostEstimate, type WorkflowAppRunMode } from '../../../shared/workflow-apps';
@@ -12,13 +13,13 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { CloudAccountSummary } from '../motion/AccountSettings';
 import { CreationModelPicker } from '../motion/GenerationModelPickers';
-import { clipSummary, fmtUsd, type PlannedDraft } from './dramaAdHelpers';
+import { clipSummary, fmtUsd, type DraftProductPhoto, type PlannedDraft } from './dramaAdHelpers';
 
 interface DramaAdIntakePanelProps {
   readonly drafts: readonly PlannedDraft[];
   readonly activeDraft: PlannedDraft | null;
   readonly selectedDraftCount: number;
-  readonly videoModelWarning?: string;
+  readonly batchWarning?: string;
   readonly runMode: WorkflowAppRunMode;
   readonly modelPresetId: string;
   readonly modelSelectOptions: readonly SelectOption[];
@@ -45,6 +46,8 @@ interface DramaAdIntakePanelProps {
   readonly onUpdateActiveDraft: (patch: Partial<Pick<PlannedDraft, 'title' | 'script' | 'timingMode'>>) => void;
   readonly onRemoveActiveDraft: () => void;
   readonly onFilesSelected: (files: readonly File[] | FileList | null) => void;
+  readonly onProductPhotoChange: (files: readonly File[] | null) => void;
+  readonly onPreviewProductPhoto: (url: string) => void;
   readonly onRunModeChange: (mode: WorkflowAppRunMode) => void;
   readonly onChooseImageModel: (id: string) => void;
   readonly onChooseVideoModel: (id: string) => void;
@@ -56,6 +59,107 @@ interface DramaAdIntakePanelProps {
   readonly onToggleNoteBox: () => void;
   readonly onAdaptationNoteChange: (value: string) => void;
   readonly onSubmitBatch: () => void;
+}
+
+function ProductPhotoField({ photo, submitting, onProductPhotoChange, onPreviewProductPhoto }: Pick<
+  DramaAdIntakePanelProps, 'submitting' | 'onProductPhotoChange' | 'onPreviewProductPhoto'
+> & { readonly photo?: DraftProductPhoto }) {
+  const { t } = useI18n();
+  const input = useRef<HTMLInputElement>(null);
+  const preview = photo?.status === 'ready' ? assetMediaUrl(photo.reference.assetId, photo.reference.versionId) : undefined;
+  const error = photo?.status === 'invalid'
+    ? t('Choose one JPG, PNG or WebP image up to 10 MB.')
+    : photo?.status !== 'failed' ? undefined
+    : photo.unconfirmed ? t('Check the asset library before uploading unconfirmed files again.')
+    : photo.name ? t('Could not upload {name}', { name: photo.name })
+    : t('Product photo unavailable.');
+  return (
+    <div
+      className="od-wa-product-photo"
+      data-empty={!photo}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        onProductPhotoChange(Array.from(e.dataTransfer.files));
+      }}
+    >
+      <input
+        ref={input}
+        className="od-wa-file-input"
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        disabled={submitting}
+        onChange={(e) => {
+          const files = Array.from(e.currentTarget.files ?? []);
+          e.currentTarget.value = '';
+          if (files.length) onProductPhotoChange(files);
+        }}
+      />
+      {!photo && (
+        <Button
+          variant="ghost"
+          size="sm"
+          type="button"
+          icon={<RemixIcon name="image-line" size={14} />}
+          disabled={submitting}
+          onClick={() => input.current?.click()}
+        >
+          {t('Add product photo (optional)')}
+        </Button>
+      )}
+      {photo?.status === 'ready' && preview && (
+        <Tooltip label={t('Preview product photo')}>
+          <Button
+            variant="plain"
+            type="button"
+            aria-label={t('Preview product photo')}
+            onClick={() => onPreviewProductPhoto(preview)}
+          >
+            <img src={preview} alt={photo.name} className="od-wa-product-thumb" />
+          </Button>
+        </Tooltip>
+      )}
+      <div className="od-wa-product-info" aria-live="polite">
+        {error ? (
+          <span className="od-wa-script-warning">
+            <RemixIcon name="error-warning-line" size={13} />
+            {error}
+          </span>
+        ) : photo?.status === 'uploading' ? t('Uploading reference...') : (
+          <>
+            {photo?.status === 'ready' && <span className="od-wa-draft-name">{photo.name}</span>}
+            <span>{t('Used for this script’s turnaround and video only.')}</span>
+          </>
+        )}
+      </div>
+      {photo && (
+        <>
+          <Tooltip label={t('Replace product photo')}>
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              aria-label={t('Replace product photo')}
+              icon={<RemixIcon name="upload-2-line" size={14} />}
+              disabled={submitting}
+              onClick={() => input.current?.click()}
+            />
+          </Tooltip>
+          <Tooltip label={t('Remove product photo')}>
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              aria-label={t('Remove product photo')}
+              icon={<RemixIcon name="close-line" size={14} />}
+              disabled={submitting}
+              onClick={() => onProductPhotoChange(null)}
+            />
+          </Tooltip>
+        </>
+      )}
+    </div>
+  );
 }
 
 function ScriptTiming({ draft }: { draft: PlannedDraft }) {
@@ -88,7 +192,7 @@ export function DramaAdIntakePanel({
   drafts,
   activeDraft,
   selectedDraftCount,
-  videoModelWarning,
+  batchWarning,
   runMode,
   modelPresetId,
   modelSelectOptions,
@@ -115,6 +219,8 @@ export function DramaAdIntakePanel({
   onUpdateActiveDraft,
   onRemoveActiveDraft,
   onFilesSelected,
+  onProductPhotoChange,
+  onPreviewProductPhoto,
   onRunModeChange,
   onChooseImageModel,
   onChooseVideoModel,
@@ -218,7 +324,10 @@ export function DramaAdIntakePanel({
                   onClick={() => onSelectDraft(item.id)}
                 >
                   <span className="od-wa-draft-name">{draftTitle(item)}</span>
-                  {item.plan.warnings.length > 0 && <RemixIcon name="error-warning-line" size={13} />}
+                  {item.productPhoto?.status === 'ready' && <RemixIcon name="image-line" size={13} />}
+                  {(item.plan.warnings.length > 0 || item.productPhoto?.status === 'invalid' || item.productPhoto?.status === 'failed') && (
+                    <RemixIcon name="error-warning-line" size={13} />
+                  )}
                   {item.sec > 0 && <span className="od-wa-draft-dur od-wa-mono">{`≈${item.sec}s`}</span>}
                 </Button>
               </div>
@@ -257,6 +366,13 @@ export function DramaAdIntakePanel({
               aria-label={t('Script Intake')}
               aria-describedby={activeDraft.script.trim() ? summaryId : undefined}
               placeholder={t('One line per dialogue turn: Character: Line...')}
+            />
+            <ProductPhotoField
+              key={activeDraft.id}
+              photo={activeDraft.productPhoto}
+              submitting={submitting}
+              onProductPhotoChange={onProductPhotoChange}
+              onPreviewProductPhoto={onPreviewProductPhoto}
             />
             {activeDraft.script.trim() && plan && (
               <div className="od-wa-editor-foot" id={summaryId}>
@@ -429,7 +545,7 @@ export function DramaAdIntakePanel({
               : t('Full run est. (24h auto · {count})', { count: selectedDraftCount })}
           </span>
           <span className="od-wa-est-usd od-wa-mono">
-            {!tooManyScripts && !videoModelWarning && liveEstimate ? fmtUsd(liveEstimate.stageNowUsd) : t('Estimate unavailable')}
+            {!tooManyScripts && !batchWarning && liveEstimate ? fmtUsd(liveEstimate.stageNowUsd) : t('Estimate unavailable')}
           </span>
         </div>
         <div className="od-wa-est-sub">
@@ -439,13 +555,13 @@ export function DramaAdIntakePanel({
               {t('Select up to {limit} scripts per batch.', { limit: MAX_BATCH_ITEMS })}
             </span>
           )}
-          {!tooManyScripts && videoModelWarning && (
+          {!tooManyScripts && batchWarning && (
             <span className="od-wa-script-warning" role="alert">
               <RemixIcon name="error-warning-line" size={13} />
-              {videoModelWarning}
+              {batchWarning}
             </span>
           )}
-          {!tooManyScripts && !videoModelWarning && liveEstimate && selectedDraftCount > 0 && (
+          {!tooManyScripts && !batchWarning && liveEstimate && selectedDraftCount > 0 && (
             <>
               {t('Est. per clip: {usd}', { usd: fmtUsd(liveEstimate.unitShotUsd) })}
               {runMode === 'confirm_turnaround' && ` · ${t('Est. video: {video} · Total: {total}', {
@@ -463,7 +579,7 @@ export function DramaAdIntakePanel({
           className="od-wa-cta-full"
           loading={submitting}
           icon={<RemixIcon name="sparkling-line" size={15} />}
-          disabled={submitting || selectedDraftCount === 0 || tooManyScripts || Boolean(videoModelWarning)}
+          disabled={submitting || selectedDraftCount === 0 || tooManyScripts || Boolean(batchWarning)}
           onClick={onSubmitBatch}
         >
           {submitting

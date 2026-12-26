@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { assetVersion } from '../../../shared/asset-library';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import {
   BUILTIN_WORKFLOW_APPS,
@@ -10,15 +11,18 @@ import {
   type WorkflowAppRunMode,
   type WorkflowAppRunRecord,
 } from '../../../shared/workflow-apps';
+import { inferUploadMimeType } from '../hooks/cloudDirectUpload';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceFrame';
 import { startAccountLogin } from '../motion/accountLogin';
+import { uploadLibraryAsset } from '../motion/assetClient';
+import { AssetUploadError } from '../motion/assetUploadError';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
 import { newTrackingId } from '../motion/reporting';
-import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from '../motion/swrCache';
+import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { isCloudSignOutDispatch } from '../utils/cloudRuntime';
 import {
@@ -29,7 +33,9 @@ import {
   DEFAULT_SLUG,
   dramaVideoWarning,
   estimateDraftBatch,
+  productPhotoWarning,
   runPricingPreset,
+  type DraftProductPhoto,
   type DraftScriptItem,
   type PlannedDraft,
   type DramaAdDeliverMode,
@@ -51,8 +57,13 @@ import {
   rerollWorkflowAppCast,
   rerollWorkflowAppShot,
   retryWorkflowAppStitch,
+  stageDramaProductPhoto,
   submitWorkflowAppBatch,
 } from './workflowAppsClient';
+
+function isValidProductPhoto(mimeType: string, sizeBytes: number) {
+  return sizeBytes > 0 && sizeBytes <= 10 * 1024 * 1024 && ['image/jpeg', 'image/png', 'image/webp'].includes(mimeType);
+}
 
 export function useWorkflowAppWorkbench(slug?: string | null) {
   const { t } = useI18n();
@@ -235,6 +246,12 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     }
   }, [signedInIdentity, authRequired, reloadWorkspace]);
 
+  useEffect(() => subscribePrivateStorageInvalidation((leavingAccount) => {
+    if (!leavingAccount) return;
+    setLightboxUrl(null);
+    setDrafts((prev) => prev.map((d) => d.productPhoto ? { ...d, productPhoto: { status: 'failed' } } : d));
+  }), []);
+
   useEffect(() => subscribePrivateAccountChanged(() => {
     if (isCloudSignOutDispatch() || isPrivateAccountSignOutDispatch()) {
       invalidateWorkspace();
@@ -347,7 +364,8 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const modelClips = stageOpen && !selectedDrafts.length && selectedRun?.state.plan?.sourceTimeline
     ? selectedRun.state.shots ?? selectedClips : selectedClips;
   const models = useDramaAdModels(account, bootstrap?.modelPresets, modelClips);
-  const videoModelWarning = selectedDrafts.length ? dramaVideoWarning(models.selectedVideoModel, selectedClips, t) : undefined;
+  const batchWarning = productPhotoWarning(selectedDrafts, models.selectedImageModel, models.selectedVideoModel, t)
+    ?? (selectedDrafts.length ? dramaVideoWarning(models.selectedVideoModel, selectedClips, t) : undefined);
   const selectedShotCounts = useMemo(() => selectedDrafts.map((d) => d.plan.shots.length), [selectedDrafts]);
   const selectedPreset = models.pricingRows.find((row) => row.isSelected)?.preset;
   const liveEstimate = selectedPreset ? estimateDraftBatch(selectedPreset, selectedShotCounts, runMode) : null;
@@ -408,10 +426,16 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       }
     }
     if (parsed.length > 0) {
-      setDrafts((prev) => [
-        ...prev.filter((draft) => draft.id !== 'initial' || draft.title || draft.script),
-        ...parsed,
-      ]);
+      setDrafts((prev) => {
+        // The first imported script replaces the empty editor, including during an upload.
+        const empty = prev.find((draft) => draft.id === 'initial' && !draft.title && !draft.script
+          && (!draft.productPhoto || activeDraft?.id === draft.id));
+        return [
+          ...prev.filter((draft) => draft !== empty),
+          { ...parsed[0], productPhoto: empty?.productPhoto },
+          ...parsed.slice(1),
+        ];
+      });
       setActiveDraftId(parsed[0].id);
       notify(t('Imported {count} script(s) locally.', { count: parsed.length }));
     }
@@ -430,9 +454,10 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const removeActiveDraft = () => {
     if (!activeDraft) return;
-    const next = draftInputs.filter((d) => d.id !== activeDraft.id);
-    setDrafts(next);
-    setActiveDraftId(next[0]?.id ?? '');
+    if (activeDraft.productPhoto?.status === 'uploading') activeDraft.productPhoto.controller.abort();
+    const next = draftInputs.find((d) => d.id !== activeDraft.id);
+    setDrafts((prev) => prev.filter((d) => d.id !== activeDraft.id));
+    setActiveDraftId(next?.id ?? '');
   };
 
   const triggerSignIn = useCallback((hookId: 'header_signin' | 'studio_generate' = 'header_signin') => {
@@ -440,6 +465,48 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       showToast(err instanceof Error ? err.message : String(err));
     });
   }, [showToast]);
+
+  const handleProductPhoto = async (files: readonly File[] | null) => {
+    if (!activeDraft || submitting || files?.length === 0) return;
+    if (files && authRequired) {
+      triggerSignIn('studio_generate');
+      return;
+    }
+    if (activeDraft.productPhoto?.status === 'uploading') activeDraft.productPhoto.controller.abort();
+    const file = files?.[0];
+    const valid = files?.length === 1 && file && isValidProductPhoto(inferUploadMimeType(file), file.size);
+    const photo: DraftProductPhoto | undefined = !file ? undefined : valid
+      ? { status: 'uploading', controller: new AbortController() }
+      : { status: 'invalid' };
+    setDrafts((prev) => prev.map((d) => d.id === activeDraft.id ? { ...d, productPhoto: photo } : d));
+    if (!file || photo?.status !== 'uploading') return;
+
+    // Match this specific upload even if the editor switched scripts, replaced the photo or removed it.
+    const finish = (result: DraftProductPhoto) => {
+      setDrafts((prev) => prev.map((d) => d.productPhoto === photo ? { ...d, productPhoto: result } : d));
+    };
+    try {
+      const asset = await uploadLibraryAsset(file, {
+        signal: photo.controller.signal,
+        stageFallback: stageDramaProductPhoto,
+      });
+      const version = assetVersion(asset);
+      if (asset.modality !== 'image' || !version || !isValidProductPhoto(version.mimeType, version.bytes)) {
+        finish({ status: 'invalid' });
+        return;
+      }
+      finish({
+        status: 'ready',
+        name: file.name,
+        mimeType: version.mimeType,
+        sizeBytes: version.bytes,
+        reference: { assetId: asset.id, versionId: asset.currentVersionId },
+      });
+    } catch (error) {
+      if (error instanceof AssetUploadError && error.reason) finish({ status: 'invalid' });
+      else finish({ status: 'failed', name: file.name, unconfirmed: error instanceof AssetUploadError && error.outcome === 'unknown' });
+    }
+  };
 
   const handleSubmitDramaBatch = async () => {
     if (authRequired) {
@@ -450,8 +517,8 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       showToast(t('Select at least one script with dialogue content.'));
       return;
     }
-    if (videoModelWarning) {
-      showToast(videoModelWarning);
+    if (batchWarning) {
+      showToast(batchWarning);
       return;
     }
     if (models.selectedImageModel && models.catalogProviders.length > 0 && !isModelRunnableOnProvider(models.selectedImageModel, models.catalogProviders)) {
@@ -476,6 +543,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
           title: draftTitle(d),
           script: d.script,
           timingMode: d.timingMode,
+          ...(d.productPhoto?.status === 'ready' ? { productReference: d.productPhoto.reference } : {}),
           modelPresetId: models.effectivePresetId,
           ...(imageModel ? { imageModel } : {}),
           ...(videoModel ? { videoModel } : {}),
@@ -693,7 +761,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     activeDraft,
     setActiveDraftId,
     selectedDraftCount: selectedDrafts.length,
-    videoModelWarning,
+    batchWarning,
     runMode,
     setRunMode,
     adaptationNote,
@@ -748,6 +816,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     updateActiveDraft,
     removeActiveDraft,
     handleFilesSelected,
+    handleProductPhoto,
     triggerSignIn,
     handleSubmitDramaBatch,
     handleSubmitSchemaForm,

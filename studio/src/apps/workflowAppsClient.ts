@@ -50,6 +50,15 @@ async function requestJson<T>(suffix = '', init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
+export function stageDramaProductPhoto(file: File, mimeType: string, signal?: AbortSignal) {
+  return requestJson<{ uploadId: string; requestId: string }>('/drama-ad/product-photo', {
+    method: 'POST',
+    headers: { 'Content-Type': mimeType, 'X-File-Name': encodeURIComponent(file.name) },
+    body: file,
+    signal,
+  });
+}
+
 export async function listWorkflowApps(): Promise<WorkflowAppDefinition[]> {
   const data = await requestJson<{ apps?: WorkflowAppDefinition[] }>('');
   return Array.isArray(data.apps) ? data.apps : [];

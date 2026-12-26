@@ -20,6 +20,7 @@ export interface DramaSoftRoleHint {
 }
 
 interface ZhVideoMeta {
+  readonly productReference: string;
   readonly smartTiming: string;
   readonly originalTiming: string;
   readonly propContinuity: string;
@@ -38,6 +39,7 @@ interface ZhVideoMeta {
 }
 
 interface EnVideoMeta {
+  readonly productReference: string;
   readonly smartTiming: string;
   readonly originalTiming: string;
   readonly propContinuity: string;
@@ -272,6 +274,7 @@ export function compileDramaAdVideoPrompt(input: {
   readonly shot: Pick<WorkflowAppShotState, 'camera' | 'dialogue' | 'visualPrompt' | 'durationSec' | 'lines'>;
   readonly script?: string;
   readonly feedback?: string;
+  readonly hasProductReference?: boolean;
 }): string {
   const skill = loadDramaAdDirectorSkill();
   const sampleText = [
@@ -330,7 +333,8 @@ export function compileDramaAdVideoPrompt(input: {
   // Apply staging rules to saved plans too. Only the current shot determines
   // device use. A shared inventory or a spoken mention must never add one.
   const blocking = [camera, visual, feedback].filter(Boolean).join(' ');
-  if (input.plan.productProp?.trim()) parts.push(m.propContinuity);
+  if (input.hasProductReference) parts.push(m.productReference);
+  if (input.hasProductReference || input.plan.productProp?.trim()) parts.push(m.propContinuity);
   if (/(?:手机|平板电脑|触屏|触控屏|电脑屏幕|显示屏|触摸屏|滑动屏幕|点击屏幕|屏幕操作|\b(?:smartphone|phone|tablet|touchscreen|laptop|device screen)\b)/iu.test(blocking)) {
     parts.push(m.deviceBlocking);
   }

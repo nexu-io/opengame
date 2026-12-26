@@ -250,15 +250,17 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.deepEqual((inputReq.body as Record<string, unknown>).mediaPolicy, { version: 1, mode: 'forbid' });
     assert.ok(prompt.includes(originalTiming));
     assert.ok(!prompt.includes(smartTiming));
+    assert.doesNotMatch(prompt, /"hasProductReference": true/);
 
     const smart = await llm.planDramaAd({
       title: 'Smart timing', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
-      timingMode: 'smart', requestId: 'run_smart', actor: makeAuth(),
+      timingMode: 'smart', hasProductReference: true, requestId: 'run_smart', actor: makeAuth(),
     });
     const lastBody = (path: string) => pilotRequests.filter(r => r.url.endsWith(path)).at(-1)!.body as Record<string, string>;
     const timedPrompt = lastBody('/inputs').text;
     assert.ok(lastBody('/v1/sessions').instructions.includes(smartTiming));
     assert.ok(timedPrompt.includes(smartTiming));
+    assert.match(timedPrompt, /"hasProductReference": true/);
     assert.ok(!timedPrompt.includes(originalTiming));
     assert.match(timedPrompt, /"timingMode": "smart"/);
     assert.match(timedPrompt, /"plannedTotalSec": 19/);

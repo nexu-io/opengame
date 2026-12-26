@@ -297,6 +297,7 @@ function buildDramaPlannerPrompts(input: WorkflowAppLlmPlanInput) {
           plannedTotalSec: timeline.shots.reduce((sum, shot) => sum + shot.durationSec, 0),
         } : { preferredDurationPerShotSec: '4-10 (adapt flexibly to dialogue length so no line is rushed or cut off)' }),
         ...(candidateRoster.length > 0 ? { advisoryRoleRoster: candidateRoster } : {}),
+        ...(input.hasProductReference ? { hasProductReference: true } : {}),
         ...(input.adaptationNote?.trim() ? { adaptationDirection: input.adaptationNote.trim() } : {}),
       },
       null,

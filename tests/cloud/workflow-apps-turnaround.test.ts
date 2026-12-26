@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { compileDramaAdVideoPrompt } from '../../src/services/workflow-app-drama-director.ts';
 import type { WorkflowAppDramaPlan } from '../../shared/workflow-apps.ts';
 import {
   buildDramaAdTurnaroundPrompt,
@@ -75,6 +76,21 @@ describe('drama ad turnaround references', () => {
     assert.match(prompt, /front of the pack beside the actual item/);
     assert.match(prompt, /blue tin/);
     assert.doesNotMatch(prompt, /full-body|Below the cast/);
+  });
+
+  it('uses the uploaded photo for product details even without a planner-supplied prop', () => {
+    const plan = makePlan();
+    const config = DEFAULT_DRAMA_AD_CONFIG;
+    const shot = { visualPrompt: '特写，展示商品。', dialogue: '欢迎试用。', durationSec: 3 };
+    assert.match(buildDramaAdTurnaroundPrompt({ config, plan, hasProductReference: true }), /authoritative product reference/);
+    assert.doesNotMatch(buildDramaAdTurnaroundPrompt({ config, plan }), /uploaded photo/);
+    const solo = buildDramaAdTurnaroundPrompt({ config, plan: makePlan({ characters: [] }), hasProductReference: true });
+    assert.match(solo, /without people.*original printing/s);
+    assert.doesNotMatch(solo, /below the cast|no Chinese or English text labels|strictly no text|character design/);
+    assert.match(compileDramaAdVideoPrompt({ plan, shot, hasProductReference: true }), /图1.*图2是商品原图/);
+    assert.doesNotMatch(compileDramaAdVideoPrompt({ plan, shot }), /图2是商品原图/);
+    const english = { visualPrompt: 'Close-up of product.', dialogue: 'Try this.', durationSec: 4 };
+    assert.match(compileDramaAdVideoPrompt({ plan, shot: english, hasProductReference: true }), /Image 2 is authoritative/);
   });
 
   it('does not invent goods for services without visible props', () => {

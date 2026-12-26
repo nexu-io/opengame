@@ -298,6 +298,11 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ffmpeg \
     fontconfig \
+    python3 \
+    python3-numpy \
+  && python3 -I -B -c "import numpy" \
+  && test -f /app/src/services/workflow-app-drama-finish.py \
+  && ffmpeg -hide_banner -filters | grep -q ' ass ' \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=fonts-catalog --chown=node:node /app/fonts /app/fonts

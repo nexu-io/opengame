@@ -758,7 +758,8 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
       storage: memStorage.storage,
       readAssetBytes: async ({ assetId }) => Buffer.from(`clip-${assetId}`),
       stitcher: {
-        async stitchDramaAd({ workspaceId, runId, clips }) {
+        async stitchDramaAd({ workspaceId, runId, clips, finish }) {
+          assert.deepEqual(finish?.shots.map(s => s.index), clips.map(c => c.index));
           const cleanStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/clean.mp4`;
           const finalStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/final.mp4`;
           const cleanBuf = Buffer.concat(clips.map((c) => c.buffer));
@@ -770,6 +771,8 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
             finalStorageKey,
             finalBytes: cleanBuf.byteLength,
             usedFfmpeg: true,
+            alignedSrt: '1\n00:00:00,100 --> 00:00:01,000\nHello.',
+            roughCut: { storageKey: 'rough.mp4', bytes: 719 },
           };
         },
       },
@@ -816,8 +819,12 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     assert.equal(await workerStitchRunner.tickOnce(), false);
 
     const afterStitch = (await (await app.request(workflowAppsApiPath(`/drama-ad/runs/${runId}`))).json()) as {
-      run: { status: string; currentStep: string; state: { outputs: Record<string, { url?: string }> } };
+      run: { status: string; currentStep: string; state: {
+        plan: { srt: string }; outputs: Record<string, { url?: string; bytes: number }>;
+      } };
     };
+    assert.match(afterStitch.run.state.plan.srt, /00:00:00,100/);
+    assert.equal(afterStitch.run.state.outputs.rough_cut.bytes, 719);
     assert.equal(afterStitch.run.status, 'succeeded');
     assert.equal(afterStitch.run.currentStep, 'completed');
     assert.ok(afterStitch.run.state.outputs.final?.url);

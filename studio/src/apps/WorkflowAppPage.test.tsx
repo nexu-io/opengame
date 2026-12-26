@@ -13,6 +13,7 @@ import {
   type WorkflowAppRunRecord,
 } from '../../../shared/workflow-apps';
 import { I18nProvider } from '../i18n/I18n';
+import * as assetClient from '../motion/assetClient';
 import { invalidateGatewayCache } from '../motion/gatewayClient';
 import { dispatchPrivateAccountChanged } from '../motion/swrCache';
 import { WorkflowAppPage } from './WorkflowAppPage';
@@ -608,7 +609,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(postedBodies[0].videoModel).toBe('magi-2');
   });
 
-  function videoCatalog(url: string) {
+  function videoCatalog(url: string, includePhotoModel = false) {
     const base = { provider: 'opendesign', modality: 'video', mode: 'text-to-video', source: 'live', maxInputImages: 4 };
     if (url.includes('/models/status') || url.includes('/models/capabilities')) {
       return Response.json({
@@ -618,6 +619,10 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     }
     if (url.includes('/models/catalog') || /\/models(?:\?|$)/.test(url)) {
       return Response.json({ mode: 'opendesign', models: [
+        ...(includePhotoModel ? [{
+          ...base, id: 'opendesign:seedream-5.0-flash', modelId: 'seedream-5.0-flash', label: 'Seedream',
+          modality: 'image', mode: 'text-to-image', supportsImageReference: true,
+        }] : []),
         { ...base, id: 'opendesign:magi-2', modelId: 'magi-2', label: 'Magi 2', nativeOptions: { durations: [4, 5] } },
         { ...base, id: 'opendesign:doubao-seedance-2-6-261215', modelId: 'doubao-seedance-2-6-261215', label: 'Seedance 2.6', nativeOptions: { durations: [4, 5, 6, 7, 8, 9, 10] } },
         { ...base, id: 'opendesign:frame', modelId: 'frame', label: 'Frame only', nativeOptions: { image_roles: ['first_frame'] } },
@@ -625,8 +630,98 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     }
   }
 
+  function productAsset(id = 'v1') {
+    return {
+      id: 'product', name: 'product', modality: 'image' as const, currentVersionId: id, createdAt: 0, updatedAt: 0,
+      versions: [{
+        id, createdAt: 0, source: 'upload' as const, filename: 'product.png',
+        mimeType: 'image/png', bytes: 32, sha256: '', references: [],
+      }],
+    };
+  }
+
+  async function chooseFile(file: File, selector = 'input[accept*="image/jpeg"]') {
+    const input = container.querySelector<HTMLInputElement>(selector)!;
+    const files = new DataTransfer();
+    files.items.add(file);
+    await act(async () => {
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
+  it('keeps an in-flight product photo on the first imported script even after switching drafts', async () => {
+    let finish!: (asset: ReturnType<typeof productAsset>) => void;
+    vi.spyOn(assetClient, 'uploadLibraryAsset').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { requests } = await renderWorkbench([], (url) => videoCatalog(url, true));
+    await chooseFile(new File(['image'], 'bun.jpg', { type: 'image/jpeg' }));
+    await chooseFile(new File(['脚本1：早餐铺\n店主：开门了。\n脚本2：花店\n店主：花到了。'], 'shops.txt'), 'input[accept*=".docx"]');
+    const submit = button('Generate turnarounds & queue');
+    expect(submit.disabled).toBe(true);
+    await act(async () => button('花店').click());
+    await act(async () => finish(productAsset()));
+    expect(container.querySelector('[aria-label="Preview product photo"]')).toBeNull();
+    await act(async () => button('早餐铺').click());
+    expect(container.querySelector('[aria-label="Preview product photo"] img')?.getAttribute('src')).toContain('/product/versions/v1/file');
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    const { items } = JSON.parse(String(request?.[1]?.body));
+    expect(items[0].productReference).toEqual({ assetId: 'product', versionId: 'v1' });
+    expect(items[1]).not.toHaveProperty('productReference');
+  });
+
+  it('blocks rejected or failed photos, ignores replaced uploads and lets users remove the reference', async () => {
+    let finish!: (asset: ReturnType<typeof productAsset>) => void;
+    const upload = vi.spyOn(assetClient, 'uploadLibraryAsset')
+      .mockRejectedValueOnce(new Error('Upload failed'))
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValue(productAsset('v2'));
+    await renderWorkbench([], (url) => videoCatalog(url, true));
+    await enterDialogue(container.querySelector('textarea')!, '店主：开门了。');
+    const submit = button('Generate turnarounds & queue');
+    await chooseFile(new File(['gif'], 'product.gif', { type: 'image/gif' }));
+    expect(submit.disabled).toBe(true);
+    await chooseFile(new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'huge.jpg', { type: 'image/jpeg' }));
+    expect(upload).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Choose one JPG, PNG or WebP image up to 10 MB.');
+    const file = new File(['image'], 'product.webp', { type: 'image/webp' });
+    await chooseFile(file);
+    expect(container.textContent).toContain('Could not upload product.webp');
+    expect(upload.mock.calls[0][1]?.stageFallback).toBeTypeOf('function');
+    expect(submit.disabled).toBe(true);
+    await chooseFile(file);
+    await chooseFile(new File(['new'], 'new.png', { type: 'image/png' }));
+    expect(upload.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    await act(async () => finish(productAsset()));
+    expect(container.querySelector('[aria-label="Preview product photo"] img')?.getAttribute('src')).toContain('/product/versions/v2/file');
+    expect(submit.disabled).toBe(false);
+    await selectVideo('Frame only');
+    expect(submit.disabled).toBe(true);
+    expect(container.textContent).toContain('Choose a video model that accepts both the cast and product photos.');
+    await selectVideo('Seedance 2.6');
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove product photo"]')!.click());
+    expect(container.querySelector('[aria-label="Preview product photo"]')).toBeNull();
+    expect(submit.disabled).toBe(false);
+  });
+
+  it('requires a compatible image model for a selected script with a product photo', async () => {
+    vi.spyOn(assetClient, 'uploadLibraryAsset').mockResolvedValue(productAsset());
+    await renderWorkbench([], videoCatalog);
+    await enterDialogue(container.querySelector('textarea')!, '店主：早上好。');
+    await chooseFile(new File(['image'], 'product.png', { type: 'image/png' }));
+    const submit = button('Generate turnarounds & queue');
+    expect(submit.disabled).toBe(true);
+    expect(container.textContent).toContain('Choose a turnaround model that supports product photos.');
+    await act(async () => button('New script').click());
+    await enterDialogue(container.querySelector('textarea')!, '店主：再见。');
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="Select script Script 1"]')!.click());
+    expect(submit.disabled).toBe(false);
+  });
+
   async function selectVideo(label: string) {
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+    const pickers = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Generation model"]');
+    await act(async () => pickers[pickers.length - 1].click());
     await act(async () => button(label, document.querySelector('[role="listbox"][aria-label="Generation model"]')!).click());
   }
 

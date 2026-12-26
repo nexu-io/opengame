@@ -152,6 +152,7 @@ export interface WorkflowAppsStore {
     appSlug: string,
     runIds?: readonly string[],
     feedback?: string,
+    preflight?: (inputs: readonly WorkflowAppRunInput[]) => Promise<void>,
   ): Promise<WorkflowAppRunRecord[]>;
   rerollTurnaround(
     owner: CloudDataOwner,

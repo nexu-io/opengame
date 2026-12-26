@@ -10,6 +10,23 @@ export function supportsDramaReference(model: Model): boolean {
   return modelReferenceLimit(model) > 1;
 }
 
+/** The sheet is guided by the photo. The film requires both as independent references. */
+export function supportsDramaProductReference(
+  model: Model | undefined,
+  photo?: { readonly mimeType: string; readonly sizeBytes: number },
+): boolean {
+  if (!model) return false;
+  if (photo) {
+    const limits = model.limits;
+    const bytes = limits?.by_modality?.image?.max_file_bytes ?? limits?.max_file_bytes;
+    const types = limits?.by_modality?.image?.allowed_mime_types ?? limits?.allowed_mime_types;
+    if (bytes && photo.sizeBytes > bytes) return false;
+    if (types?.length && !types.includes(photo.mimeType)) return false;
+  }
+  if (model.modality === 'image') return modelReferenceLimit(model) >= 1;
+  return model.modality === 'video' && modelReferenceLimit(model) >= 2 && supportsDramaReference(model);
+}
+
 /** Returns the first unsupported duration, 0 for an incompatible reference/ratio, or undefined if compatible. */
 export function incompatibleDramaClip(
   model: Model | undefined,

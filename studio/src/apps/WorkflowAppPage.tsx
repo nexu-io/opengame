@@ -102,7 +102,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
             drafts={wb.drafts}
             activeDraft={wb.activeDraft}
             selectedDraftCount={wb.selectedDraftCount}
-            videoModelWarning={wb.videoModelWarning}
+            batchWarning={wb.batchWarning}
             runMode={wb.runMode}
             modelPresetId={wb.modelPresetId}
             modelSelectOptions={wb.modelSelectOptions}
@@ -131,6 +131,8 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
             onUpdateActiveDraft={wb.updateActiveDraft}
             onRemoveActiveDraft={wb.removeActiveDraft}
             onFilesSelected={(files) => void wb.handleFilesSelected(files)}
+            onProductPhotoChange={(files) => void wb.handleProductPhoto(files)}
+            onPreviewProductPhoto={wb.setLightboxUrl}
             onRunModeChange={wb.setRunMode}
             onChooseImageModel={wb.setSelectedImageModelId}
             onChooseVideoModel={(id) => {

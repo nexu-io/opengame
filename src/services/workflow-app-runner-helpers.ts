@@ -53,12 +53,16 @@ export function buildDramaAdTurnaroundPrompt(input: {
   readonly config: WorkflowAppDramaAdConfig;
   readonly adaptationNote?: string;
   readonly feedback?: string;
+  readonly hasProductReference?: boolean;
 }): string {
   const { plan } = input;
   const props = turnaroundProps(plan);
   // The film style may contain the portrait video ratio, which conflicts with the landscape sheet.
   const style = plan.visualStyle.replace(/(?:竖屏\s*)?9[:：]16(?:\s*vertical)?/gi, '').trim();
-  const parts = [plan.turnaroundPrompt?.trim() || input.config.turnaroundPromptPrefix, style];
+  const fallback = input.hasProductReference
+    ? '3:2 studio reference sheet on a clean neutral backdrop.'
+    : input.config.turnaroundPromptPrefix;
+  const parts = [plan.turnaroundPrompt?.trim() || fallback, style];
   if (plan.characters.length) {
     parts.push(
       'Group each on-screen character separately: adjacent full-body front, strict 90-degree side and back views of the same individual in identical clothing and shoes. Names are identifiers only.',
@@ -76,9 +80,20 @@ export function buildDramaAdTurnaroundPrompt(input: {
   }
   if (input.adaptationNote?.trim()) parts.push(`Adaptation note: ${input.adaptationNote.trim()}`);
   if (input.feedback?.trim()) parts.push(`Refinement: ${input.feedback.trim()}`);
+  if (input.hasProductReference) {
+    parts.push(
+      'Use the uploaded photo as the authoritative product reference, even when no prop was named.',
+      plan.characters.length
+        ? 'Place one unobstructed product view below the cast.'
+        : 'Show one unobstructed product view without people.',
+      'Match its shape, proportions, colors, material and existing packaging marks exactly, overriding conflicting visual descriptions. Exclude the photo background, people and added text. Never redesign the product or add labels.',
+    );
+  }
   parts.push(
     'One landscape 3:2 sheet on a seamless light gray studio background. No grid lines, borders or titles.',
-    TURNAROUND_NO_TEXT_GUARDRAIL,
+    input.hasProductReference
+      ? 'Keep the original printing on the product. No text outside it, no speech bubbles, captions or watermarks.'
+      : TURNAROUND_NO_TEXT_GUARDRAIL,
   );
   return parts.join('\n');
 }
@@ -94,6 +109,7 @@ export interface WorkflowAppLlmPlanInput {
   readonly title: string;
   readonly script: string;
   readonly timingMode?: WorkflowAppDramaPlan['timingMode'];
+  readonly hasProductReference?: boolean;
   readonly adaptationNote?: string;
   readonly config: WorkflowAppDramaAdConfig;
   readonly requestId: string;
@@ -321,6 +337,7 @@ export function createDefaultWorkflowAppLlmPort(
                   lockedTimeline: timeline.shots.length ? timeline.shots : undefined,
                   timingMode: timeline.timingMode,
                   performanceDirection: dramaPlannerTimingDirection(timeline),
+                  ...(input.hasProductReference ? { hasProductReference: true } : {}),
                   shotDurationSec: timeline.shots.length ? undefined : input.config.shotDurationSec,
                   aspectRatio: input.config.aspectRatio,
                 }),
@@ -513,6 +530,7 @@ export function resolveLiveImageModel(
   preferredModelId: string,
   liveModels: readonly Model[],
   preferredRatio?: string,
+  hasInputs = false,
 ): { modelId: string; parameters: Record<string, unknown> } {
   const liveImageModels = liveModels.filter((m) => m.modality === 'image');
   const candidates = [preferredModelId, ...DEFAULT_IMAGE_FALLBACK_MODELS];
@@ -529,7 +547,7 @@ export function resolveLiveImageModel(
     };
   }
 
-  const opts = generationOptions(matched, false);
+  const opts = generationOptions(matched, hasInputs);
   const ratioField = opts?.fields.find((f) => f.key === 'aspect_ratio');
   const resolutionField = opts?.fields.find((f) => f.key === 'resolution');
   const sizeField = opts?.fields.find((f) => f.key === 'size');
@@ -542,7 +560,7 @@ export function resolveLiveImageModel(
         ? ratioField.default
         : undefined) ??
       ratioChoices[0];
-    const compatible = chosenRatio ? compatibleImageResolutions(matched, chosenRatio, false) : undefined;
+    const compatible = chosenRatio ? compatibleImageResolutions(matched, chosenRatio, hasInputs) : undefined;
     const resolutionChoices =
       compatible && compatible.length > 0
         ? compatible

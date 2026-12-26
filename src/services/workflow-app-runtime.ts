@@ -87,7 +87,7 @@ export function mountWorkflowAppsApi(
     readonly config?: PilotWorkflowAppLlmDeps['config'];
     readonly authenticate: MiddlewareHandler<AuthEnv>;
     readonly db: Database;
-    readonly assets: Pick<AssetLibraryService, 'openAssetVersionFile'>;
+    readonly assets: Pick<AssetLibraryService, 'openAssetVersionFile' | 'resolveReferences' | 'createUploadTicket' | 'abortUploadTicket'>;
     readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
     readonly listModels: (auth: AuthContext) => Promise<readonly Model[]>;
     readonly storage: Pick<StoragePort, 'putObject' | 'getObjectBuffer'> &
@@ -110,6 +110,8 @@ export function mountWorkflowAppsApi(
     db: deps.db,
     mediaJobs: deps.mediaJobs,
     listModels: deps.listModels,
+    assets: deps.assets,
+    resolveProducts: (actor, references) => deps.assets.resolveReferences(actor, references),
     storage: deps.storage,
     ...(llm ? { llm } : {}),
     logger: deps.logger,
