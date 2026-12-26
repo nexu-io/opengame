@@ -105,7 +105,9 @@ async function createHarness(options?: { billing?: { plan: string; unavailable?:
       isolatedPreview: true,
     }),
   );
-  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({ service }));
+  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({
+    service, authenticate, reviewerAccounts: JSON.stringify([{ userId: 'user-free-1' }, { userId: 'reviewer' }]),
+  }));
   app.route('/share/html', createHtmlSnapshotHostRoutes({ service, shareOrigin, appOrigin }));
 
   return {
@@ -229,7 +231,7 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
 
     const approveRes = await h.app.request(`/internal/cms/html-explore/items/${uploaded.submission.id}/moderate`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-html-community-admin-token': h.adminToken },
+      headers: { 'content-type': 'application/json', 'x-html-community-admin-token': h.adminToken, 'x-test-user': 'reviewer' },
       body: JSON.stringify({ decision: 'featured', editorialRank: 1 }),
     });
     assert.equal(approveRes.status, 200);
@@ -249,7 +251,7 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
     // Instant takedown -> 410 Gone immediately
     const takedownRes = await h.app.request(`/internal/cms/html-explore/items/${uploaded.submission.id}/takedown`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-html-community-admin-token': h.adminToken },
+      headers: { 'content-type': 'application/json', 'x-html-community-admin-token': h.adminToken, 'x-test-user': 'reviewer' },
       body: JSON.stringify({ reason: 'Policy violation' }),
     });
     assert.equal(takedownRes.status, 200);
@@ -331,7 +333,7 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
     const servedMedia = await h.app.request(mediaBody.url);
     assert.equal(servedMedia.status, 200);
     assert.equal(servedMedia.headers.get('content-type'), 'image/png');
-    assert.match(servedMedia.headers.get('cache-control') ?? '', /immutable/);
+    assert.equal(servedMedia.headers.get('cache-control'), 'no-store');
 
     // Workspace `viewer` role can still like & comment on curated items (no workspace-editor 403)
     const feedRes = await h.app.request(apiUrl('html-community/feed'));
@@ -898,3 +900,47 @@ test('curated HTML frames use exact reviewed origins and creator pages filter pu
     await h.cleanup();
   }
 });
+
+
+test('community data and both profile media kinds stay out of browser and shared caches', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, bundle);
+  const paths = ['feed', 'items/' + submission.id, 'profile', 'media/missing'].map(p => apiUrl('html-community/' + p));
+  for (const kind of ['avatar', 'cover']) {
+    const result = await h.app.request(apiUrl('html-community/profile/media'), {
+      method: 'POST', headers: { 'x-test-user': 'user-free-1', 'content-type': 'application/json' },
+      body: JSON.stringify({ kind, mime: 'image/png', dataBase64: TINY_PNG_BASE64 }),
+    });
+    assert.equal(result.status, 200);
+    const { url } = await result.json() as { url: string };
+    assert.equal((await h.app.request(url)).status, 200);
+    paths.push(url);
+  }
+  for (const path of paths) {
+    const result = await h.app.request(path);
+    assert.equal(result.headers.get('Cache-Control'), 'no-store', path);
+    assert.equal(result.headers.get('CDN-Cache-Control'), 'no-store', path);
+  }
+});
+
+for (const action of ['moderate', 'takedown']) {
+  test('CMS ' + action + ' requires an independent reviewer and ignores client attribution', async t => {
+    const h = await createHarness();
+    t.after(h.cleanup);
+    const { submission } = await h.service.uploadAndDeploy({ ...owner, userId: 'user-free-1' }, bundle);
+    const audit = t.mock.method(h.store, 'appendModerationLog');
+    const request = (user?: string) => h.app.request('/internal/cms/html-explore/items/' + submission.id + '/' + action, {
+      method: 'POST',
+      headers: { 'x-html-community-admin-token': h.adminToken, ...(user ? { 'x-test-user': user } : {}) },
+      body: JSON.stringify({ decision: 'approved', actorId: 'someone-else' }),
+    });
+    assert.equal((await request()).status, 401);
+    assert.equal((await request('outside')).status, 403);
+    assert.equal((await request('user-free-1')).status, 403);
+    assert.equal(audit.mock.callCount(), 0);
+    assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, 'pending');
+    assert.equal((await request('reviewer')).status, 200);
+    assert.equal(audit.mock.calls[0]!.arguments[0].actorId, 'reviewer');
+  });
+}
