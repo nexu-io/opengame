@@ -6,8 +6,11 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useIsActiveSignupGrantCardVisible } from './SidebarLoginBonusCard';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { getHostedSubscriptionAccount } from './accountOffer';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import {
   campaignPricingHref,
   campaignPricingUrl,
@@ -103,8 +106,11 @@ export function SidebarUpgradeCard({
   const isGoOrPlusPlan = isGoOrPlusPlanTier(rawPlan);
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
+  const awaitingCloudAccount = cloudWeb && !account && !getHostedSubscriptionAccount();
   const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
-  const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
+  const activeGrantCardVisible = useIsActiveSignupGrantCardVisible(account, !cloudWeb);
+  const hidden = isTeamNonOwner || awaitingCloudAccount || Boolean(defaultSignupGrantImageModel(guestOffer)) || activeGrantCardVisible || (isUltraPlan && billingInterval !== 'month');
   const isYearEndActive = campaign;
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
@@ -175,7 +181,7 @@ export function SidebarUpgradeCard({
           : [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
               t('**High-speed queue** & larger monthly pool'),
-              t('**Higher concurrency** for batch game builds'),
+              t('**Higher concurrency** for parallel cloud builds'),
             ];
       case 'annual-low':
         return isYearEndActive
@@ -200,7 +206,7 @@ export function SidebarUpgradeCard({
         return isYearEndActive
           ? [
               t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**10 flagships unlimited** for art, video & 3D'),
+              t('**10 flagships unlimited** across all studios'),
               t('**Go from $7/mo** · instant cloud access'),
             ]
           : [
@@ -238,6 +244,10 @@ export function SidebarUpgradeCard({
   const ariaLabel = `${heading} · ${ctaLabel}`;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const clickedEntryId = entryId;
     (onCheckout ?? markCheckoutReturn)(clickedEntryId);
     const method = interactionMethod(event);

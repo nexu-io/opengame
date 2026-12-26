@@ -43,7 +43,3 @@ export function notifyGameBuild(title: string, body: string, _chatId: () => stri
     // fail-open: Some embedded browsers expose Notification but refuse to construct it.
   }
 }
-
-export function gameKeyframe(name: string): string {
-  return name;
-}

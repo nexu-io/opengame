@@ -13,7 +13,8 @@ import { Input } from 'open-design-ui-studio/input';
 import { MediaModelPopover, type ImageDockSettings } from './MediaModelPopover';
 import { RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiFlashlightFill, RiLockLine, RiSearchLine, RiSettings3Line } from 'open-design-ui-studio/icons';
 import { useI18n } from '../i18n/I18n';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { openPlanGate, resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { AccountOfferBadge } from './AccountOfferBadge';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModalBus';
@@ -357,7 +358,8 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
   const cloudWeb = useCloudWebMode();
   const pickerModality = selected?.modality === 'image' || selected?.modality === 'video' || selected?.modality === 'audio' ? selected.modality : 'all';
   const yearEndSource = productCampaignSource('header_pricing');
-  const cloudAccount = account as typeof liveAccount;
+  const cloudAccount = account as CloudAccountSummary | null;
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(cloudAccount).isTeamNonOwner;
   const yearEndHandoff = cloudWeb && !isDesktopApp() && cloudAccount?.authMode !== 'dev';
   const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: cloudAccount?.appUserId, expectedExternalWorkspaceId: cloudAccount?.activeWorkspace?.externalWorkspaceId } : undefined;
   const yearEndPricingHref = yearEndHandoff
@@ -383,6 +385,10 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     setTierEntryId(newCampaignEntryId());
   }, [modelMenuOpen]);
   const openYearEndPricing = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const clickedId = campaignEntryId;
     const method = interactionMethod(event);
     event.currentTarget.href = yearEndHandoff
@@ -400,7 +406,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     close();
     window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
   };
-  const yearEndFooter = campaign && !isUltraPlanUser ? (
+  const yearEndFooter = campaign && !isUltraPlanUser && !isTeamNonOwner ? (
     <footer className="om-picker-footer om-picker-yearend-footer">
       {modelMenuOpen && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `footer|${campaignEntryId}`)} report={() => {
         reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: campaignEntryId, modality: pickerModality });
@@ -441,10 +447,22 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
               }
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
                 const entryId = tierEntryId;
+                const targetTier = tierState.kind;
+                if (isTeamNonOwner) {
+                  openPlanGate({
+                    requiredPlan: targetTier,
+                    recommendedPlan: targetTier,
+                    pageName: 'creative_studio',
+                    studioId: 'model_picker',
+                    modality: model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? model.modality : 'all',
+                    hookId: 'studio_generate',
+                    entryId,
+                  });
+                  return;
+                }
                 if (cloudWeb) markExternalCheckoutPending('studio_generate', entryId, pickerAttribution);
                 else markTierCheckoutReturn(entryId);
                 window.setTimeout(() => setTierEntryId(newCampaignEntryId()), 0);
-                const targetTier = tierState.kind;
                 reportYearEndClickV2('media_picker_locked', 'studio', entryId);
                 // Reported once the destination is known, like the other upgrade clicks.
                 const reportTierClick = (destination: 'amr_plans' | 'landing_pricing') => reportYearEndClick('creative_studio', 'model_picker', 'open_upgrade', {

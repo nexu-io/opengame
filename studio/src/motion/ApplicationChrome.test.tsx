@@ -767,7 +767,16 @@ it.each([
     expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
     const item = document.querySelector('.om-account-upgrade');
     expect(item !== null).toBe(upgrade);
-    if (item) { await click(item); expect(openSettings).toHaveBeenCalledWith('subscription'); }
+    if (item) {
+      vi.mocked(gatewayRequest).mockResolvedValueOnce({ opened: true } as never);
+      await click(item);
+      expect(gatewayRequest).toHaveBeenCalledWith(
+        'settings/account/subscription',
+        'POST',
+        expect.objectContaining({ hookId: 'header_pricing', studioId: 'account_menu', billing: 'plan' }),
+      );
+      expect(openSettings).not.toHaveBeenCalled();
+    }
   } finally {
     vi.useRealTimers();
   }

@@ -6,11 +6,9 @@ import { resumableJob, type GenerationJob, type Model } from '../../../shared/ga
 import { useI18n } from '../i18n/I18n';
 import { Tooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
 import { WorkingIndicator } from './AssetCreationVisuals';
-import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import type { Fields } from './reporting';
 import { formatElapsed, formatJobParameterSpecs, formatJobTime, modelDisplayLabel } from './generationLabels';
 import { formatGenerationJobError } from './jobErrors';
-import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 
 function useElapsedMs(startedAt: number, active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -37,16 +35,16 @@ export function AssetGenerationPlaceholder({
   active = true,
   showTaskInfo = false,
   models,
-  pageName = 'creative_studio',
-  studioId,
+  pageName: _pageName = 'creative_studio',
+  studioId: _studioId,
   onCancel,
   onView,
   onRetrySave,
   onResume,
-  onRetryJob,
+  onRetryJob: _onRetryJob,
   onReusePrompt,
   onDismiss,
-  onOpenBilling,
+  onOpenBilling: _onOpenBilling,
 }: {
   job: GenerationJob;
   variant?: 'overlay' | 'tile';
@@ -65,8 +63,6 @@ export function AssetGenerationPlaceholder({
   onOpenBilling?: () => void;
 }) {
   const { t } = useI18n();
-  const chrome = useOptionalWorkspaceChrome();
-  const openBilling = onOpenBilling ?? chrome?.openSubscriptionSettings ?? chrome?.openAccountSettings;
   const working = job.state === 'queued' || job.state === 'running';
   const done = job.state === 'completed';
   const saving = job.phase === 'downloading' || job.phase === 'saving';
@@ -202,14 +198,6 @@ export function AssetGenerationPlaceholder({
           )}
           {!working && !done && (
             <div className="om-placeholder-actions">
-              <FailureCardGateButton
-                job={job}
-                pageName={pageName}
-                studioId={studioId}
-                variant="secondary"
-                onRetryJob={onRetryJob}
-                onOpenBilling={openBilling}
-              />
               {resumable && onResume && (
                 <Button variant="secondary" size="xs" disabled={retrying} onClick={() => void resume()}>
                   {t(accountImage ? (retrying ? 'Continuing download…' : 'Continue download') : (retrying ? 'Checking original task…' : 'Check original task'))}

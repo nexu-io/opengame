@@ -42,7 +42,6 @@ import { useAccountSummary } from './AccountSettings';
 import { startSignupGrantLogin } from './accountLogin';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds, creationIcons } from './AssetCreationVisuals';
-import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { GenerationParameters, emptyParameters, parameterDraftFromParams, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters, type ParameterDraft } from './GenerationParameters';
 import {
   assertOpenDesignMediaRequestParameters,
@@ -238,10 +237,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
-  const {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
-  } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
+  const { currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning, trackFreeGenerateClick } = useComposerGrant({
+    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError, selectedModelKey: selected?.id, v2Page, v2Scene,
+    freeGenerateVisible: active && !(isDock && dockCollapsed) && !hostedGuest && Boolean(selected) && !draft.references.length && !routeCtx.suppressed, v2Studio: v2StudioCtx.studio, v2WorkType: v2StudioCtx.workType,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
@@ -521,6 +519,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
       if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
+      if (!autoRetry && coveredByGrant) trackFreeGenerateClick(selected.modelId);
       const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
       if (runCount <= 1) {
         const result = await createJob(requestIds[0]);
@@ -1104,7 +1103,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
   const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
     : exhaustedGrant ? 'Upgrade to Plus'
-    : !hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
+    : !hostedGuest && busy ? 'Submitting your idea…' : (!hostedGuest && currentGrantModel && !draft.references.length) ? 'Free Generate' : featureRule?.actionLabel ?? kind.action);
   const generateButton = guestGrantSignup && hostedGuest ? <Button variant="primary" type="button" className="om-creation-submit-button w-full whitespace-normal" data-primary {...generateAction}>
     <RiSparklingFill size={16} />{generateLabel}
   </Button> : !exhaustedGrant && !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="primary" className="om-creation-submit-button w-full" data-primary onClick={() => configureProvider(setupProvider)}>
@@ -1631,7 +1630,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {isVideoSidebar ? (
         <>
           <div className="om-asset-direct-scroll">
-            {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+            {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
             <div className="om-asset-direct om-video-sidebar-stack">
               <div className="om-creation-model">{modelPicker}</div>
               {renderReferenceSection()}
@@ -1647,7 +1646,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         </>
       ) : (
         <div ref={directScrollRef} className="om-asset-direct-scroll">
-          {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+          {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
           {submitErrorNotice}
           <div className="om-asset-direct">
             {draft.target && <div className="rounded-(--od-radius-lg) bg-(--od-inset) om-asset-edit-target"><span><RiHistoryLine size={16} />{draft.target.asset.name} · V{draft.target.asset.versions.findIndex(v => v.id === draft.target!.versionId) + 1}</span><Button variant="ghost" onClick={() => setDraft({ ...draft, target: undefined })}>{t('Create separately')}</Button></div>}

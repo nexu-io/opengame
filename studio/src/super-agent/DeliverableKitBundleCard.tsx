@@ -8,7 +8,6 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   ArtifactDeliverableCard,
@@ -136,7 +135,6 @@ function DeliverableKitBundleCard({
   const cloud = useCloudDisklessMode();
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [downloadingItemId, setDownloadingItemId] = useState<string | null>(null);
-  const [exported, setExported] = useState(false);
 
   const zipArtifact = useMemo(
     () => heroDeliverables.find(isZipBundleArtifact) ?? null,
@@ -212,7 +210,6 @@ function DeliverableKitBundleCard({
           : `${safeFilenameSlug(kitTitle, zipArtifact.id)}.zip`;
         const filename = await triggerFetchDownload(zipArtifact.downloadUrl, fallback);
         onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-        setExported(true);
       } else {
         const result = await downloadDeliverableKitZip(packableArtifacts, { kitTitle, cloud });
         if (result.failedCount > 0) {
@@ -224,10 +221,8 @@ function DeliverableKitBundleCard({
             }),
             'error',
           );
-          if (result.includedCount > 0) setExported(true);
         } else {
           onNotify?.(t('Downloaded {name}', { name: result.filename }), 'info');
-          setExported(true);
         }
       }
     } catch (error) {
@@ -251,7 +246,6 @@ function DeliverableKitBundleCard({
       const fallback = `${safeFilenameSlug(artifact.title, artifact.id)}.${spec.defaultExtension}`;
       const filename = await triggerFetchDownload(spec.url, fallback);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
     } finally {
@@ -461,7 +455,6 @@ function DeliverableKitBundleCard({
           })}
         </div>
       </section>
-      {exported && <DeliverableExportUpsell artifacts={listedDeliverables} />}
     </div>
   );
 }

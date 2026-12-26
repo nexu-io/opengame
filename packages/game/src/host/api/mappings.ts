@@ -11,7 +11,7 @@ export default [
   { from: 'studio/src/motion/gatewayClient.ts', to: './client.ts', exports: ['gatewayRequest', 'loadGateway'] },
   { from: 'studio/src/motion/assetClient.ts', to: './client.ts', exports: ['assetRequest', 'listAssetsCached', 'uploadLibraryAsset'] },
   { from: 'studio/src/motion/useAgentRuntimes.ts', to: './agents.ts',
-    exports: ['useAgentRuntimes', 'notifyRuntimesChanged', 'inspectBridgeAgent', 'openAgentRuntimesSettings'] },
+    exports: ['useAgentRuntimes', 'useCloudPickerReturns', 'notifyRuntimesChanged', 'inspectBridgeAgent', 'openAgentRuntimesSettings'] },
   { from: 'studio/src/motion/useLocalAgents.ts', to: './agents.ts', exports: ['notifyAgentsChanged', 'useLocalAgents'] },
   { from: 'studio/src/components/webPublishClient.ts', to: './publish.ts',
     exports: ['supportsHostedWebPublish', 'WebPublishApiError', 'webPublishClient', 'webPublishErrorKind'] },

@@ -4,7 +4,8 @@ import { Button } from 'open-design-ui/button';
 import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
@@ -51,6 +52,8 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
+  const hiddenByBillingScope = isUltra || isTeamNonOwner;
   const [time, setTime] = useState(() => readBlackFridayCountdown());
   const bannerRef = useRef<HTMLElement>(null);
   const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
@@ -85,7 +88,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   // Publish the banner's rendered height on its host container so first-screen layouts below it
   // can subtract it instead of overflowing the viewport. Removed again when the banner unmounts or CMS hides it.
   useEffect(() => {
-    if (isUltra || cmsHidden) return;
+    if (hiddenByBillingScope || cmsHidden) return;
     const banner = bannerRef.current;
     const stage = banner?.parentElement;
     if (!banner || !stage) return;
@@ -97,7 +100,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       observer?.disconnect();
       stage.style.removeProperty(CAMPAIGN_BANNER_HEIGHT_VAR);
     };
-  }, [isUltra, cmsHidden]);
+  }, [hiddenByBillingScope, cmsHidden]);
 
   // The link's entry id is reported with the click and replaced afterwards under v1 so each click is its own Pricing entry.
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
@@ -111,16 +114,16 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const yearEnd = yearEndFields('ye_03', { account, campaign: true });
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'bf_banner');
   useEffect(() => {
-    if (isUltra || cmsHidden || impressionReported) return;
+    if (hiddenByBillingScope || cmsHidden || impressionReported) return;
     impressionReported = true;
     void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', ...yearEnd, hook_id: 'bf_banner', entry_id: entryIdRef.current });
-  }, [isUltra, cmsHidden, trackingPage]);
+  }, [hiddenByBillingScope, cmsHidden, trackingPage]);
 
   // Decouple v2 banner exposure from v1 `impressionReported` so pre-activation mounts and
   // redirecting routes never permanently drop the banner `element_viewed`, and duplicate
   // remounts adopt the previously emitted `entry_id`.
   useEffect(() => {
-    if (isUltra || cmsHidden || routeCtx.suppressed || v2ImpressionReportedRef.current) return;
+    if (hiddenByBillingScope || cmsHidden || routeCtx.suppressed || v2ImpressionReportedRef.current) return;
     const emitV2View = () => {
       const currentRoute = routeCtxRef.current;
       if (v2ImpressionReportedRef.current || currentRoute.suppressed || !isTrackingV2Active()) return;
@@ -145,10 +148,10 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       return;
     }
     return onTrackingV2Activated(emitV2View);
-  }, [isUltra, cmsHidden, routeCtx.suppressed, routeCtx.page, routeCtx.scene]);
+  }, [hiddenByBillingScope, cmsHidden, routeCtx.suppressed, routeCtx.page, routeCtx.scene]);
 
   useEffect(() => {
-    if (isUltra || cmsHidden) return;
+    if (hiddenByBillingScope || cmsHidden) return;
     let timer: number | undefined;
     const stopTimer = () => {
       if (timer !== undefined) {
@@ -179,9 +182,9 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       stopTimer();
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [isUltra, cmsHidden, onExpire]);
+  }, [hiddenByBillingScope, cmsHidden, onExpire]);
 
-  if (isUltra || cmsHidden) return null;
+  if (hiddenByBillingScope || cmsHidden) return null;
 
   const cmsSpm = resolvePlacementSpm(activeCmsNotice?.tracking);
   const spmC = cmsSpm.spmC || 'top_notice';

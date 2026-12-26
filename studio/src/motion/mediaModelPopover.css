@@ -540,7 +540,7 @@
   font-weight: var(--od-weight-medium);
 }
 
-.om-sa-design-footer-controls .om-sa-composer-top-pill:hover:not(:disabled) {
+.om-sa-design-footer-controls .om-sa-composer-top-pill:not([data-style-trigger]):hover:not(:disabled) {
   background: light-dark(color-mix(in srgb, var(--od-text) 6%, transparent), var(--od-hover));
   border-color: transparent;
   color: var(--od-strong);
@@ -552,6 +552,46 @@
   background: light-dark(color-mix(in srgb, var(--od-text) 7%, transparent), var(--od-chrome-active));
   border-color: color-mix(in srgb, var(--od-border-subtle) 85%, transparent);
   color: var(--od-strong);
+  box-shadow: none;
+  font-weight: var(--od-weight-medium);
+}
+
+/* Match Marketing Studio's borderless ghost select for Design Studio's Style & Theme trigger. */
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger] {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  gap: 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: color-mix(in srgb, var(--od-strong) 68%, transparent);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: var(--od-weight-medium);
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger] > svg {
+  color: currentColor;
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger] .om-sa-pill-chevron {
+  opacity: 0.6;
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger]:hover:not(:disabled) {
+  background: transparent;
+  border: 0;
+  color: color-mix(in srgb, var(--od-strong) 68%, transparent);
+  box-shadow: none;
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger]:is([data-active], [data-open]),
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger]:is([data-active], [data-open]):hover:not(:disabled) {
+  background: transparent;
+  border: 0;
+  color: var(--od-strong);
+  box-shadow: none;
   font-weight: var(--od-weight-medium);
 }
 

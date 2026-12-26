@@ -84,3 +84,32 @@ export function failureCardHookId(gate: Pick<MonetizationGateRequest, 'kind' | '
   if (gate.kind === 'resolution') return 'studio_res_gate' as const;
   return gate.reason === 'billing_past_due' ? 'failure_card_billing_attention' as const : 'failure_card_topup' as const;
 }
+
+type HostWorkspaceSummary = {
+  id?: string;
+  name?: string;
+  role?: 'owner' | 'admin' | 'editor' | 'viewer';
+  workspaceType?: string | null;
+  externalWorkspaceId?: string | null;
+};
+
+type HostBillingAccount = {
+  activeWorkspace?: HostWorkspaceSummary | null;
+  workspaces?: readonly HostWorkspaceSummary[];
+};
+
+export function resolveWorkspaceBillingNotice(account?: HostBillingAccount | null) {
+  const ws = account?.activeWorkspace ?? null;
+  const matchedWs = ws
+    ? account?.workspaces?.find(item =>
+      (ws.id && item.id === ws.id) || (ws.externalWorkspaceId && item.externalWorkspaceId === ws.externalWorkspaceId),
+    )
+    : undefined;
+  const workspaceType = ws?.workspaceType ?? matchedWs?.workspaceType ?? null;
+  const role = ws?.role ?? matchedWs?.role ?? null;
+  const workspaceName = (ws?.name ?? matchedWs?.name)?.trim() || null;
+  if (!ws || workspaceType !== 'team') {
+    return { isTeamNonOwner: false, workspaceName, role };
+  }
+  return { isTeamNonOwner: role !== null && role !== 'owner', workspaceName, role };
+}

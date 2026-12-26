@@ -19,7 +19,6 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAssetPreview } from '../motion/ModelAssetPreview';
-import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
 import {
@@ -28,7 +27,6 @@ import {
   safeFilenameSlug,
   triggerFetchDownload,
 } from './ArtifactDeliverableCard';
-import { LiveMediaFailureGateButton } from './LiveMediaFailureGateButton';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
 import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
@@ -564,7 +562,7 @@ function VisualAssetCard({
 function LiveVisualJobCard({
   job,
   mediaHeight,
-  studioId,
+  studioId: _studioId,
 }: {
   job: SuperAgentLiveMediaJob;
   mediaHeight: number;
@@ -670,7 +668,6 @@ function LiveVisualJobCard({
 
       <div className="om-sa-visual-card-foot">
         <strong className="om-sa-visual-card-title">{job.title}</strong>
-        <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality={visualModality === 'video' ? 'video' : 'image'} />
       </div>
     </div>
   );
@@ -866,7 +863,7 @@ function AudioAssetRow({
   );
 }
 
-function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studioId?: string }) {
+function LiveAudioJobRow({ job, studioId: _studioId }: { job: SuperAgentLiveMediaJob; studioId?: string }) {
   const { t } = useI18n();
   const isRemoteReady = isRemoteReadyLiveJob(job);
   const isActiveLoading = (job.state === 'queued' || job.state === 'running') && !isRemoteReady;
@@ -929,8 +926,6 @@ function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studi
           {formatLiveMediaElapsed(frozenElapsedMs)}
         </span>
       ) : null}
-
-      <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality="audio" />
 
       {hasRealProgress && (
         <span className="om-sa-live-media-progress om-sa-live-media-progress--thin" aria-hidden="true">
@@ -1678,8 +1673,6 @@ export function LiveMediaShelf({
       role="region"
       aria-label={t('Live media generation')}
     >
-      <ConcurrencyQueueUpgradeBar jobs={jobs} pageName="creative_studio" studioId={studioId} />
-
       {showFilterBar && (
         <ModalityFilterBar activeFilter={activeFilter} tabs={filterTabs} onSelect={setActiveFilter} />
       )}

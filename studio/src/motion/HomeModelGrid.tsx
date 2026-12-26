@@ -5,6 +5,8 @@ import { openDesignModels } from '../../../shared/opendesign-models';
 import { currentProductId } from '../../../shared/product-identity';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { ModelAvatar } from './settingsPrimitives';
 import { mediaEditorDestination, modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -205,6 +207,8 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, exploreCon
   onNavigate: (target: StudioDestination) => void;
 }) {
   const { t } = useI18n();
+  const { account } = useAccountSummary({ eager: false });
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   // Resolve a restored sign-in's plan first, so the grid picks account models (billed to credits), not an API key.
   const { catalog } = useMediaCatalog(active, true);
   const availableModels = catalog?.models.filter(model => {
@@ -227,9 +231,9 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, exploreCon
     const timer = window.setTimeout(() => setScheduleTick(prev => prev + 1), delay);
     return () => window.clearTimeout(timer);
   }, [prismLoaded, promoConfig, scheduleTick]);
-  const showYearEndCard = prismLoaded
+  const showYearEndCard = !isTeamNonOwner && (prismLoaded
     ? isExploreSectionActive(promoConfig)
-    : (showCampaign && yearEnd);
+    : (showCampaign && yearEnd));
   const gridItems: readonly (ExploreModelGridItem & { prelocalized?: boolean })[] = prismLoaded
     ? (exploreConfig.modelGrid?.items ?? []).map(item => ({ ...item, prelocalized: true }))
     : GRID_MODELS;

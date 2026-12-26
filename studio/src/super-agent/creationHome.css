@@ -83,7 +83,7 @@
     background-color: light-dark(var(--design-card), var(--motion-creation-home-secondary-surface));
   }
   /* The overhead light travels with the hero, leaving a flat canvas for the gallery. */
-  .om-sa-messages:has(.om-sa-home, [data-motion-layout='tabs']) {
+  .om-sa-messages:has(.om-sa-home, [data-motion-layout='tabs'], [data-design-layout='tabs'], [data-game-layout='tabs']) {
     background-image:
       linear-gradient(to bottom, transparent, var(--motion-bg) 61%),
       var(--studio-overhead-light);

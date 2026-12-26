@@ -45,12 +45,10 @@ import { GITHUB_REPOSITORY } from './githubRepository';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { createOfferVisit, reportOfferClick, useOfferImpression, type OfferVisit } from './offerTracking';
 import { AccountOfferBadge } from './AccountOfferBadge';
-import { MultimodalUpgradeButton } from './MultimodalOfferCard';
 import { activeAccountOffer, buildCloudSubscriptionUrl, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES, setHostedSubscriptionAccount } from './accountOffer';
 import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitives';
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, peekPendingAttribution, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
-import { McpAccountRecoveryBanner } from './McpAccountRecoveryBanner';
 import { setMotionSignedIn } from './trackingContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
@@ -883,8 +881,8 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
       || JSON.stringify(updated.signupGrantUsage) !== JSON.stringify(account?.signupGrantUsage)
       || JSON.stringify(updated.signupGrant) !== JSON.stringify(account?.signupGrant)));
     if (stateOrBillingChanged) notifyProvidersChanged();
-    // The header balance reads its own copy of the account; announce a new balance so it follows.
-    if (updated && updated.balance !== account?.balance) window.dispatchEvent(new Event('motion:account-changed'));
+    // A plan upgrade can change model access without changing the balance.
+    if (planChanged || (updated && updated.balance !== account?.balance)) window.dispatchEvent(new Event('motion:account-changed'));
     if (checkout) {
       tracking.reportEntitlementRefresh(
         inGenerator ? 'creative_studio' : 'settings',
@@ -1095,12 +1093,6 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
         <h1 className="om-title">{subscription ? t('Subscription & usage') : named ? name : email || t('Your OpenDesign account')}</h1>
         <p className="om-muted">{(subscription || named) && email ? email : t('Your creative workspace, connected.')}</p>
       </div>
-      <McpAccountRecoveryBanner signedIn={signedIn} busy={busy} subscription={subscription} fallbackLink={subscriptionOpener.link}
-        onOpenBilling={(attr, billing) => { void subscriptionOpener.openSubscription('view_plans', attr, attr.entryId, { v2Area: 'entitlement_gate', billing }); }}
-        onStartSignIn={(attr, opts) => { void action('login', attr, attr.entryId, opts); }} />
-      {plan && !(cloud && subscription && account?.signupGrantUsage?.enabled) && <SubscriptionGuide kind="upgrade" visit={visit}>
-        <MultimodalUpgradeButton visit={visit} subscription={subscriptionOpener} label={t('Upgrade to Plus', undefined, 'subscription offer')} />
-      </SubscriptionGuide>}
       {(!subscription || !signedIn) && <AccountStatus account={account} busy={busy} action={action} showToast={toast.showToast} onOpenBrowserSignIn={trackBrowserSignIn}
         renderSignIn={() => <SubscriptionGuide kind="sign-in" visit={visit}>
           <Button variant="plain" title={t('Sign in with OpenDesign')} disabled={busy} onClick={() => void action('login', reportOfferClick(visit, 'sign_in'))}>

@@ -6,6 +6,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDeferredP2Error } from '../motion/p2Deferred';
+import { isKnownCloudGuest } from '../utils/cloudRuntime';
 import { clearAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import { reportAdsClick } from './adsTracking';
 import { peekCachedScenarioList, readScenarioAgentChat, scenarioClient } from './scenarioClient';
@@ -56,6 +57,7 @@ export function AdsHubCampaignMenu({
   const [liveTasks, setLiveTasks] = useState<Record<string, AgentTask>>({});
 
   const refreshRuns = useCallback(() => {
+    if (isKnownCloudGuest()) return;
     void scenarioClient
       .list({ offset: 0, limit: 12 })
       .then(res => {

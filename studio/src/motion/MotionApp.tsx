@@ -1,6 +1,6 @@
 import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
-import { type AuthRecoveryDetail } from './authRecoveryStore';
+import { currentReturnToPath, type AuthRecoveryDetail } from './authRecoveryStore';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import { isolatedPreviewOrigin, preparePreviewLease, type PreparedPreviewLease } from "../player/lib/previewLease";
 import { EditorOpeningHeadContext, InitialPreviewLeaseContext, useStudioHost } from "./StudioHost";
@@ -48,8 +48,11 @@ function classifyRouteError(err: unknown): MotionRouteError {
     authRecovery?: AuthRecoveryDetail;
   };
   const message = apiErr?.message || 'Workspace connection failed';
-  if (apiErr?.authRecovery?.kind === 'auth_required') {
-    return { kind: 'auth_required', sessionExpired: Boolean(apiErr.authRecovery.sessionExpired) };
+  if (apiErr?.authRecovery?.kind === 'auth_required' || apiErr?.status === 401) {
+    return {
+      kind: 'auth_required',
+      sessionExpired: Boolean(apiErr?.authRecovery?.sessionExpired ?? (apiErr as { sessionExpired?: boolean }).sessionExpired),
+    };
   }
   if (apiErr?.authRecovery?.kind === 'auth_unavailable') {
     return { kind: 'auth_unavailable' };
@@ -289,7 +292,8 @@ function MotionAppContent() {
 function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean }) {
   const { t } = useI18n();
   const handleSignIn = () => {
-    const loginUrl = buildLoginUrl(undefined, reportSignInClick(sessionExpired ? 'session_expired_401' : 'onboarding_signin', 'entitlement_gate'));
+    const returnTo = currentReturnToPath();
+    const loginUrl = buildLoginUrl(returnTo, reportSignInClick(sessionExpired ? 'session_expired_401' : 'onboarding_signin', 'entitlement_gate'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl });
       return;

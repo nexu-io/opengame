@@ -22,7 +22,6 @@ import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPubl
 import { buildShareQrDataUrl } from './webPublishQr';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
-import { WebPublishUpsellSection } from './WebPublishUpsellSection';
 import './webPublishPopover.css';
 
 export interface WebPublishPopoverProps {
@@ -869,12 +868,6 @@ export function WebPublishPopover({
               </Button>
             )}
           </div>
-
-          <WebPublishUpsellSection
-            open={open} signedIn={signedIn} account={account} targetKind={targetKind}
-            isPublished={isPublished} publishedUrl={pub?.url}
-            publishStudio={publishStudio} publishWorkType={publishWorkType} validWorkId={validWorkId}
-          />
         </>
       ) : (
         <>

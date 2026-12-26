@@ -951,8 +951,7 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     }
   };
   try {
-    // Signed-out request hitting the bridge directly degrades the read-only directory cleanly to offline
-    // without minting a grant or sending PILOT_TICKET (guests on the HTTP API use the public route instead).
+    // Direct signed-out reads stay offline without a grant or PILOT_TICKET. HTTP guests use the public route.
     const signedOutDir = await expectOk(await request('agent-runtimes'));
     assert.equal(signedOutDir.runtimes[0]?.status, 'offline');
     assert.equal(grants, 0);
@@ -1007,7 +1006,8 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     ]);
     assert.ok(secondGrant.some(([method, path]) => method === 'GET' && path === '/v1/sessions/s-1/events'), 'the turn reads its events with the same grant');
     assert.equal(pilot.requests[0].authorization, `Bearer ${ticket(1)}`);
-    assert.ok(pilot.requests.every(call => call.authorization?.startsWith('Bearer amr-grant-')));
+    assert.deepEqual(pilot.requests[1], { method: 'GET', path: '/v1/models', authorization: undefined });
+    assert.ok(pilot.requests.slice(2).every(call => call.authorization?.startsWith('Bearer amr-grant-')));
   } finally {
     await bridge.close();
     await new Promise<void>(resolve => app.close(() => resolve()));
