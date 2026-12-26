@@ -7,6 +7,7 @@ import { readZipEntries } from '../../../../shared/browser-zip';
 import type { HtmlCommunityItem } from '../../../../shared/html-community';
 import { I18nProvider } from '../../i18n/I18n';
 import { HtmlCommunityUploadDialog } from './HtmlCommunityUploadDialog';
+import { HtmlUploadResultPanel } from './HtmlUploadResultPanel';
 import { HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -89,6 +90,61 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     }
     container.remove();
     vi.restoreAllMocks();
+  });
+
+  it.each([false, true])('refreshes the file title unless manually edited (%s)', async edited => {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider locale="en">
+        <HtmlCommunityUploadDialog open onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+      </I18nProvider>);
+    });
+    const choose = async (name: string) => {
+      const picker = document.querySelector<HTMLInputElement>('input[type="file"][accept]')!;
+      Object.defineProperty(picker, 'files', { value: [new File(['<!doctype html><main>Orbit</main>'], name, { type: 'text/html' })] });
+      await act(async () => {
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+        await flushMicrotasks();
+      });
+      return document.querySelector<HTMLInputElement>('input[placeholder="Give your page a friendly title"]')!;
+    };
+    const title = await choose('Sunrise.html');
+    expect(title.value).toBe('Sunrise');
+    if (edited) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'My title');
+        title.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(title.value).toBe('My title');
+    }
+    await act(async () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Switch file')!.click());
+    expect((await choose('Sunset.html')).value).toBe(edited ? 'My title' : 'Sunset');
+  });
+
+  it.each([
+    ['PUBLIC_LINK_QUOTA_EXCEEDED', 402, { limit: 30 }, '30 个公开链接'],
+    ['DAILY_DEPLOY_QUOTA_EXCEEDED', 429, { limit: 10 }, '24 小时内最多新建 10 个作品'],
+    ['BUNDLE_TOO_LARGE', 413, { maxBundleBytes: 20 * 1024 * 1024 }, '20 MiB'],
+    ['PAYLOAD_TOO_LARGE', 413, {}, '文件包过大'],
+    ['ZIP_TOO_LARGE', 413, {}, '文件包过大'],
+  ] as const)('shows a localized publication message for %s', async (code, status, details, expected) => {
+    const response = new HtmlCommunityApiError('Server message', status, code, undefined, details);
+    vi.spyOn(htmlCommunityClient, 'uploadAndDeploy').mockRejectedValue(response);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider initialLocale="zh-CN">
+        <HtmlCommunityUploadDialog open initialHtml="<!doctype html><title>Sample</title><main>Example</main>"
+          onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+      </I18nProvider>);
+    });
+    for (const label of ['下一步', '一键发布并拿链接']) {
+      const button = Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes(label));
+      expect(button, label).toBeDefined();
+      await act(async () => { button!.click(); });
+    }
+    const alert = document.body.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(expected);
+    expect(alert?.textContent).not.toContain(response.message);
   });
 
   it('creates a separate publication after sharing an updated version', async () => {
@@ -190,6 +246,54 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     expect(button('Sign in to Cloud')).toBeDefined();
     expect(button('Save local preview')).toBeUndefined();
     expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('shows the public copy notice only when enabled (%s)', async enabled => {
+    const meta = document.createElement('meta');
+    meta.name = 'html-community-seo';
+    meta.content = 'enabled';
+    if (enabled) document.head.append(meta);
+    try {
+      await act(async () => {
+        root = createRoot(container);
+        root.render(
+          <I18nProvider locale="en">
+            <HtmlCommunityUploadDialog open initialFiles={[new File(['<title>Orbit</title>'], 'index.html', { type: 'text/html' })]}
+              onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+          </I18nProvider>,
+        );
+        await flushMicrotasks(12);
+      });
+      expect(document.body.textContent).toContain('Publish & Get Link');
+      expect(document.body.textContent?.includes('generate search descriptions')).toBe(enabled);
+      expect(document.body.textContent?.includes('may appear on the work page')).toBe(enabled);
+    } finally {
+      meta.remove();
+    }
+  });
+
+  it.each([
+    ['en', 'Copy share link', 'Share link copied'],
+    ['zh-CN', '复制分享链接', '分享链接已复制'],
+  ] as const)('copies the full share URL from the result actions in %s', async (locale, label, feedback) => {
+    const item = { ...makeDeployedItem(), shareUrl: '/share/html/ceremony-orbit-demo/' };
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider initialLocale={locale}>
+          <HtmlUploadResultPanel
+            item={item} nextVersionNum={null} resultPreview={{ src: null, srcDoc: null }}
+            coverTab="desktop" onSelectCoverTab={() => {}} onFireConfetti={() => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+    const action = container.querySelector<HTMLButtonElement>('.om-html-share-actions button')!;
+    const initialLabel = action.textContent;
+    await act(async () => { action.click(); });
+    expect(clipboardWrite).toHaveBeenCalledExactlyOnceWith(new URL(item.shareUrl, window.location.origin).href);
+    expect(initialLabel).toBe(label);
+    expect(container.querySelector('.om-html-share-momentum')?.textContent).toContain(feedback);
   });
 
   it('animates step connector, launches full-viewport confetti, and activates share momentum on Copy link', async () => {

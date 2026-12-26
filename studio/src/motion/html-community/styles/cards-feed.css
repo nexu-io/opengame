@@ -794,7 +794,7 @@
 .om-html-detail-popup[data-fullscreen-stage="true"] .om-html-detail-stage,
 .om-html-detail-stage:fullscreen {
   width: 100vw;
-  height: 100vh;
+  height: 100%;
   background: var(--motion-bg);
 }
 

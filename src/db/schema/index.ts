@@ -17,3 +17,4 @@ export * from './scenario-runs.ts';
 export * from './studio-products.ts';
 export * from './workflow-apps.ts';
 export * from './html-community.ts';
+export * from './html-review.ts';

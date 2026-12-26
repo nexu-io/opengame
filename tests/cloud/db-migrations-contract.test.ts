@@ -52,6 +52,8 @@ const CORE_CLOUD_TABLES = [
   'html_community_comments',
   'html_community_stats',
   'html_community_moderation_log',
+  'html_review_cards',
+  'html_review_receipts',
 ];
 
 function stripSqlComments(sqlText: string): string {
@@ -200,6 +202,13 @@ describe('Database migrations contract', () => {
             throw new Error('Roll back deployment');
           }), /Roll back deployment/);
           assert.equal(await store.countAuthorDailyDeploys(users[0]!, 0), 1);
+          const columns = await checkPool.query<{ column_name: string }>(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'html_community_submissions'
+               AND column_name IN ('i18n_json', 'seo_enrichment_json') AND data_type = 'jsonb'
+             ORDER BY column_name`,
+          );
+          assert.deepEqual(columns.rows.map(row => row.column_name), ['i18n_json', 'seo_enrichment_json']);
         } finally {
           await checkPool.end();
         }
@@ -287,7 +296,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000, 1798790400000, 1798876800000, 1798963200000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -313,6 +322,44 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
       await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       await admin.end();
     }
+  }
+
+  for (const legacy of [true, false]) {
+    it(legacy ? 'repairs an earlier HTML journal and preserves takedowns' : 'does not backfill an existing deployment ledger twice', async () => {
+      await withTempDatabase(async connectionString => {
+        const folder = await mkdtemp(path.join(tmpdir(), 'html-upgrade-'));
+        const handle = createDbHandle({ connectionString });
+        try {
+          const journal = JSON.parse(await readFile(JOURNAL_PATH, 'utf8'));
+          // The original journal used the deployment timestamp for SEO and the next one for cards.
+          if (legacy) {
+            journal.entries[36].tag = '0037_html_community_seo_enrichment';
+            journal.entries[37].tag = '0038_html_review_cards';
+          }
+          journal.entries.length = legacy ? 38 : 39;
+          await mkdir(path.join(folder, 'meta'));
+          for (const { tag } of journal.entries) {
+            await copyFile(path.join(MIGRATIONS_DIR, tag + '.sql'), path.join(folder, tag + '.sql'));
+          }
+          await writeFile(path.join(folder, 'meta', '_journal.json'), JSON.stringify(journal));
+          await runMigrations({ connectionString, migrationsFolder: folder });
+          await handle.pool.query(`INSERT INTO html_community_submissions
+            (id, slug, author_id, author_name, title, category, share_url, preview_url, moderation_status)
+            VALUES ('old', 'old', 'creator', 'Creator', 'Orbit', 'other', '/old', '/old', 'taken_down')`);
+          const store = createPgHtmlCommunityStore(handle.db);
+          if (!legacy) await store.recordDeployment('creator');
+          await runMigrations({ connectionString });
+          assert.equal(await store.countAuthorDailyDeploys('creator', 0), 1);
+          assert.equal((await store.getSubmission('old'))?.moderationStatus, 'taken_down');
+          await store.recordDeployment('creator');
+          await runMigrations({ connectionString });
+          assert.equal(await store.countAuthorDailyDeploys('creator', 0), 2);
+        } finally {
+          await handle.close();
+          await rm(folder, { recursive: true, force: true });
+        }
+      });
+    });
   }
 
   for (const history of ['production', 'main', 'site', 'unknown'] as const) {
@@ -371,8 +418,8 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
           assert.deepEqual(
-            migrated.slice(-5).map(row => Number(row.created_at)),
-            [1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000],
+            migrated.slice(-8).map(row => Number(row.created_at)),
+            [1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000, 1798790400000, 1798876800000, 1798963200000],
           );
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);

@@ -231,6 +231,12 @@ function readShelfRevisions(request: Request, auth: AuthContext): PilotShelfRevi
   return readPilotShelfRevisions(request.headers);
 }
 
+// A POST can return private tool results, including temporary transfer URLs.
+function applyMcpResponsePolicy(request: Request, response: Response): Response {
+  if (request.method === 'POST') response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
 function jsonRpcErrorResponse(status: number, code: number, message: string): Response {
   return new Response(
     JSON.stringify({
@@ -356,6 +362,10 @@ export class McpStreamableHttpHandler {
   }
 
   async handle(request: Request, auth: AuthContext): Promise<Response> {
+    return applyMcpResponsePolicy(request, await this.dispatchRequest(request, auth));
+  }
+
+  private async dispatchRequest(request: Request, auth: AuthContext): Promise<Response> {
     const headerRejection = this.validateHeaders(request);
     if (headerRejection) return headerRejection;
 
@@ -656,7 +666,10 @@ export function createMcpHttpRoutes(deps: McpRoutesDeps): Hono<AuthEnv> {
   const bearerOnly = createMcpBearerAuthMiddleware(deps.auth);
   const handler = new McpStreamableHttpHandler(deps);
 
-  app.all('/mcp', bearerOnly, async (c) => {
+  app.all('/mcp', async (c, next) => {
+    const rejection = await bearerOnly(c, next);
+    if (rejection) return applyMcpResponsePolicy(c.req.raw, rejection);
+  }, async (c) => {
     const auth = getAuthContext(c);
     return handler.handle(c.req.raw, auth);
   });

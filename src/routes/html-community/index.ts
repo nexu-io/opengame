@@ -38,6 +38,8 @@ const safeUrlSchema = z
 const submissionBodySchema = z
   .object({
     submissionId: z.string().trim().max(128).optional(),
+    snapshotRevision: z.string().min(1).max(256).optional(),
+    updatedAt: z.number().int().nonnegative().optional(),
     title: z.string().trim().min(1).max(160).optional(),
     description: z.string().trim().max(2000).optional(),
     category: z.enum(HTML_COMMUNITY_CATEGORIES).optional(),
@@ -141,9 +143,13 @@ const followsPatchSchema = z.object({
 
 function handleRouteError(c: Context, err: unknown) {
   if (err instanceof HtmlCommunityError) {
+    if (err.code === 'CATALOG_UNAVAILABLE') {
+      c.header('Retry-After', '5');
+      c.header('Cache-Control', 'no-store');
+    }
     return c.json(
       { error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) } },
-      err.status as 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 429 | 500,
+      err.status as 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 429 | 500 | 503,
     );
   }
   return c.json({ error: { code: 'INTERNAL_ERROR', message: 'HTML Explore request failed' } }, 500);

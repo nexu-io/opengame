@@ -1,9 +1,10 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useMemo, useState, type RefObject } from 'react';
 import {
   HTML_COMMUNITY_BRAND_NAME,
   HTML_COMMUNITY_REACTIONS,
+  isVisibleInPublicHtmlCommunity,
   type HtmlCommunityComment,
   type HtmlCommunityItem,
   type HtmlCommunityReactionId,
@@ -480,32 +481,8 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
               )}
             </div>
 
-            {activeItem && (
-              <details className="om-html-detail-seo-fold">
-                <summary className="om-html-detail-seo-fold-summary">
-                  <span>{t('About this HTML work & FAQ')}</span>
-                  <RemixIcon name="arrow-down-s-line" size={15} className="om-html-detail-seo-fold-chevron" />
-                </summary>
-                <div className="om-html-detail-seo-fold-body">
-                  <p>
-                    {localizedDescription || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
-                  </p>
-                  <p>
-                    {getHtmlCommunityLocaleCopy(communityLocale).seo.about.replace(
-                      /\{(title|author|category)\}/g,
-                      (_, key) => key === 'title' ? localizedTitle : key === 'author' ? activeItem.authorName : t(CATEGORY_VISUAL_META[activeItem.category].label),
-                    )}
-                  </p>
-                  <dl className="om-html-detail-seo-faq">
-                    {getLocalizedHtmlDetailFaqs(locale, localizedTitle).map((faq, idx) => (
-                      <div key={idx}>
-                        <dt>{faq.q}</dt>
-                        <dd>{faq.a}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              </details>
+            {activeItem && isVisibleInPublicHtmlCommunity(activeItem) && (
+              <HtmlSeoDetails communityLocale={communityLocale} item={activeItem} title={localizedTitle} description={localizedDescription} />
             )}
 
             {relatedItems.length > 0 && (
@@ -551,5 +528,47 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
         )}
       </aside>
     </>
+  );
+}
+
+export function HtmlSeoDetails({ item, title, description, communityLocale = 'en' }: {
+  communityLocale?: HtmlCommunityLocale;
+  item: Pick<HtmlCommunityItem, 'authorName' | 'category' | 'seoDisplay'>;
+  title: string;
+  description: string;
+}) {
+  const { t, locale } = useI18n();
+  const display = locale === 'en' ? item.seoDisplay : undefined;
+  return (
+    <details className="om-html-detail-seo-fold">
+      <summary className="om-html-detail-seo-fold-summary">
+        <span>{t('About this HTML work & FAQ')}</span>
+        <RemixIcon name="arrow-down-s-line" size={15} className="om-html-detail-seo-fold-chevron" />
+      </summary>
+      <div className="om-html-detail-seo-fold-body">
+        <p>
+          {display?.overview || description || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
+        </p>
+        <p>
+          {getHtmlCommunityLocaleCopy(communityLocale).seo.about.replace(
+            /\{(title|author|category)\}/g,
+            (_, key) => key === 'title' ? title : key === 'author' ? item.authorName : t(CATEGORY_VISUAL_META[item.category].label),
+          )}
+        </p>
+        <dl className="om-html-detail-seo-faq">
+          {display?.faqs?.length ? display.faqs.map((faq, index) => (
+            <Fragment key={index}>
+              <dt>{faq.question}</dt>
+              <dd>{faq.answer}</dd>
+            </Fragment>
+          )) : getLocalizedHtmlDetailFaqs(locale, title).map(faq => (
+            <Fragment key={faq.q}>
+              <dt>{faq.q}</dt>
+              <dd>{faq.a}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      </div>
+    </details>
   );
 }

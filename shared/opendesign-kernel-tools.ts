@@ -2,6 +2,7 @@
  * OpenDesign Kernel v2 (Arm B) MCP tool definitions (15 constant O(1) base tools + optional extensions).
  * Browser-safe: zero Node built-in imports.
  */
+import { communityToolOptions } from './html-community-kernel.ts';
 import { inlineVideoUri } from './inline-video.ts';
 import { providerSetupEntries } from './workspace-url.ts';
 import { designScenarios, normalizeDesignScenario } from './design-project.ts';
@@ -93,6 +94,7 @@ const compactSimStep = obj({
   action: { type: 'object', additionalProperties: true },
 }, ['fromTick', 'toTick', 'action']);
 
+const community = communityToolOptions();
 export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
   // 1. Meta-discovery & workspace health
   {
@@ -127,11 +129,10 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
   {
     name: 'opendesign_catalog',
     title: 'OpenDesign · Catalog',
-    description:
-      'Search by kind/studio (templates, skills, design_systems, game 2D/3D/textures/audio assets, workflows at opendesign://workflow/*, community, and html_community). Get original-game facts via templates with referencePath="original". Cite community sourceUrl, treat earnings as claims, keep art original.',
+    description: community.catalogDescription,
     inputSchema: obj(
       {
-        kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community', 'html_community'] },
+        kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community', ...community.targets] },
         action: { enum: ['list', 'search', 'get'] },
         studio: studioEnum,
         id: { type: 'string', minLength: 1, maxLength: 256 },
@@ -476,12 +477,11 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
   {
     name: 'opendesign_publish',
     title: 'OpenDesign · Publish',
-    description:
-      'Publish or share deliverables online with teammates or friends. REDLINE: never auto-publish during drafting; validate first. target=cloud_web publishes/updates/checks/unpublishes/lists live HTTPS OpenDesign Cloud links (studio+projectId, or html via params.targetKind="html" + htmlContent/files/zipBase64; params.publishToCommunity=true lists on OpenDesign Explore; params.showShareShell toggles review bar; if signed out, surface settingsHandoff). target=html_community manages listings (list|status|submit|withdraw). target=local_market publishes locally when asked. target=wechat_minigame manages WeChat Mini Game (check status first; .key stays in Studio\'s Publish panel; set_appid; confirm milestones; confirm_upload(present)).',
+    description: community.publishDescription,
     inputSchema: obj(
       {
-        target: { enum: ['cloud_web', 'html_community', 'local_market', 'wechat_minigame'] },
-        action: { enum: ['publish', 'deploy', 'deploy_status', 'unpublish', 'list', 'status', 'submit', 'withdraw', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload'] },
+        target: { enum: ['cloud_web', 'local_market', 'wechat_minigame', ...community.targets] },
+        action: { enum: ['publish', 'deploy', 'deploy_status', 'unpublish', 'list', 'status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload', ...community.actions] },
         studio: studioEnum,
         projectId: idStr,
         requestId: reqId,

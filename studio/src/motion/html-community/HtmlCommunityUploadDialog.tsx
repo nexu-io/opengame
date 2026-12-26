@@ -6,7 +6,7 @@ import { apiUrl } from '../../../../shared/api-paths';
 import { inferHtmlCategoryFromMetadata, type HtmlCommunityItem } from '../../../../shared/html-community';
 import { useI18n, type Translate } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
+import { HtmlCommunityApiError, htmlCommunityClient, htmlPublicationError } from './htmlCommunityClient';
 import {
   formatByteSize,
   normalizePastedHtmlDocument,
@@ -152,6 +152,7 @@ export function HtmlCommunityUploadDialog({
 
   const stageTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const analysisSeqRef = useRef(0);
+  const titleEdited = useRef(false);
   const updatingItemRef = useRef(updatingItem);
   updatingItemRef.current = updatingItem;
 
@@ -178,6 +179,7 @@ export function HtmlCommunityUploadDialog({
     setHtmlCode(html);
     setDebouncedHtmlCode(html);
     setLocalHtmlPreview(null);
+    titleEdited.current = false;
     setDraft(createInitialDraft(nextItem));
     setError(null);
     setNeedsSignInPrompt(false);
@@ -230,9 +232,10 @@ export function HtmlCommunityUploadDialog({
       setLocalHtmlPreview(prepared.previewSrcDoc);
       if (!updatingItemRef.current) {
         const nextTitle = prepared.inferredTitle || '';
+        const keepTitle = titleEdited.current;
         setDraft(prev => ({
           ...prev,
-          title: prev.title || nextTitle,
+          title: keepTitle ? prev.title : nextTitle,
           description: prev.description || prepared.inferredDescription || '',
           category: inferHtmlCategoryFromMetadata({ title: nextTitle, description: prepared.inferredDescription }),
         }));
@@ -421,9 +424,9 @@ export function HtmlCommunityUploadDialog({
     } catch (err) {
       if (err instanceof HtmlCommunityApiError && (err.status === 401 || err.code === 'AUTH_REQUIRED')) {
         setNeedsSignInPrompt(true);
-        setError(err.message);
+        setError(t('Sign in to deploy to Cloud.'));
       } else {
-        setError(err instanceof Error ? err.message : t('Could not publish HTML package.'));
+        setError(htmlPublicationError(err, t, t('Could not publish HTML package.')));
       }
     } finally {
       clearStageTimers();
@@ -509,7 +512,11 @@ export function HtmlCommunityUploadDialog({
             ) : (
               <HtmlUploadMetadataForm
                 isFileSource={sourceTab === 'files'} preparedBundle={preparedBundle} sourceSummaryLabel={sourceSummaryLabel}
-                draftPreview={draftPreview} draft={draft} onPatchDraft={patchDraft} error={error}
+                draftPreview={draftPreview} draft={draft}
+                onPatchDraft={patch => {
+                  if (patch.title !== undefined) titleEdited.current = true;
+                  patchDraft(patch);
+                }} error={error}
                 needsSignInPrompt={needsSignInPrompt} onSwitchSource={() => setStep(1)}
               />
             )}

@@ -144,13 +144,15 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
  * Exposes all 11 cloud-safe workspace Kernel v2 tools (15 base tools minus the 4 Pilot-owned built-in media/job tools)
  * while strictly excluding Pilot-owned media/job tools, local-only automation, BYOK setup, host FS import, and sandbox-mounted file read/write.
  */
+const pilotPublishDescription = 'Publish or check publication status for a mounted game or design when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes a game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).';
+
 const buildPilotTools = (community: boolean, agent = false): readonly KernelToolDefinition[] => [
   buildScopedKernelTool(
     'opendesign_catalog',
-    `Search or read ${community ? 'Explore HTML creations, ' : ''}templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).`,
+    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).' + (community ? ' Use kind=html_community for HTML Explore.' : ''),
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
-      kind: [...(community ? ['html_community'] : []), 'templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
+      kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio', ...(community ? ['html_community'] : [])],
       action: ['list', 'search', 'get'],
     },
     {
@@ -259,19 +261,19 @@ const buildPilotTools = (community: boolean, agent = false): readonly KernelTool
   ),
   !community ? buildScopedKernelTool(
     'opendesign_publish',
-    'Publish or check publication status for a mounted game or design when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes a game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).',
+    pilotPublishDescription,
     ['params'],
     { target: ['local_market', 'cloud_web'], action: ['publish', 'status', 'deploy_status'] },
     { studios: ['game', 'design'], projectIdRequired: true },
   ) : buildScopedKernelTool(
     'opendesign_publish',
-    agent
-      ? htmlPublishTool.description + ' Use cloud_web status/deploy_status for a mounted game or design. Publish a mounted game to local_market only on explicit request.'
-      : 'Use html_community list/status for account publications without a project. Use cloud_web status/deploy_status for a mounted game or design, or params.targetKind=html for HTML. Confirm HTML changes and public links in Studio. Publish a mounted game to local_market only on explicit request.',
+    pilotPublishDescription + (agent
+      ? ' ' + htmlPublishTool.description
+      : ' Use html_community list/status for account publications without a project. Confirm HTML changes in Studio.'),
     ['params'],
     {
       target: ['local_market', 'cloud_web', 'html_community'],
-      action: agent ? htmlPublishTool.inputSchema.properties.action.enum : ['publish', 'status', 'deploy_status', 'list'],
+      action: ['publish', 'status', 'deploy_status', 'list', ...(agent ? ['prepare_upload', 'deploy', 'submit', 'withdraw'] : [])],
     },
     {
       studios: ['game', 'design'],
