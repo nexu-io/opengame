@@ -830,3 +830,451 @@ test('OPEND-8683: maps AMR #2574 signup-grant and unconfirmed media submission e
     assert.equal(workerMapped.failureCategory, item.expectedCategory, `worker category for ${item.code}`);
   }
 });
+
+test('OPEND-9271: classifies plain-text guards, runtime_authority_unavailable, entitlement, validation, HTTP 403/5xx, and redacts diagnosticErrorSummary', async () => {
+  const { classifyMediaGenerationFailure } = await import('../../src/workers/media-generate-failure.ts');
+
+  // 1. Plain-text Harness abort (multiline), human-confirmation pause, approval decline, and TV canvas bypass -> cancelled
+  const cancelledOutputs = [
+    '<harness>\n[error] Tool opendesign_capability_run was aborted\n</harness>',
+    'Paid media generation paused for human confirmation. Your TV Studio project has been created.',
+    'Paid media generation was declined. No paid media request was sent.',
+    'Blocked standalone media generation outside the TV canvas. Because this TV Studio session has an active canvas, use stage_produce.',
+  ];
+  for (const [idx, output] of cancelledOutputs.entries()) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: `chat-9271-cancel-${idx}`,
+      callId: `call-9271-cancel-${idx}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-9271-cancel-${idx}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output,
+      ok: false,
+      durationMs: 120,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, `expected event for cancelled case ${idx}`);
+    assert.equal(ev.outcome, 'cancelled', `case ${idx} must map to cancelled`);
+    assert.equal(ev.failureCode, undefined);
+    assert.equal(ev.failureStage, undefined);
+    assert.equal(ev.failureCategory, undefined);
+    assert.equal(ev.diagnosticErrorSummary, undefined);
+  }
+
+  // 2. runtime_authority_unavailable -> infra / internal_error with preserved upstream_error_code (Pilot & worker parity)
+  const [authorityErr] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-9271-auth',
+    callId: 'call-9271-auth',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-9271-auth', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: '[code=runtime_authority_unavailable] runtime authority unavailable',
+    ok: false,
+    durationMs: 65,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(authorityErr);
+  assert.equal(authorityErr.outcome, 'failure');
+  assert.equal(authorityErr.failureStage, 'upstream');
+  assert.equal(authorityErr.failureCode, 'internal_error');
+  assert.equal(authorityErr.failureCategory, 'infra');
+  assert.equal(authorityErr.upstreamErrorCode, 'runtime_authority_unavailable');
+
+  const workerAuthority = classifyMediaGenerationFailure('runtime_authority_unavailable', 'upstream', false, {
+    upstreamCode: 'runtime_authority_unavailable',
+  });
+  assert.equal(workerAuthority.failureStage, 'upstream');
+  assert.equal(workerAuthority.failureCode, 'internal_error');
+  assert.equal(workerAuthority.failureCategory, 'infra');
+
+  // 3. Plain-text entitlement / plan unavailability -> upstream / entitlement_required / user
+  const entitlementOutputs = [
+    'No media generation models are currently entitled for this account or subscription plan',
+    'Model "opendesign:seedream-5.5" is not available for this account',
+    'No entitled model is currently available for capability "text-to-image"',
+  ];
+  for (const [idx, output] of entitlementOutputs.entries()) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: `chat-9271-ent-${idx}`,
+      callId: `call-9271-ent-${idx}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-9271-ent-${idx}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output,
+      ok: false,
+      durationMs: 40,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, `expected event for entitlement case ${idx}`);
+    assert.equal(ev.outcome, 'failure');
+    assert.equal(ev.failureStage, 'upstream');
+    assert.equal(ev.failureCode, 'entitlement_required');
+    assert.equal(ev.failureCategory, 'user');
+  }
+
+  // 4. Plain-text tool schema & input validation -> validation / invalid_input / product (never cancelled even inside <harness>)
+  const validationOutputs = [
+    '<harness>\n[error] Validation failed for tool "opendesign_capability_run": invalid parameters.output (request was not aborted)\n</harness>',
+    'Model "opendesign:seedream-5.0" does not support capability "text-to-image" with 1 reference image(s)',
+    'audio_sound_effects requires a non-empty prompt',
+    'Pass sound effect description in top-level prompt instead of parameters.text',
+  ];
+  for (const [idx, output] of validationOutputs.entries()) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: `chat-9271-val-${idx}`,
+      callId: `call-9271-val-${idx}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-9271-val-${idx}`, capabilityId: idx >= 2 ? 'sound-effects' : 'text-to-image' },
+      output,
+      ok: false,
+      durationMs: 20,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, `expected event for validation case ${idx}`);
+    assert.equal(ev.outcome, 'failure', `validation case ${idx} must be failure`);
+    assert.equal(ev.failureStage, 'validation', `validation case ${idx} stage`);
+    assert.equal(ev.failureCode, 'invalid_input', `validation case ${idx} code`);
+    assert.equal(ev.failureCategory, 'product', `validation case ${idx} category`);
+  }
+
+  // 5. Upstream HTTP 5xx & 403 (structured and plain-text), while preserving download_failed on download HTTP 403
+  const httpCases: Array<{
+    output: unknown;
+    stage: string;
+    code: string;
+    category: string;
+    upstreamCode: string;
+  }> = [
+    {
+      output: 'Upstream AMR media request failed with HTTP 502 Bad Gateway',
+      stage: 'upstream',
+      code: 'upstream_error',
+      category: 'upstream',
+      upstreamCode: 'http_502',
+    },
+    {
+      output: 'Upstream AMR media request failed with HTTP 504 Gateway Timeout',
+      stage: 'upstream',
+      code: 'upstream_timeout',
+      category: 'upstream',
+      upstreamCode: 'http_504',
+    },
+    {
+      output: { ok: false, httpStatus: 403, error: 'Upstream provider returned forbidden' },
+      stage: 'upstream',
+      code: 'upstream_error',
+      category: 'upstream',
+      upstreamCode: 'http_403',
+    },
+    {
+      output: 'AMR media API returned HTTP 403 Forbidden',
+      stage: 'upstream',
+      code: 'upstream_error',
+      category: 'upstream',
+      upstreamCode: 'http_403',
+    },
+    {
+      output: 'Asset download failed with HTTP 403 from signed URL',
+      stage: 'download',
+      code: 'download_failed',
+      category: 'infra',
+      upstreamCode: 'http_403',
+    },
+  ];
+  for (const [idx, item] of httpCases.entries()) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: `chat-9271-http-${idx}`,
+      callId: `call-9271-http-${idx}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-9271-http-${idx}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output: item.output,
+      ok: false,
+      durationMs: 310,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, `expected event for HTTP case ${idx}`);
+    assert.equal(ev.outcome, 'failure');
+    assert.equal(ev.failureStage, item.stage, `http case ${idx} stage`);
+    assert.equal(ev.failureCode, item.code, `http case ${idx} code`);
+    assert.equal(ev.failureCategory, item.category, `http case ${idx} category`);
+    assert.equal(ev.upstreamErrorCode, item.upstreamCode, `http case ${idx} upstreamErrorCode`);
+  }
+
+  // 6. diagnosticErrorSummary strips truncated JSON prompts, multi-pair Cookie/Authorization headers,
+  //    signed-URL query secrets, 3rd-party keys, JWTs, tickets, and email PII while truncating safely
+  const fakeApiKey = ['AIza', 'SyTestKey123456789012'].join('');
+  const fakeProjKey = ['sk', 'proj', 'test1234567890abcd'].join('-');
+  const fakeJwt = ['eyJ', 'hbGciOiJIUzI1NiJ9', '.payload12345', '.sig12345'].join('');
+  const [sanitizedErr] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-9271-redact',
+    callId: 'call-9271-redact',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-9271-redact', capabilityId: 'text-to-image', prompt: 'super secret prompt' },
+    output:
+      'Error Cookie: session=abc; od_auth=SUPER_SECRET_COOKIE; theme=dark ' +
+      'Authorization: Basic dXNlcjpzZWNyZXRwYXNz ' +
+      `https://cdn.example.com/a.png?X-Amz-Signature=deadbeef99&X-Amz-Security-Token=tok999&key=${fakeApiKey} ` +
+      `alice@company.com ${fakeProjKey} ${fakeJwt} ` +
+      '{"error":"rejected","prompt":"TRUNCATED_PRIVATE_PROMPT_' + 'z'.repeat(2500),
+    ok: false,
+    durationMs: 95,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(sanitizedErr?.diagnosticErrorSummary);
+  assert.ok(sanitizedErr.diagnosticErrorSummary.length <= 243);
+  assert.doesNotMatch(
+    sanitizedErr.diagnosticErrorSummary,
+    /SUPER_SECRET_COOKIE|dXNlcjpzZWNyZXRwYXNz|deadbeef99|tok999|SyTestKey|alice@company\.com|test1234567890abcd|hbGciOiJIUzI1NiJ9|TRUNCATED_PRIVATE_PROMPT/,
+  );
+
+  // Also verify truncated JSON prompt, audio parameters.text, and unquoted prompt=... are redacted
+  const [truncatedJsonPromptErr] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-9271-redact-trunc',
+    callId: 'call-9271-redact-trunc',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-9271-redact-trunc', capabilityId: 'sound-effects' },
+    output: 'Bad input prompt=PRIVATE_UNQUOTED_PROMPT {"parameters":{"text":"PRIVATE_AUDIO_TEXT"},"prompt":"LEAK_ME_IF_UNCLOSED_' + 'a'.repeat(3000),
+    ok: false,
+    durationMs: 30,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(truncatedJsonPromptErr?.diagnosticErrorSummary);
+  assert.doesNotMatch(
+    truncatedJsonPromptErr.diagnosticErrorSummary,
+    /PRIVATE_UNQUOTED_PROMPT|PRIVATE_AUDIO_TEXT|LEAK_ME_IF_UNCLOSED/,
+  );
+
+  // 7. Precedence hardening (Maker != Checker P1 fixes):
+  //    - <harness> non-abort errors, peer aborts, and structured errors with AbortError must NOT become cancelled
+  //    - infra/outage/timeout/download/validation errors mentioning "entitlement"/"permission_denied" must NOT become entitlement_required
+  //    - invalid_parameters wrapping a content-policy rejection must map to policy (aligned with worker-media)
+  const precedenceCases: Array<{
+    label: string;
+    output: unknown;
+    outcome: 'failure' | 'cancelled';
+    stage?: string;
+    code?: string;
+    category?: string;
+  }> = [
+    {
+      label: 'harness HTTP 502 connection aborted',
+      output: '<harness>\n[error] Upstream HTTP 502 Bad Gateway: connection aborted\n</harness>',
+      outcome: 'failure',
+      stage: 'upstream',
+      code: 'upstream_error',
+      category: 'upstream',
+    },
+    {
+      label: 'structured provider_error with AbortError text',
+      output: { ok: false, errorCode: 'provider_error', error: 'Upstream fetch failed: AbortError' },
+      outcome: 'failure',
+      stage: 'upstream',
+      code: 'upstream_error',
+      category: 'upstream',
+    },
+    {
+      label: 'HTTP 502 aborted by peer',
+      output: { ok: false, httpStatus: 502, error: 'Upstream request was aborted by peer' },
+      outcome: 'failure',
+      stage: 'upstream',
+      code: 'upstream_error',
+      category: 'upstream',
+    },
+    {
+      label: 'runtime_authority_unavailable mentioning entitlement',
+      output: '[code=runtime_authority_unavailable] Failed to verify account entitlement: runtime authority unavailable',
+      outcome: 'failure',
+      stage: 'upstream',
+      code: 'internal_error',
+      category: 'infra',
+    },
+    {
+      label: 'HTTP 503 entitlement service unavailable',
+      output: 'Upstream AMR media request failed with HTTP 503: entitlement service unavailable',
+      outcome: 'failure',
+      stage: 'upstream',
+      code: 'upstream_error',
+      category: 'upstream',
+    },
+    {
+      label: 'entitlement lookup timeout',
+      output: 'Entitlement lookup timed out after 10000ms',
+      outcome: 'failure',
+      stage: 'upstream',
+      code: 'upstream_timeout',
+      category: 'upstream',
+    },
+    {
+      label: 'tool validation mentioning entitlement field',
+      output: 'Validation failed for tool "opendesign_capability_run": invalid field entitlement',
+      outcome: 'failure',
+      stage: 'validation',
+      code: 'invalid_input',
+      category: 'product',
+    },
+    {
+      label: 'signed-URL download HTTP 403 permission_denied',
+      output: 'Asset download failed with HTTP 403 permission_denied from signed URL',
+      outcome: 'failure',
+      stage: 'download',
+      code: 'download_failed',
+      category: 'infra',
+    },
+    {
+      label: 'invalid_parameters wrapping InputImageSensitiveContentDetected',
+      output: {
+        ok: false,
+        category: 'invalid_parameters',
+        code: 'InputImageSensitiveContentDetected',
+        error: 'InputImageSensitiveContentDetected: unsafe image',
+      },
+      outcome: 'failure',
+      stage: 'upstream',
+      code: 'input_policy_rejected',
+      category: 'policy',
+    },
+  ];
+  for (const [idx, item] of precedenceCases.entries()) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: `chat-9271-prec-${idx}`,
+      callId: `call-9271-prec-${idx}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-9271-prec-${idx}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output: item.output,
+      ok: false,
+      durationMs: 110,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, item.label);
+    assert.equal(ev.outcome, item.outcome, `${item.label}: outcome`);
+    assert.equal(ev.failureStage, item.stage, `${item.label}: stage`);
+    assert.equal(ev.failureCode, item.code, `${item.label}: code`);
+    assert.equal(ev.failureCategory, item.category, `${item.label}: category`);
+  }
+
+  // 8. Parity with PR #1982 billing, entitlement, reference validation, and API-key infra codes
+  const parityCases: Array<{ code: string; stage: string; failureCode: string; category: string }> = [
+    { code: 'insufficient_credits', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'credits_exhausted', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'balance_low', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'insufficient_funds', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'plan_required', stage: 'upstream', failureCode: 'entitlement_required', category: 'user' },
+    { code: 'upgrade_required', stage: 'upstream', failureCode: 'entitlement_required', category: 'user' },
+    { code: 'reference_too_large', stage: 'validation', failureCode: 'invalid_input', category: 'product' },
+    { code: 'reference_invalid_format', stage: 'validation', failureCode: 'invalid_input', category: 'product' },
+    { code: 'forbidden_api_key', stage: 'upstream', failureCode: 'internal_error', category: 'infra' },
+    { code: 'invalid_api_key', stage: 'upstream', failureCode: 'internal_error', category: 'infra' },
+  ];
+  for (const item of parityCases) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: `chat-9271-parity-${item.code}`,
+      callId: `call-9271-parity-${item.code}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-9271-parity-${item.code}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output: { ok: false, errorCode: item.code, error: `Error ${item.code}` },
+      ok: false,
+      durationMs: 35,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, item.code);
+    assert.equal(ev.outcome, 'failure', item.code);
+    assert.equal(ev.failureStage, item.stage, `${item.code}: stage`);
+    assert.equal(ev.failureCode, item.failureCode, `${item.code}: code`);
+    assert.equal(ev.failureCategory, item.category, `${item.code}: category`);
+  }
+});
+
+test('OPEND-9271: Pilot built-in media tools are strictly disjoint from Pilot MCP tools and poll replays deduplicate to a single Prometheus increment', async () => {
+  const { isPilotBuiltinMediaTool } = await import('../../gateway/cloud/pilot/media-tracking.ts');
+  const { PILOT_TURN_TOOL_NAMES } = await import('../../src/mcp/pilot-turn-tools.ts');
+  const { metricsRegistry, resetMetricsForTests } = await import('../../src/observability/metrics.ts');
+  const { forwardCloudBridgeGenerationFinished } = await import('../../src/services/cloud-bridge-tracking-hooks.ts');
+
+  // Guardrail 1: Zero overlap between Pilot built-in media tools (tracked by opengame-api) and Pilot MCP tools.
+  for (const mcpTool of PILOT_TURN_TOOL_NAMES) {
+    assert.equal(
+      isPilotBuiltinMediaTool(mcpTool),
+      false,
+      `MCP tool ${mcpTool} must never overlap with Pilot built-in media tracking`,
+    );
+  }
+
+  // Guardrail 2: Non-terminal queued/running states emit 0 events; repeated terminal job_read/job_write polls
+  // produce identical (generationId, attemptNo) and increment Prometheus exactly once.
+  const queued = extractPilotMediaGenerationEvents({
+    chatId: 'chat-9271-dedup',
+    callId: 'call-queued',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-dedup-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: { job: { id: 'pilot-remote-job-1', modality: 'image', state: 'queued' } },
+    ok: true,
+    durationMs: 40,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(queued.length, 0);
+
+  const poll1 = extractPilotMediaGenerationEvents({
+    chatId: 'chat-9271-dedup',
+    callId: 'poll-1',
+    tool: 'opendesign_job_read',
+    args: { action: 'status', jobId: 'pilot-remote-job-1' },
+    output: { job: { id: 'pilot-remote-job-1', modality: 'image', state: 'completed', model: 'opendesign:seedream-5.5' } },
+    ok: true,
+    durationMs: 80,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  const poll2 = extractPilotMediaGenerationEvents({
+    chatId: 'chat-9271-dedup',
+    callId: 'poll-2',
+    tool: 'opendesign_job_write',
+    args: { action: 'resume', jobId: 'pilot-remote-job-1', requestId: 'req-resume-1' },
+    output: { job: { id: 'pilot-remote-job-1', modality: 'image', state: 'completed', model: 'opendesign:seedream-5.5' } },
+    ok: true,
+    durationMs: 50,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(poll1.length, 1);
+  assert.equal(poll2.length, 1);
+  assert.equal(poll1[0]!.generationId, 'pilot:job:pilot-remote-job-1');
+  assert.equal(poll2[0]!.generationId, poll1[0]!.generationId);
+  assert.equal(poll2[0]!.attemptNo, poll1[0]!.attemptNo);
+
+  resetMetricsForTests();
+  const tracking = createCloudTracking(
+    '2.2.0',
+    {
+      APP_TRACKING_ENABLED: '1',
+      APP_TRACKING_ENV: 'test',
+      APP_POSTHOG_TOKEN: ['phc', 'testtoken9271'].join('_'),
+    },
+    {
+      posthogFetch: async () => new Response(JSON.stringify({ status: 1 }), { status: 200 }),
+    },
+  );
+  const actor = {
+    accountId: 'acc-9271-dedup',
+    externalWorkspaceId: 'ws-9271-dedup',
+    workspaceType: 'personal' as const,
+    email: 'user@example.test',
+  };
+  forwardCloudBridgeGenerationFinished(tracking, actor, poll1[0]!);
+  forwardCloudBridgeGenerationFinished(tracking, actor, poll2[0]!);
+  await tracking.shutdown({ timeoutMs: 2000 });
+
+  const families = await metricsRegistry.getMetricsAsJSON();
+  const successCount = families
+    .find(f => f.name === 'opengame_media_generation_finished_total')
+    ?.values.find(
+      v => v.labels.surface === 'cloud_web' && v.labels.modality === 'image' && v.labels.outcome === 'success',
+    )?.value;
+  assert.equal(successCount, 1, 'repeated terminal polls for the same Pilot job must increment Prometheus once');
+});
