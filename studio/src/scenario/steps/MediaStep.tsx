@@ -20,8 +20,7 @@ import { uploadLibraryAsset } from '../../motion/assetClient';
 import { needsImage, sceneDestination, studioScenes } from '../../motion/creativeStudios';
 import { DurationControl } from '../../motion/GenerationParameters';
 import { providerDisplayName } from '../../motion/imageMenuModels';
-import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
-import { handleMediaStepGateError, MediaStepExportUpsell, MediaStepFailureGateButton } from './MediaStepMonetization';
+import { handleMediaStepGateError } from './MediaStepMonetization';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
@@ -72,7 +71,6 @@ export function MediaStep(props: StepProps) {
   } = props;
 
   const { t, locale } = useI18n();
-  const [downloadedOutput, setDownloadedOutput] = useState(false);
   const modality: 'image' | 'video' | 'audio' =
     step.type === 'video' ? 'video' : step.type === 'audio' ? 'audio' : 'image';
   const uploadHintId = useId();
@@ -863,11 +861,6 @@ export function MediaStep(props: StepProps) {
 
           {activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling') ? (
             <div className="om-step-job-progress" role="status" aria-live="polite">
-              <ConcurrencyQueueUpgradeBar
-                jobs={state.iterations.flatMap(it => (it.job ? [it.job] : []))}
-                pageName="creative_studio"
-                studioId="motion"
-              />
               <div className="om-step-job-stage" data-modality={modality} data-state={activeIteration.job.state}>
                 <div className="om-step-job-stage-icon" aria-hidden="true">
                   <RemixIcon name="loader-4-line" size={22} className="om-scenario-spin" />
@@ -950,13 +943,6 @@ export function MediaStep(props: StepProps) {
                 )}
                 {activeIteration.job.state === 'failed' && (
                   <>
-                    <MediaStepFailureGateButton
-                      iteration={activeIteration}
-                      availableModels={availableModels}
-                      modelLabel={activeJobModelLabel}
-                      fallbackModality={modality}
-                      scenario={scenario}
-                    />
                     <Button
                       variant={showLimitHint && !switchedModel ? 'secondary' : 'ghost'}
                       size="sm"
@@ -988,7 +974,7 @@ export function MediaStep(props: StepProps) {
                       <img src={src} alt={item.label} loading="lazy" />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
                           <RemixIcon name="download-2-line" size={14} />
                         </a>
                       </figcaption>
@@ -1002,7 +988,7 @@ export function MediaStep(props: StepProps) {
                       <StepVideoPreview key={src} src={src} active={active} label={item.label} />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
                           <RemixIcon name="download-2-line" size={14} />
                         </a>
                       </figcaption>
@@ -1016,7 +1002,7 @@ export function MediaStep(props: StepProps) {
                       <AudioPreviewCard src={src} />
                       <div className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
                           <RemixIcon name="download-2-line" size={14} />
                         </a>
                       </div>
@@ -1041,7 +1027,6 @@ export function MediaStep(props: StepProps) {
           ) : (
             <p className="om-step-muted">{t('No media outputs attached to this version yet.')}</p>
           )}
-          {downloadedOutput && <MediaStepExportUpsell scenario={scenario} />}
         </section>
         );
         return renderOutputPanel

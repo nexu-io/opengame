@@ -5,6 +5,7 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { hostedPopupApi } from '../utils/hostedPopup';
 import { isDesktopApp } from '../utils/platformHost';
 import type { AuthPendingDraft } from './authRecoveryStore';
 import { newCampaignEntryId } from './campaignAttribution';
@@ -36,6 +37,8 @@ export interface EntitlementPromoModalProps {
   pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
   onBeforeAuthRedirect?: () => void;
   onAuthSuccess?: () => void | Promise<void>;
+  /** Offer an opening action for manual confirmation in the originating page. */
+  onOfferContinue?: () => void | Promise<void>;
   onCompleted?: () => void;
   onClose: () => void;
 }
@@ -48,7 +51,7 @@ export interface EntitlementPromoModalProps {
  * - Upgrade mode delegates directly to the unified `MonetizationGateModal` (`openBalanceGate` / `openResolutionGate` / `openPlanGate`).
  */
 export function EntitlementPromoModal(props: EntitlementPromoModalProps) {
-  if (props.mode === 'guest' && isEmbeddedAuthEnabled() && !isDesktopApp()) return <EmbeddedLoginModal {...props} />;
+  if (props.mode === 'guest' && (hostedPopupApi || isEmbeddedAuthEnabled()) && !isDesktopApp()) return <EmbeddedLoginModal {...props} />;
   return <DirectEntitlementHandoff {...props} />;
 }
 

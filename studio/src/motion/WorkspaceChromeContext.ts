@@ -49,6 +49,7 @@ export type WorkspaceChrome = {
   openProviderSettings?: (provider?: string, entryFrom?: ProviderSetupEntry) => void;
   openAccountSettings?: () => void;
   openSubscriptionSettings?: () => void;
+  openFreeImageStudio?: (modelId?: string | null) => void;
   openHome: () => void;
   openAssets: () => void;
   /** Opens one asset (and optionally one version) in Assets. */

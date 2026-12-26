@@ -97,7 +97,20 @@ export interface HostedSubscriptionAccount {
   authMode?: 'oidc' | 'dev';
   appUserId?: string | null;
   consoleUrl?: string | null;
-  activeWorkspace?: { externalWorkspaceId?: string | null } | null;
+  activeWorkspace?: {
+    id?: string;
+    name?: string;
+    role?: 'owner' | 'admin' | 'editor' | 'viewer';
+    workspaceType?: string | null;
+    externalWorkspaceId?: string | null;
+  } | null;
+  workspaces?: Array<{
+    id?: string;
+    name?: string;
+    role?: 'owner' | 'admin' | 'editor' | 'viewer';
+    workspaceType?: string | null;
+    externalWorkspaceId?: string | null;
+  }>;
 }
 
 let hostedSubscriptionAccount: HostedSubscriptionAccount | null = null;

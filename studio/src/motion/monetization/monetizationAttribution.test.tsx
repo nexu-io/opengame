@@ -144,7 +144,7 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
     });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
-    // 1. Submit error opens balance gate with studioId='motion' and modality='video' (never 'game').
+    // 1. Submit error opens blocking balance gate modal with studioId='motion' and modality='video' (never 'game').
     const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Generate'))!;
     await act(async () => { submitBtn.click(); });
     expect(getMonetizationGateSnapshot()).toMatchObject({
@@ -154,31 +154,9 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
       modality: 'video',
     });
 
-    // 2. Clicking failure_card_topup emits entry_id + studio_id='motion' + modality='video' and shares entryId with the gate.
-    closeMonetizationGate();
-    mocks.trackMotion.mockClear();
-    const topupBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up credits'))!;
-    await act(async () => { topupBtn.click(); });
-
-    const clickCall = mocks.trackMotion.mock.calls.find(([event, props]) => event === 'ui_click' && (props as Record<string, unknown>).hook_id === 'failure_card_topup');
-    expect(clickCall).toBeTruthy();
-    const clickProps = clickCall![1] as Record<string, unknown>;
-    expect(clickProps).toMatchObject({
-      page_name: 'studio',
-      area: 'entitlement_gate',
-      element: 'open_pricing',
-      hook_id: 'failure_card_topup',
-      studio_id: 'motion',
-      modality: 'video',
-    });
-    expect(String(clickProps.entry_id)).toMatch(UUID_RE);
-    expect(getMonetizationGateSnapshot()).toMatchObject({
-      kind: 'balance',
-      pageName: 'studio',
-      studioId: 'motion',
-      modality: 'video',
-      entryId: clickProps.entry_id,
-    });
+    // 2. Inline failure-card Top up button is retired; recovery goes through the blocking MonetizationGateModal.
+    const topupBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up credits'));
+    expect(topupBtn).toBeUndefined();
   });
 
   it('AssetComposer attributes standalone Assets to studioId=assets (never game) and studio-hosted composers to their studioId + modality', async () => {

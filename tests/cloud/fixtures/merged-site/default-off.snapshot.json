@@ -334,6 +334,7 @@
   "login (plain)": {
     "status": 302,
     "headers": {
+      "cache-control": "no-store",
       "location": "https://idp.example.test/oauth/authorize?state=fixed-state&return=%2Fagent",
       "x-app-generation": "opengame-cloud"
     },
@@ -348,6 +349,7 @@
   "login (spoofed merged origin)": {
     "status": 302,
     "headers": {
+      "cache-control": "no-store",
       "location": "https://idp.example.test/oauth/authorize?state=fixed-state&return=%2Fagent",
       "x-app-generation": "opengame-cloud"
     },

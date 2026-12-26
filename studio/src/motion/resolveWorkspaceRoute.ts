@@ -1,7 +1,7 @@
 import type { CreativeSession } from '../../../shared/session';
 import { getCachedCloudDisklessMode, ensureCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { isolatedPreviewOrigin } from '../player/lib/previewLease';
-import { motionApi, type ProjectCatalog } from './useWorkspace';
+import { motionApi, type MotionApiError, type ProjectCatalog } from './useWorkspace';
 import { confirmedRoute, validWorkspaceProject, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
 
 function checkCatalogProject(catalog: ProjectCatalog, projectId: string) {
@@ -53,8 +53,19 @@ export async function resolveWorkspaceRoute(projectId: string | null, sessionId:
       ? { ...route, openingHead: { projectId, revision: opened.revision } } : route;
   }
 
-  if (cloud && isKnownCloudGuest() && libraryOnly && !projectId && !sessionId) {
-    return null;
+  if (cloud && isKnownCloudGuest() && !projectId && !sessionId) {
+    if (libraryOnly) return null;
+    const error: MotionApiError = new Error('Sign in required.');
+    error.status = 401;
+    error.code = 'UNAUTHORIZED';
+    error.errorCode = 'auth_required';
+    error.authRecovery = {
+      kind: 'auth_required',
+      status: 401,
+      message: 'Sign in required.',
+      sessionExpired: false,
+    };
+    throw error;
   }
 
   let catalog: ProjectCatalog;

@@ -335,38 +335,10 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
     },
   });
 
-  // 3) Triggering MediaGenerator's failed-job retry recovery on a historical pre-fix job fills missing displayed defaults.
-  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
-  const { setPrivateSwrIdentity } = await import('./swrCache');
-  closeMonetizationGate();
-  try {
-    await act(async () => button('Top up credits').click());
-    const gate = getMonetizationGateSnapshot();
-    expect(gate?.onRecovered).toBeTypeOf('function');
-    await act(async () => { await gate!.onRecovered!(); });
+  // Inline failure-card Top up credits button is retired; MediaGenerator failures rely on blocking MonetizationGateModal.
+  expect(document.querySelector('[data-monetization-gate]')).toBeNull();
 
-    // 3b) Workspace switch while awaiting cached retry hydration must abort with AbortError and never POST.
-    setPrivateSwrIdentity({ userId: 'mg-u1', workspaceId: 'mg-ws-1' });
-    const postsBeforeAbortRetry = submittedPayloads.length;
-    const retryPromise = gate!.onRecovered!();
-    setPrivateSwrIdentity({ userId: 'mg-u2', workspaceId: 'mg-ws-2' });
-    await expect(retryPromise).rejects.toMatchObject({ name: 'AbortError' });
-    expect(submittedPayloads.length).toBe(postsBeforeAbortRetry);
-  } finally {
-    setPrivateSwrIdentity(null);
-    closeMonetizationGate();
-  }
-  expect(submittedPayloads[2]).toMatchObject({
-    modality: 'video',
-    model: happywan.id,
-    parameters: {
-      ratio: '9:16',
-      duration: 8,
-      resolution: '1080p',
-    },
-  });
-
-  // 4) Direct gatewayClient.generateAsset call omitting video defaults fills missing displayed defaults from catalog.
+  // 3) Direct gatewayClient.generateAsset call omitting video defaults fills missing displayed defaults from catalog.
   await generateAsset({
     modality: 'video',
     model: seedance26.id,
@@ -374,7 +346,7 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
     projectId: 'native-project',
     parameters: {},
   });
-  expect(submittedPayloads[3]).toMatchObject({
+  expect(submittedPayloads[2]).toMatchObject({
     modality: 'video',
     model: seedance26.id,
     parameters: {

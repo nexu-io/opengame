@@ -114,7 +114,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       const json = data => route.fulfill({ json: data });
       if (pathname === '/auth/upgrade-handoff') return route.fulfill({ body: 'Mock subscription handoff' });
       if (pathname === '/auth/session') return json({ authenticated: true });
-      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace' }, billing: { plan: 'free' } });
+      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace' }, billing: { plan: 'free', signupGrantUsage: { enabled: true, defaultImageModelId: null, models: [], status: 'ineligible', balanceUsd: '0', expiresAt: null } } });
       if (pathname.includes('/template-catalog')) return json({ items: [], total: 0, next: null, catalogVersion: 'test' });
       if (pathname.endsWith('/agent-runtimes')) return json({ deploymentMode: 'cloud', defaultRuntimeId: PILOT_RUNTIME_ID, localDirectAvailable: false, runtimes: [] });
       if (pathname.endsWith('/projects')) return json({ projects: [], sessions: [] });
@@ -141,7 +141,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
 
     // A direct settings navigation removes the query and reloads the app.
     await page.goto(origin + '/settings/subscription');
-    const upgrade = page.getByRole('button', { name: 'Upgrade to Plus' }).first();
+    const upgrade = page.getByRole('button', { name: 'Go to upgrade' }).first();
     await upgrade.waitFor();
     const popupPromise = context.waitForEvent('page');
     await upgrade.click();

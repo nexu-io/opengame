@@ -19,6 +19,7 @@ export type EnvSource = Record<string, string | undefined>;
 export const ENV = {
   // Server, workspace and Agent runtime
   port: 'PORT',
+  previewMaxBuilds: 'APP_PREVIEW_MAX_BUILDS',
   host: 'HOST',
   dataDir: 'APP_DATA_DIR',
   accountDir: 'APP_ACCOUNT_DIR',
@@ -229,6 +230,16 @@ export class RuntimeEnv {
     if (value === undefined) return fallback;
     if (TRUE_VALUES.has(value)) return true;
     if (FALSE_VALUES.has(value)) return false;
+    return fallback;
+  }
+
+  /** Concurrent preview document builds per API process, from one to eight. */
+  previewMaxBuilds(warn: (message: string) => void = console.warn): number {
+    const fallback = 3;
+    const value = this.source[ENV.previewMaxBuilds];
+    if (value === undefined) return fallback;
+    if (/^[1-8]$/.test(value)) return Number(value);
+    warn(`Invalid ${ENV.previewMaxBuilds}, expected an integer from 1 to 8. Using ${fallback}.`);
     return fallback;
   }
 

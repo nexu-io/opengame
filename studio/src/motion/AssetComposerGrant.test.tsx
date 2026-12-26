@@ -173,6 +173,11 @@ it.each([
       open.mockClear();
     }
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    if (active && !withReference) {
+      expect(submit.textContent).toContain('Free Generate');
+    } else if (withReference || ordinaryAccess) {
+      expect(submit.textContent).not.toContain('Free Generate');
+    }
     if (status === 'ineligible' && !ordinaryAccess) {
       expect(container.querySelector('.om-dock-model-slot')?.textContent).toContain('No active signup gift remains.');
       expect(submit.disabled).toBe(false);
@@ -243,6 +248,7 @@ it.each([
       },
     }} />));
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(submit.textContent?.includes('Free Generate')).toBe(plan === 'free');
     await act(async () => submit.click());
     if (plan === 'free') {
       expect(open).toHaveBeenCalledTimes(1);
@@ -491,5 +497,112 @@ it.each(['free', 'go', 'pro'] as const)('keeps the Seedance 2.6 ratio for one re
     vi.unstubAllGlobals();
     setCachedCloudDisklessMode(null);
     resetAccountSummaryCacheForTest();
+  }
+});
+
+it('emits deduplicated V2 element_viewed and paired element_clicked for Free Generate, and stays silent when grant is inactive', async () => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const trackingV2 = await import('./trackingV2');
+  const viewedSpy = vi.spyOn(trackingV2, 'trackV2ElementViewedWithEntryId').mockImplementation(props => ({
+    status: 'queued',
+    entryId: props.entry_id,
+  }));
+  const clickedSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+  const base: Model = {
+    id: 'opendesign:signup-image', provider: 'opendesign', modelId: 'signup-image',
+    label: 'Configured image', source: 'live', supportsImageReference: true, maxInputImages: 1, modality: 'image', mode: 'text-to-image',
+    nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'medium' }, sizes: { values: ['1024x1024', '1536x1024'], default: '1024x1024' } },
+  };
+  const live = { ...base, generationOptions: generationOptions(base) };
+  const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', base.id);
+  const draft: AssetDraft = { modality: 'image', prompt: 'A glowing paper lantern', references: [] };
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({
+    authenticated: true,
+    user: { id: 'hosted-free-v2-user' },
+    billing: {
+      plan: 'free',
+      balanceUsd: '0.1',
+      hasBalance: true,
+      signupGrantUsage: { ...hostedSignupOffer, status: 'active', balanceUsd: '0.1', expiresAt: null },
+    },
+  });
+  generate.mockResolvedValue({ job: { id: 'hosted-signup-v2-job' } });
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
+        catalog: { mode: 'opendesign', models: [live], status: {
+          routes: {}, providers: [{ ...unifiedCloudProvider, mediaEntitlement: 'not-included' }], capabilities: [], agents: [],
+        } }, failed: false, retry: vi.fn(),
+      },
+    }} />));
+
+    const freeViews = viewedSpy.mock.calls.filter(([p]) => p.element === 'free_generate');
+    expect(freeViews).toHaveLength(1);
+    expect(freeViews[0]?.[0]).toMatchObject({
+      page: 'studio',
+      scene: 'image',
+      area: 'composer',
+      element: 'free_generate',
+      hook_id: 'free_limit_gate',
+    });
+    expect(freeViews[0]?.[1]).toMatchObject({
+      studio: 'design',
+      workType: 'design',
+      viewKey: `free_generate:${base.id}`,
+    });
+    const entryId = freeViews[0]?.[0].entry_id;
+    expect(entryId).toBeTruthy();
+
+    const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(submit.textContent).toContain('Free Generate');
+    await act(async () => submit.click());
+
+    const freeClicks = clickedSpy.mock.calls.filter(([p]) => p.element === 'free_generate');
+    expect(freeClicks).toHaveLength(1);
+    expect(freeClicks[0]?.[0]).toMatchObject({
+      page: 'studio',
+      scene: 'image',
+      area: 'composer',
+      element: 'free_generate',
+      option_value: 'signup_image',
+      hook_id: 'free_limit_gate',
+      entry_id: entryId,
+    });
+    expect(freeClicks[0]?.[1]).toMatchObject({ studio: 'design', workType: 'design' });
+
+    // Inactive grant (paid Plus user) emits neither free_generate view nor click.
+    viewedSpy.mockClear();
+    clickedSpy.mockClear();
+    resetAccountSummaryCacheForTest();
+    gatewayRequest.mockResolvedValue({
+      authenticated: true,
+      user: { id: 'hosted-plus-v2-user' },
+      billing: {
+        plan: 'plus',
+        balanceUsd: '10',
+        hasBalance: true,
+        signupGrantUsage: { ...hostedSignupOffer, status: 'exhausted', balanceUsd: '0', expiresAt: null },
+      },
+    });
+    await act(async () => root.render(<AssetComposer key="plus-user" {...props} draft={draft} studio={{
+      destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
+        catalog: { mode: 'opendesign', models: [live], status: {
+          routes: {}, providers: [{ ...unifiedCloudProvider, plan: 'plus', mediaEntitlement: 'included' }], capabilities: [], agents: [],
+        } }, failed: false, retry: vi.fn(),
+      },
+    }} />));
+    const plusSubmit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    await act(async () => plusSubmit.click());
+    expect(viewedSpy.mock.calls.filter(([p]) => p.element === 'free_generate')).toHaveLength(0);
+    expect(clickedSpy.mock.calls.filter(([p]) => p.element === 'free_generate')).toHaveLength(0);
+  } finally {
+    viewedSpy.mockRestore();
+    clickedSpy.mockRestore();
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
   }
 });

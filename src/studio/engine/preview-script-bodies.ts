@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { addScenePartsManifest, injectTagsAtHeadStart, isJavaScriptType, parseHTMLContent } from '@hyperframes/core/compiler';
+import { addScenePartsManifest, injectTagsAtHeadStart, parseHTMLContent } from '@hyperframes/core/compiler';
 import { repairCodeExtrudeMaterial } from '../../../shared/registry-material-compat.ts';
 import { MAX_PREVIEW_SCRIPT_PARSE_BYTES } from './preview-html-sources.ts';
-import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
+import { previewInlineBudget } from './preview-sources.ts';
 import { withRootPathsRelative } from './preview-root-paths.ts';
 
 // Use only letters already present in the script tag so the marker adds no
@@ -50,10 +50,13 @@ export function compactScriptBodies(document: Document, baseHref: string, apiPre
   const bodies = new Map<string, string>();
   const nonce = size > MAX_PREVIEW_SCRIPT_PARSE_BYTES
     ? Array.from(randomBytes(64), byte => 'script'[byte % 6]).join('') : '';
+  let headChanged = false;
   if (nonce) {
     for (const el of scripts) {
       const source = el.textContent ?? '';
-      if (source.length < 4096 || !isJavaScriptType(el) && el.getAttribute('type') !== 'text/hf-after-fonts') continue;
+      // The base URL pass still needs to merge the authored import map.
+      if (source.length < 4096 || el.getAttribute('type')?.trim().toLowerCase() === 'importmap') continue;
+      if (document.head.contains(el)) headChanged = true;
       const body = repairCodeExtrudeMaterial(withRootPathsRelative(source, baseHref, apiPrefix));
       const key = bodies.size.toString(2).replaceAll('0', 's').replaceAll('1', 'c');
       bodies.set(key, body);
@@ -81,19 +84,20 @@ export function compactScriptBodies(document: Document, baseHref: string, apiPre
   }
 
   return {
+    headChanged,
     some: (test: (source: string) => boolean) => [...bodies.values()].some(test),
     manifest: (html: string, ignore: string) => bodies.size
       ? withSceneHashes(html, ignore, hash) : addScenePartsManifest(html, [ignore]),
     restore(html: string) {
-      if (!bodies.size) return html;
+      const account = previewInlineBudget();
+      if (!bodies.size) {
+        account(html);
+        return html;
+      }
       // Count the actual merged output, including each occurrence of a body,
       // before allocating the expanded document. Markers consume no budget.
       const parts = [...segments(html)];
-      let bytes = 0;
-      for (const part of parts) {
-        bytes += Buffer.byteLength(part);
-        if (bytes > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
-      }
+      for (const part of parts) account(part);
       return parts.join('');
     },
   };

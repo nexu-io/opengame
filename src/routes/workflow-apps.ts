@@ -74,7 +74,7 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     authorizeWorkspaceAssetAccess(c, deps.getAuth, options);
   const readOnly = { write: false } as const;
   const writeMeta = { write: true } as const;
-  const writeBillable = { write: true, requireMediaGenerate: true } as const;
+  const writeBillable = { write: true, requireMediaGenerate: true, verifySessionOwner: true } as const;
 
   app.get('/', async (c) => {
     const auth = authorize(c, readOnly);

@@ -10,12 +10,10 @@ const files = [
   'AgentConnectionDialog.tsx', 'HorizontalRail.tsx', 'GenerationModelPickers.tsx', 'GenerationParameters.tsx', 'GenerationHistoryFilters.tsx',
   'MediaModelPopover.tsx', 'ModelArtwork.tsx', 'ModelAssetPreview.tsx', 'ProviderSetupNotice.tsx',
   'RatioGlyph.tsx', 'game/GameAssetsSection.tsx', 'EntitlementTouchpointCards.tsx',
-  'monetization/McpPostCopyUpsellCard.tsx', 'monetization/FailureCardGateButton.tsx',
-  'monetization/StudioFreeGateCard.tsx', 'monetization/ConcurrencyQueueUpgradeBar.tsx',
+  'monetization/StudioFreeGateCard.tsx',
   '../components/nle/AudioPreviewWaveform.tsx', '../components/nle/audioPreviewWaveform.css',
   '../components/sidebar/MediaDurationBadge.tsx', 'mediaModelPopover.css', 'modelAssetPreview.css',
-  'monetization/McpPostCopyUpsellCard.module.css', 'monetization/StudioFreeGateCard.module.css',
-  'monetization/concurrencyQueueUpgradeBar.css', 'EntitlementTouchpointCards.css',
+  'monetization/StudioFreeGateCard.module.css', 'EntitlementTouchpointCards.css',
   '../../../packages/design-system/studio/mcp.css',
 ];
 

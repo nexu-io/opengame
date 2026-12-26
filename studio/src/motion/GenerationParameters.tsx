@@ -16,6 +16,8 @@ import { AssetChoice } from './AssetChoice';
 import { Input } from 'open-design-ui-studio/input';
 import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiEqualizerLine, RiFlashlightFill, RiLockLine, RiRefreshLine, RiRulerLine, RiStackLine, RiTimeLine, RiVolumeMuteLine, RiVolumeUpLine } from 'open-design-ui-studio/icons';
 import { useI18n } from '../i18n/I18n';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { peekCachedGateway } from './gatewayCache';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from './yearEndTracking';
@@ -250,8 +252,9 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
   onChange: (draft: ParameterDraft) => void;
 }) {
   const { t } = useI18n();
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(useAccountSummary({ eager: false }).account as CloudAccountSummary | null).isTeamNonOwner;
   const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
-  const campaign = useBlackFridayActive() && !suppressCampaign;
+  const campaign = useBlackFridayActive() && !suppressCampaign && !isTeamNonOwner;
   // Touchpoint 08 entry: shared by the hint's exposure, its click and the resolution gate it opens (which reports the outcome).
   const [resolutionHintEntryId, setResolutionHintEntryId] = useState(newCampaignEntryId);
   const settingsLabelId = useId();
@@ -413,11 +416,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
     const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
     const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {};
     return (
-      <Button
-        variant="plain"
-        type="button"
-        className="om-resolution-yearend-hint"
-        onClick={event => {
+      <Button variant="plain" type="button" className="om-resolution-yearend-hint" onClick={event => {
           reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
           reportYearEndClickV2('resolution_hint', 'studio', resolutionHintEntryId);
           setOpenPopover(null);

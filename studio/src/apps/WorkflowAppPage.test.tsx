@@ -667,4 +667,124 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     const css = readFileSync(path.resolve(__dirname, 'workflowApps.css'), 'utf8');
     expect(css).toMatch(/\.od-wa-page\s*\{[^}]*box-sizing:\s*border-box;[^}]*padding-block-start:\s*var\(--stage-inset,\s*0px\);/);
   });
+
+  it('sends confirmed account and workspace headers and preserves scripts without retrying on 409 session conflict (OPEND-9002)', async () => {
+    let conflictMode: 'owner' | 'workspace' = 'owner';
+    const { requests } = await renderWorkbench([], (url) => {
+      if (url === dramaRunsPath) {
+        if (conflictMode === 'owner') {
+          return Response.json(
+            {
+              code: 'DRAFT_OWNER_MISMATCH',
+              error: 'The signed-in account changed.',
+              current: { user: 'user-2', workspace: 'ws-1', label: 'bob@example.com' },
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json(
+          {
+            code: 'DRAFT_WORKSPACE_MISMATCH',
+            error: 'Your workspace changed.',
+            current: { user: 'user-1', workspace: 'ws-2', label: 'alice@example.com' },
+          },
+          { status: 409 },
+        );
+      }
+      return undefined;
+    });
+
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const dialogue = 'Host: Do not lose this script on account switch.';
+    await enterDialogue(editor, dialogue);
+
+    requests.mockClear();
+    await act(async () => button('Generate turnarounds & queue').click());
+
+    const postCalls = requests.mock.calls.filter(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(postCalls).toHaveLength(1);
+    const headers = postCalls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers['x-studio-draft-state']).toBe('owned');
+    expect(headers['x-studio-draft-user-id']).toBe('user-1');
+    expect(headers['x-studio-draft-workspace-id']).toBe('ws-1');
+
+    // Script draft stays intact, queue stays closed, and localized conflict toast is shown without auto-retry.
+    expect(editor.value).toBe(dialogue);
+    expect(queue()).toBeNull();
+    expect(document.body.textContent).toContain('Account switched to bob@example.com. Refresh the page before submitting; your scripts have been kept.');
+
+    // Workspace switch 409 also preserves scripts and shows workspace refresh toast without retrying.
+    conflictMode = 'workspace';
+    requests.mockClear();
+    await act(async () => button('Generate turnarounds & queue').click());
+
+    const wsPostCalls = requests.mock.calls.filter(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(wsPostCalls).toHaveLength(1);
+    expect(editor.value).toBe(dialogue);
+    expect(document.body.textContent).toContain('Your workspace changed. Refresh the page before submitting; your scripts have been kept.');
+  });
+
+  it('keeps draft session owner pinned across cross-tab account refresh so old drafts are not billed to the new account (OPEND-9002)', async () => {
+    let activeUser = 'user-1';
+    const { requests } = await renderWorkbench([], (url) => {
+      if (url === workflowAppsApiPath('/drama-ad/bootstrap')) {
+        return Response.json({
+          bootstrap: {
+            workspaceId: 'ws-1',
+            userId: activeUser,
+            role: 'owner',
+            concurrencyLimit: 3,
+            activeRuns: 0,
+            todayCompleted: 0,
+            modelPresets: DRAMA_AD_MODEL_PRESETS,
+          },
+        });
+      }
+      if (url === dramaRunsPath) {
+        return undefined;
+      }
+      return undefined;
+    });
+
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const dialogue = 'Host: Authored while signed in as user-1.';
+    await enterDialogue(editor, dialogue);
+
+    // Simulate cross-tab account switch: another tab signs in as user-2 and triggers a workspace reload.
+    activeUser = 'user-2';
+    await act(async () => {
+      dispatchPrivateAccountChanged();
+      await Promise.resolve();
+    });
+
+    // Confirm bootstrap refreshed to user-2 in the background.
+    expect(
+      requests.mock.calls.filter(([url]) => url === workflowAppsApiPath('/drama-ad/bootstrap')).length,
+    ).toBeGreaterThanOrEqual(2);
+
+    // Submitting the still-authored draft must keep sending user-1 as the draft owner, never user-2.
+    requests.mockClear();
+    await act(async () => button('Generate turnarounds & queue').click());
+
+    const postCalls = requests.mock.calls.filter(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(postCalls).toHaveLength(1);
+    const headers = postCalls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers['x-studio-draft-state']).toBe('owned');
+    expect(headers['x-studio-draft-user-id']).toBe('user-1');
+    expect(headers['x-studio-draft-workspace-id']).toBe('ws-1');
+
+    // Clearing the draft releases the old owner pin so a brand-new script authored under user-2 binds to user-2.
+    await enterDialogue(editor, '');
+    await enterDialogue(editor, 'Host: Brand-new script under user-2.');
+    requests.mockClear();
+    await act(async () => button('Generate turnarounds & queue').click());
+
+    const freshPostCalls = requests.mock.calls.filter(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(freshPostCalls).toHaveLength(1);
+    const freshHeaders = freshPostCalls[0]?.[1]?.headers as Record<string, string>;
+    expect(freshHeaders['x-studio-draft-user-id']).toBe('user-2');
+    expect(freshHeaders['x-studio-draft-workspace-id']).toBe('ws-1');
+  });
 });

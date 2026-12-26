@@ -6731,10 +6731,10 @@
       "count": 4
     },
     "od/no-raw-storage": {
-      "count": 15
+      "count": 14
     },
     "od/no-window-bus": {
-      "count": 20
+      "count": 19
     }
   },
   "studio/src/motion/AccountSettings.tsx": {
@@ -7130,7 +7130,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 6
+      "count": 5
     },
     "od/no-window-bus": {
       "count": 1
@@ -7151,16 +7151,6 @@
   },
   "studio/src/motion/EntitlementPromoModal.test.tsx": {
     "od/no-window-bus": {
-      "count": 2
-    }
-  },
-  "studio/src/motion/EntitlementTouchpointCards.test.tsx": {
-    "typescript/no-non-null-asserted-optional-chain": {
-      "count": 1
-    }
-  },
-  "studio/src/motion/EntitlementTouchpointCards.tsx": {
-    "react-hooks/exhaustive-deps": {
       "count": 2
     }
   },
@@ -9040,13 +9030,13 @@
   },
   "studio/src/motion/googleOneTap.tsx": {
     "od/no-raw-fetch": {
-      "count": 2
+      "count": 1
     },
     "od/no-raw-storage": {
       "count": 8
     },
     "od/no-swallowed-catch": {
-      "count": 17
+      "count": 16
     },
     "od/no-window-bus": {
       "count": 4
@@ -9154,22 +9144,6 @@
   "studio/src/motion/modelThumbnail.ts": {
     "od/no-swallowed-catch": {
       "count": 5
-    }
-  },
-  "studio/src/motion/monetization/FailureCardGateButton.tsx": {
-    "od/no-swallowed-catch": {
-      "count": 1
-    }
-  },
-  "studio/src/motion/monetization/FirstExportUpsellBar.tsx": {
-    "od/no-product-token": {
-      "count": 1
-    },
-    "od/no-raw-storage": {
-      "count": 5
-    },
-    "od/no-swallowed-catch": {
-      "count": 3
     }
   },
   "studio/src/motion/monetization/MonetizationGateModal.tsx": {
@@ -10995,11 +10969,6 @@
       "count": 2
     }
   },
-  "studio/src/super-agent/GameBuildWait.test.tsx": {
-    "od/no-raw-storage": {
-      "count": 2
-    }
-  },
   "studio/src/super-agent/GameBuildWait.tsx": {
     "od/no-product-token": {
       "count": 1
@@ -11301,9 +11270,6 @@
   "studio/src/super-agent/gamePublish/GamePublishPanel.tsx": {
     "od/no-api-path-literal": {
       "count": 1
-    },
-    "od/no-product-token": {
-      "count": 2
     },
     "od/no-swallowed-catch": {
       "count": 3

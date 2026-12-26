@@ -47,6 +47,14 @@ export type AuthEnv = {
   };
 };
 
+export const preventAuthStorage: MiddlewareHandler<AuthEnv> = async (c, next) => {
+  await next();
+  const policy = c.res.headers.get('Cache-Control');
+  if (!policy?.split(',').some(value => value.trim().toLowerCase() === 'no-store')) {
+    c.res.headers.append('Cache-Control', 'no-store');
+  }
+};
+
 export interface AuthMiddlewareDeps {
   config: AppConfig;
   store: AuthStore;

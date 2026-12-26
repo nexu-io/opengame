@@ -6,6 +6,7 @@ import type { CreativePage } from './exploreTracking';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { useAccountSummary } from './AccountSettings';
 import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModalBus';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { isDesktopApp } from '../utils/platformHost';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { templateTrackingIds } from './entitlementAttribution';
@@ -115,7 +116,8 @@ export function YearEndAccountMenuItem({
   const cloudWeb = useCloudWebMode();
   const { account } = useAccountSummary();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const shown = campaign && !isUltraPlanTier(plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account).isTeamNonOwner;
+  const shown = campaign && !isUltraPlanTier(plan) && !isTeamNonOwner;
   const lowQuota = share !== null && share <= 0.25;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   // Touchpoint 06: the row is rendered only while the account menu is open, so each opening is one exposure.
@@ -192,7 +194,7 @@ export function YearEndAccountMenuItem({
             <span>{t('10 flagships up to 365 days unlimited')}</span>
           </span>
         </span>
-        <span className={styles.yearEndBadge} lang="en">-60%</span>
+        <span className={styles.yearEndBadge}>{t('60% off')}</span>
       </span>
     </MenuItem>
   );

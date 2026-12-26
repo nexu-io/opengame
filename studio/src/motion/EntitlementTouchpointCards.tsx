@@ -1,18 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { Button } from 'open-design-ui-studio/button';
-import { RiArrowRightUpLine, RiBankCardLine, RiFolderOpenLine, RiLoginBoxLine, RiSparklingLine } from 'open-design-ui-studio/icons';
+import { RiFolderOpenLine, RiLoginBoxLine } from 'open-design-ui-studio/icons';
 import { useI18n } from '../i18n/I18n';
-import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
+import { newCampaignEntryId } from './campaignAttribution';
 import {
   entitlementAttributionFields,
   openEntitlementModal,
-  type EntitlementAttributionContext,
   type EntitlementHookId,
 } from './entitlementModalBus';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeHookId } from '../../../tracking/v2/contract.ts';
-import offerStyles from './GenerationOffer.module.css';
 import './EntitlementTouchpointCards.css';
 
 function trackGateClick(payload: {
@@ -24,271 +21,6 @@ function trackGateClick(payload: {
 } & ReturnType<typeof entitlementAttributionFields>) {
   if (typeof window === 'undefined') return;
   void import('./tracking').then(({ trackMotion }) => trackMotion('ui_click', payload));
-}
-
-function trackGateImpression(payload: {
-  page_name: 'creative_studio' | 'assets';
-  area: 'entitlement_gate';
-  element: 'banner';
-  hook_id: EntitlementHookId;
-  entry_id: string;
-} & ReturnType<typeof entitlementAttributionFields>) {
-  if (typeof window === 'undefined') return;
-  void import('./tracking').then(({ trackMotion }) => trackMotion('surface_view', payload));
-}
-
-/**
- * U6 · Borderless tonal gate card placed inline above the Generate button
- * when a Free / Go account selects an OpenDesign hosted media model.
- */
-export function FreePlanGenerationGate({
-  onOpenProviders,
-  hookId = 'studio_free_gate',
-  attribution,
-  suppressViewTracking = false,
-  entryId: externalEntryId,
-}: {
-  onOpenProviders?: () => void;
-  hookId?: EntitlementHookId;
-  attribution?: EntitlementAttributionContext;
-  /** When hosted inside an outer gate container that already owns `element_viewed` (Section 7.1 Rule 3). */
-  suppressViewTracking?: boolean;
-  entryId?: string;
-}) {
-  const { t } = useI18n();
-  const routeCtx = useV2RouteContext({ page: 'studio' });
-  const blackFriday = useBlackFridayActive();
-  const entryIdRef = useRef<string>(externalEntryId ?? newCampaignEntryId());
-  if (externalEntryId && entryIdRef.current !== externalEntryId) {
-    entryIdRef.current = externalEntryId;
-  }
-  const resolvedAttr: EntitlementAttributionContext = {
-    gateReason: 'plan_locked',
-    ...attribution,
-  };
-  const attrFields = entitlementAttributionFields(resolvedAttr);
-
-  useEffect(() => {
-    let effectiveEntryId = entryIdRef.current;
-    if (!suppressViewTracking && !routeCtx.suppressed) {
-      const result = trackV2ElementViewedWithEntryId(
-        {
-          page: routeCtx.page,
-          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-          area: 'entitlement_gate',
-          element: 'gate',
-          hook_id: normalizeHookId(hookId),
-          entry_id: effectiveEntryId,
-        },
-        {
-          studio: attribution?.studioId ?? routeCtx.studio,
-          viewKey: `entitlement_touchpoint_card:${hookId}`,
-        },
-      );
-      if (result.status === 'duplicate' && result.entryId) {
-        effectiveEntryId = result.entryId;
-        entryIdRef.current = result.entryId;
-      }
-    }
-    trackGateImpression({
-      page_name: 'creative_studio',
-      area: 'entitlement_gate',
-      element: 'banner',
-      hook_id: hookId,
-      entry_id: effectiveEntryId,
-      ...attrFields,
-    });
-  }, [hookId, suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio, attribution?.studioId, attrFields.model_id, attrFields.model_provider, attrFields.modality, attrFields.gate_reason, attrFields.user_plan]);
-
-  const openUpgradeModal = () => {
-    const clickedEntryId = entryIdRef.current;
-    if (!isTrackingV2Protocol()) {
-      entryIdRef.current = newCampaignEntryId();
-    }
-    trackGateClick({
-      page_name: 'creative_studio',
-      area: 'entitlement_gate',
-      element: 'view_plans',
-      hook_id: hookId,
-      entry_id: clickedEntryId,
-      ...attrFields,
-    });
-    trackV2ElementClicked(
-      {
-        page: routeCtx.page,
-        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'entitlement_gate',
-        element: 'upgrade',
-        hook_id: normalizeHookId(hookId),
-        entry_id: clickedEntryId,
-      },
-      { studio: attribution?.studioId ?? routeCtx.studio },
-    );
-    openEntitlementModal({
-      mode: 'upgrade',
-      hookId,
-      entryId: clickedEntryId,
-      attribution: resolvedAttr,
-    });
-  };
-
-  if (blackFriday) {
-    const isImage = resolvedAttr.modality === 'image';
-    const title = t(isImage ? '7 days of unlimited flagship image generation' : 'Black Friday: up to 50% off your first year');
-    const details = t(isImage ? 'Annual Pro & Max · Up to 50% off' : 'Enjoy this offer with Plus or higher');
-    return (
-      <section
-        className={`om-entitlement-gate ${offerStyles.card}`}
-        data-generation-offer="upgrade"
-        role="status"
-        aria-label={title}
-      >
-        <h3>{title}</h3>
-        <p title={details}>{details}</p>
-        <Button variant="plain" onClick={openUpgradeModal}>
-          {t('Upgrade', undefined, 'generation offer')}
-          <RiArrowRightUpLine size={12} />
-        </Button>
-        {onOpenProviders && (
-          <div className="om-entitlement-gate-secondary">
-            <Button variant="plain" className="om-entitlement-gate-secondary" onClick={onOpenProviders}>
-              {t('Use own API key')}
-            </Button>
-          </div>
-        )}
-      </section>
-    );
-  }
-
-  return (
-    <div className="om-entitlement-gate" role="status">
-      <div className="om-entitlement-gate-copy">
-        <strong>{t('Upgrade to Plus for hosted media models')}</strong>
-        <p className="text-(--od-muted)">{t('Your current plan does not include OpenDesign hosted image, video, or audio generation.')}</p>
-      </div>
-      <div className="om-entitlement-gate-actions">
-        <Button
-          variant="primary"
-          onClick={openUpgradeModal}
-        >
-          <RiSparklingLine size={15} />
-          {t('Upgrade to Plus')}
-        </Button>
-        {onOpenProviders && (
-          <Button variant="ghost" onClick={onOpenProviders}>
-            {t('Use own API key')}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * U6 · Inline top-up CTA inside a failed generation card when credits/balance are insufficient.
- */
-export function InsufficientBalanceFailureGate({
-  hookId = 'failure_card_topup',
-  attribution,
-  suppressViewTracking = false,
-  entryId: externalEntryId,
-}: {
-  hookId?: EntitlementHookId;
-  attribution?: EntitlementAttributionContext;
-  suppressViewTracking?: boolean;
-  entryId?: string;
-}) {
-  const { t } = useI18n();
-  const routeCtx = useV2RouteContext({ page: 'studio' });
-  const entryIdRef = useRef<string>(externalEntryId ?? newCampaignEntryId());
-  if (externalEntryId && entryIdRef.current !== externalEntryId) {
-    entryIdRef.current = externalEntryId;
-  }
-  const resolvedAttr: EntitlementAttributionContext = {
-    gateReason: 'insufficient_credits',
-    ...attribution,
-  };
-  const attrFields = entitlementAttributionFields(resolvedAttr);
-
-  useEffect(() => {
-    let effectiveEntryId = entryIdRef.current;
-    if (!suppressViewTracking && !routeCtx.suppressed) {
-      const result = trackV2ElementViewedWithEntryId(
-        {
-          page: routeCtx.page,
-          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-          area: 'entitlement_gate',
-          element: 'gate',
-          hook_id: normalizeHookId(hookId),
-          entry_id: effectiveEntryId,
-        },
-        {
-          studio: attribution?.studioId ?? routeCtx.studio,
-          viewKey: `entitlement_touchpoint_card:${hookId}`,
-        },
-      );
-      if (result.status === 'duplicate' && result.entryId) {
-        effectiveEntryId = result.entryId;
-        entryIdRef.current = result.entryId;
-      }
-    }
-    trackGateImpression({
-      page_name: 'creative_studio',
-      area: 'entitlement_gate',
-      element: 'banner',
-      hook_id: hookId,
-      entry_id: effectiveEntryId,
-      ...attrFields,
-    });
-  }, [hookId, suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio, attribution?.studioId, attrFields.model_id, attrFields.model_provider, attrFields.modality, attrFields.gate_reason, attrFields.user_plan]);
-
-  return (
-    <div className="om-entitlement-gate" data-tone="warning" role="alert">
-      <div className="om-entitlement-gate-copy">
-        <strong>{t('Not enough credits to generate')}</strong>
-        <p className="text-(--od-muted)">{t('Your prompt and references are preserved with no charge. Add credits or lower settings to retry.')}</p>
-      </div>
-      <div className="om-entitlement-gate-actions">
-        <Button
-          variant="primary"
-          onClick={() => {
-            const clickedEntryId = entryIdRef.current;
-            if (!isTrackingV2Protocol()) {
-              entryIdRef.current = newCampaignEntryId();
-            }
-            trackGateClick({
-              page_name: 'creative_studio',
-              area: 'entitlement_gate',
-              element: 'open_pricing',
-              hook_id: hookId,
-              entry_id: clickedEntryId,
-              ...attrFields,
-            });
-            trackV2ElementClicked(
-              {
-                page: routeCtx.page,
-                ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-                area: 'entitlement_gate',
-                element: 'recharge',
-                hook_id: normalizeHookId(hookId),
-                entry_id: clickedEntryId,
-              },
-              { studio: attribution?.studioId ?? routeCtx.studio },
-            );
-            openEntitlementModal({
-              mode: 'upgrade',
-              hookId,
-              entryId: clickedEntryId,
-              attribution: resolvedAttr,
-            });
-          }}
-        >
-          <RiBankCardLine size={15} />
-          {t('Add credits')}
-        </Button>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -341,7 +73,7 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
             hook_id: 'onboarding_signin',
             entry_id: clickedEntryId,
           });
-          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId });
+          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId, signInClickTracked: true }, { signInClickReported: true });
         }}
       >
         <RiLoginBoxLine size={16} />

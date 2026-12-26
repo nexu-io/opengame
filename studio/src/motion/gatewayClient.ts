@@ -63,7 +63,7 @@ export async function gatewayRequest<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
+  options?: { rejectRedirects?: boolean; suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<T> {
   const upperMethod = method.toUpperCase();
   const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
@@ -80,6 +80,7 @@ export async function gatewayRequest<T>(
       headers: Object.keys(headers).length ? headers : undefined,
       body: body === undefined ? undefined : JSON.stringify(body),
       ...(signal ? { signal } : {}),
+      ...(options?.rejectRedirects && { redirect: 'error' }),
     });
     const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
     if (catalogVersion) {

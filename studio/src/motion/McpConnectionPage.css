@@ -374,7 +374,7 @@
 .om-mcp-manual-pop { margin: 18px auto 0; max-width: 680px; text-align: left; padding: var(--od-space-16); }
 .om-mcp-manual-head { display: flex; align-items: center; justify-content: space-between; gap: var(--od-space-12); }
 .om-mcp-manual-code { margin: 12px 0 0; padding: 11px 13px; max-height: min(40vh, 280px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.om-mcp-manual-code[data-preview] { white-space: pre; overflow: hidden; }
+.om-mcp-manual-code[data-preview] { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .om-mcp-manual-code > code { display: block; font: inherit; }
 .om-mcp-manual-footer-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--od-space-8) var(--od-space-14); flex-wrap: wrap; margin-top: 10px; }
 .om-mcp-manual-resources { display: flex; align-items: center; gap: var(--od-space-14); flex-wrap: wrap; }

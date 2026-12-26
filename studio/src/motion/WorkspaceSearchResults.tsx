@@ -1,4 +1,4 @@
-import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -26,6 +26,7 @@ import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import * as tracking from './pageTracking';
 import { creationKinds } from './AssetCreationVisuals';
 import { WorkspaceSearchPreview } from './WorkspaceSearchPreview';
+import { prepareStudioSearchCatalog } from './workspaceSearchCatalog';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { assetRequest } from './assetClient';
 import { mediaLabels, modelDestination, sceneDestination, studioIconTone, supportsScene } from './creativeStudios';
@@ -749,17 +750,8 @@ export default function WorkspaceSearchResults({
     [coveredTemplates, t],
   );
 
-  const indexedStudios = useMemo(
-    () => creativeStudios.map(studio => ({
-      item: studio,
-      doc: prepareSearchDocument({
-        id: studio.id,
-        title: t(studio.title),
-        aliases: [studio.title, studio.id],
-      }),
-    })),
-    [t],
-  );
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
+  const studioSearch = useMemo(() => prepareStudioSearchCatalog(t, { openAdsEnabled }), [openAdsEnabled, t]);
 
   const indexedCommunities = useMemo(
     () => exploreCommunities.map(feed => ({
@@ -927,8 +919,8 @@ export default function WorkspaceSearchResults({
     });
 
     const studioItems: SearchPaletteItem[] = (query
-      ? rankPreparedSearchResults(indexedStudios, query).map(({ item }) => item)
-      : creativeStudios
+      ? rankPreparedSearchResults(studioSearch.indexed, query).map(({ item }) => item)
+      : studioSearch.items
     ).map(studio => ({
       key: `studio:${studio.id}`,
       id: studio.id,
@@ -1108,9 +1100,9 @@ export default function WorkspaceSearchResults({
     indexedCommunities,
     indexedModels,
     indexedQuickActions,
+    studioSearch,
     indexedScenes,
     indexedSkills,
-    indexedStudios,
     indexedTemplates,
     indexedWorkflows,
     inline,
