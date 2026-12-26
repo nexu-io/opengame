@@ -830,3 +830,312 @@ test('OPEND-8683: maps AMR #2574 signup-grant and unconfirmed media submission e
     assert.equal(workerMapped.failureCategory, item.expectedCategory, `worker category for ${item.code}`);
   }
 });
+
+test('SHD-1073: classifies AMR/OpenTV infra, balance, entitlement, policy, and wrapped error codes without falling back to unknown_error/product', async () => {
+  const { classifyMediaGenerationFailure } = await import('../../src/workers/media-generate-failure.ts');
+  const parityCases = [
+    { code: 'runtime_authority_unavailable', status: 503, stage: 'upstream', failureCode: 'upstream_error', category: 'infra' },
+    { code: 'api_wallet_admission_unavailable', status: 402, stage: 'upstream', failureCode: 'upstream_error', category: 'infra' },
+    { code: 'api_wallet_admission_unavailable', status: 503, stage: 'upstream', failureCode: 'upstream_error', category: 'infra' },
+    { code: 'benefit_grants_unavailable', status: 503, stage: 'upstream', failureCode: 'upstream_error', category: 'infra' },
+    { code: 'MEDIA_UNAVAILABLE', status: 503, stage: 'upstream', failureCode: 'upstream_error', category: 'infra', expectedUpstream: 'media_unavailable' },
+    { code: 'entitlement_check_unavailable', status: 503, stage: 'upstream', failureCode: 'upstream_error', category: 'infra' },
+    { code: 'billing_past_due', status: 402, stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'quota_exceeded', status: 402, stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'plan_not_entitled', status: 403, stage: 'upstream', failureCode: 'entitlement_required', category: 'user' },
+    { code: 'MEDIA_FORBIDDEN', status: 403, stage: 'upstream', failureCode: 'entitlement_required', category: 'user', expectedUpstream: 'media_forbidden' },
+    { code: 'UNAVAILABLE_CLOUD_MODEL', status: 403, stage: 'validation', failureCode: 'entitlement_required', category: 'user', expectedUpstream: 'unavailable_cloud_model' },
+    { code: 'database_unavailable', status: 503, stage: 'upstream', failureCode: 'internal_error', category: 'infra' },
+    { code: 'unauthorized', status: 401, stage: 'upstream', failureCode: 'internal_error', category: 'infra' },
+  ] as const;
+
+  for (const item of parityCases) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: 'chat-1073',
+      callId: `call-${item.code}-${item.status}`,
+      tool: 'opendesign_job_read',
+      args: { action: 'wait_all', jobIds: [`job-${item.code}`] },
+      output: {
+        jobs: [{
+          id: `job-${item.code}-${item.status}`,
+          modality: 'video',
+          model: 'opendesign:happywan',
+          state: 'failed',
+          errorCode: item.code,
+          httpStatus: item.status,
+          error: `${item.code}: failure`,
+        }],
+      },
+      ok: true,
+      durationMs: 120,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, item.code);
+    assert.equal(ev.failureStage, item.stage, `${item.code} stage`);
+    assert.equal(ev.failureCode, item.failureCode, `${item.code} code`);
+    assert.equal(ev.failureCategory, item.category, `${item.code} category`);
+    assert.equal(ev.upstreamErrorCode, 'expectedUpstream' in item ? item.expectedUpstream : item.code);
+
+    const worker = classifyMediaGenerationFailure(item.code, 'upstream', false, { upstreamCode: item.code });
+    assert.equal(worker.failureStage, item.stage, `worker stage ${item.code}`);
+    assert.equal(worker.failureCode, item.failureCode, `worker code ${item.code}`);
+    assert.equal(worker.failureCategory, item.category, `worker category ${item.code}`);
+  }
+
+  // Wrapper code (`capability_run_failed` / `remote_task_failed`) and plain-text errors preserve the real AMR code
+  const [wrappedAuth] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-wrap',
+    callId: 'call-wrap-1',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-wrap-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: { ok: false, code: 'capability_run_failed', error: 'runtime_authority_unavailable: AMR authority check failed' },
+    ok: false,
+    durationMs: 80,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(wrappedAuth?.failureStage, 'upstream');
+  assert.equal(wrappedAuth?.failureCode, 'upstream_error');
+  assert.equal(wrappedAuth?.failureCategory, 'infra');
+  assert.equal(wrappedAuth?.upstreamErrorCode, 'runtime_authority_unavailable');
+
+  const [plainGrant] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-wrap',
+    callId: 'call-wrap-2',
+    tool: 'generate_media',
+    args: { kind: 'image', model: 'opendesign:nano-banana-3-lite' },
+    output: '[media_error:other] benefit_grants_unavailable: Benefit grant service returned HTTP 503',
+    ok: false,
+    durationMs: 95,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(plainGrant?.failureCode, 'upstream_error');
+  assert.equal(plainGrant?.failureCategory, 'infra');
+  assert.equal(plainGrant?.upstreamErrorCode, 'benefit_grants_unavailable');
+
+  // Risk-control denial and policy refusal wrapped in 400 invalid_request both map to policy
+  const [riskBlocked] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-pol',
+    callId: 'call-risk-1',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-risk-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: { ok: false, code: 'risk_control_blocked', error: 'Request blocked by risk control' },
+    ok: false,
+    durationMs: 50,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(riskBlocked?.failureCode, 'policy_blocked');
+  assert.equal(riskBlocked?.failureCategory, 'policy');
+  assert.equal(riskBlocked?.upstreamErrorCode, 'risk_control_blocked');
+
+  const [policyInInvalidReq] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-pol',
+    callId: 'call-pol-400',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-pol-400', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: { ok: false, status: 400, code: 'invalid_request', error: 'InputImageSensitiveContentDetected.PrivacyInformation' },
+    ok: false,
+    durationMs: 65,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(policyInInvalidReq?.failureCode, 'input_policy_rejected');
+  assert.equal(policyInInvalidReq?.failureCategory, 'policy');
+
+  // Queue full, OpenTV validation, rate limit, and auth errors map accurately
+  const [queueFull] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-extra',
+    callId: 'call-qf',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-qf', capabilityId: 'text-to-video', model: 'opendesign:happywan' },
+    output: { ok: false, code: 'queue_full', error: 'Media queue is saturated' },
+    ok: false,
+    durationMs: 30,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(queueFull?.failureStage, 'queue');
+  assert.equal(queueFull?.failureCode, 'queue_full');
+  assert.equal(queueFull?.failureCategory, 'infra');
+
+  const [mediaRateLimit] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-extra',
+    callId: 'call-rl',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-rl', capabilityId: 'text-to-video', model: 'opendesign:happywan' },
+    output: { ok: false, code: 'MEDIA_RATE_LIMITED', status: 429, error: 'Rate limit exceeded' },
+    ok: false,
+    durationMs: 30,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(mediaRateLimit?.failureCode, 'rate_limited');
+  assert.equal(mediaRateLimit?.failureCategory, 'upstream');
+  assert.equal(mediaRateLimit?.upstreamErrorCode, 'media_rate_limited');
+
+  // P1 regressions: JSON-stringified wrapped outputs, space-delimited snake_case prose,
+  // cancelled events omitting upstreamErrorCode, status:200 masking, and vendor 503 vs infra parity.
+  const [jsonWrapped] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-p1',
+    callId: 'call-json-wrap',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-json-wrap', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: JSON.stringify({
+      ok: false,
+      status: 503,
+      code: 'capability_run_failed',
+      error: 'runtime_authority_unavailable: AMR authority unavailable',
+      guidance: 'Check entitlement settings and retry later.',
+    }),
+    ok: false,
+    durationMs: 55,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(jsonWrapped?.failureCode, 'upstream_error');
+  assert.equal(jsonWrapped?.failureCategory, 'infra');
+  assert.equal(jsonWrapped?.upstreamErrorCode, 'runtime_authority_unavailable');
+
+  const [jsonApproval] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-p1',
+    callId: 'call-json-approval',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-json-approval', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: JSON.stringify({
+      ok: false,
+      category: 'permission_denied',
+      status: 403,
+      code: 'capability_run_failed',
+      error: 'paid_media_approval_expired: The approval expired',
+    }),
+    ok: false,
+    durationMs: 120,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(jsonApproval?.failureCode, 'timeout');
+  assert.equal(jsonApproval?.failureCategory, 'user');
+  assert.equal(jsonApproval?.upstreamErrorCode, undefined);
+
+  const [proseSnake] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-p1',
+    callId: 'call-prose-snake',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-prose-snake', capabilityId: 'speech', model: 'opendesign:byteplus-tts-2' },
+    output: { ok: false, status: 400, error: 'audio_speech requires a non-empty voice' },
+    ok: false,
+    durationMs: 25,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(proseSnake?.failureStage, 'validation');
+  assert.equal(proseSnake?.failureCode, 'invalid_input');
+  assert.equal(proseSnake?.upstreamErrorCode, 'http_400');
+
+  const [cancelledWithCode] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-p1',
+    callId: 'call-cancel-clean',
+    tool: 'opendesign_job_read',
+    output: { jobs: [{ id: 'job-cancel-1', modality: 'image', state: 'cancelled', status: 499, errorCode: 'user_cancelled' }] },
+    ok: true,
+    durationMs: 40,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(cancelledWithCode?.outcome, 'cancelled');
+  assert.equal(cancelledWithCode?.upstreamErrorCode, undefined);
+
+  const [vendorServiceUnavail] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-p1',
+    callId: 'call-vendor-503',
+    tool: 'opendesign_job_read',
+    output: { jobs: [{ id: 'job-v503', modality: 'video', state: 'failed', errorCode: 'service_unavailable', status: 503, error: 'Vendor 503' }] },
+    ok: true,
+    durationMs: 300,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(vendorServiceUnavail?.failureCode, 'upstream_error');
+  assert.equal(vendorServiceUnavail?.failureCategory, 'upstream');
+
+  // Worker parity checks for model_limit_exceeded, risk_control_blocked, media_upstream_invalid, queue_full, invalid_amr
+  assert.deepEqual(classifyMediaGenerationFailure('model_limit_exceeded', 'upstream'), { failureStage: 'upstream', failureCode: 'rate_limited', failureCategory: 'user' });
+  assert.deepEqual(classifyMediaGenerationFailure('too_many_concurrent_tasks', 'upstream'), { failureStage: 'upstream', failureCode: 'rate_limited', failureCategory: 'user' });
+  assert.deepEqual(classifyMediaGenerationFailure('risk_control_blocked', 'upstream'), { failureStage: 'upstream', failureCode: 'policy_blocked', failureCategory: 'policy' });
+  assert.deepEqual(classifyMediaGenerationFailure('media_upstream_invalid', 'upstream'), { failureStage: 'upstream', failureCode: 'upstream_error', failureCategory: 'upstream' });
+  assert.deepEqual(classifyMediaGenerationFailure('invalid_amr', 'upstream'), { failureStage: 'upstream', failureCode: 'internal_error', failureCategory: 'infra' });
+  assert.deepEqual(classifyMediaGenerationFailure('queue_full', 'upstream'), { failureStage: 'queue', failureCode: 'queue_full', failureCategory: 'infra' });
+  assert.deepEqual(classifyMediaGenerationFailure('service_unavailable', 'upstream'), { failureStage: 'upstream', failureCode: 'upstream_error', failureCategory: 'upstream' });
+
+  // Review follow-up regressions: generic provider wrapper yielding to specific leading AMR code,
+  // OpenTV 409 conflict/quote codes, entitlement prose containing "unavailable", and worker upstreamCode parity.
+  const [providerWrappedAmr] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-rev',
+    callId: 'call-provider-wrap',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-pwrap', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: { ok: false, code: 'provider_error', error: 'runtime_authority_unavailable: authority down' },
+    ok: false,
+    durationMs: 45,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(providerWrappedAmr?.failureCode, 'upstream_error');
+  assert.equal(providerWrappedAmr?.failureCategory, 'infra');
+  assert.equal(providerWrappedAmr?.upstreamErrorCode, 'runtime_authority_unavailable');
+
+  for (const conflictCode of ['MEDIA_CONFLICT', 'QUOTE_CONFIRMATION_REQUIRED']) {
+    const [conflictEv] = extractPilotMediaGenerationEvents({
+      chatId: 'chat-1073-rev',
+      callId: `call-${conflictCode}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-${conflictCode}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output: { ok: false, status: 409, code: conflictCode, error: `${conflictCode}: request state conflict` },
+      ok: false,
+      durationMs: 25,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(conflictEv?.failureStage, 'validation', conflictCode);
+    assert.equal(conflictEv?.failureCode, 'invalid_input', conflictCode);
+    assert.equal(conflictEv?.failureCategory, 'product', conflictCode);
+  }
+
+  const [entitlementProseUnavail] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-rev',
+    callId: 'call-entitlement-prose',
+    tool: 'generate_media',
+    args: { kind: 'image', model: 'opendesign:nano-banana-3' },
+    output: 'Entitlement required: this model is unavailable on your current plan',
+    ok: false,
+    durationMs: 20,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(entitlementProseUnavail?.failureCode, 'entitlement_required');
+  assert.equal(entitlementProseUnavail?.failureCategory, 'user');
+
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'insufficient_credits' }),
+    { failureStage: 'upstream', failureCode: 'insufficient_balance', failureCategory: 'user' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'plan_not_entitled' }),
+    { failureStage: 'upstream', failureCode: 'entitlement_required', failureCategory: 'user' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'tier_limit_exceeded' }),
+    { failureStage: 'upstream', failureCode: 'rate_limited', failureCategory: 'user' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'invalid_request' }),
+    { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'MEDIA_CONFLICT' }),
+    { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' },
+  );
+});
