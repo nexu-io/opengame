@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { isEntitlementHookId } from '../../../shared/entitlement-hooks';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
@@ -67,7 +68,7 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     }, { signInClickReported: true });
     return;
   }
-  window.location.assign(publicUrl(buildLoginUrl(returnTo, attribution)));
+  redirectToLogin(publicUrl(buildLoginUrl(returnTo, attribution)));
 }
 
 /** Create is the default workspace. Keep the offer off existing chats and editor modes. */

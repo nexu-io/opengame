@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { guardLaneDraft, redirectAfterLogout } from '../utils/motionLane';
+import { guardDraft, redirectAfterLogout } from '../utils/motionLane';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { syncHostedAccountAfterSignIn, probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { beginLaneLogout, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
@@ -168,7 +168,7 @@ it.each(['https://app.example', 'https://game-ogsd.example.test'])('guards draft
   vi.stubGlobal('location', Object.assign(new URL('/settings', origin), { replace }));
   vi.stubGlobal('fetch', fetcher);
   resetOdSilentSignInAfterSignIn();
-  const release = guardLaneDraft();
+  const release = guardDraft();
   const pendingAtBroadcast = vi.fn(() => storage.getItem('ogsd.logoutPending.v1'));
   const unsubscribe = subscribePrivateAccountChanged(pendingAtBroadcast);
   try {
@@ -269,7 +269,7 @@ it.each(['401', 'anonymous'])('retires a failed game logout on confirmed %s with
 it('releases retained draft warnings on confirmed cross-tab sign-out', async () => {
   const replace = vi.fn(canLeave);
   vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/settings'), { replace }));
-  const release = guardLaneDraft();
+  const release = guardDraft();
   try {
     expect(canLeave()).toBe(false);
     setPrivateSwrIdentity({ userId: 'previous', workspaceId: 'old' });

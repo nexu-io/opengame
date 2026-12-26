@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { OD_SILENT_SIGNIN_OPT_OUT_KEY, LOGOUT_PENDING } from '../utils/accountStorage';
 import { cancelHostedPopup, hostedPopupApi, hostedPopupPending, subscribeHostedPopup } from '../utils/hostedPopup';
 import { beginLegacyHandoff } from '../utils/chunkLoadRecovery';
@@ -143,7 +144,7 @@ const OD_LEGACY_HANDOFF_START_PATH = '/auth/legacy-handoff/start' as const;
 
 export const odSilentSignInPage = {
   navigate(url: string): void {
-    window.location.assign(url);
+    redirectToLogin(url);
   },
 };
 

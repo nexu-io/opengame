@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../../utils/motionLane';
 import { CategoryStrip } from '../../motion/CategoryStrip';
 import { stageFilterBar } from '../../utils/stageFilterBar';
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
@@ -84,6 +85,7 @@ export function DesignScenePage({
   const [skillOpen, setSkillOpen] = useState(false);
 
   const [selectedTemplates, setSelectedTemplates] = useState<DesignTemplateSummary[]>([]);
+  useUnsentDraft(Boolean(brief.trim() || selectedTemplates.length || selectedSkills.length || selectedBrandKit));
   const [templates, setTemplates] = useState<DesignTemplateSummary[]>(() => initialTemplates ?? []);
   const [templateQuery, setTemplateQuery] = useState('');
   const [templatesLoading, setTemplatesLoading] = useState(() => Boolean(scenario && !initialTemplates));

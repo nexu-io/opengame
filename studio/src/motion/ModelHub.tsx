@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { aspectRatioLabel } from './showcaseAspectRatio';
 import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import '../../../packages/design-system/studio/discovery.css';
@@ -183,6 +184,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const search = useRef<HTMLInputElement>(null);
   const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   const hub = findModelHub(id);
+  useUnsentDraft(Boolean(activeCaseId && lightboxPrompt.trim() && lightboxPrompt !== t(hub?.cases?.find(item => item.id === activeCaseId)?.prompt ?? '')));
   const { catalog, failed, retry } = useMediaCatalog(Boolean(hub && hub.kind !== 'game'));
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';

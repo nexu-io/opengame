@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { buildLoginUrl, getHostedAccountState, useAccountSummary } from './AccountSettings';
 import { useRef, useCallback } from 'react';
 import { useI18n } from '../i18n/I18n';
@@ -53,7 +54,7 @@ export function WorkspaceGoogleOneTap({
             if (navigateToLogin) {
               navigateToLogin(loginUrl);
             } else {
-              window.location.assign(loginUrl);
+              redirectToLogin(loginUrl);
             }
           },
         },

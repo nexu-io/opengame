@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
@@ -13,6 +14,7 @@ import { ModePicker } from './ModePicker';
 
 function useDraft(key: string) {
   const [draft, setDraft] = useState(() => { try { return localStorage.getItem(key) || ''; } catch { return ''; } });
+  useUnsentDraft(Boolean(draft.trim()));
   function update(value: string) { setDraft(value); try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch {} }
   return [draft, update] as const;
 }

@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { useState } from 'react';
 import type { DirectoryModel, ProviderConnection } from '../../../shared/provider-directory';
@@ -182,7 +183,7 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
       void startDesktopBrowserLogin({ loginUrl });
       return;
     }
-    window.location.assign(publicUrl(loginUrl));
+    redirectToLogin(publicUrl(loginUrl));
   };
   return (
     <div className="om-empty om-asset-empty" data-guest-auth-guide="true">

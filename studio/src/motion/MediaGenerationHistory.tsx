@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import './assets.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -1091,7 +1092,7 @@ export function MediaGenerationHistory({
                   void startDesktopBrowserLogin({ loginUrl });
                   return;
                 }
-                window.location.assign(loginUrl);
+                redirectToLogin(loginUrl);
               }}
             >
               <RemixIcon name="login-box-line" size={16} />

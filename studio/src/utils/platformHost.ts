@@ -1,3 +1,4 @@
+import { redirectToLogin } from './motionLane';
 import * as legacyDesktop from './legacyDesktopHost';
 import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 export { getDesktopBridge, inferNavigatorDesktopPlatform, resolveInitialDesktopChrome } from './legacyDesktopHost';
@@ -909,7 +910,7 @@ export async function startDesktopBrowserLogin(
 
   if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
     try {
-      window.location.assign(publicUrl(targetUrl));
+      redirectToLogin(publicUrl(targetUrl));
       return { ok: true, mode: 'web-redirect', url: targetUrl };
     } catch (error) {
       return {

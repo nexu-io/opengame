@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isCurrentPrivateStorageEpoch } from './swrCache';
 import { Button } from 'open-design-ui/button';
@@ -137,7 +138,7 @@ export function AuthRecoveryNotice({
     } else if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl: url, returnTo: targetReturnTo });
     } else {
-      window.location.assign(publicUrl(url));
+      redirectToLogin(publicUrl(url));
     }
   }, [recovery, pendingDraft, onLoginNavigate]);
 

@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { FormItem } from 'open-design-ui-studio/form';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
@@ -81,7 +82,11 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
 export interface AssetDraftSource { remixSource?: RemixSource; hubId?: string; templateId?: string; promptEdited?: boolean; initialPrompt?: string }
-export interface AssetDraft { source?: AssetDraftSource; modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect?: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; batchCount?: number; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
+export function assetInput({ prompt, references }: AssetDraft) {
+  return JSON.stringify([prompt, references.map(item => item.reference)]);
+}
+
+export interface AssetDraft { cleanInput?: string; source?: AssetDraftSource; modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect?: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; batchCount?: number; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
 export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCardRef, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, promptAppliedToken = 0, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose }: {
   active: boolean; studio?: StudioCreation; composerLayout?: 'sidebar' | 'dock'; dockHeader?: ReactNode; dockCardRef?: RefObject<HTMLDivElement | null>; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void; promptAppliedToken?: number; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
   agentReferences: AssetDraft['references']; setAgentReferences: (references: AssetDraft['references']) => void;
@@ -118,6 +123,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const videoFeatureRule = videoFeature ? videoFeatures[videoFeature] : undefined;
   const activeCapabilityId = feature ?? videoFeature ?? scene?.id;
   const promptId = useId();
+  useUnsentDraft(uploadingReferences || agentReferences.length > 0 ||
+    (Boolean(draft.prompt.trim() || draft.references.length) && draft.cleanInput !== assetInput(draft)));
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [promptHighlight, setPromptHighlight] = useState<'a' | 'b'>();
   useEffect(() => {
@@ -526,7 +533,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         trackNb3GiftJob(result.job.id, jobScope);
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
-          setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+          setDraft(current => current === draft ? { ...current, cleanInput: assetInput(draft), model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
           onCreated(result.job);
         }
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
@@ -542,7 +549,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         if (createdJobs.length > 0) {
           for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
           if (mounted.current) {
-            setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+            setDraft(current => current === draft ? { ...current, cleanInput: assetInput(draft), model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
             for (const job of createdJobs) onCreated(job);
             if (primaryFailure) {
               const gate = handleMonetizationGateError(

@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { buildLoginUrl } from '../motion/accountLogin';
 import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from '../motion/swrCache';
 import { publicUrl } from '../utils/publicBase';
@@ -51,5 +52,5 @@ export function usePublishSession(_enabled: boolean): AbortSignal | undefined {
 }
 
 export function startPublishSignIn(attribution: { hookId: string; entryId: string; studio: string; workType: string }) {
-  window.location.assign(publicUrl(buildLoginUrl(undefined, attribution)));
+  redirectToLogin(publicUrl(buildLoginUrl(undefined, attribution)));
 }

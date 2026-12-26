@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { reportEntitlementPrimaryClick } from './entitlementPrimaryClick';
 import { newCampaignEntryId } from './campaignAttribution';
@@ -310,7 +311,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     // a saved authoring draft. In that case the player can repeat the click on return.
     saveInteraction();
     // The hosted login route independently invalidates the embedded and One Tap attempts.
-    window.location.assign(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
+    redirectToLogin(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
   };
   const authenticated = async (options: { viaGoogle?: boolean } = {}) => {
     if (closed.current || committed.current) return;

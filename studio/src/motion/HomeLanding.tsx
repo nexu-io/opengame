@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { FeaturedModelPreview, SeedanceCover } from './FeaturedModelPreview';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
@@ -55,6 +56,7 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
       ? pending?.instruction ?? '' : '';
   });
   const hint = AGENT_HINTS[useRotatingIndex(AGENT_HINTS.length) % AGENT_HINTS.length];
+  useUnsentDraft(Boolean(draft.trim()));
   const label = t('Create anything');
   const submit = (event?: FormEvent) => {
     event?.preventDefault();

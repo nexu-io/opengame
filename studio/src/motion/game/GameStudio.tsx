@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../../utils/motionLane';
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
@@ -258,6 +259,7 @@ export function GameStudio({
   const adBuild = orientation === 'portrait' && playableAd;
   const explicitGameOptions = useRef(new Set<string>());
   const [prompt, setPrompt] = useState('');
+  useUnsentDraft(Boolean(prompt.trim()));
   const [menu, setMenu] = useState<Menu>('genre');
   const [submitting, setSubmitting] = useState(false);
   const isCloudMode = useCloudDisklessMode();

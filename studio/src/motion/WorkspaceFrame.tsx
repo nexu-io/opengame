@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
@@ -560,7 +561,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
     } else {
-      window.location.assign(loginUrl);
+      redirectToLogin(loginUrl);
     }
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {

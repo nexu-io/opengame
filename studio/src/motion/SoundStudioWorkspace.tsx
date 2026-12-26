@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import './assets.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -472,6 +473,7 @@ export function SoundStudioWorkspace({
   onDownload: () => void;
 }) {
   const { t, formatDate } = useI18n();
+  useUnsentDraft(uploading);
   const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
   const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
   const guestLibrary = browser.authRequired || studio.guestPreview;

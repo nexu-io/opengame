@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { currentReturnToPath, type AuthRecoveryDetail } from './authRecoveryStore';
@@ -298,7 +299,7 @@ function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean
       void startDesktopBrowserLogin({ loginUrl });
       return;
     }
-    window.location.assign(publicUrl(loginUrl));
+    redirectToLogin(publicUrl(loginUrl));
   };
   return (
     <>

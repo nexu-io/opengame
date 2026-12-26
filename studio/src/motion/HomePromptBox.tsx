@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
@@ -51,6 +52,7 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
     return '';
   });
   const hint = hints[useRotatingIndex(hints.length)];
+  useUnsentDraft(Boolean(draft.trim()));
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const prompt = draft.trim();

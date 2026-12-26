@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import type { AuthProviders } from './EmbeddedAuthForm';
 import { claimHostedPopup, hostedPopupApi } from '../utils/hostedPopup';
 import { hostedPopupClient, signInAttribution, socialProviders, type Provider } from '../api/hostedPopup';
@@ -47,7 +48,7 @@ export function beginStudioLogin(options: Options) {
     const login = new URL(buildLoginUrl(options.returnTo, attribution), location.origin);
     // An interrupted email exchange must never silently adopt a different browser account.
     if (emailSelected) login.searchParams.set('prompt', 'login');
-    window.location.assign(login.href);
+    redirectToLogin(login.href);
   };
   try {
     if (!api) throw new Error('Login unavailable');

@@ -1,3 +1,4 @@
+import { redirectToLogin } from '../utils/motionLane';
 import type { GoogleAccountsIdApi, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
 export type { GoogleAccountsIdApi, GoogleAccountsIdInitializeConfig, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
 import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
@@ -549,7 +550,7 @@ export interface UseMotionGoogleOneTapOptions {
 }
 
 function navigateCurrentTab(url: string): void {
-  window.location.assign(publicUrl(url));
+  redirectToLogin(publicUrl(url));
 }
 
 function currentPageAgeMs(): number {

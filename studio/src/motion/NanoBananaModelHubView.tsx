@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { aspectRatioLabel } from './showcaseAspectRatio';
 import './nanoBananaHub.css';
 import { createPortal } from 'react-dom';
@@ -206,6 +207,7 @@ export function NanoBananaModelHubView({
 
   const activeIndex = activeId ? visibleAesthetics.findIndex(item => item.id === activeId) : -1;
   const activeItem = activeIndex >= 0 ? visibleAesthetics[activeIndex] : null;
+  useUnsentDraft(Boolean(activeItem && lightboxPrompt.trim() && lightboxPrompt !== activeItem.prompt));
 
   useEffect(() => {
     if (activeItem) {

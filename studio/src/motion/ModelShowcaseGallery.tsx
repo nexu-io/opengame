@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { aspectRatioLabel } from './showcaseAspectRatio';
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
@@ -256,6 +257,7 @@ export function ModelShowcaseGallery({
   }, []);
 
   const activeCasePrompt = activeCaseId ? cases.find(item => item.id === activeCaseId)?.prompt : undefined;
+  useUnsentDraft(Boolean(activeCasePrompt && lightboxPrompt.trim() && lightboxPrompt !== t(activeCasePrompt)));
   const lastSeededPromptRef = useRef<{ id: string; translated: string } | null>(null);
 
   useEffect(() => {

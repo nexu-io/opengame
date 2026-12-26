@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { createElement } from 'react';
 import { Button } from 'open-design-ui-studio/button';
 import { IconButton } from 'open-design-ui-studio/icon-button';
@@ -19,6 +20,7 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
   const { t } = useI18n(), { openConnections } = useWorkspaceChrome(), agents = useLocalAgents();
   const codex = agents.data?.agents.find(a => a.id === 'codex');
   const [chat, setChat] = useState<AssetChat>(), [text, setText] = useState(''), [model, setModel] = useState('default'), [sending, setSending] = useState(false), [reasoning, setReasoning] = useState('default');
+  useUnsentDraft(Boolean(text.trim()));
   const efforts = codex?.models.find(m => m.id === model)?.reasoning ?? [];
   const listRef = useRef<HTMLDivElement>(null), follow = useRef(true);
   const busy = chat?.state === 'running' || chat?.state === 'waiting';

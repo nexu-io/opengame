@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { publicUrl, studioRouterBasename } from './publicBase';
 
 /** The cloud shell decides whether this document shares its origin with a Motion mount. */
@@ -56,8 +57,13 @@ export function newMotionTarget(): string | null {
 const draftGuards = new Set<() => void>();
 
 /** A retained composer can still have unsent input while Account settings is open. */
-export function guardLaneDraft() {
-  if (!motionLaneEnabled()) return;
+export function useUnsentDraft(dirty: boolean) {
+  useLayoutEffect(() => dirty ? guardDraft() : undefined, [dirty]);
+}
+
+export function guardDraft() {
+  // Electron is a UX hint only. The merged desktop site exposes no host bridge.
+  if (!motionLaneEnabled() && !/\bElectron\//.test(navigator.userAgent)) return;
   const warn = (event: BeforeUnloadEvent) => {
     event.preventDefault();
     event.returnValue = true;
@@ -82,6 +88,11 @@ export async function deferLogoutNavigation<T>(logout: () => Promise<T>): Promis
   } finally {
     pendingNavigation--;
   }
+}
+
+export function redirectToLogin(url: string): void {
+  for (const remove of draftGuards) remove();
+  window.location.assign(url);
 }
 
 export function redirectAfterLogout(): void {

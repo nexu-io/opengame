@@ -2,7 +2,7 @@
 import { installMotionLane } from './motionLaneTestUtils';
 import { LEGACY_API_PREFIX } from '../../../shared/api-paths';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { guardLaneDraft, motionLaneTarget, newMotionTarget } from './motionLane';
+import { guardDraft, motionLaneTarget, newMotionTarget } from './motionLane';
 
 const lane = 'https://game-ogsd.example.test';
 function resolve(path: string, current = '/explore?tab=a#start', origin = lane) {
@@ -20,7 +20,7 @@ it.each(['https://app.example', lane, 'http://localhost:5173'])(
       expect(resolve(path, '/explore', origin)).toBeNull();
     }
     expect(newMotionTarget()).toBeNull();
-    expect(guardLaneDraft()).toBeUndefined();
+    expect(guardDraft()).toBeUndefined();
   },
 );
 

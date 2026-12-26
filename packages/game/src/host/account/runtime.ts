@@ -56,9 +56,6 @@ export function useGameSessionRetry() {
   };
 }
 
-// The shell owns navigation and already consults the mounted Game leave guard.
-export function useGameDraftGuard(_hasUnsavedInput: boolean): void {}
-
 function subscribeDraft(listener: () => void) {
   return getGameHost().storage.subscribe('session', ({ key }) => {
     if (key === draftKey) listener();
