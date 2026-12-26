@@ -1,5 +1,6 @@
 import { projectSessionRequest, verifyProjectSessionSwitch } from './session-recovery-api-cases.ts';
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
+import { assertStudioFeatureMeta } from './studio-feature-meta.ts';
 import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerAccountApiCases } from './signup-grant-api-cases.ts';
@@ -3825,11 +3826,7 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       assert.match(descriptions[0][1], /^AI Game &amp; Video Studio/);
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
-      assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
-      const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data', APP_GAME_SHELL_ENABLED: 'true' } });
-      const withGamesHtml = await (await withGames.app.request('/editor/client-route')).text();
-      assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);
-      assert.match(withGamesHtml, /<meta name="openmotion-runtime" [^>]*data-game-shell="1">/);
+      await assertStudioFeatureMeta(spaHtml, createApiFixture);
       const spaEtag = spaRes.headers.get('etag') ?? '';
       assert.match(spaEtag, new RegExp(`^"sha256:${createHash('sha256').update(spaHtml).digest('hex')}:[A-Za-z0-9_-]{43}"$`));
       const spaNotModified = await app.request('/editor/client-route', {

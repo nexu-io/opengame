@@ -1,3 +1,4 @@
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import { mergedStudioPath, specialtyStudios } from '../../../shared/merged-studio-path';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -21,7 +22,7 @@ import { getRouteDefinition, type WorkspaceRouteId } from './routeRegistry';
 import { isSpaRoutePath, openTemplateTarget } from '../../../shared/spa-routes';
 
 // Only the SPA routes move under the merged-site page prefix; public-site pages such as /pricing stay at the root.
-registerStudioRoutes(isSpaRoutePath);
+registerStudioRoutes(path => isSpaRoutePath(path, htmlCommunityAvailable()));
 
 export type AppRouteHandle = {
   id: WorkspaceRouteId;
@@ -79,6 +80,22 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         },
         leaf('explore', 'explore'),
         leaf('explore/:community', 'explore'),
+        ...(htmlCommunityAvailable() ? [
+          leaf('html-explore', 'html-community'),
+          leaf('html-explore/:id', 'html-community'),
+          leaf('html-explore/category/:category', 'html-community'),
+          leaf(':locale/html-explore', 'html-community'),
+          leaf(':locale/html-explore/:id', 'html-community'),
+          leaf(':locale/html-explore/category/:category', 'html-community'),
+          leaf('html', 'html-community'),
+          leaf('html/:id', 'html-community'),
+          leaf('html/category/:category', 'html-community'),
+          leaf(':locale/html', 'html-community'),
+          leaf(':locale/html/:id', 'html-community'),
+          leaf(':locale/html/category/:category', 'html-community'),
+          leaf('profile', 'profile'),
+          leaf('profile/:tab', 'profile'),
+        ] : []),
         leaf('agent', 'agent'),
         leaf('agent/:chatId', 'agent'),
         leaf('create/:scene', 'studio'),

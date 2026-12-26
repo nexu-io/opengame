@@ -1,3 +1,4 @@
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
@@ -45,6 +46,7 @@ import {
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
+import { HtmlCommunityRoutes } from './HtmlCommunityRoutes';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
@@ -96,6 +98,7 @@ export type RouteViewportProps = {
   returnToExplore: () => void;
   returnToSuperAgent: () => void;
   selectAssetRoute: (assetId: string | null, assetVersion: string | null) => void;
+  onNotify?: (message: string, variant?: 'info' | 'error') => void;
 };
 
 export function RouteViewport({
@@ -145,6 +148,7 @@ export function RouteViewport({
   returnToExplore,
   returnToSuperAgent,
   selectAssetRoute,
+  onNotify,
 }: RouteViewportProps) {
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
   const externalAgentSetup = useExternalAgentSetupAvailable();
@@ -309,6 +313,9 @@ export function RouteViewport({
         </RouteSurface>
       </KeepAliveSlot>
 
+      {htmlCommunityAvailable() && (page.htmlCommunity || page.profile) && !templatesPage && !settings && (
+        <HtmlCommunityRoutes page={page} locale={locale} navigatePage={navigatePage} openMcp={openMcp} onNotify={onNotify} />
+      )}
       {((workflowsEnabled && page.scenarioHub) || adsStudioActive) && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
           <RouteSurface>

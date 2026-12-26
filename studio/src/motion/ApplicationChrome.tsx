@@ -38,6 +38,7 @@ import { openPlansDialogWith } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -76,6 +77,7 @@ export function ApplicationAccountMenu({
   const routerHref = sessionLinks ? routerUrl(locale) : null;
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const desktopApp = isDesktopApp();
+  const chrome = useOptionalWorkspaceChrome();
   const silentSignInPending = useOdSilentSignInPending();
   const { account, refresh } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
@@ -160,6 +162,11 @@ export function ApplicationAccountMenu({
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
         openSettings('subscription');
       }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong data-clarity-mask="true">{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RemixIcon className="om-menu-external" name="arrow-right-s-line" size={14} /></span></MenuItem>
+      {chrome?.openProfile && (
+        <MenuItem onClick={() => { chrome.openProfile?.('links'); }}>
+          <span className="om-menu-label"><RemixIcon name="link" size={16} />{t('My Profile & Links')}</span>
+        </MenuItem>
+      )}
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
         const entryId = newCampaignEntryId();
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'pricing', entry_id: entryId });

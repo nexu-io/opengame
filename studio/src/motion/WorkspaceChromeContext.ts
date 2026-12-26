@@ -23,6 +23,8 @@ export type GuestSignInIntent = {
 
 export type WorkspaceSurfaceKey =
   | 'explore'
+  | 'html-community'
+  | 'profile'
   | 'agent'
   | 'design'
   | 'motion'
@@ -51,6 +53,8 @@ export type WorkspaceChrome = {
   openSubscriptionSettings?: () => void;
   openFreeImageStudio?: (modelId?: string | null) => void;
   openHome: () => void;
+  openHtmlCommunity?: () => void;
+  openProfile?: (tab?: 'links' | 'saved' | 'following') => void;
   openAssets: () => void;
   /** Opens one asset (and optionally one version) in Assets. */
   openAsset?: (assetId: string, assetVersion: string | null) => void;

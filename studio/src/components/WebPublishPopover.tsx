@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { WebPublicationRecord, WebPublishMode, WebPublishStatusResponse, WebPublishTargetKind } from '../../../shared/web-publish';
@@ -22,6 +22,7 @@ import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPubl
 import { buildShareQrDataUrl } from './webPublishQr';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
+import { WebPublishCommunityAction } from './WebPublishCommunityAction';
 import './webPublishPopover.css';
 
 export interface WebPublishPopoverProps {
@@ -161,6 +162,7 @@ export function WebPublishPopover({
   onNotify, onCopyUrl, onOpenAccount, onStatusChange, onOpenChange, triggerPlaysCount,
 }: WebPublishPopoverProps) {
   const { t, locale } = useI18n();
+  const SubmitToExploreButton = useContext(WebPublishCommunityAction);
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const showPlayStats = targetKind === 'game' && sharePlayStatsEnabled;
   const [open, setOpenState] = useState(false);
@@ -788,19 +790,10 @@ export function WebPublishPopover({
                   <RemixIcon name="share-forward-line" size={15} />
                   <span>{t('Share on X')}</span>
                 </a>
+                {SubmitToExploreButton && <SubmitToExploreButton targetKind={targetKind} targetId={targetId} filePath={filePath || pub.entryPath} slug={pub.slug} shareUrl={pub.url ?? undefined} title={title || status?.title || pub.name} onNotify={onNotify} />}
                 {status?.freshness === 'outdated' && (
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    className="om-button om-web-publish-full"
-                    disabled={mutating}
-                    onClick={() => void runMutation('publish')}
-                  >
-                    <RemixIcon
-                      name={activeOp === 'publish' ? 'loader-4-line' : 'refresh-line'}
-                      size={15}
-                      className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined}
-                    />
+                  <Button variant="ghost" type="button" className="om-button om-web-publish-full" disabled={mutating} onClick={() => void runMutation('publish')}>
+                    <RemixIcon name={activeOp === 'publish' ? 'loader-4-line' : 'refresh-line'} size={15} className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined} />
                     <span>{t(activeOp === 'publish' ? 'Deploying update…' : 'Update live link')}</span>
                   </Button>
                 )}
