@@ -1,3 +1,4 @@
+import { browserSessionStatus, hostedPopup, hostedPopupError } from './hosted-popup.ts';
 import {
   HANDOFF_SILENT_PREFIX, SILENT_SIGNIN_COOKIE_PREFIX, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
   silentSignInCookieName, silentSignInCookie, markHandoffDenial, releaseHandoffGroup, HANDOFF_COOKIE_PREFIX,
@@ -83,7 +84,6 @@ import {
   SESSION_COOKIE_NAME,
   clearCookie,
   createBrowserSession,
-  hasActiveBrowserSessionToken,
   isHttpsOrigin,
   isSilentSessionCookieName,
   oidcEndSessionOnLogoutCacheKey,
@@ -778,7 +778,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     if (!silent) {
       await revokeEmbeddedAttempt(deps.cache, cookies);
       await cancelPendingSilentSignIns(cookies);
-      if (embeddedAuthConfigured(deps.config)) {
+      if (embeddedAuthConfigured(deps.config) || hostedPopup(deps, requestAppOrigin(deps.config, c.req.raw), cookies).accepts(popupAttemptId)) {
         for (const [name, value] of Object.entries(cookies)) {
           if (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) await revokeOneTapBinding(sha256Hex(value));
         }
@@ -850,10 +850,15 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     } else {
       headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
     }
-    if (motionLane) {
+    const resolveSocialAccount = popup && !switchAccount && prompt === 'none' &&
+      hostedPopup(deps, requestAppOrigin(deps.config, c.req.raw), cookies).accepts(popupAttemptId);
+    if (motionLane || resolveSocialAccount) {
       return redirectWithAccountSwitch(headers, authorizationUrl, accountSwitchScript(state, {
         phase: 'start', via: switchAccount ? 'switch' : 'login', popupAttemptId,
-      }));
+      }), resolveSocialAccount ? {
+        apiOrigin: new URL(deps.config.OPENDESIGN_API_URL).origin,
+        errorPath: publicPageFor(deps.config, c.req.raw)(`/auth/popup-error/${popupAttemptId}`),
+      } : undefined);
     }
     headers.set('Location', authorizationUrl);
     return new Response(null, { status: 302, headers });
@@ -909,11 +914,17 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     // Script hand-offs navigate the browser directly, so they carry the public page path.
     const publicPage = publicPageFor(deps.config, c.req.raw);
     let verifiedPopupMeta: VerifiedOidcTransaction | null = null;
+    const hosted = hostedPopup(deps, canonicalAppOrigin, cookies);
+    const dismissed = new Error('Hosted sign-in is no longer enabled');
     const callback = {
       state, txCookieValue, iss, attempt,
-      expectedCallbackUrl: handoff || mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN).length > 1
+      expectedCallbackUrl: handoff || deps.config.STUDIO_HOSTED_POPUP_ORIGIN || mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN).length > 1
         ? mergedSiteCallbackUrl(deps.config, c.req.raw) ?? null : undefined,
-      onTransactionVerified: (meta: VerifiedOidcTransaction) => { verifiedPopupMeta = meta; },
+      onTransactionVerified: (meta: VerifiedOidcTransaction) => {
+        verifiedPopupMeta = meta;
+        // Retire a verified pending popup before token exchange or local user projection.
+        if (!oauthError && meta.popup && hosted.dismissOnly(meta.popupAttemptId)) throw dismissed;
+      },
     };
 
     try {
@@ -936,8 +947,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           clearAttemptCookies(headers);
         }
         if (verified && popup) {
+          const needsInteraction = oauthError.endsWith('_required') && hostedPopup(deps, canonicalAppOrigin, cookies).accepts(popupAttemptId);
           return renderAuthPopupCallbackResponse({
-            status: 'cancelled',
+            status: needsInteraction ? 'error' : 'cancelled',
             switchScript: clearSwitch,
             attemptId: popupAttemptId,
             targetOrigin: canonicalAppOrigin,
@@ -958,8 +970,20 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       attempt.reason = 'session_write_failed';
       const headers = new Headers();
       clearAttemptCookies(headers);
+      if (popup && hosted.accepts(popupAttemptId)) {
+        const ready = await hosted.record(popupAttemptId, membership.user.id);
+        return renderAuthPopupCallbackResponse({
+          status: ready ? 'success' : 'error', attemptId: popupAttemptId, switchScript: clearSwitch,
+          targetOrigin: canonicalAppOrigin, returnTo, headers,
+        });
+      }
       let silentToken: string | undefined;
       if (silentSignIn) {
+        if (!await hosted.allows(returnTo, membership.user.id)) {
+          attempt.failed('binding_failed');
+          headers.set('Location', miss(returnTo));
+          return new Response(null, { status: 302, headers });
+        }
         const existing = readBrowserSessionToken(cookies);
         const active = existing && await resolveBrowserSession(deps.store, existing, {
           authMode: deps.config.AUTH_MODE, cache: deps.cache,
@@ -1067,7 +1091,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       headers.set('Location', returnTo);
       return new Response(null, { status: 302, headers });
     } catch (error) {
-      attempt.failed();
+      if (error !== dismissed) attempt.failed();
       const verifiedPopup = verifiedPopupMeta as VerifiedOidcTransaction | null;
       if (verifiedPopup?.popup) {
         const clearHeaders = new Headers();
@@ -1078,7 +1102,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           attemptId: verifiedPopup.popupAttemptId,
           targetOrigin: canonicalAppOrigin,
           returnTo: verifiedPopup.returnTo,
-          httpStatus: isCloudError(error) ? (error.status as 400 | 401 | 403 | 500 | 502 | 503) : 500,
+          httpStatus: error === dismissed ? 200 : isCloudError(error) ? (error.status as 400 | 401 | 403 | 500 | 502 | 503) : 500,
           headers: clearHeaders,
         });
       }
@@ -1220,24 +1244,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
    * Always returns HTTP 200 with a boolean `authenticated` flag so popup-close
    * checks never generate console 401 noise when a visitor cancels sign-in.
    */
-  app.get('/auth/session', async (c) => {
-    c.header('Cache-Control', 'private, no-store');
-    c.header('Vary', 'Cookie, Authorization');
-    if (deps.config.AUTH_MODE === 'dev') {
-      return c.json({ authenticated: true, authMode: deps.config.AUTH_MODE }, 200);
-    }
-    const cookies = parseCookies(c.req.header('cookie'));
-    const rawSession = readBrowserSessionToken(cookies);
-    const authenticated = rawSession
-      ? await hasActiveBrowserSessionToken(deps.store, rawSession, {
-          authMode: deps.config.AUTH_MODE,
-          cache: deps.cache,
-        })
-      : false;
-    const clearProbe = finishOidcProbe(deps.config, cookies, authenticated);
-    if (clearProbe) c.header('Set-Cookie', clearProbe, { append: true });
-    return c.json({ authenticated, authMode: deps.config.AUTH_MODE }, 200);
-  });
+  app.get('/auth/session', c => browserSessionStatus(deps, c));
+  if (deps.config.APP_MERGED_SITE_PASSTHROUGH) {
+    app.get('/auth/popup-error/:attemptId', async (c, next) => hostedPopupError(deps, c) ?? await next());
+  }
 
   // Popups and silent frames ask the opener to refresh its existing account summary.
   app.use('/motion-api/account/summary', async (c, next) => {

@@ -9,6 +9,16 @@ import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { MediaJobPort } from '../../src/routes/models.ts';
 import { adaptAmrVideoPayloadFromRejection } from '../../src/services/amr-video-adaptation.ts';
 import {
+  compileDramaAdVideoPrompt,
+  detectDramaScriptLanguage,
+  estimateNaturalShotDurationSec,
+  expandChineseSpokenNumbers,
+  extractSoftRoleRoster,
+  loadDramaAdDirectorSkill,
+  shouldSendGenerateAudioTrue,
+  snapVideoDurationToModel,
+} from '../../src/services/workflow-app-drama-director.ts';
+import {
   WorkflowAppLeaseLostError,
   createPilotWorkflowAppLlmPort,
   extractJsonObjectFromText,
@@ -632,5 +642,220 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     );
     assert.equal(cancelledUrls.length, 1);
     assert.deepEqual(revokedCancel, ['grant_123']);
+  });
+
+  it('loads AI Director Skill, compiles Chinese/English/silent video prompts with continuity + spoken dialogue schedule, and enables generate_audio + adaptive duration', async () => {
+    const skill = loadDramaAdDirectorSkill();
+    assert.match(skill.directorSkill, /Core Creative Principles/);
+    assert.match(skill.videoGuideZh, /中文普通话/);
+    assert.match(skill.videoGuideZhSilent, /无人物对白/);
+
+    // Language detection across zh / en / other
+    assert.equal(detectDramaScriptLanguage(FAIRY_TALE_SCRIPT), 'zh');
+    assert.equal(detectDramaScriptLanguage('Girl: Hey what are you doing?\nAlien: Trying yam chips.'), 'en');
+    assert.equal(detectDramaScriptLanguage('おばあさん：こんにちは、オオカミさん。'), 'other');
+
+    // Soft role roster extracts speakers + offscreen VO and never rejects freeform/short scripts
+    const roster = extractSoftRoleRoster(
+      '外星人（画外）：欢迎莅临月球。\n外星人：老板能赊账不？\n航天员老板：不能！\n旁白：精彩继续。',
+    );
+    assert.deepEqual(roster, [
+      { name: '外星人', voiceOnly: false },
+      { name: '航天员老板', voiceOnly: false },
+      { name: '旁白', voiceOnly: true },
+    ]);
+    assert.deepEqual(extractSoftRoleRoster('一段没有任何冒号的纯画面意境描写，也不应报错。'), []);
+
+    // Chinese spoken number expansion for native-audio models
+    assert.equal(expandChineseSpokenNumbers('今天39块9四袋380克，1元带回家，限时9.9元'), '今天三十九块九四袋三百八十克，一元带回家，限时九点九元');
+
+    // Compile Chinese dialogue video prompt: GUIDE + continuityNote + camera + 对白时间表
+    const zhPrompt = compileDramaAdVideoPrompt({
+      plan: {
+        ...sampleFairyTaleLlmJson(),
+        continuityNote: '童话木屋暖光，外婆在左、大灰狼在右；外婆为慈祥略带严厉的老年女声，大灰狼为憨厚低沉男声。',
+        srt: '',
+      },
+      shot: {
+        camera: '0-2秒 中景推镜，外婆叉腰指着木凳上的大灰狼。',
+        dialogue: '外婆：今天罚你不准出门，39块9都买不来自由！',
+        lines: [{ speaker: '外婆', text: '今天罚你不准出门，39块9都买不来自由！', startSec: 0.1 }],
+        visualPrompt: '0-2秒 中景推镜，外婆叉腰指着木凳上的大灰狼，木门吱呀作响。',
+        durationSec: 7,
+      },
+      script: FAIRY_TALE_SCRIPT,
+    });
+    assert.match(zhPrompt, /中文普通话/);
+    assert.match(zhPrompt, /外婆为慈祥略带严厉的老年女声/);
+    assert.match(zhPrompt, /对白时间表：0\.1秒 外婆：“今天罚你不准出门，三十九块九都买不来自由！”/);
+
+    // Silent shot uses silent guide without dialogue schedule
+    const silentPrompt = compileDramaAdVideoPrompt({
+      plan: { ...sampleFairyTaleLlmJson(), continuityNote: '童话森林清晨薄雾。', srt: '' },
+      shot: { camera: '缓慢航拍穿过林间晨雾。', dialogue: '', visualPrompt: '缓慢航拍穿过林间晨雾，鸟鸣声。', durationSec: 5 },
+      script: '童话森林清晨的空镜画面',
+    });
+    assert.match(silentPrompt, /本段无人物对白/);
+    assert.equal(silentPrompt.includes('对白时间表'), false);
+
+    // English dialogue shot uses English guide + Dialogue schedule
+    const enPrompt = compileDramaAdVideoPrompt({
+      plan: {
+        ...sampleFairyTaleLlmJson(),
+        continuityNote: 'Bright kitchen, crisp lively female voice and calm alien voice.',
+        srt: '',
+      },
+      shot: {
+        camera: '0-3s close-up crunch reaction',
+        dialogue: 'Girl: Wait, this is so crispy!',
+        lines: [{ speaker: 'Girl', text: 'Wait, this is so crispy!', startSec: 0.12 }],
+        visualPrompt: 'Close-up on girl biting a crispy chip with bright eyes.',
+        durationSec: 6,
+      },
+      script: 'Girl: Wait, this is so crispy!',
+    });
+    assert.match(enPrompt, /Spoken dialogue is clear, natural English/);
+    assert.match(enPrompt, /Dialogue schedule: 0\.12s Girl: "Wait, this is so crispy!"/);
+
+    // Adaptive duration estimation & model snapping + generate_audio toggle detection
+    const longLineDur = estimateNaturalShotDurationSec(
+      { dialogue: '用番茄免费小说啊，等不及更新直接在这看原著，体裁特别多，短剧、漫剧、小说啥都有，关键免费无广告！' },
+      'zh',
+    );
+    assert.ok(longLineDur >= 8 && longLineDur <= 10, `Expected 8-10s for long line, got ${longLineDur}`);
+
+    const seedance26: Model = {
+      id: 'opendesign:doubao-seedance-2-6-261215',
+      provider: 'opendesign',
+      modelId: 'doubao-seedance-2-6-261215',
+      label: 'Seedance 2.6',
+      modality: 'video',
+      mode: 'text-to-video',
+      maxInputImages: 9,
+      nativeOptions: {
+        max_input_images: 9,
+        ratios: { default: '16:9', values: ['16:9', '9:16', 'adaptive'] },
+        durations: { default: 5, values: [4, 5, 6, 7, 8, 9, 10] },
+      },
+      source: 'live',
+    };
+    const magi2: Model = {
+      id: 'opendesign:magi-2',
+      provider: 'opendesign',
+      modelId: 'magi-2',
+      label: 'Magi 2',
+      modality: 'video',
+      mode: 'text-to-video',
+      maxInputImages: 10,
+      nativeOptions: {
+        max_input_images: 10,
+        ratios: { default: '16:9', values: ['16:9', '9:16'] },
+        durations: { default: 5, values: [4, 5, 6, 7, 8, 9, 10] },
+      },
+      source: 'live',
+    };
+    assert.equal(shouldSendGenerateAudioTrue(seedance26, true), true);
+    assert.equal(shouldSendGenerateAudioTrue(magi2, true), false);
+    assert.deepEqual(snapVideoDurationToModel(9, seedance26, true), { paramDuration: 9, effectiveSec: 9 });
+
+    // Product/scenery-only plan without characters[] still succeeds (zero rigid character constraint)
+    const characterless = normalizeParsedDramaPlan(
+      {
+        title: '晨雾咖啡',
+        visualStyle: '电影感慢动作产品微距',
+        continuityNote: '深木色吧台暖侧光，无人物出镜，仅有手冲水流与咖啡香气拟音。',
+        turnaroundPrompt: '3:2 手冲咖啡壶与深烘咖啡豆实拍静物参考图，无文字无水印。',
+        characters: [],
+        beats: [
+          { index: 1, durationSec: 5, camera: '微距特写', action: '热水冲入咖啡粉', dialogue: '', visualPrompt: '微距慢动作手冲咖啡' },
+        ],
+      },
+      { title: '晨雾咖啡', script: '手冲咖啡慢动作空镜', config: DRAMA_AD_CONFIG },
+    );
+    assert.equal(characterless.characters.length, 0);
+    assert.equal(characterless.beats.length, 1);
+
+    // End-to-end runner check: Seedance 2.6 receives generate_audio=true, adaptive duration, and compiled Chinese director prompt!
+    const store = createMemoryWorkflowAppsStore();
+    const submitted: Array<Record<string, unknown>> = [];
+    let seq = 0;
+    const runner = new WorkflowAppRunner({
+      store,
+      mediaJobs: {
+        async submitGeneration(_actor, input) {
+          submitted.push(input);
+          const id = `job_dir_${++seq}`;
+          return { job: { id, state: 'completed', assetId: `a_${id}`, versionId: `v_${id}` } };
+        },
+        async getJob() {
+          throw new Error('unexpected poll');
+        },
+        async cancelJob() {
+          return {};
+        },
+      },
+      listModels: async () => [seedance26],
+      llm: {
+        async planDramaAd() {
+          return normalizeParsedDramaPlan(
+            {
+              ...sampleFairyTaleLlmJson(),
+              beats: [
+                {
+                  index: 1,
+                  durationSec: 9,
+                  camera: '0-3秒 木屋中景，外婆叉腰训斥大灰狼；3-9秒 切手机阅读界面微距。',
+                  action: '外婆展示手机',
+                  dialogue: '外婆：用番茄免费小说啊，等不及更新直接在这看原著，体裁特别多，短剧、漫剧、小说啥都有，关键免费无广告！',
+                  lines: [
+                    {
+                      speaker: '外婆',
+                      text: '用番茄免费小说啊，等不及更新直接在这看原著，体裁特别多，短剧、漫剧、小说啥都有，关键免费无广告！',
+                      startSec: 0.1,
+                    },
+                  ],
+                  visualPrompt: '0-3秒 暖光木屋中景，银发外婆拿着手机向大灰狼展示，语气爽朗。',
+                },
+              ],
+            },
+            { title: '童话追剧', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG },
+            'google/gemini-3.8-flash',
+          );
+        },
+      },
+      readAssetBytes: async () => Buffer.from('mp4'),
+      stitcher: {
+        async stitchDramaAd() {
+          return { cleanStorageKey: 'c.mp4', cleanBytes: 10, finalStorageKey: 'f.mp4', finalBytes: 10, usedFfmpeg: true, durationSec: 9 };
+        },
+      },
+    });
+    const auth = makeAuth();
+    const appDef = (await store.getApp('drama-ad', auth.workspaceId))!;
+    await store.createRuns(
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      [
+        {
+          batchId: 'batch_dir',
+          appSlug: 'drama-ad',
+          title: '童话追剧',
+          mode: 'auto',
+          input: { title: '童话追剧', script: FAIRY_TALE_SCRIPT, videoModel: 'doubao-seedance-2-6-261215' },
+          state: buildInitialWorkflowRunState(appDef, 'auto'),
+          actorSnapshot: buildActorSnapshotFromAuth(auth),
+        },
+      ],
+    );
+    assert.equal(await runner.tickOnce(), true); // plan
+    assert.equal(await runner.tickOnce(), true); // turnaround
+    assert.equal(await runner.tickOnce(), true); // shots
+    const vid = submitted.find((s) => s.modality === 'video');
+    assert.ok(vid);
+    const params = vid.parameters as Record<string, unknown>;
+    assert.equal(params.generate_audio, true);
+    assert.equal(params.ratio, '9:16');
+    assert.ok(typeof params.duration === 'number' && params.duration >= 9);
+    assert.match(String(vid.prompt), /中文普通话/);
+    assert.match(String(vid.prompt), /对白时间表：0\.1秒 外婆：“用番茄免费小说啊/);
   });
 });

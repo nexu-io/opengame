@@ -116,6 +116,13 @@ describe('AdsHeroKitStage media loading & poster guardrails', () => {
     expect(html).toContain('<link rel="preconnect" href="https://r.open-design.ai" crossorigin />');
   });
 
+  it('keeps expanded hero kit cards free of heavy dark shadow bleed and persistent filter layers', () => {
+    const css = readFileSync(resolve(process.cwd(), 'studio/src/scenario/scenarioSumeHub.css'), 'utf8');
+    expect(css).toContain('.om-kit-stage[data-phase="expanded"] .om-kit-media-box');
+    expect(css).not.toMatch(/\.om-kit-stage\[data-phase="expanded"\][^{]*\{[^}]*filter:\s*brightness\(1\)/);
+    expect(css).not.toMatch(/\.om-kit-media-box[^{]*\{[^}]*0 28px 60px -22px/);
+  });
+
   it('renders ScenarioHub with a hero video poster and lazy below-the-fold template images', async () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});

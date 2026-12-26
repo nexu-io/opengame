@@ -1,6 +1,8 @@
 /* The shell owns preflight, color-scheme and the --motion-* token aliases. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme) theme(reference);
+/* Shared Studio controls need ODUI tokens on the mounted Game root. */
+@import "../../../node_modules/open-design-ui-studio/dist/tokens.css" layer(game-odui-tokens);
 /* Reuse the reduced-motion duration utilities without emitting Studio's base theme. */
 @reference "../../design-system/studio/theme.css";
 @import "../../design-system/studio/tokens.css" layer(theme);
@@ -14,8 +16,10 @@
 
 @source "../../../studio/src/super-agent/**/*.{ts,tsx}";
 @source "../../../studio/src/motion/game/**/*.{ts,tsx}";
+@source "../../../studio/src/motion/{ModelArtwork,MediaModelPopover,HorizontalRail}.tsx";
 @source "../../../studio/src/components/ui/**/*.{ts,tsx}";
 @source "../../../node_modules/open-design-ui/dist/chunks/*.js";
+@source "../../../node_modules/open-design-ui-studio/dist/chunks/*.js";
 @source "./**/*.{ts,tsx}";
 @source not "../../../studio/src/super-agent/**/*.test.{ts,tsx}";
 @source not "../../../studio/src/motion/game/**/*.test.{ts,tsx}";

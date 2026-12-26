@@ -91,33 +91,6 @@
     transition: none;
   }
 }
-:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta {
-  background: var(--motion-neutral-n0);
-  color: var(--motion-neutral-n11);
-  border-color: var(--motion-neutral-n0);
-  font-weight: var(--motion-weight-semibold);
-  white-space: normal;
-  text-align: center;
-  line-height: 1.25;
-  cursor: pointer;
-}
-:root[data-motion-ui][data-motion-studio][data-theme='paper'] .om-creation-submit-button.om-creation-login-cta {
-  border-color: var(--motion-border-strong);
-}
-:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta:hover:not(:disabled) {
-  background: var(--motion-neutral-n3);
-  border-color: var(--motion-neutral-n3);
-  color: var(--motion-neutral-n11);
-}
-:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta:enabled > svg:first-child {
-  color: var(--motion-neutral-n11);
-}
-:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta:disabled {
-  opacity: 0.7;
-  cursor: progress;
-}
-
-
 .om-app-sidebar-bonus {
   flex-shrink: 0;
   padding: 0 var(--motion-space-8) var(--motion-space-6);

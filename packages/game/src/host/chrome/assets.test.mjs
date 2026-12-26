@@ -32,6 +32,9 @@ test("product styles scope every selector and isolate animation and property nam
 
 test("only exact reviewed inputs enter the graph and local templates cannot be substituted", async () => {
   const motion = resolve("../../studio/src/motion");
+  assert.equal(isLegacyInput(join(motion, "ModelArtwork.tsx")), false);
+  assert.equal(isLegacyInput(join(motion, "providerArtwork.ts")), false);
+  assert.equal(isLegacyInput(join(motion, "AssetComposer.tsx")), true);
   assert.equal(isLegacyInput(join(motion, "gameAssetPreview/formats.ts")), false);
   assert.equal(isLegacyInput(join(motion, "gameAssetPreview/extra.ts")), true);
   assert.equal(isLegacyInput(join(motion, "bf-upgrade-background.webp")), true);

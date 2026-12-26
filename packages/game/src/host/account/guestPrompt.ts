@@ -1,3 +1,4 @@
+import { linkSignInSignal } from './signInSignal.ts';
 import type { EntitlementAttributionContext } from '../../../../../studio/src/motion/entitlementModalBus.ts';
 import { getGameHost } from '../binding.ts';
 import { gameAccount } from './index.ts';
@@ -86,9 +87,16 @@ export function showGuestPrompt(prompt: GuestPrompt): boolean {
   const lifetime = new AbortController();
   state.current = {
     ...prompt, id: ++state.next,
-    start: options => prompt.start({
-      ...options, signal: AbortSignal.any([options.signal, lifetime.signal]),
-    }),
+    async start(options) {
+      const link = linkSignInSignal(lifetime.signal, options.signal);
+      let outcome: GuestSignInOutcome | undefined;
+      try {
+        outcome = await prompt.start({ ...options, signal: link.signal });
+        return outcome;
+      } finally {
+        if (outcome !== 'redirect') link.cleanup();
+      }
+    },
     cancel() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();

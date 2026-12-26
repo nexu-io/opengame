@@ -41,3 +41,14 @@ export function gateYearEndPromoCopy(gate: Pick<MonetizationGateRequest, 'studio
     ? t('Year-End 60% off · Unlimited marketing assets up to 365 days')
     : t('Year-End 60% off · Unlimited game assets up to 365 days');
 }
+
+export function teamNonOwnerGateNoticeCopy(workspaceName: string | null, isPastDue: boolean, t: Translate): string {
+  if (workspaceName) {
+    return isPastDue
+      ? t('Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.', { workspace: workspaceName })
+      : t('Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.', { workspace: workspaceName });
+  }
+  return isPastDue
+    ? t('Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.')
+    : t('Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.');
+}

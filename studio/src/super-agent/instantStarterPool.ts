@@ -199,6 +199,8 @@ export function formatInstantCustomizeOptionValue(starterId: string, action?: st
 export type InstantStarterHandoff = {
   prompt: string;
   modeId?: SuperAgentCreationModeId;
+  contextInstructions?: string;
+  supportsChoiceCard?: boolean;
   projectTemplate?: { kind: 'design-template' | 'motion-template'; id: string; title: string; scenario?: DesignScenarioId };
   gameTemplateId?: string;
   /** Paired Tracking v2 context linking send -> preview view -> customize click -> AMR signin_finished. */
@@ -229,9 +231,17 @@ export function resolveInstantStarterHandoff(input: {
   if (d.kind === 'text') {
     const variants = LAYER_A_POOL[d.poolKey];
     const variant = variants[variantIndex % variants.length] ?? variants[0];
-    // Free-form requests typed without selecting a preset option stay uncommitted to any preset.
+    // Free-form requests typed without selecting a preset option stay uncommitted to any preset,
+    // while carrying the displayed numbered options so Pilot can resolve references like "the second one".
     if (!choiceOptionId && customTrimmed) {
-      return { prompt: customTrimmed };
+      const optionsContext = variant.options
+        .map((opt, idx) => `${idx + 1}. ${tr(opt.labelEn)} — ${tr(opt.promptEn)}`)
+        .join('\n');
+      return {
+        prompt: customTrimmed,
+        contextInstructions: `The user is replying to these numbered starter options without selecting a preset card:\n${optionsContext}`,
+        supportsChoiceCard: true,
+      };
     }
     const picked = variant.options.find(opt => opt.id === choiceOptionId) ?? variant.options[0];
     const basePrompt = tr(picked.promptEn);

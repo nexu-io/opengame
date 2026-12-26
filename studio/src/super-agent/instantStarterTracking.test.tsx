@@ -6,7 +6,9 @@ import { safeSessionStorage } from '../utils/safeStorage';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { subscribeEntitlementModal, type EntitlementModalRequest } from '../motion/entitlementModalBus';
+import { gameApi } from '../motion/game/gameCatalogRuntime';
 import { ConversationStream } from './ConversationStream';
+import { useInstantStarterPreview } from './useInstantStarterPreview';
 import {
   buildInstantStarterArtifact,
   buildInstantStarterChatSnapshot,
@@ -17,7 +19,7 @@ import {
   type InstantStarterMatch,
   type InstantStarterRunOrigin,
 } from './instantStarterPool';
-import { getHomePlaceholderPrompts } from './studioPromptStarters';
+import { getHomePlaceholderPrompts, getStudioRandomInspirations } from './studioPromptStarters';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 
 const cloudState = vi.hoisted(() => ({ guest: true }));
@@ -261,6 +263,141 @@ describe('instant starter Tracking v2 funnel', () => {
       });
     } finally {
       unsubscribe();
+    }
+  });
+
+  it('keeps om:sa-guest-send-draft intact while instant preview is mounted and restores it once preview clears after sign-in', async () => {
+    const promptText = getHomePlaceholderPrompts('en')[0];
+    const match = resolveInstantStarterMatch({ text: promptText, studio: 'default', locale: 'en' })!;
+    const previewChat = buildInstantStarterChatSnapshot({
+      promptText,
+      match,
+      phase: 'ready',
+      locale: 'en',
+      isGuest: true,
+      now: 1000,
+      artifact: buildInstantStarterArtifact(match, false, 1000),
+    });
+    const modalRequests: EntitlementModalRequest[] = [];
+    const unsubscribe = subscribeEntitlementModal(req => modalRequests.push(req));
+
+    try {
+      renderStream({
+        chat: previewChat,
+        draftSeedText: 'Make the second one',
+        onResolveInstantHandoff: () => ({
+          prompt: 'Make the second one',
+          contextInstructions: '1. Option A\n2. Option B\n3. Option C',
+          supportsChoiceCard: true,
+          modeId: 'motion',
+          tracking: {
+            ...resolveInstantStarterTrackingMeta(match),
+            entryId: '22222222-3333-4444-8555-666666666666',
+            originPage: 'home',
+          },
+        }),
+      });
+      await flush();
+
+      const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!;
+      expect(sendBtn).toBeTruthy();
+      await act(async () => { sendBtn.click(); });
+      await flush();
+
+      expect(modalRequests).toHaveLength(1);
+      // Simulate post-popup auth where cloudGuest flips false BEFORE instant preview finishes clearing.
+      modalRequests[0]!.onAuthSuccess?.();
+      const rawBeforeClear = safeSessionStorage()?.getItem('om:sa-guest-send-draft');
+      expect(rawBeforeClear).toBeTruthy();
+
+      cloudState.guest = false;
+      renderStream({ chat: previewChat });
+      await flush();
+      expect(safeSessionStorage()?.getItem('om:sa-guest-send-draft')).toBe(rawBeforeClear);
+
+      // Once clearInstantPreview() unmounts the synthetic chat (chat = null), restore triggers cleanly.
+      renderStream({ chat: null });
+      await flush();
+      expect(safeSessionStorage()?.getItem('om:sa-guest-send-draft')).toBeNull();
+      expect(container!.textContent).toContain('Make the second one');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('creates a remix copy before handing off a bundled instant-preview game (P0 #1)', async () => {
+    const match = getStudioRandomInspirations('game', 'en')
+      .map(text => resolveInstantStarterMatch({ text, studio: 'game', locale: 'en' }))
+      .find(m => m?.deliverable.kind === 'game' && m.deliverable.gameId === 'gold-miner')!;
+    expect(match).toBeTruthy();
+    const copiedCard = {
+      id: 'user-copy-gold-miner-99',
+      title: 'Gold Miner Copy',
+      description: 'Copied game',
+      genre: 'arcade' as const,
+      source: 'mine' as const,
+      updatedAt: 2000,
+    };
+    const remixSpy = vi.spyOn(gameApi, 'remix').mockResolvedValue({ game: copiedCard, agentInstruction: 'Edit copied game' });
+    const cloudCardSpy = vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(null as never);
+    const sendSpy = vi.fn(async () => true);
+    let latestHook: ReturnType<typeof useInstantStarterPreview> | null = null;
+
+    function Harness() {
+      latestHook = useInstantStarterPreview({
+        locale: 'en',
+        t: (k: string) => k,
+        cloudGuest: false,
+        requestedMode: 'game',
+        chatId: null,
+        activeChat: null,
+        handleSendRef: { current: sendSpy },
+        setOpenTabIds: vi.fn(),
+        setActiveTabId: vi.fn(),
+        newViewerTabId: 'new',
+        setViewerOpen: vi.fn(),
+        setViewerExpanded: vi.fn(),
+      });
+      return null;
+    }
+
+    try {
+      act(() => { root!.render(<Harness />); });
+      await flush();
+      // Turn-1 preview stays 0-token (no remix API call)
+      act(() => { latestHook!.streamProps.onRunInstantStarter('Gold Miner', match); });
+      await flush();
+      expect(remixSpy).not.toHaveBeenCalled();
+
+      // Turn-2 confirmation creates real user copy before calling handleSend
+      let ok = false;
+      await act(async () => {
+        ok = await latestHook!.streamProps.onHandoffInstantStarter({
+          prompt: 'Customize gold miner theme',
+          modeId: 'game',
+          gameTemplateId: 'gold-miner',
+        });
+      });
+      expect(ok).toBe(true);
+      expect(remixSpy).toHaveBeenCalledTimes(1);
+      expect(remixSpy.mock.calls[0]![0]).toBe('gold-miner');
+      expect(sendSpy).toHaveBeenCalledWith(
+        'Customize gold miner theme',
+        expect.objectContaining({
+          mode: 'game',
+          overrideAttachments: expect.arrayContaining([
+            expect.objectContaining({ kind: 'game-project', id: 'user-copy-gold-miner-99' }),
+          ]),
+          initialArtifact: expect.objectContaining({
+            kind: 'game-project',
+            projectId: 'user-copy-gold-miner-99',
+            id: 'game:user-copy-gold-miner-99',
+          }),
+        }),
+      );
+    } finally {
+      remixSpy.mockRestore();
+      cloudCardSpy.mockRestore();
     }
   });
 });

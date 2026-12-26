@@ -250,11 +250,16 @@ describe('instantStarterPool', () => {
       match: ideaMatch,
       isZh: false,
       translateFn: tr,
-      customFollowUpText: 'Build a coffee shop menu',
+      customFollowUpText: 'Make the second one',
       variantIndex: 0,
     });
     expect(freeFormUnselected.modeId).toBeUndefined();
-    expect(freeFormUnselected.prompt).toBe('Build a coffee shop menu');
+    expect(freeFormUnselected.prompt).toBe('Make the second one');
+    expect(freeFormUnselected.supportsChoiceCard).toBe(true);
+    expect(freeFormUnselected.contextInstructions).toContain('1.');
+    expect(freeFormUnselected.contextInstructions).toContain('2.');
+    expect(freeFormUnselected.contextInstructions).toContain('3.');
+    expect(freeFormUnselected.contextInstructions).toContain('Create a 12s product highlight motion film');
   });
 
   it('resolves all 5 instant-preview bundled game templates via findStarterBundledGame', () => {

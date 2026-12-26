@@ -2,7 +2,6 @@ import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { readTrackingRuntimeConfigFromDocument } from '../../../shared/tracking-runtime-config';
-import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/discovery.css';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';

@@ -15,6 +15,7 @@ import {
 import type { ScenarioDefinition, ScenarioId, scenarioCategories, socialPlatforms } from '../../../shared/scenarios';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint } from '../utils/cloudRuntime';
 import { studioApiFetch } from '../utils/studioApiFetch';
 import storeFieldAliases from './storeFieldAliases.json';
 
@@ -51,7 +52,7 @@ export function peekCachedScenarioList(args: ScenarioListArgs = {}): ScenarioLis
 }
 
 export function prefetchScenarioHub(): void {
-  if (!isClientCacheEnabled()) return;
+  if (!isClientCacheEnabled() || isKnownCloudGuest()) return;
   const cached = scenarioListCache.get(scenarioListKey({ offset: 0, limit: 6 }));
   if (cached && cached.expiresAt > Date.now()) return;
   void scenarioClient.list({ offset: 0, limit: 6 }).catch(() => {});
@@ -93,6 +94,9 @@ export async function scenarioRequest<T>(command: ScenarioCommand, args: Record<
   }
   if (accountEpoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
   if (!response.ok) {
+    if (response.status === 401 && getCachedCloudDisklessMode()) {
+      setCloudAuthHint('guest');
+    }
     const rawError = typeof payload?.error === 'string'
       ? payload.error
       : `Scenario request failed (${response.status})`;

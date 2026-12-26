@@ -170,8 +170,8 @@ it('prefixes non-numeric parameter summary choices with their field label while 
     const optionsFor = async (fieldLabel: string) => {
       const trigger = document.querySelector<HTMLButtonElement>(`.om-generation-popover [aria-label="${fieldLabel}"]`)!;
       await act(async () => trigger.click());
-      const listbox = document.getElementById(trigger.getAttribute('aria-controls')!)!;
-      return [...listbox.querySelectorAll('[role="option"]')].map(option => option.textContent);
+      const menu = document.getElementById(trigger.getAttribute('aria-controls')!)!;
+      return [...menu.querySelectorAll('[role="menuitemradio"]')].map(option => option.textContent);
     };
     expect(await optionsFor('Quality')).toEqual(['low', 'medium', 'high']);
     expect(await optionsFor('Background')).toEqual(['Model default', 'Transparent']);
@@ -405,7 +405,7 @@ it('re-triggers locked resolution from an already-selected Select option and cle
     expect(document.querySelector('.om-generation-popover')).not.toBeNull();
     const resTrigger = document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!;
     await act(async () => resTrigger.click());
-    const lockedOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent === '2K · Pro')!;
+    const lockedOption = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el => el.textContent === '2K · Pro')!;
     expect(lockedOption).toBeTruthy();
     await act(async () => lockedOption.click());
 
@@ -471,7 +471,7 @@ it('auto-closes video resolution/ratio quick pickers, supports direct switching,
 
     // Picking an aspect ratio tile commits and auto-closes.
     await act(async () => ratioTrigger.click());
-    const landscapeTile = [...document.querySelectorAll<HTMLButtonElement>('.om-ratio-popover .om-option-tile')].find(el => el.textContent?.includes('16:9'))!;
+    const landscapeTile = [...document.querySelectorAll<HTMLButtonElement>('.om-ratio-popover .om-generation-ratios button[aria-pressed]')].find(el => el.textContent?.includes('16:9'))!;
     await act(async () => landscapeTile.click());
     expect(onChange).toHaveBeenLastCalledWith({ values: { ratio: '16:9' }, advanced: '{}' });
     expect(document.querySelector('.om-ratio-popover')).toBeNull();

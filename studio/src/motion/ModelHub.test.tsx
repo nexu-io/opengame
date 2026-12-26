@@ -8,6 +8,7 @@ const account = vi.hoisted(() => ({
   state: 'signed-out' as string | null,
   plan: undefined as string | undefined,
   signupGrant: undefined as SignupGrant | null | undefined,
+  activeWorkspace: undefined as { id?: string; slug?: string; name?: string; role?: 'owner' | 'admin' | 'editor' | 'viewer'; workspaceType?: 'personal' | 'team' } | undefined,
   error: false,
 }));
 const defaultCatalog = vi.hoisted(() => ({
@@ -19,7 +20,7 @@ const catalogState = vi.hoisted(() => ({
   failed: false,
 }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({
-  account: account.state === null ? null : { state: account.state, plan: account.plan, signupGrant: account.signupGrant },
+  account: account.state === null ? null : { state: account.state, plan: account.plan, signupGrant: account.signupGrant, activeWorkspace: account.activeWorkspace },
   error: account.error, refresh: vi.fn(),
 }) }));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: catalogState.catalog, failed: catalogState.failed, retry: () => {} }) }));
@@ -52,6 +53,7 @@ afterEach(() => {
   account.state = 'signed-out';
   account.plan = undefined;
   account.signupGrant = undefined;
+  account.activeWorkspace = undefined;
   account.error = false;
   catalogState.catalog = defaultCatalog;
   catalogState.failed = false;
@@ -893,4 +895,23 @@ it('preserves Seedance 2.6 preview selection when remixing from Model Hub in sta
     heroDraft.preferredModel,
   );
   expect(heroResolved.preferred?.id).toBe('account:doubao-seedance-2-6-261215');
+});
+
+it('hides the non-showcase View plans CTA for signed-in team non-owners while keeping it for owners', async () => {
+  account.state = 'signed-in';
+  account.plan = 'free';
+  account.activeWorkspace = { id: 'ws-team', slug: 'acme', name: 'Acme Design Team', role: 'editor', workspaceType: 'team' };
+  await render();
+  const teamPath = container.querySelector('.om-model-hub-path[data-recommended="true"]');
+  expect(teamPath?.textContent).toContain('Contact your workspace owner');
+  expect(teamPath?.querySelector('button')).toBeNull();
+
+  act(() => root!.unmount());
+  root = undefined;
+  container.remove();
+
+  account.activeWorkspace = { id: 'ws-personal', slug: 'personal', name: 'Personal', role: 'owner', workspaceType: 'personal' };
+  await render();
+  const ownerPath = container.querySelector('.om-model-hub-path[data-recommended="true"]');
+  expect(ownerPath?.querySelector('button')?.textContent).toContain('View plans');
 });

@@ -1,11 +1,10 @@
 import { Button } from 'open-design-ui/button';
-import { useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import type { DirectoryModel, ProviderConnection } from '../../../shared/provider-directory';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { activeAccountOffer, buildModelSubscriptionUrl, MULTIMODAL_CAPABILITIES } from './accountOffer';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import * as tracking from './pageTracking';
 import { notifyProvidersChanged, useProviderDirectory, type CloudProviderDirectory } from './useProviderDirectory';
@@ -138,7 +137,7 @@ export function CloudModelSettings({
                 )}
               />
             ) : (
-              <EmptyModelCatalogCard consoleUrl={data.consoleUrl} openAccount={openSubscription ?? openAccount} />
+              <EmptyModelCatalogCard openAccount={openSubscription ?? openAccount} />
             )}
           </section>
 
@@ -233,63 +232,26 @@ function GatewayStatusCard({
 }
 
 function EmptyModelCatalogCard({
-  consoleUrl,
   openAccount,
 }: {
-  consoleUrl?: string;
   openAccount?: () => void;
 }) {
   const { t } = useI18n();
-  const cloudWeb = useCloudWebMode();
-  const offer = activeAccountOffer();
-  const openUpgrade = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.detail === 0 && event.button === 0) {
-      event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
-    }
-    tracking.reportSettingsClick('provider_detail', 'view_plans');
-  };
   return (
     <section className="om-card om-plan-guide" data-empty-models="true">
       <div className="om-plan-guide-head">
         <h3 className="om-title">{t('No media models available yet')}</h3>
-        <span className="om-badge" data-active="true">{t('Plus and above')}</span>
       </div>
       <p className="om-muted">
-        {t('Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.')}
+        {t('Your OpenDesign workspace currently has no available image, video or audio models.')}
       </p>
-      <ul className="om-account-capabilities" aria-label={t('Multimodal')}>
-        {MULTIMODAL_CAPABILITIES.map(item => (
-          <li key={item.label}><RemixIcon name={item.icon} size={16} />{t(item.label)}</li>
-        ))}
-      </ul>
-      {offer && (
-        <p className="om-account-offer">
-          <RemixIcon name="sparkling-fill" size={15} />
-          <strong>{t(offer.title)}</strong>
-          {offer.detail && <span>{t(offer.detail)}</span>}
-        </p>
-      )}
-      <div className="om-settings-actions">
-        <a
-          className="om-button"
-          data-primary
-          href={buildModelSubscriptionUrl(consoleUrl, cloudWeb)}
-          target="_blank"
-          rel="noreferrer"
-          onPointerDown={event => {
-            event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
-          }}
-          onClick={openUpgrade}
-          onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}
-        >
-          <RemixIcon name="sparkling-line" size={16} />{t('Upgrade to Plus')}<RemixIcon name="external-link-line" size={15} />
-        </a>
-        {openAccount && (
+      {openAccount && (
+        <div className="om-settings-actions">
           <Button variant="ghost" className="om-button h-auto" onClick={openAccount}>
             {t('Check account & plan')}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

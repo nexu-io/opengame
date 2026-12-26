@@ -30,6 +30,6 @@ export default [
     from: "studio/src/gameHostBoundary/chrome.ts",
     to: "./boundary.ts",
     exports: ["getGameRoot", "gamePortalRoot", "gameStageAnchor", "focusRunningTask", "currentGameUrl",
-      "replaceGameUrl", "gameArtifactPath", "notifyGameBuild", "gameKeyframe"],
+      "replaceGameUrl", "gameArtifactPath", "notifyGameBuild"],
   },
 ] as const satisfies readonly HostMapping[];

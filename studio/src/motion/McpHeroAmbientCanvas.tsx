@@ -145,9 +145,9 @@ export function McpHeroAmbientCanvas({ clientId }: { clientId: string }) {
     const resolveColors = () => {
       const style = getComputedStyle(host);
       return {
-        glyph: style.getPropertyValue('--motion-mcp-matrix-glyph').trim(),
-        pulse: style.getPropertyValue('--motion-mcp-matrix-pulse').trim(),
-        glow: style.getPropertyValue('--motion-mcp-matrix-glow').trim(),
+        glyph: style.getPropertyValue('--od-strong').trim(),
+        pulse: style.getPropertyValue('--od-accent').trim(),
+        glow: style.getPropertyValue('--od-brand').trim(),
       };
     };
     let colors = resolveColors();

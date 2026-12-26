@@ -9,9 +9,13 @@ import type {
 import { generateRandomUuid } from '../../../tracking/v2/contract.ts';
 import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
 import type { Translate } from '../i18n/messages';
+import type { GameCard } from '../../../shared/game-contract';
+import { gameRemixIntent, rememberInstruction } from '../motion/game/gameCatalogRuntime';
+import { ORIGINAL_SKIN_ID, hydrateGameCopyFromServer, recordGameCopy } from '../motion/game/gameSkins';
 import { localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
 import { findStarterBundledGame } from '../motion/game/starterBundledGames';
 import { getV2ActivePageContext, trackV2ElementViewed } from '../motion/trackingV2';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import {
   buildInstantStarterArtifact,
@@ -41,6 +45,7 @@ type InstantSendFn = (
     mode?: SuperAgentCreationModeId;
     overrideAttachments?: SuperAgentResourceAttachment[];
     initialArtifact?: Partial<SuperAgentArtifact>;
+    hiddenInstructions?: string;
     interactionTrack?: 'direct' | 'creative-align';
     supportsChoiceCard?: boolean;
   },
@@ -82,6 +87,7 @@ export function useInstantStarterPreview(params: {
   instantPreviewRef.current = instantPreview;
   const instantTimersRef = useRef<number[]>([]);
   const instantVariantCounterRef = useRef(0);
+  const gameRemixRef = useRef<{ templateId: string; intent: ReturnType<typeof gameRemixIntent> } | null>(null);
 
   const clearInstantPreviewTimers = useCallback(() => {
     for (const id of instantTimersRef.current) window.clearTimeout(id);
@@ -108,6 +114,7 @@ export function useInstantStarterPreview(params: {
   useEffect(() => {
     if (prevHomeVisitRef.current === homeVisit) return;
     prevHomeVisitRef.current = homeVisit;
+    gameRemixRef.current = null;
     clearInstantPreview();
   }, [homeVisit, clearInstantPreview]);
   const prevGuestRef = useRef(cloudGuest);
@@ -205,13 +212,32 @@ export function useInstantStarterPreview(params: {
       segments?: SuperAgentPromptSegment[];
     },
   ): Promise<boolean> => {
+    const bundledGame = handoff.gameTemplateId ? findStarterBundledGame(handoff.gameTemplateId) : undefined;
+    let copiedGame: GameCard | undefined;
+    if (bundledGame) {
+      if (gameRemixRef.current?.templateId !== bundledGame.id) {
+        gameRemixRef.current = { templateId: bundledGame.id, intent: gameRemixIntent(bundledGame) };
+      }
+      try {
+        const created = await gameRemixRef.current.intent.copy({ ready: true });
+        rememberInstruction(created.game.id, created.agentInstruction);
+        if (!getCachedCloudDisklessMode()) {
+          if (created.game.remixState) hydrateGameCopyFromServer(created.game);
+          else recordGameCopy(created.game.id, { templateId: bundledGame.id, skinId: ORIGINAL_SKIN_ID, params: {} });
+        }
+        copiedGame = created.game;
+      } catch (error) {
+        // fail-open: keep instant preview intact and restore composer draft on caller retry
+        console.warn('[useInstantStarterPreview] Game remix copy failed:', error);
+        return false;
+      }
+    }
     clearInstantPreview();
     const templateAtt = buildInstantStarterTemplateAttachment(handoff);
-    const bundledGame = handoff.gameTemplateId ? findStarterBundledGame(handoff.gameTemplateId) : undefined;
-    const gameTitle = bundledGame ? localizedGameTitle(bundledGame, locale) : '';
-    const gameAtt = bundledGame ? toGameResourceAttachment(bundledGame, gameTitle) : null;
-    const initialArtifact = bundledGame ? toGameArtifact(bundledGame, gameTitle) : undefined;
-    const contextTags: SuperAgentContextTag[] | undefined = bundledGame
+    const gameTitle = copiedGame ? localizedGameTitle(copiedGame, locale) : '';
+    const gameAtt = copiedGame ? toGameResourceAttachment(copiedGame, gameTitle) : null;
+    const initialArtifact = copiedGame ? toGameArtifact(copiedGame, gameTitle) : undefined;
+    const contextTags: SuperAgentContextTag[] | undefined = copiedGame
       ? [{ kind: 'param', optionKey: 'gameTemplate', source: 'explicit', label: `${t('Remix', undefined, 'game')} · ${gameTitle}` }]
       : undefined;
     const mergedAttachments: SuperAgentResourceAttachment[] = [];
@@ -227,12 +253,13 @@ export function useInstantStarterPreview(params: {
     if (!send) return false;
     return send(handoff.prompt, {
       ...(handoff.modeId ? { mode: handoff.modeId } : {}),
+      ...(handoff.contextInstructions ? { hiddenInstructions: handoff.contextInstructions } : {}),
       ...(extras?.segments?.length ? { segments: extras.segments } : {}),
       ...(mergedAttachments.length > 0 ? { overrideAttachments: mergedAttachments } : {}),
       ...(contextTags ? { contextTags } : {}),
       ...(initialArtifact ? { initialArtifact } : {}),
       interactionTrack: 'direct',
-      supportsChoiceCard: false,
+      supportsChoiceCard: handoff.supportsChoiceCard ?? false,
     });
   }, [clearInstantPreview, handleSendRef, locale, t]);
 

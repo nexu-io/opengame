@@ -1395,7 +1395,7 @@ it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonu
   expect(onPromptSettled.mock.calls).toEqual([[false]]);
   if (outcome === 'dismiss') {
     act(() => moment?.({ isDismissedMoment: () => true }));
-    expect(onPromptSettled.mock.calls).toEqual([[false]]);
+    expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
     act(() => moment?.({ isSkippedMoment: () => true }));
     expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
     expect(refreshAccount).not.toHaveBeenCalled();
@@ -1413,3 +1413,80 @@ it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonu
     expect(tracked.at(-1)?.properties.post_login_action).toBe('in_place');
   }
 });
+
+it.each(['user_cancel', 'tap_outside'] as const)('settles without sign-in on One Tap %s dismissal so signup grant card can render', async reason => {
+  let moment: ((notification: GooglePromptMomentNotification) => void) | undefined;
+  window.google = { accounts: { id: {
+    initialize: vi.fn(),
+    prompt: listener => { moment = listener; },
+    cancel: vi.fn(),
+  } } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'dismiss', nonce: 'dismiss-nonce', clientId: 'client' });
+    throw new Error('Unexpected One Tap fixture request');
+  }));
+  const onPromptSettled = vi.fn();
+  mountOneTap({ onPromptSettled, pageAgeMs: () => MOTION_ONETAP_DELAY_MS + 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(onPromptSettled.mock.calls).toEqual([[false]]);
+  act(() => moment?.({ isDismissedMoment: () => true, getDismissedReason: () => reason }));
+  expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
+});
+
+it('ends a stalled One Tap challenge at the configured deadline', async () => {
+  const fetcher = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
+  vi.stubGlobal('fetch', fetcher);
+  mountOneTap({ exchangeTimeoutMs: 15000 });
+  await act(async () => vi.advanceTimersByTimeAsync(14999));
+  const signal = fetcher.mock.calls.find(([url]) => url === '/auth/one-tap/challenge')?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(signal?.aborted).toBe(true);
+  expect(tracked.find(e => e.event === 'onetap_prompt_observed')?.properties).toMatchObject({
+    outcome: 'challenge_failed', reason: 'NETWORK_TIMEOUT',
+  });
+});
+
+it.each(['authenticated', 'guest', 'unavailable', 'rejected', 'no headers'] as const)(
+  'attributes a stalled One Tap exchange only after a successful response and session check (%s)',
+  async outcome => {
+    let config: GoogleAccountsIdInitializeConfig | undefined;
+    const onSuccess = vi.fn();
+    const onError = vi.fn();
+    const refreshAccount = vi.fn(async () => {});
+    let posts = 0;
+    let probes = 0;
+    window.google = { accounts: { id: {
+      initialize: value => { config = value; },
+      prompt: vi.fn(), cancel: vi.fn(), disableAutoSelect: vi.fn(),
+    } } };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/auth/session') {
+        if (!posts) return Response.json({ authenticated: false });
+        probes++;
+        return outcome === 'unavailable' ? new Response(null, { status: 503 })
+          : Response.json({ authenticated: outcome !== 'guest' });
+      }
+      if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'test', nonce: 'test', clientId: 'test' });
+      if (url !== '/auth/one-tap') return Response.json({});
+      posts++;
+      if (outcome === 'no headers') return new Promise<Response>(() => {});
+      return new Response(new ReadableStream(), { status: outcome === 'rejected' ? 403 : 200 });
+    }));
+    mountOneTap({ onSuccess, onError, refreshAccount, stayOnPage: true, exchangeTimeoutMs: 1000 });
+    await act(async () => vi.advanceTimersByTimeAsync(MOTION_ONETAP_DELAY_MS));
+    await act(async () => {
+      config!.callback({ credential: crypto.randomUUID(), select_by: 'user' });
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(posts).toBe(1);
+    expect(probes).toBe(outcome === 'rejected' ? 0 : 1);
+    const syncOnly = outcome === 'no headers';
+    const success = outcome === 'authenticated';
+    expect(onSuccess).toHaveBeenCalledTimes(success ? 1 : 0);
+    expect(refreshAccount).toHaveBeenCalledTimes(success || syncOnly ? 1 : 0);
+    expect(onError).toHaveBeenCalledTimes(success || syncOnly ? 0 : 1);
+    expect(tracked.filter(e => e.event === 'onetap_login_failed')).toHaveLength(success || syncOnly ? 0 : 1);
+    expect(tracked.filter(e => e.event === 'onetap_login_success')).toHaveLength(success ? 1 : 0);
+  },
+);

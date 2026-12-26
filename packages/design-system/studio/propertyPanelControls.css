@@ -31,10 +31,10 @@
 }
 
 .motion-color-checkerboard {
-  --checker-light: light-dark(var(--motion-neutral-n0), var(--motion-raised));
-  --checker-dark: light-dark(var(--motion-neutral-n4), var(--motion-inset));
+  --checker-light: light-dark(var(--od-neutral-n0), var(--od-raised));
+  --checker-dark: light-dark(var(--od-neutral-n4), var(--od-inset));
   background: conic-gradient(var(--checker-light) 25%, var(--checker-dark) 0 50%,
-    var(--checker-light) 0 75%, var(--checker-dark) 0) 0 0 / 8px 8px;
+    var(--checker-light) 0 75%, var(--checker-dark) 0) 0 0 / var(--od-space-8) var(--od-space-8);
 }
 
 .motion-color-picker-marker {

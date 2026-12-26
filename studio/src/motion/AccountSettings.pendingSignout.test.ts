@@ -3,6 +3,7 @@ import { act, createElement } from 'react';
 import { cleanupMounted, mountHost } from '../components/ui/mountHost.testHelpers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
+import { claimHostedPopup } from '../utils/hostedPopup';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { AccountStatus, getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, syncHostedAccountAfterSignIn } from './AccountSettings';
@@ -301,12 +302,18 @@ it('bounds the local request too and ignores a late response', async () => {
   expect(replace).not.toHaveBeenCalled();
 });
 
-it('shares a pending sign-out between Settings and the account menu', async () => {
+it('cancels each pending popup even when Settings and the account menu share one sign-out', async () => {
   const lookup = Promise.withResolvers<Response>();
   fetcher.mockReturnValueOnce(lookup.promise);
   await signIn();
+  const first = new AbortController();
+  claimHostedPopup(() => first.abort(), first.signal);
   const settings = signOutHostedAccount({ skipProviderRefresh: true });
+  expect(first.signal.aborted).toBe(true);
+  const second = new AbortController();
+  claimHostedPopup(() => second.abort(), second.signal);
   const menu = signOutHostedAccount();
+  expect(second.signal.aborted).toBe(true);
   lookup.resolve(resolve());
   await Promise.all([settings, menu]);
   expect(posts().map(([url]) => url)).toEqual(['/auth/logout', 'https://accounts.example.test/api/auth/sign-out']);

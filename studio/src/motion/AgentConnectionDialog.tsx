@@ -1,6 +1,6 @@
-import { IconButton } from 'open-design-ui/icon-button';
-import { Button } from 'open-design-ui/button';
-import { Tooltip } from '../components/ui/Tooltip';
+import { IconButton } from 'open-design-ui-studio/icon-button';
+import { Button } from 'open-design-ui-studio/button';
+import { Tooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -13,14 +13,15 @@ import {
   supportsChatgptCloud,
 } from '../../../shared/integration';
 import { useI18n } from '../i18n/I18n';
-import { Select } from '../components/ui/Select';
-import { RemixIcon } from '../icons/RemixIcons';
+import { AssetChoice } from './AssetChoice';
+import { RiRefreshLine, RiArrowRightLine, RiCheckLine, RiFileCopyLine, RiArrowDownSLine, RiExternalLinkLine } from 'open-design-ui-studio/icons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, type McpClient } from './mcpClients';
 import { useIntegrationInfo } from './useIntegrationInfo';
-import { SettingsDialog, SettingsLoading } from './settingsPrimitives';
+import { Modal } from 'open-design-ui-studio/modal';
+import { McpLoading } from './McpLoadState';
 import '../../../packages/design-system/studio/mcp.css';
 
 /** Connect an external client to this workspace over Streamable HTTP MCP; never grants access itself. */
@@ -88,20 +89,26 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
     } catch { toast.showToast(t('Could not copy. Select and copy the text manually.'), 'error', 'feedback'); }
   }
 
-  return <SettingsDialog title={t('Connect Agent')} onClose={onClose} returnFocus={returnFocus}>
-    <div className="om-agent-connection om-agent-connection-v2">
+  useEffect(() => () => {
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  }, [returnFocus]);
+
+  return <Modal open title={t('Connect Agent')} footer={null} labels={{ close: t('Close') }}
+    className="om-studio-modal" onOpenChange={open => { if (!open) onClose(); }}>
+    <div className="om-agent-connection" data-odui-surface="mcp">
       <div className="om-conn-hero">
-        {activeClientMeta && <McpClientAvatar client={activeClientMeta} />}
+        {activeClientMeta && <McpClientAvatar size={40} client={activeClientMeta} />}
         <div className="om-conn-hero-meta">
-          <div className="om-conn-hero-title-row">
+          <div className="flex items-center">
             <strong>{t(activeClientMeta.name)}</strong>
           </div>
           {info ? (
             <div className="om-conn-status-inline">
               <span className="om-conn-status-dot" aria-hidden="true" />
               <span>{t('Workspace reachable')} · v{info.version}</span>
-              <Tooltip label={t('Refresh status')}>
-                <IconButton variant="ghost" className="om-conn-refresh-btn" aria-label={t('Refresh status')} onClick={retry} icon={<RemixIcon name="refresh-line" size={14} />} />
+              <Tooltip>
+                <TooltipTrigger render={<IconButton variant="ghost" size="sm" aria-label={t('Refresh status')} onClick={retry} icon={<RiRefreshLine size={14} />} />} />
+                <TooltipContent positionerClassName="z-200">{t('Refresh status')}</TooltipContent>
               </Tooltip>
             </div>
           ) : (
@@ -111,23 +118,23 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
           )}
         </div>
         {activeClientMeta && onOpenFullGuide && (
-          <Button variant="plain" className="om-conn-guide-link" onClick={() => onOpenFullGuide(activeClientMeta.id)}>
+          <Button variant="ghost" size="sm" onClick={() => onOpenFullGuide(activeClientMeta.id)}>
             <span>{t('Full MCP guide')}</span>
-            <RemixIcon name="arrow-right-line" size={14} />
+            <RiArrowRightLine size={14} />
           </Button>
         )}
       </div>
 
       {info && isHttp && info.transport.type === 'streamable-http' && (
-        <div className="om-settings-tags">
-          <span className="om-badge">{info.transport.url}</span>
+        <div data-mcp-endpoint>
+          <span className="text-(--od-muted) break-all">{info.transport.url}</span>
         </div>
       )}
 
       <div className="om-conn-client-row">
-        <span className="om-conn-client-label">{t('Agent client')}</span>
-        <div className="om-conn-client-select">
-          <Select
+        <span className="text-(--od-muted)">{t('Agent client')}</span>
+        <div className="min-w-0">
+          <AssetChoice
             label={t('Agent client')}
             value={activeClientMeta.id}
             onCommit={value => {
@@ -140,7 +147,7 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
       </div>
 
       <div className="om-conn-action-panel">
-        <div className="om-conn-action-head">
+        <div className="min-w-0">
           <h3 className="om-conn-action-title">{t(!supported ? 'HTTPS required for ChatGPT Cloud' : 'Connect from your Agent')}</h3>
           <p className="om-conn-action-desc">
             {t(!supported
@@ -150,8 +157,8 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
         </div>
 
         {supported && (
-          <Button variant="plain" type="button" className="om-conn-primary-copy-btn" onClick={() => void copy(prompt, true)}>
-            <RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={16} />
+          <Button variant="primary" type="button" className="w-full" onClick={() => void copy(prompt, true)}>
+            {copied ? <RiCheckLine size={16} /> : <RiFileCopyLine size={16} />}
             <span>{copied ? t('Copied to clipboard') : t('Copy connection instruction')}</span>
           </Button>
         )}
@@ -159,21 +166,20 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
         <div className="om-conn-action-links">
           {supported && (
             <Button
-              variant="plain"
+              variant="ghost" size="sm"
               type="button"
-              className="om-conn-prompt-toggle"
               aria-expanded={promptExpanded}
               onClick={() => setPromptExpanded(prev => !prev)}
             >
               <span>{promptExpanded ? t('Hide instruction') : t('View instruction')}</span>
               <span className="om-conn-prompt-chevron" data-open={promptExpanded || undefined} aria-hidden="true">
-                <RemixIcon name="arrow-down-s-line" size={15} />
+                <RiArrowDownSLine size={15} />
               </span>
             </Button>
           )}
           <a className="om-conn-ext-link" href={setupGuideUrl(info)} target="_blank" rel="noreferrer">
             <span>{t('Connection guide')}</span>
-            <RemixIcon name="external-link-line" size={13} />
+            <RiExternalLinkLine size={13} />
           </a>
         </div>
 
@@ -190,17 +196,17 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
               <div className="om-conn-manual-error" role="alert">
                 <strong>{t('Could not reach this workspace')}</strong>
                 <p>{t('Check your connection and try again.')}</p>
-                <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button>
+                <Button variant="ghost" onClick={retry}>{t('Retry')}</Button>
               </div>
-            ) : !info ? <SettingsLoading /> : (
+            ) : !info ? <McpLoading /> : (
               <>
                 <pre className="om-conn-code-preview">{manual}</pre>
                 <div className="om-conn-manual-actions">
-                  <Button variant="ghost" className="om-conn-secondary-btn" onClick={() => void copy(manual)}>{t('Copy configuration')}</Button>
-                  {downloadConfig && <a className="om-conn-secondary-btn" href={downloadConfig.href} download={downloadConfig.filename ?? true}>{t('Download configuration')}</a>}
+                  <Button variant="ghost" size="sm" onClick={() => void copy(manual)}>{t('Copy configuration')}</Button>
+                  {downloadConfig && <a className="om-conn-ext-link" href={downloadConfig.href} download={downloadConfig.filename ?? true}>{t('Download configuration')}</a>}
                   <a className="om-conn-ext-link" href={setupGuideUrl(info)} target="_blank" rel="noreferrer">
                     <span>{t('Connection guide')}</span>
-                    <RemixIcon name="external-link-line" size={13} />
+                    <RiExternalLinkLine size={13} />
                   </a>
                 </div>
               </>
@@ -211,5 +217,5 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
       <p className="om-conn-footnote">{t('Workspace status confirms this app is reachable. Your Agent verifies its connection after setup.')}</p>
     </div>
     <StudioToastViewport {...toast} />
-  </SettingsDialog>;
+  </Modal>;
 }

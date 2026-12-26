@@ -25,14 +25,13 @@ import {
 } from '../hooks/useVirtualGridRows';
 import { RemixIcon } from '../icons/RemixIcons';
 import { createMenuHandle, Menu, MenuItem, MenuRadioGroup, MenuRadioItem, SharedMenuRoot, SharedMenuTrigger } from '../components/ui/Menu';
-import { Popover } from '../components/ui/Popover';
+import { GenerationHistoryFilters, type DateFilter, type RatioFilter } from './GenerationHistoryFilters';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
-import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { hasSavedGeneration } from './assetTasks';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
@@ -53,9 +52,6 @@ import {
 } from './generationLabels';
 
 type FeedDensity = 'compact' | 'large';
-type DateFilter = 'all' | 'today' | '7d' | '30d';
-type RatioFilter = 'all' | '1:1' | '16:9' | '9:16' | '3:4';
-
 function matchesRatioFilter(aspect: number, filter: RatioFilter): boolean {
   if (filter === 'all') return true;
   if (filter === '1:1') return aspect >= 0.9 && aspect <= 1.12;
@@ -455,7 +451,6 @@ export function MediaGenerationHistory({
   const { query, setQuery, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
   const [density, setDensity] = useState<FeedDensity>('compact');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
   const [modelFilter, setModelFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [ratioFilter, setRatioFilter] = useState<RatioFilter>('all');
@@ -1034,74 +1029,10 @@ export function MediaGenerationHistory({
               </Tooltip>
             )}
 
-            <Popover
-              side="bottom"
-              align="end"
-              open={filterOpen}
-              onOpenChange={setFilterOpen}
-              aria-label={t('Filter')}
-              className="om-gen-filter-popover"
-              trigger={
-                <Button variant="plain" className="om-nav-item om-gen-filter-trigger" data-active={(modality === 'image' && activeFilterCount > 0) || undefined} aria-label={t('Filter')}>
-                  <RemixIcon name="filter-3-line" size={14} />
-                  <span>{t('Filter')}</span>
-                  {activeFilterCount > 0 && <span className="om-gen-filter-badge">{activeFilterCount}</span>}
-                </Button>
-              }
-            >
-              <div className="om-creation-row">
-                <strong>{t('Filter')}</strong>
-                {activeFilterCount > 0 && (
-                  <Button variant="plain" className="om-nav-item" onClick={resetLocalFilters}>{t('Reset')}</Button>
-                )}
-              </div>
-              {availableFilterModels.length > 0 && (
-                <div className="om-gen-filter-group">
-                  <span className="om-eyebrow">{t('Generation model')}</span>
-                  <div className="om-option-pills" role="group" aria-label={t('Generation model')}>
-                    <Button variant="plain" className="om-option-pill" aria-pressed={modelFilter === 'all'} onClick={() => setModelFilter('all')}>
-                      {t('All models')}
-                    </Button>
-                    {availableFilterModels.map(name => (
-                      <Button key={name} variant="plain" className="om-option-pill" aria-pressed={modelFilter === name} onClick={() => setModelFilter(name)}>
-                        {name}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className="om-gen-filter-group">
-                <span className="om-eyebrow">{t('Date')}</span>
-                <div className="om-option-pills" role="group" aria-label={t('Date')}>
-                  {([
-                    ['all', 'All time', undefined],
-                    ['today', 'Today', undefined],
-                    ['7d', 'Last 7 days', 'generations filter'],
-                    ['30d', 'Last 30 days', 'generations filter'],
-                  ] as const).map(([key, text, context]) => (
-                    <Button key={key} variant="plain" className="om-option-pill" aria-pressed={dateFilter === key} onClick={() => setDateFilter(key)}>
-                      {context ? t(text, undefined, context) : t(text)}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div className="om-gen-filter-group">
-                <span className="om-eyebrow">{t('Aspect ratio')}</span>
-                <div className="om-option-pills" role="group" aria-label={t('Aspect ratio')}>
-                  {([
-                    ['all', 'All'],
-                    ['1:1', '1:1'],
-                    ['16:9', '16:9'],
-                    ['9:16', '9:16'],
-                    ['3:4', '3:4'],
-                  ] as const).map(([key, text]) => (
-                    <Button key={key} variant="plain" className="om-option-pill" aria-pressed={ratioFilter === key} onClick={() => setRatioFilter(key)}>
-                      {key === 'all' ? t(text) : text}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            </Popover>
+            <GenerationHistoryFilters
+              {...{ availableFilterModels, modelFilter, dateFilter, ratioFilter, activeFilterCount,
+                setModelFilter, setDateFilter, setRatioFilter, resetLocalFilters }}
+            />
 
             <Menu
               modal={false}
@@ -1196,13 +1127,6 @@ export function MediaGenerationHistory({
           </div>
         ) : (
           <div className="om-gen-stream">
-            {visibleJobs.length > 0 && (
-              <ConcurrencyQueueUpgradeBar
-                jobs={visibleJobs}
-                pageName="creative_studio"
-                studioId={modality === 'video' ? 'motion' : 'design'}
-              />
-            )}
             {virtualRows.virtualized ? (
               <div
                 ref={virtualMetrics.containerRef}

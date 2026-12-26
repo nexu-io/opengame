@@ -2,7 +2,7 @@ import { projectSessionRequest, verifyProjectSessionSwitch } from './session-rec
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
 import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
-import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
+import { connectMcp, registerAccountApiCases } from './signup-grant-api-cases.ts';
 import { registerSeedance26VideoCases } from './seedance26-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
@@ -741,7 +741,7 @@ it('returns an uncacheable 413 for oversized user feedback without an unhandled 
   assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
 });
 
-registerSignupGrantCases(createApiFixture, SILENT_LOGGER, 'opengame');
+registerAccountApiCases(createApiFixture, SILENT_LOGGER, 'opengame');
 
 describe('Cloud read ownership', () => {
   it('isolates project reads across OpenGame workspaces', async (t) => {

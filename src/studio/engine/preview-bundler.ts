@@ -1,11 +1,11 @@
 import { collectSceneScripts, createScriptMerger, versionLargeScript } from './preview-scripts.ts';
 import { compactScriptBodies } from './preview-script-bodies.ts';
-import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
+import { previewInlineBudget } from './preview-sources.ts';
 import { isRelativeUrl, withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
 import { isPassivePreviewTag, isPreviewDataScript, staticPreviewHtmlSources } from './preview-html-sources.ts';
-import { verifiedPreviewLiveEdits } from './preview-live-edits.ts';
+import { preparePreviewEdits } from './preview-live-edits.ts';
 import { bridgeDocumentTags, previewBuildBusyScript } from './preview-bridge.ts';
 import { posix } from 'node:path';
 import { decodeAuthoredAttribute, scanHtmlOpeningTags } from '@hyperframes/parsers';
@@ -326,15 +326,6 @@ function rebaseCssUrlsVirtual(css: string, cssFileDir: string): string {
   });
 }
 
-// Count each mount and stylesheet import, even when they share one source blob.
-function previewInlineBudget() {
-  let remaining = MAX_PREVIEW_SOURCE_BYTES;
-  return (text: string) => {
-    remaining -= Buffer.byteLength(text);
-    if (remaining < 0) throw previewSizeError();
-  };
-}
-
 function inlineCssVirtual(
   project: VirtualProjectReader,
   css: string,
@@ -560,9 +551,9 @@ function injectGsapCdnFallback(html: string, baseUrl: string): string {
   return injectTagsAtHeadStart(html, script);
 }
 
-function injectMotionPathPluginIfNeeded(html: string, baseUrl: string, scripts?: ReturnType<typeof compactScriptBodies>): string {
-  if (!htmlUsesMotionPath(html) && !scripts?.some(htmlUsesMotionPath)) return html;
-  if (htmlHasMotionPathPlugin(html) || scripts?.some(htmlHasMotionPathPlugin)) return html;
+function injectMotionPathPluginIfNeeded(html: string, baseUrl: string, scripts: ReturnType<typeof compactScriptBodies>): string {
+  if (!htmlUsesMotionPath(html) && !scripts.some(htmlUsesMotionPath)) return html;
+  if (htmlHasMotionPathPlugin(html) || scripts.some(htmlHasMotionPathPlugin)) return html;
   const pluginUrl = baseUrl.startsWith('/')
     ? `${resolveGsapDistUrl(baseUrl)}MotionPathPlugin.min.js`
     : motionPathPluginUrl(undefined, baseUrl);
@@ -665,12 +656,14 @@ function independentSceneFiles(doc: Document, mounted: ReadonlySet<string>): str
   return files.length > 1 ? files : undefined;
 }
 
-async function applyStudioPreviewAugmentations(
+function applyStudioPreviewAugmentations(
   html: string,
   project: VirtualProjectReader,
   activeCompositionPath: string,
-  options: { capture: boolean; gsapBaseUrl: string; scripts?: ReturnType<typeof compactScriptBodies>; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
-): Promise<string> {
+  edits: NonNullable<Awaited<ReturnType<typeof preparePreviewEdits>>>,
+  options: { capture: boolean; gsapBaseUrl: string; scripts: ReturnType<typeof compactScriptBodies>; standalone?: boolean; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
+): string {
+  const { motionManifest, manualEditsManifest, authoredLayout, reviewed } = edits;
   let out = repairCodeExtrudeMaterial(html);
   let bridgeScript: string | undefined;
 
@@ -693,11 +686,7 @@ async function applyStudioPreviewAugmentations(
   if (options.bridgeOrigin) {
     let liveEdits;
     let independentSceneFiles;
-    // Runtime overrides can own the same properties as an authored pixel box.
-    const authoredLayout = !options.capture && !Object.keys(options.variables ?? {}).length &&
-      !project.exists(STUDIO_MOTION_PATH) && !project.exists(STUDIO_MANUAL_EDITS_PATH);
     if (authoredLayout && !options.canRebindTiming) {
-      const reviewed = await verifiedPreviewLiveEdits(project);
       liveEdits = options.declarativePlacement ? { ...reviewed, position: true as const, cssLayoutOffset: true as const } : reviewed;
       if (reviewed?.position || (options.htmlSources && options.declarativePlacement)) independentSceneFiles = options.independentSceneFiles?.();
     }
@@ -725,16 +714,15 @@ async function applyStudioPreviewAugmentations(
     `<meta name="${GSAP_BASE_URL_META}" content="${escapeGsapUrl(options.gsapBaseUrl)}">`,
   );
   out = injectProjectSignature(out, project.revision);
-  if (!scripts?.some(source => source.includes(GSAP_FALLBACK_ATTR))) out = injectGsapCdnFallback(out, options.gsapBaseUrl);
+  if (!scripts.some(source => source.includes(GSAP_FALLBACK_ATTR))) out = injectGsapCdnFallback(out, options.gsapBaseUrl);
 
   // 4. Studio motion manifest (.hyperframes/studio-motion.json)
-  const motionManifest = project.readText(STUDIO_MOTION_PATH) ?? '';
   if (motionManifest.trim()) {
     const motionScript = createStudioMotionRenderBodyScript(motionManifest, {
       activeCompositionPath,
     });
     if (motionScript) {
-      if (!htmlHasGsapCore(out) && !scripts?.some(htmlHasGsapCore)) {
+      if (!htmlHasGsapCore(out) && !scripts.some(htmlHasGsapCore)) {
         out =
           insertBeforeCloseTag(out, 'head', `${gsapScriptTag('gsap.min.js', options.gsapBaseUrl)}\n`) ??
           `${gsapScriptTag('gsap.min.js', options.gsapBaseUrl)}\n${out}`;
@@ -742,7 +730,7 @@ async function applyStudioPreviewAugmentations(
       try {
         const parsed = JSON.parse(motionManifest) as { motions?: Array<{ customEase?: unknown }> };
         const hasCustomEase = Array.isArray(parsed.motions) && parsed.motions.some((m) => Boolean(m?.customEase));
-        if (hasCustomEase && !htmlHasCustomEase(out) && !scripts?.some(htmlHasCustomEase)) {
+        if (hasCustomEase && !htmlHasCustomEase(out) && !scripts.some(htmlHasCustomEase)) {
           out =
             insertBeforeCloseTag(out, 'head', `${gsapScriptTag('CustomEase.min.js', options.gsapBaseUrl)}\n`) ?? out;
         }
@@ -754,7 +742,6 @@ async function applyStudioPreviewAugmentations(
   }
 
   // 5. Studio manual edits manifest (.hyperframes/studio-manual-edits.json)
-  const manualEditsManifest = project.readText(STUDIO_MANUAL_EDITS_PATH) ?? '';
   if (manualEditsManifest.trim()) {
     const manualEditsScript = createStudioManualEditsRenderBodyScript(manualEditsManifest, {
       activeCompositionPath,
@@ -774,7 +761,7 @@ async function applyStudioPreviewAugmentations(
 
   // The preload pins the bridge implementation. Its per-file version receipts
   // change after a scene edit without changing the shared film.
-  if (scripts) out = scripts.manifest(out, `meta[name="${PROJECT_SIGNATURE_META}"]`);
+  if (!options.standalone) out = scripts.manifest(out, `meta[name="${PROJECT_SIGNATURE_META}"]`);
   return bridgeScript ? insertBeforeCloseTag(out, 'body', bridgeScript) ?? out + bridgeScript : out;
 }
 
@@ -937,6 +924,8 @@ export async function bundlePreviewInMemory(
     sourceDir, project, account,
   });
 
+  const edits = await preparePreviewEdits(project, options, canRebindTiming);
+  if (!edits) return null;
   emitVariablesByCompScript(document, subCompResult.variablesByComp);
 
   const compStyles: CompositionStyle[] = subCompResult.styles;
@@ -1015,7 +1004,7 @@ export async function bundlePreviewInMemory(
   html = withPreviewBase(html, baseHref, options.apiPrefix);
   const fonts = await applyDeterministicFonts(html, options);
   html = ensureHfIds(fonts.html);
-  html = await applyStudioPreviewAugmentations(html, project, entryFile, {
+  html = applyStudioPreviewAugmentations(html, project, entryFile, edits, {
     capture: Boolean(options.capture),
     gsapBaseUrl,
     variables: options.variables,
@@ -1118,7 +1107,14 @@ export async function buildSubCompositionHtmlInMemory(
       if (jsPath && versionLargeScript(el, project, jsPath, baseHref) && scriptsDoc.head.contains(el)) headChanged = true;
     }
   }
+  const edits = await preparePreviewEdits(project, options);
+  if (!edits) return null;
   if (headChanged) headContent = scriptsDoc.head.innerHTML;
+  // Only the inherited and authored head suppresses the default GSAP tag. Snapshot it
+  // before deferring body scripts, which may insert a fallback into the DOM head.
+  const hasGsap = htmlHasGsapCore(headContent);
+  const scripts = compactScriptBodies(scriptsDoc, baseHref, options.apiPrefix);
+  if (scripts.headChanged) headContent = scriptsDoc.head.innerHTML;
   deferScriptsUntilFonts(scriptsDoc);
   if (options.capture) {
     prepareCaptureMediaElements(scriptsDoc.body);
@@ -1131,7 +1127,7 @@ export async function buildSubCompositionHtmlInMemory(
   rewrittenContent = scriptsDoc.body.innerHTML;
 
   headContent += `\n<script ${RUNTIME_BOOTSTRAP_ATTR}="1" src="${runtimeUrl}"></script>`;
-  if (!htmlHasGsapCore(headContent)) {
+  if (!hasGsap) {
     headContent += `\n${gsapScriptTag('gsap.min.js', gsapBaseUrl)}`;
   }
 
@@ -1140,7 +1136,8 @@ export async function buildSubCompositionHtmlInMemory(
   html = withPreviewBase(html, baseHref, options.apiPrefix);
   const fonts = await applyDeterministicFonts(html, options);
   html = ensureHfIds(fonts.html);
-  html = await applyStudioPreviewAugmentations(html, project, compPath, {
+  html = applyStudioPreviewAugmentations(html, project, compPath, edits, {
+    scripts, standalone: true,
     capture: Boolean(options.capture),
     gsapBaseUrl,
     variables: options.variables,
@@ -1148,7 +1145,8 @@ export async function buildSubCompositionHtmlInMemory(
     studioOrigin: options.studioOrigin,
     htmlSources,
   });
-  return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;
+  if (fonts.tags) html = insertBeforeCloseTag(html, 'head', fonts.tags) ?? html;
+  return scripts.restore(html);
 }
 
 export function previewEtag(

@@ -12,6 +12,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { SettingsDialog } from './settingsPrimitives';
+import { CreatorValueUpsellStrip } from './monetization/CreatorValueUpsellStrip';
 import { motionApi, type useWorkspace } from './useWorkspace';
 import { apiUrl } from '../../../shared/api-paths';
 import { apiPath, readPublicBase } from '../../../shared/public-base';
@@ -279,6 +280,9 @@ export function useProjectArchives(
               </>}
             </div>
           </div>
+          {tab === 'projects' && workspace.projects.length > 0 && (
+            <CreatorValueUpsellStrip studioId="motion" pageName="projects" />
+          )}
           <div className="om-project-manager-list" aria-label={t(tab === 'trash' ? 'Trash' : 'Project list')} aria-busy={loading || Boolean(busy)}>
             {loading && [0, 1, 2].map(id => <Skeleton key={id} style={{ height: 'var(--motion-control)' }} />)}
             {workspace.error && !catalog.length && !workspace.status ? <div className="om-empty"><p className="om-muted">{t('Check your connection and try again.')}</p><Button variant="ghost" className="om-button h-auto" onClick={workspace.retryConnection}>{t('Retry')}</Button></div>

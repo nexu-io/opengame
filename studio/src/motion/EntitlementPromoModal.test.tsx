@@ -1,35 +1,44 @@
 // @vitest-environment happy-dom
-import { act, StrictMode } from 'react';
+import { act, StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAuthPendingDraft, readAuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { EntitlementPromoModal } from './EntitlementPromoModal';
+import { subscribeEntitlementModal, type EntitlementModalRequest } from './entitlementModalBus';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetization/monetizationGateBus';
 import type { AuthPopupOutcome, OpenAuthPopupOptions } from './popupAuth';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
+import { ScenarioHub, type AdsStudioDraft } from '../scenario/ScenarioHub';
+import { setCachedCloudDisklessMode, setCloudAuthHint, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 
 const mocks = vi.hoisted(() => ({
   openAuthPopup: vi.fn(),
   probeHostedAccountAfterSignIn: vi.fn(),
   syncHostedAccountAfterSignIn: vi.fn(),
   dispatchPrivateAccountChanged: vi.fn(),
+  realDispatchPrivateAccountChanged: null as ((signedOut?: boolean, lane?: boolean) => void) | null,
   trackMotion: vi.fn(),
   trackV2ElementClicked: vi.fn(),
 }));
 
-vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, locale: 'en' }) }));
-vi.mock('./AccountSettings', () => ({
-  buildLoginUrl: (returnTo?: string, opts?: { hookId?: string; entryId?: string; popup?: boolean; popupAttemptId?: string }) =>
-    `/auth/login?returnTo=${encodeURIComponent(returnTo ?? '/')}${opts?.popup ? '&popup=1' : ''}${opts?.popupAttemptId ? `&popup_id=${opts.popupAttemptId}` : ''}`,
-  probeHostedAccountAfterSignIn: mocks.probeHostedAccountAfterSignIn,
-  syncHostedAccountAfterSignIn: mocks.syncHostedAccountAfterSignIn,
-}));
+vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, locale: 'en' }), ensureActiveLocaleNamespaces: async () => {} }));
+vi.mock('./AccountSettings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./AccountSettings')>();
+  return {
+    ...actual,
+    buildLoginUrl: (returnTo?: string, opts?: { hookId?: string; entryId?: string; popup?: boolean; popupAttemptId?: string }) =>
+      `/auth/login?returnTo=${encodeURIComponent(returnTo ?? '/')}${opts?.popup ? '&popup=1' : ''}${opts?.popupAttemptId ? `&popup_id=${opts.popupAttemptId}` : ''}`,
+    probeHostedAccountAfterSignIn: mocks.probeHostedAccountAfterSignIn,
+    syncHostedAccountAfterSignIn: mocks.syncHostedAccountAfterSignIn,
+  };
+});
 vi.mock('./popupAuth', () => ({
   createAuthPopupAttemptId: () => 'attempt-1',
   openAuthPopup: mocks.openAuthPopup,
 }));
 vi.mock('./swrCache', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./swrCache')>();
+  mocks.realDispatchPrivateAccountChanged = actual.dispatchPrivateAccountChanged;
   return {
     ...actual,
     dispatchPrivateAccountChanged: mocks.dispatchPrivateAccountChanged,
@@ -37,6 +46,7 @@ vi.mock('./swrCache', async (importOriginal) => {
 });
 vi.mock('./tracking', () => ({
   trackMotion: mocks.trackMotion,
+  isBrowserTrackingSuppressed: () => true,
 }));
 vi.mock('./trackingV2', () => ({
   trackV2ElementClicked: mocks.trackV2ElementClicked,
@@ -497,4 +507,110 @@ describe('EntitlementPromoModal (retired marketing modal -> direct handoff)', ()
       subGate: 'failure_topup',
     });
   });
+});
+
+it('preserves ScenarioHub create_brief draft across popup sign-in and accountEpoch remount while still clearing non-brief autoResume intents', async () => {
+  const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+  window.history.replaceState(null, '', '/studios/ads');
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  clearAuthPendingDraft();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ runs: [], nextOffset: null }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })));
+  let resolvePopup!: (outcome: AuthPopupOutcome) => void;
+  mocks.openAuthPopup.mockImplementationOnce(() => new Promise<AuthPopupOutcome>(resolve => { resolvePopup = resolve; }));
+  mocks.dispatchPrivateAccountChanged.mockImplementation((...args: Parameters<NonNullable<typeof mocks.realDispatchPrivateAccountChanged>>) => {
+    mocks.realDispatchPrivateAccountChanged?.(...args);
+  });
+
+  const observedEpochs: number[] = [];
+  function AdsPopupHarness() {
+    const accountEpoch = usePrivateCacheEpoch();
+    const adsDrafts = useRef(new Map<number, AdsStudioDraft>());
+    let adsDraft = adsDrafts.current.get(accountEpoch);
+    if (!adsDraft) {
+      adsDraft = { brief: { current: null }, template: { current: null } };
+      adsDrafts.current.set(accountEpoch, adsDraft);
+    }
+    const [request, setRequest] = useState<EntitlementModalRequest | null>(null);
+    useEffect(() => { observedEpochs.push(accountEpoch); }, [accountEpoch]);
+    useEffect(() => subscribeEntitlementModal(setRequest), []);
+    const chrome = useMemo(() => ({ guestMode: true, openInSuperAgent: vi.fn() }) as unknown as WorkspaceChrome, []);
+    return (
+      <WorkspaceChromeContext.Provider value={chrome}>
+        <ScenarioHub
+          key={`ads-${accountEpoch}`}
+          draft={adsDraft}
+          category={null}
+          active
+          isMarketingRoute
+          onCategory={vi.fn()}
+          onOpenScenario={vi.fn()}
+        />
+        {request && (
+          <EntitlementPromoModal
+            open
+            mode={request.mode}
+            hookId={request.hookId}
+            returnTo={request.returnTo}
+            preferPopup={request.preferPopup}
+            attribution={request.attribution}
+            onBeforeAuthRedirect={request.onBeforeAuthRedirect}
+            onAuthSuccess={request.onAuthSuccess}
+            onClose={() => setRequest(null)}
+          />
+        )}
+      </WorkspaceChromeContext.Provider>
+    );
+  }
+
+  try {
+    await act(async () => { root.render(<AdsPopupHarness />); });
+    const initialInput = host.querySelector<HTMLTextAreaElement>('textarea.om-sume-composer-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(initialInput, 'Wireless ANC earbuds launch kit');
+      initialInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button.om-sume-submit-btn')!.click(); });
+
+    expect(mocks.openAuthPopup).toHaveBeenCalledTimes(1);
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_brief', instruction: 'Wireless ANC earbuds launch kit' });
+
+    await act(async () => {
+      resolvePopup({ kind: 'success', verifiedViaSession: true });
+      await Promise.resolve();
+    });
+
+    expect(observedEpochs.length).toBeGreaterThanOrEqual(2);
+    expect(observedEpochs.at(-1)).toBeGreaterThan(observedEpochs[0]!);
+    const remountedInput = host.querySelector<HTMLTextAreaElement>('textarea.om-sume-composer-input')!;
+    expect(remountedInput).not.toBe(initialInput);
+    expect(remountedInput.value).toBe('Wireless ANC earbuds launch kit');
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_brief', instruction: 'Wireless ANC earbuds launch kit' });
+    expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+
+    // Non-brief autoResume intents are still cleared on popup sign-in so WorkspaceFrame never double-replays them.
+    saveAuthPendingDraft({ action: 'use_template', templateId: 'custom-agents', returnTo: '/explore', autoResume: true });
+    mocks.openAuthPopup.mockResolvedValueOnce({ kind: 'success', verifiedViaSession: true });
+    await act(async () => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="template_use"
+          preferPopup
+          onClose={() => {}}
+        />,
+      );
+      await Promise.resolve();
+    });
+    expect(readAuthPendingDraft()).toBeNull();
+  } finally {
+    clearAuthPendingDraft();
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+    window.history.replaceState(null, '', originalUrl);
+  }
 });

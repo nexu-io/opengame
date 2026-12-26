@@ -79,7 +79,7 @@ it.each(['', '/studio', '/studio/_api/site'])('shows and copies the advertised O
     await mount();
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Workspace reachable');
     expect(fetcher.mock.calls[0][0]).toBe('/motion-api/account/integration');
-    expect(document.querySelector('.om-settings-tags .om-badge')?.textContent).toBe('https://game.example.test/mcp');
+    expect(document.querySelector('[data-mcp-endpoint]')?.textContent).toBe('https://game.example.test/mcp');
     await act(async () => button('Copy connection instruction').click());
     expect(copy).toHaveBeenCalledWith(expect.stringContaining('https://game.example.test/mcp'));
   } finally {
@@ -106,8 +106,8 @@ it('updates manual setup with the selected client and explains unsupported cloud
   vi.stubGlobal('fetch', vi.fn(async () => Response.json(info)));
   await mount();
   const select = async (name: string) => {
-    await act(async () => document.querySelector<HTMLButtonElement>('[role=combobox]')!.click());
-    const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(node => node.textContent?.includes(name))!;
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-haspopup=menu]')!.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role=menuitemradio]')].find(node => node.textContent?.includes(name))!;
     expect(option).toBeTruthy();
     await act(async () => option.click());
   };

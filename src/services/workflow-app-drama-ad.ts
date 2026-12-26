@@ -10,7 +10,6 @@ import {
   type WorkflowAppStepStatus,
 } from '../../shared/workflow-apps.ts';
 import type { Model } from '../../shared/gateway.ts';
-import { generationOptions, usesInputImageRatio } from '../../shared/generation-options.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { Logger } from '../infra/logger.ts';
 import type { MediaJobPort } from '../routes/models.ts';
@@ -27,6 +26,13 @@ import {
   type WorkflowAppAssetByteReader,
   type WorkflowAppLlmPort,
 } from './workflow-app-runner-helpers.ts';
+import {
+  compileDramaAdVideoPrompt,
+  detectDramaScriptLanguage,
+  estimateNaturalShotDurationSec,
+  resolveDramaAdVideoTarget,
+  snapVideoDurationToModel,
+} from './workflow-app-drama-director.ts';
 import { WorkflowAppLeaseLostError } from './workflow-app-llm.ts';
 import type { WorkflowAppStitchPort } from './workflow-app-stitcher.ts';
 import type { WorkflowAppsStore } from './workflow-apps-store.ts';
@@ -147,6 +153,7 @@ export async function advanceDramaAdRun(
       durationSec: beat.durationSec,
       camera: beat.camera,
       dialogue: beat.dialogue,
+      ...(beat.lines?.length ? { lines: beat.lines } : {}),
       visualPrompt: beat.visualPrompt,
       status: 'pending',
     }));
@@ -423,50 +430,20 @@ export async function advanceDramaAdRun(
 
   if (!allShotsDone) {
     const liveModels = await loadLiveModels(ctx, actor);
-    const videoCandidates = [cfg.videoModel, ...(preset.fallbackModelIds ?? [])];
-    const liveVideoModels = liveModels.filter((m) => m.modality === 'video');
-    const matchedVideoModel =
-      videoCandidates
-        .map((candidate) => liveVideoModels.find((m) => m.modelId === candidate))
-        .find((m): m is Model => Boolean(m)) ?? liveVideoModels[0];
-    const resolvedVideoModelId = matchedVideoModel?.modelId ?? cfg.videoModel;
-    const prefersReferenceRole =
-      matchedVideoModel === undefined ||
-      matchedVideoModel.maxInputImages === undefined ||
-      matchedVideoModel.maxInputImages > 1;
-    const turnaroundRefRole = prefersReferenceRole ? ('reference' as const) : ('first_frame' as const);
-    const turnaroundRef =
-      state.turnaround.assetId && state.turnaround.versionId
-        ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: turnaroundRefRole }]
-        : [];
-    const feedbackNote = state.turnaround.feedback?.trim()
-      ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
-      : '';
-
-    const videoGenOpts = matchedVideoModel ? generationOptions(matchedVideoModel, turnaroundRef.length > 0) : undefined;
-    const ratioField = videoGenOpts?.fields.find((f) => f.key === 'ratio');
-    const durationField = videoGenOpts?.fields.find((f) => f.key === 'duration');
-    const defaultModelDuration =
-      typeof durationField?.default === 'number' && Number.isFinite(durationField.default) && durationField.default > 0
-        ? Math.round(durationField.default)
-        : 5;
-
-    const omitVideoRatio =
-      (turnaroundRef.length > 0 && turnaroundRefRole === 'first_frame') ||
-      (matchedVideoModel ? usesInputImageRatio(matchedVideoModel, turnaroundRef, {}) : false);
-    const pickTextToVideoRatio = (): string | undefined => {
-      if (omitVideoRatio) return undefined;
-      if (!matchedVideoModel) return cfg.aspectRatio;
-      if (!ratioField) return undefined;
-      const choices = (ratioField.choices ?? []).map((c) => String(c.value));
-      if (choices.length === 0) return cfg.aspectRatio;
-      if (choices.includes(cfg.aspectRatio)) return cfg.aspectRatio;
-      if (typeof ratioField.default === 'string' && choices.includes(ratioField.default)) {
-        return ratioField.default;
-      }
-      return undefined;
-    };
-    const resolvedRatio = pickTextToVideoRatio();
+    const { matchedVideoModel, resolvedVideoModelId, turnaroundRef, resolvedRatio, enableAudioToggle } =
+      resolveDramaAdVideoTarget({
+        liveModels,
+        preferredModelId: cfg.videoModel,
+        fallbackModelIds: preset.fallbackModelIds,
+        aspectRatio: cfg.aspectRatio,
+        turnaroundAssetId: state.turnaround.assetId,
+        turnaroundVersionId: state.turnaround.versionId,
+      });
+    const currentPlan = state.plan;
+    const turnaroundFeedback = state.turnaround.feedback;
+    const scriptLang = detectDramaScriptLanguage(
+      [run.input.script ?? '', currentPlan.continuityNote ?? '', run.title].join('\n'),
+    );
 
     const updatedShots: WorkflowAppShotState[] = [];
     let traces = state.traces;
@@ -490,14 +467,33 @@ export async function advanceDramaAdRun(
         if (!stillOwned) {
           return;
         }
-        effectiveDurationSec = defaultModelDuration;
-        const videoParams: Record<string, unknown> = resolvedRatio ? { ratio: resolvedRatio } : {};
+        const naturalDur = estimateNaturalShotDurationSec(
+          { lines: shot.lines, dialogue: shot.dialogue, requestedDurationSec: shot.durationSec },
+          scriptLang,
+        );
+        const { paramDuration, effectiveSec } = snapVideoDurationToModel(
+          naturalDur,
+          matchedVideoModel,
+          turnaroundRef.length > 0,
+        );
+        effectiveDurationSec = effectiveSec;
+        const compiledPrompt = compileDramaAdVideoPrompt({
+          plan: currentPlan,
+          shot,
+          script: run.input.script,
+          feedback: turnaroundFeedback,
+        });
+        const videoParams: Record<string, unknown> = {
+          ...(resolvedRatio ? { ratio: resolvedRatio } : {}),
+          ...(paramDuration !== undefined ? { duration: paramDuration } : {}),
+          ...(enableAudioToggle ? { generate_audio: true } : {}),
+        };
         result = parseMediaJobPayload(
           await ctx.mediaJobs.submitGeneration(actor, {
             modality: 'video',
             mode: 'text-to-video',
             model: resolvedVideoModelId,
-            prompt: `${shot.visualPrompt}${feedbackNote}`,
+            prompt: compiledPrompt,
             requestId,
             name: `${run.title} - ${shot.label} v${shotVersion}`,
             parameters: videoParams,

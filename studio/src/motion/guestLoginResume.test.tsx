@@ -267,6 +267,60 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(readAuthPendingDraft()).toBeNull();
 });
 
+it.each(['email mismatch', 'blocked provider'])('handles a pending favorite on a signed-in return after %s', async reason => {
+  const popup = await import('../utils/hostedPopup');
+  const api = vi.spyOn(popup, 'hostedPopupApi', 'get').mockReturnValue('https://accounts.example.test');
+  const { EmbeddedLoginModal } = await import('./EmbeddedLoginModal');
+  history.replaceState(null, '', '/agent');
+  setCloudAuthHint('guest');
+  vi.stubGlobal('turnstile', {
+    render: (_: unknown, options: { callback(value: string): void }) => { options.callback('fixture'); return 'widget'; },
+    remove: vi.fn(),
+  });
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith('/providers')) return Response.json({ providers: ['email', 'github'], turnstile: { enabled: true, siteKey: 'test' } });
+    if (url.includes('/email-flow/start')) return Response.json({ kind: 'password' });
+    if (url.includes('/sign-in/email')) return Response.json({});
+    if (url.endsWith('/account/resolve')) return Response.json({ current: { appUserId: 'user-1', sessionId: 'other', email: 'qa@example.com' } });
+    throw new Error('Unexpected request');
+  }));
+  const callback = vi.fn();
+  const modal = document.body.appendChild(document.createElement('div'));
+  const dialog = createRoot(modal);
+  try {
+    await act(async () => dialog.render(<EmbeddedLoginModal open mode="guest" hookId="community_signin" onClose={() => {}}
+      pendingRedirectDraft={{ action: 'game_favorite', gameId: 'fixture-game', favoriteValue: true, gameSource: 'community' }}
+      onAuthSuccess={callback} />));
+    if (reason === 'blocked provider') {
+      await act(async () => modal.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!.click());
+    } else {
+      for (const type of ['email', 'password']) {
+        await act(async () => {
+          const field = modal.querySelector<HTMLInputElement>('input[type=' + type + ']')!;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, type === 'email' ? 'first@example.test' : 'fixture');
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => modal.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+      }
+    }
+    await settle(() => assign.mock.calls.length > 0);
+    expect(assign).toHaveBeenCalledOnce();
+    expect(callback).not.toHaveBeenCalled();
+  } finally {
+    act(() => dialog.unmount());
+    modal.remove();
+    api.mockRestore();
+  }
+  const armed = Boolean(readAuthPendingDraft()?.autoResume);
+  setCloudAuthHint('authenticated');
+  const { calls } = stubSignedInApi();
+  await mountApp();
+  await settle();
+  const writes = calls.filter(call => call.method === 'POST' && call.path.endsWith('/games/fixture-game/favorite'));
+  expect([armed, writes.length]).toEqual(reason === 'blocked provider' ? [true, 1] : [false, 0]);
+});
+
 it('restores a legacy Home auto-resume draft without sending or navigating', async () => {
   // Exercise the standard Home brief outside the year-end models-first layout.
   vi.useFakeTimers({ toFake: ['Date'] });
