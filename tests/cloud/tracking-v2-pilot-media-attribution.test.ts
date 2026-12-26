@@ -459,6 +459,57 @@ test('OPEND-8434: paid_media_approval_* and paid_media_forbidden are hard-isolat
   assert.equal(declined.outcome, 'cancelled');
   assert.equal(declined.upstreamErrorCode, undefined);
 
+  // Harness / runtime plain-text tool abort (e.g. user stop or guard turn cancellation) must map to cancelled,
+  // never product/unknown_error/upstream.
+  const [harnessAborted] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-harness-abort',
+    callId: 'call-abort-1',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-abort-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: '<harness>[error] Tool opendesign_capability_run was aborted</harness>',
+    ok: false,
+    durationMs: 185,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(harnessAborted);
+  assert.equal(harnessAborted.outcome, 'cancelled');
+  assert.equal(harnessAborted.failureCode, undefined);
+  assert.equal(harnessAborted.failureStage, undefined);
+  assert.equal(harnessAborted.failureCategory, undefined);
+
+  const [legacyToolAborted] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-harness-abort-legacy',
+    callId: 'call-abort-2',
+    tool: 'generate_media',
+    args: { model: 'opendesign:gpt-image-2.6-flare', modality: 'image' },
+    output: 'Tool generate_media was aborted',
+    ok: false,
+    durationMs: 92,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(legacyToolAborted);
+  assert.equal(legacyToolAborted.outcome, 'cancelled');
+  assert.equal(legacyToolAborted.failureCode, undefined);
+
+  // Timeout-triggered AbortError must remain upstream_timeout, not cancelled.
+  const [timeoutAbort] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-timeout-abort',
+    callId: 'call-abort-timeout',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-abort-timeout', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: 'AbortError: The operation timed out after 30000ms',
+    ok: false,
+    durationMs: 30_000,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(timeoutAbort);
+  assert.equal(timeoutAbort.outcome, 'failure');
+  assert.equal(timeoutAbort.failureStage, 'upstream');
+  assert.equal(timeoutAbort.failureCode, 'upstream_timeout');
+
   const [unavailable] = extractPilotMediaGenerationEvents({
     chatId: 'chat-approval-unavail',
     callId: 'call-unavail-1',

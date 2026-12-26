@@ -15,6 +15,16 @@ import {
 } from './approval-errors.ts';
 
 const AMR_MEDIA_ERROR_RE = /\[media_error:([a-z0-9_]+)\]/i;
+const HARNESS_TOOL_ABORT_RE =
+  /<harness>[\s\S]*?\b(?:was\s+)?(?:abort(?:ed)?|cancell?ed)\b|\btool\s+[\w.:-]+\s+was\s+(?:aborted|cancell?ed)\b|\b(?:the\s+operation|request|execution|tool\s+call)\s+was\s+(?:aborted|cancell?ed)\b/i;
+const GENERIC_ABORT_TOKEN_RE = /\b(?:abort_?error|err_aborted)\b/i;
+
+function isPlainTextToolAbort(rawErrorText: string, lower: string): boolean {
+  if (!rawErrorText) return false;
+  // Never misclassify AbortSignal timeouts as user/harness cancellation.
+  if (lower.includes('timed out') || lower.includes('timeout')) return false;
+  return HARNESS_TOOL_ABORT_RE.test(rawErrorText) || GENERIC_ABORT_TOKEN_RE.test(rawErrorText);
+}
 
 const PILOT_INTERNAL_ERROR_CODES = new Set([
   'capability_run_failed',
@@ -94,7 +104,8 @@ export function classifyPilotMediaFailure(
     explicitCategory === 'canceled' ||
     explicitCode === 'aborted' ||
     explicitCode === 'cancelled' ||
-    explicitCode === 'canceled'
+    explicitCode === 'canceled' ||
+    isPlainTextToolAbort(rawErrorText, lower)
   ) {
     return { outcome: 'cancelled' };
   }
