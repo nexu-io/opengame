@@ -531,8 +531,8 @@ function buildGenerationFinishedEvent(
     ? Math.min(86_400_000, Math.max(0, Math.round(params.durationMs)))
     : 0;
   const upstreamErrorCode =
-    params.outcomeInfo.outcome !== 'success'
-      ? extractPilotUpstreamErrorCode(params.record)
+    params.outcomeInfo.outcome === 'failure'
+      ? extractPilotUpstreamErrorCode(params.record, undefined, params.rawErrorText)
       : undefined;
 
   return {
@@ -558,6 +558,24 @@ function buildGenerationFinishedEvent(
     ...(safeTurnId ? { turnId: safeTurnId } : {}),
     traceId: input.traceId ?? safeTurnId ?? generationId,
   };
+}
+
+function extractPilotErrorText(
+  record: Record<string, unknown> | null,
+  rawOutput?: unknown,
+  summary?: string,
+): string {
+  const nestedError = asRecord(record?.error);
+  const fromRecord =
+    readString(record, 'error')
+    ?? readString(nestedError, 'message')
+    ?? readString(record, 'message');
+  if (fromRecord) return fromRecord;
+  if (typeof rawOutput === 'string') {
+    const trimmed = rawOutput.trim();
+    if (trimmed && !trimmed.startsWith('{')) return trimmed;
+  }
+  return summary ?? '';
 }
 
 function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null {
@@ -591,10 +609,7 @@ export function extractPilotMediaGenerationEvents(
   const outputObj = parseJsonRecordIfText(input.output);
 
   if (input.tool === 'generate_media') {
-    const rawErrorText =
-      typeof input.output === 'string'
-        ? input.output
-        : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
+    const rawErrorText = extractPilotErrorText(outputObj, input.output, input.summary);
     const outcomeInfo = input.ok
       ? { outcome: 'success' as const }
       : classifyPilotMediaFailure(outputObj, rawErrorText);
@@ -647,7 +662,7 @@ export function extractPilotMediaGenerationEvents(
     const attemptKey = `${generationKey}:${attemptNo}`;
     if (seenKeys.has(attemptKey)) continue;
 
-    const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
+    const rawErrorText = extractPilotErrorText(job);
     const outcomeInfo =
       terminalState === 'completed'
         ? { outcome: 'success' as const }
@@ -676,10 +691,7 @@ export function extractPilotMediaGenerationEvents(
 
   // Immediate failure on `opendesign_capability_run` before a job object is returned.
   if (events.length === 0 && input.tool === 'opendesign_capability_run' && !input.ok) {
-    const rawErrorText =
-      typeof input.output === 'string'
-        ? input.output
-        : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
+    const rawErrorText = extractPilotErrorText(outputObj, input.output, input.summary);
     const rawJobId =
       readString(outputObj, 'jobId') ??
       readString(outputObj, 'id') ??
