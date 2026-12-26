@@ -119,7 +119,12 @@ export function HtmlCommunityPage({
     if (detailId) return;
     const prevTitle = document.title;
     const localeCopy = getHtmlCommunityLocaleCopy(locale);
-    document.title = localeCopy.hubTitle;
+    const nextTitle = topic
+      ? `#${topic} ${localeCopy.seo.tagTitle} | OpenDesign Explore`
+      : category !== 'all'
+        ? `${localeCopy.categoryLabel(category)} — Interactive HTML Demos | OpenDesign Explore`
+        : localeCopy.hubTitle;
+    document.title = nextTitle;
     const descEl = document.querySelector('meta[name="description"]');
     const prevDesc = descEl?.getAttribute('content') ?? null;
     if (descEl) descEl.setAttribute('content', localeCopy.hubDescription);
@@ -127,7 +132,7 @@ export function HtmlCommunityPage({
       document.title = prevTitle;
       if (descEl && prevDesc !== null) descEl.setAttribute('content', prevDesc);
     };
-  }, [detailId, locale]);
+  }, [detailId, locale, category, topic]);
 
   useEffect(() => {
     if (initialTopic !== undefined) setTopic(initialTopic ?? '');

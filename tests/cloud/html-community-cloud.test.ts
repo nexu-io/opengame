@@ -403,7 +403,9 @@ test('Cloud MCP tools read HTML publications and refuse publishing and moderatio
 
 test('SEO resolves legacy /html 301 to /html-explore, prevents Soft-404, and emits non-duplicate sitemap locales', async () => {
   assert.equal(resolveHtmlCommunityLegacyRedirect('/html', '?sort=trending'), '/html-explore?sort=trending');
-  assert.equal(resolveHtmlCommunityLegacyRedirect('/zh-CN/html/my-app'), '/zh-CN/html-explore/my-app');
+  assert.equal(resolveHtmlCommunityLegacyRedirect('/zh-CN/html/my-app'), '/zh/html-explore/my-app');
+  assert.equal(resolveHtmlCommunityLegacyRedirect('/html/tag/webgl', '?x=1'), '/html-explore/tag/webgl?x=1');
+  assert.equal(resolveHtmlCommunityLegacyRedirect('/zh/html/tag/webgl'), '/zh/html-explore/tag/webgl');
   assert.equal(resolveHtmlCommunityLegacyRedirect('/html-explore/my-app'), null);
 
   const shell = '<!doctype html><html lang="en"><head><!-- openmotion:metadata --><title>Old</title><!-- /openmotion:metadata --></head><body><div id="root"><div class="motion-loading" data-full-page role="status"><span class="motion-loading-mark"></span></div></div><script></script></body></html>';
@@ -422,11 +424,11 @@ test('SEO resolves legacy /html 301 to /html-explore, prevents Soft-404, and emi
     const items = await h.service.listPublicSeoItems();
     const xml = renderHtmlCommunitySitemapXml('https://open-design.ai', items);
     assert.match(xml, /https:\/\/open-design\.ai\/html-explore<\/loc>/);
-    assert.match(xml, /https:\/\/open-design\.ai\/zh-CN\/html-explore<\/loc>/);
-    // An English-only item without ja translation must NOT emit /ja/html-explore/<id>
+    assert.match(xml, /https:\/\/open-design\.ai\/zh\/html-explore<\/loc>/);
+    // An English-only item without ja translation must NOT emit /ja/html-explore/<slug>
     const enOnly = items.find((i) => !i.i18n?.ja);
     if (enOnly) {
-      assert.ok(!xml.includes(`/ja/html-explore/${enOnly.id}`), 'Should not emit untranslated locale URL in sitemap');
+      assert.ok(!xml.includes(`/ja/html-explore/${enOnly.slug}`), 'Should not emit untranslated locale URL in sitemap');
     }
   } finally {
     await h.cleanup();
