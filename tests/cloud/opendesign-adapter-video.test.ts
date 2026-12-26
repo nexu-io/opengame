@@ -12,6 +12,59 @@ const testCtx: GatewayCallContext = {
   externalUserId: 'ext-user-test',
 };
 
+const videoJob = {
+  jobId: 'job-video-receipt', modality: 'video', mode: 'text-to-video',
+  modelId: 'magi-2', prompt: 'An open door', parameters: {}, inputs: [],
+} as const;
+
+test('a pending AMR video receipt is polled to completion without another submission', async () => {
+  const calls: string[] = [];
+  const replies = [
+    { status: 'request_state_unknown' },
+    { status: 'unconfirmed', phase: 'needs_reconciliation' },
+    { status: 'succeeded' },
+    { status: 'failed', phase: 'needs_reconciliation', error: 'request_state_unknown' },
+  ];
+  const adapter = new OpenDesignModelGateway({
+    apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test',
+    fetcher: async (url, init) => {
+      calls.push(`${init?.method} ${new URL(String(url)).pathname}`);
+      if (init?.method === 'POST') {
+        assert.equal(new Headers(init.headers).get('Idempotency-Key'), videoJob.jobId);
+        return Response.json({ error: 'request_state_unknown', task_id: 'v_42' }, { status: 409 });
+      }
+      return Response.json(replies.shift());
+    },
+  });
+  const receipt = await adapter.submitTask(testCtx, videoJob);
+  assert.equal(receipt.remoteTaskId, 'v_42');
+  for (const status of ['pending', 'pending', 'succeeded', 'failed']) {
+    const poll = await adapter.pollTask(testCtx, { ...receipt, modality: 'video' });
+    assert.equal(poll.status, status);
+  }
+  assert.deepEqual(calls, ['POST /api/v1/media/videos/tasks', ...Array(4).fill('GET /api/v1/media/videos/tasks/v_42')]);
+});
+
+test('other conflicts and unknown submissions without a valid video receipt remain errors', async () => {
+  for (const [status, body] of [
+    [409, { error: 'request_state_unknown' }],
+    [409, { error: 'request_state_unknown', task_id: '../other' }],
+    [409, { error: 'idempotency_conflict', task_id: 'v_42' }],
+    [400, { error: 'request_state_unknown', task_id: 'v_42' }],
+  ] as const) {
+    let submits = 0;
+    const adapter = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test',
+      fetcher: async () => {
+        submits++;
+        return Response.json(body, { status });
+      },
+    });
+    await assert.rejects(adapter.submitTask(testCtx, videoJob), { status });
+    assert.equal(submits, 1);
+  }
+});
+
 test('OPEND-8393: OpenDesignModelGateway forwards explicit default video parameters and preserves reference-video auto duration (-1)', async () => {
   const bodies: Record<string, unknown>[] = [];
   const adapter = new OpenDesignModelGateway({

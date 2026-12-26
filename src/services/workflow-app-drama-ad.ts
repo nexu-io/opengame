@@ -884,7 +884,7 @@ export async function advanceDramaAdRun(
       runId: run.runId,
       clips,
       srt: state.plan.srt,
-      finish: { shots: existingShots, keywords: state.plan.lockedKeywords },
+      finish: { shots: existingShots, keywords: state.plan.lockedKeywords, aspectRatio: cfg.aspectRatio },
     });
   } finally {
     clearInterval(renewTimer);

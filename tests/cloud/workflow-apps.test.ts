@@ -760,6 +760,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
       stitcher: {
         async stitchDramaAd({ workspaceId, runId, clips, finish }) {
           assert.deepEqual(finish?.shots.map(s => s.index), clips.map(c => c.index));
+          assert.equal(finish?.aspectRatio, '9:16');
           const cleanStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/clean.mp4`;
           const finalStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/final.mp4`;
           const cleanBuf = Buffer.concat(clips.map((c) => c.buffer));

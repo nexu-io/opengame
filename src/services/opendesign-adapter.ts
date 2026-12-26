@@ -304,8 +304,18 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     if (!response.ok) {
+      const body = parseErrorBody(rawText);
+      // AMR can issue a video task ID before the provider confirms acceptance.
+      // Keep the receipt so the worker polls that ID without another paid POST.
+      if (response.status === 409 && init.method === 'POST' &&
+          url === `${this.apiUrl}/api/v1/media/videos/tasks` &&
+          new Headers(init.headers).get('Idempotency-Key')?.trim() &&
+          readErrorDetails(body).rawCode === 'request_state_unknown' &&
+          typeof body.task_id === 'string' && VALID_REMOTE_ID_REGEX.test(body.task_id)) {
+        return { body: { task_id: body.task_id }, headers: response.headers };
+      }
       const retryAfterHeader = typeof response.headers?.get === 'function' ? response.headers.get('retry-after') : null;
-      throw httpGatewayError(response.status, parseErrorBody(rawText), parseGatewayRetryAfterMs(retryAfterHeader));
+      throw httpGatewayError(response.status, body, parseGatewayRetryAfterMs(retryAfterHeader));
     }
 
     if (!rawText.trim()) return { body: {}, headers: response.headers };
@@ -888,6 +898,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       };
     }
 
+    if (input.modality === 'video' && (status === 'request_state_unknown' || result.phase === 'needs_reconciliation')) {
+      return { remoteTaskId: input.remoteTaskId, status: 'pending' };
+    }
     throw new GatewayError('provider_error', `Unknown OpenDesign task status: ${status || '<empty>'}`);
   }
 

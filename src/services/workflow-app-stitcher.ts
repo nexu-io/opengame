@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { finishDramaVideo, prepareDramaFinish, type DramaFinishingPlan } from './workflow-app-drama-finish.ts';
+import { dramaFrameFilter, finishDramaVideo, prepareDramaFinish, resolveDramaCanvas, type DramaFinishingPlan } from './workflow-app-drama-finish.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Logger } from '../infra/logger.ts';
 import { buildRenderSubprocessEnv } from '../workers/render-env.ts';
@@ -105,9 +105,9 @@ export function buildFfmpegNormalizeConcatArgs(
   clipPaths: readonly string[],
   probed: readonly ProbedClipMeta[],
   cleanPath: string,
+  aspectRatio?: string,
 ): string[] {
-  const targetW = probed[0]?.width ?? 720;
-  const targetH = probed[0]?.height ?? 1280;
+  const canvas = resolveDramaCanvas(probed, aspectRatio);
   const anyAudio = probed.some((m) => m.hasAudio);
   const ffmpegArgs: string[] = ['-y'];
   for (const clipPath of clipPaths) {
@@ -119,7 +119,7 @@ export function buildFfmpegNormalizeConcatArgs(
   for (let i = 0; i < clipPaths.length; i += 1) {
     const meta = probed[i];
     filterParts.push(
-      `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=24,format=yuv420p[v${i}]`,
+      `[${i}:v]${dramaFrameFilter(i, meta, canvas)},fps=24,format=yuv420p[v${i}]`,
     );
     if (anyAudio) {
       if (meta.hasAudio) {
@@ -431,7 +431,9 @@ export function createFfmpegWorkflowAppStitcher(
         }
 
         const assemblyPath = timeline ? path.join(tempDir, 'rough.mp4') : cleanPath;
-        if (clipPaths.length === 1) {
+        const canvas = resolveDramaCanvas(probed, timeline?.aspectRatio);
+        const matchesCanvas = probed[0].width === canvas.width && probed[0].height === canvas.height;
+        if (clipPaths.length === 1 && matchesCanvas) {
           await execFileAsync(ffmpegBin, buildFfmpegSingleClipArgs(clipPaths[0], assemblyPath), {
             timeout: 120_000,
             maxBuffer: 16 * 1024 * 1024,
@@ -441,7 +443,7 @@ export function createFfmpegWorkflowAppStitcher(
           const expectedTotalSec = probed.reduce((sum, m) => sum + m.durationSec, 0);
           let streamCopied = false;
 
-          if (canStreamCopyConcat(probed)) {
+          if (matchesCanvas && canStreamCopyConcat(probed)) {
             const concatPath = path.join(tempDir, 'concat.txt');
             const concatLines = clipPaths.map((clipPath) => `file '${clipPath.replace(/'/g, "'\\''")}'`);
             await writeFile(concatPath, `${concatLines.join('\n')}\n`, 'utf8');
@@ -470,7 +472,7 @@ export function createFfmpegWorkflowAppStitcher(
           }
 
           if (!streamCopied) {
-            await execFileAsync(ffmpegBin, buildFfmpegNormalizeConcatArgs(clipPaths, probed, assemblyPath), {
+            await execFileAsync(ffmpegBin, buildFfmpegNormalizeConcatArgs(clipPaths, probed, assemblyPath, timeline?.aspectRatio), {
               timeout: 180_000,
               maxBuffer: 16 * 1024 * 1024,
               env: subprocessEnv,
@@ -489,7 +491,7 @@ export function createFfmpegWorkflowAppStitcher(
           });
           for (const output of [cleanPath, finalPath]) {
             const result = await probeVideoClip(output, subprocessEnv);
-            if (!result?.hasAudio || result.width !== probed[0].width || result.height !== probed[0].height ||
+            if (!result?.hasAudio || result.width !== canvas.width || result.height !== canvas.height ||
                 Math.abs(result.durationSec - timeline.duration) > 0.09) {
               throw new Error('Drama finishing failed: check output sound, dimensions and duration.');
             }

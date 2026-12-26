@@ -11,6 +11,7 @@ const run = promisify(execFile);
 const finishScript = fileURLToPath(new URL('./workflow-app-drama-finish.py', import.meta.url));
 
 export interface DramaFinishingPlan {
+  readonly aspectRatio?: string;
   readonly shots: readonly Pick<WorkflowAppShotState, 'index' | 'durationSec' | 'lines' | 'dialogue'>[];
   readonly keywords?: readonly string[];
 }
@@ -50,7 +51,37 @@ export function prepareDramaFinish(plan: DramaFinishingPlan, indices: readonly n
     offset += duration;
     return { duration, lines };
   });
-  return { scenes, cues, keywords, music: true, duration: offset };
+  return { scenes, cues, keywords, music: true, duration: offset, aspectRatio: plan.aspectRatio };
+}
+
+type Dimensions = Pick<ProbedClipMeta, 'width' | 'height'>;
+
+export function resolveDramaCanvas(clips: readonly Dimensions[], aspectRatio?: string) {
+  const first = clips[0] ?? { width: 720, height: 1280 };
+  if (aspectRatio !== '9:16') return { width: first.width, height: first.height, portrait: false };
+  // The provider can return a landscape clip even for a portrait request.
+  // Preserve the first portrait's native width, including when it arrives later.
+  const width = clips.find(clip => clip.height > clip.width)?.width ?? Math.min(first.width, first.height);
+  return { width, height: 2 * Math.round(width * 8 / 9), portrait: true };
+}
+
+export function dramaFrameFilter(index: number, source: Dimensions, canvas: ReturnType<typeof resolveDramaCanvas>) {
+  const { width, height, portrait } = canvas;
+  if (!portrait || source.width < source.height) {
+    return `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
+  }
+  // Only crop the defocused background. Keep the foreground's complete
+  // horizontal frame, including objects held at its extreme edges.
+  const w = 2 * Math.max(1, Math.round(width / 8));
+  const h = 2 * Math.max(1, Math.round(height / 8));
+  return [
+    `split=2[back${index}][front${index}]`,
+    `[back${index}]scale=-2:${h},crop=${w}:${h},gblur=sigma=${Math.max(2, Math.round(w / 16))},` +
+      `eq=brightness=-0.18:contrast=0.68:saturation=0.75,scale=${width}:${height},setsar=1[blur${index}]`,
+    `[front${index}]scale=${width}:-2,setsar=1[fit${index}]`,
+    `[blur${index}][fit${index}]overlay=x=0:y=(H-h)/2:shortest=1`,
+  ].join(';');
 }
 
 export async function finishDramaVideo(input: {
@@ -64,7 +95,9 @@ export async function finishDramaVideo(input: {
   ffmpeg: string;
 }) {
   const { dir, env, clips, metadata, timeline, font, fontsDir, ffmpeg } = input;
-  const { width, height, frameRate } = metadata[0];
+  const canvas = resolveDramaCanvas(metadata, timeline.aspectRatio);
+  const { width, height } = canvas;
+  const { frameRate } = metadata[0];
   const fps = frameRate && frameRate >= 12 && frameRate <= 60 ? Math.round(frameRate) : 24;
   const common = ['-nostdin', '-y', '-loglevel', 'error'];
   const localInput = ['-protocol_whitelist', 'file', '-threads', '2', '-i'];
@@ -87,9 +120,7 @@ export async function finishDramaVideo(input: {
     }
     args.push(...localInput, clip);
     filters.push(
-      '[' + i + ':v]setpts=PTS-STARTPTS,fps=' + fps +
-      ',scale=' + width + ':' + height + ':force_original_aspect_ratio=decrease,pad=' +
-      width + ':' + height + ':(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,' +
+      `[${i}:v]setpts=PTS-STARTPTS,fps=${fps},${dramaFrameFilter(i, metadata[i], canvas)},format=yuv420p,` +
       'tpad=stop_mode=clone:stop_duration=1,trim=end_frame=' + frames + '[v' + i + ']',
     );
     labels.push('[v' + i + ']');
