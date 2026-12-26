@@ -307,6 +307,8 @@ export class AmrIdentityClient {
     signal.throwIfAborted();
     if (response.status >= 500 || response.status === 429 ||
         (options.strictGame && response.status !== 200 && response.status !== 404)) {
+      // The upstream may never finish sending an error body. Do not wait for cancellation.
+      void response.body?.cancel().catch(() => {});
       throw this.unavailable(
         'upstream_http',
         `OpenDesign account identity lookup failed with HTTP ${response.status}.`,

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inspect } from 'node:util';
 import { AmrIdentityClient } from '../../src/auth/amr-identity.ts';
+import { InMemoryAuthCache } from '../../src/auth/key-value-cache.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createAmrIdentityFetch, createCloudNodeLens } from '../../src/infra/node-lens.ts';
@@ -124,14 +125,13 @@ for (const scenario of ['success', 'timeout', 'transport', 'http', 'malformed', 
 test('identity cache failures never expose command arguments', async () => {
   for (const operation of ['get', 'set', 'del']) {
     const fail = () => { throw Object.assign(new Error(body), { command: { args: sensitive } }); };
+    const cache = new InMemoryAuthCache();
+    cache.get = async () => operation === 'get' ? fail() : null;
+    cache.set = async () => fail();
+    cache.del = async () => fail();
     const client = new AmrIdentityClient({
-      apiUrl: 'https://example.test', internalToken,
-      fetcher: async () => Response.json(identity),
-      cache: {
-        get: async () => operation === 'get' ? fail() : operation === 'del' ? body : null,
-        set: async () => fail(),
-        del: async () => fail(),
-      },
+      apiUrl: 'https://example.test', internalToken, cache,
+      fetcher: async () => Response.json(operation === 'del' ? { active: false } : identity),
     });
     await assert.rejects(client.lookupIdentity(authUserId), (error: unknown) => {
       assert.ok(error instanceof Error);

@@ -1,8 +1,22 @@
+import { randomUUID } from 'node:crypto';
+
+interface Revision {
+  generation: string;
+  sequence: number;
+}
+
+export interface IdentityCache {
+  beginIdentityLookup(key: string, deadlineMs: number, bypass: boolean): Promise<{ value: string | null; revision: Revision }>;
+  set(key: string, value: string, ttlSec: number, deadlineMs: number, revision: Revision): Promise<void>;
+  del(key: string, deadlineMs: number, revision: Revision): Promise<void>;
+}
+
 export interface AuthKeyValueCache {
+  beginIdentityLookup?: IdentityCache['beginIdentityLookup'];
   get(key: string): Promise<string | null>;
   /** Deadline-aware mutations must check the absolute Unix time at execution, including after reconnects. */
-  set(key: string, value: string, ttlSec: number, deadlineMs?: number): Promise<void>;
-  del(key: string, deadlineMs?: number): Promise<void>;
+  set(key: string, value: string, ttlSec: number, deadlineMs?: number, revision?: Revision): Promise<void>;
+  del(key: string, deadlineMs?: number, revision?: Revision): Promise<void>;
   /** Delete the whole set atomically only if every live key has the expected value. */
   consumeMatching?(keys: string[], expected: string): Promise<boolean>;
   /** Atomically read and delete a key (e.g. Redis GETDEL) for single-use tokens. */
@@ -11,6 +25,33 @@ export interface AuthKeyValueCache {
 
 export class InMemoryAuthCache implements AuthKeyValueCache {
   private readonly store = new Map<string, { value: string; expiresAt: number }>();
+
+  private readonly revisions = new Map<string, { generation: string; issued: number; applied: number; expiresAt: number }>();
+
+  async beginIdentityLookup(key: string, deadlineMs: number, bypass: boolean) {
+    const state = this.revisions.get(key) ?? { generation: randomUUID(), issued: 0, applied: 0, expiresAt: deadlineMs };
+    if (state.issued === 0) {
+      this.revisions.set(key, state);
+      const expire = () => {
+        const remaining = state.expiresAt - Date.now();
+        if (remaining > 0) setTimeout(expire, remaining).unref();
+        else this.revisions.delete(key);
+      };
+      setTimeout(expire, deadlineMs - Date.now()).unref();
+    }
+    state.expiresAt = Math.max(state.expiresAt, deadlineMs);
+    const revision = { generation: state.generation, sequence: ++state.issued };
+    return { revision, value: bypass ? null : await this.get(key) };
+  }
+
+  private canApply(key: string, deadlineMs?: number, revision?: Revision) {
+    if (deadlineMs !== undefined && Date.now() >= deadlineMs) return false;
+    if (!revision) return true;
+    const state = this.revisions.get(key);
+    if (!state || state.generation !== revision.generation || revision.sequence <= state.applied) return false;
+    state.applied = revision.sequence;
+    return true;
+  }
 
   async get(key: string): Promise<string | null> {
     const entry = this.store.get(key);
@@ -22,13 +63,13 @@ export class InMemoryAuthCache implements AuthKeyValueCache {
     return entry.value;
   }
 
-  async set(key: string, value: string, ttlSec: number, deadlineMs?: number): Promise<void> {
-    if (deadlineMs !== undefined && Date.now() >= deadlineMs) return;
+  async set(key: string, value: string, ttlSec: number, deadlineMs?: number, revision?: Revision): Promise<void> {
+    if (!this.canApply(key, deadlineMs, revision)) return;
     this.store.set(key, { value, expiresAt: Date.now() + Math.max(1, ttlSec) * 1000 });
   }
 
-  async del(key: string, deadlineMs?: number): Promise<void> {
-    if (deadlineMs !== undefined && Date.now() >= deadlineMs) return;
+  async del(key: string, deadlineMs?: number, revision?: Revision): Promise<void> {
+    if (!this.canApply(key, deadlineMs, revision)) return;
     this.store.delete(key);
   }
 
@@ -53,13 +94,39 @@ export class InMemoryAuthCache implements AuthKeyValueCache {
   }
 }
 
+// Keep the ordering state separate from the value, through the longest outstanding deadline.
+// A fresh generation also fences outstanding commands if Redis evicts and recreates the hash.
+const BEGIN_IDENTITY_LOOKUP = `
+local sequence = redis.call('HINCRBY', KEYS[2], 'issued', 1)
+if sequence == 1 then redis.call('HSET', KEYS[2], 'generation', ARGV[1]) end
+local deadline = tonumber(ARGV[2])
+if deadline > tonumber(redis.call('HGET', KEYS[2], 'deadline') or 0) then
+  redis.call('HSET', KEYS[2], 'deadline', deadline)
+  redis.call('PEXPIREAT', KEYS[2], deadline)
+end
+local value = false
+if ARGV[3] == 'read' then value = redis.call('GET', KEYS[1]) end
+return {redis.call('HGET', KEYS[2], 'generation'), sequence, value}
+`;
+
+function revisionKey(key: string) {
+  return `om:amr:revision:${key}`;
+}
+
 // A queued command can outlive its caller. Check the deadline atomically with the mutation.
 const MUTATE_BEFORE_DEADLINE = `
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 if now >= tonumber(ARGV[1]) then return 0 end
-if #ARGV == 1 then return redis.call('DEL', KEYS[1]) end
-return redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+local valueIndex = 2
+if #KEYS == 2 then
+  if redis.call('HGET', KEYS[2], 'generation') ~= ARGV[2] then return 0 end
+  if tonumber(redis.call('HGET', KEYS[2], 'applied') or 0) >= tonumber(ARGV[3]) then return 0 end
+  redis.call('HSET', KEYS[2], 'applied', ARGV[3])
+  valueIndex = 4
+end
+if not ARGV[valueIndex] then return redis.call('DEL', KEYS[1]) end
+return redis.call('SET', KEYS[1], ARGV[valueIndex], 'EX', ARGV[valueIndex + 1])
 `;
 
 export function createRedisAuthCache(redis: {
@@ -70,22 +137,37 @@ export function createRedisAuthCache(redis: {
   eval?(script: string, numkeys: number, ...args: string[]): Promise<unknown>;
 }): AuthKeyValueCache {
   const evaluate = redis.eval?.bind(redis);
-  async function mutateBeforeDeadline(key: string, deadlineMs: number, ...args: string[]) {
+  async function mutateBeforeDeadline(key: string, deadlineMs: number, revision: Revision | undefined, ...args: string[]) {
     if (!redis.eval) throw new Error('Deadline-aware cache mutations require Redis scripting.');
-    await redis.eval(MUTATE_BEFORE_DEADLINE, 1, key, String(deadlineMs), ...args);
+    if (revision) {
+      await redis.eval(MUTATE_BEFORE_DEADLINE, 2, key, revisionKey(key), String(deadlineMs),
+        revision.generation, String(revision.sequence), ...args);
+    } else {
+      await redis.eval(MUTATE_BEFORE_DEADLINE, 1, key, String(deadlineMs), ...args);
+    }
   }
   return {
+    async beginIdentityLookup(key, deadlineMs, bypass) {
+      if (!evaluate) throw new Error('Identity caching requires Redis scripting.');
+      const result = await evaluate(BEGIN_IDENTITY_LOOKUP, 2, key, revisionKey(key), randomUUID(),
+        String(deadlineMs), bypass ? 'bypass' : 'read');
+      if (!Array.isArray(result) || typeof result[0] !== 'string' || !Number.isSafeInteger(result[1])) {
+        throw new Error('Missing identity cache revision.');
+      }
+      const [generation, sequence, value] = result;
+      return { revision: { generation, sequence }, value };
+    },
     async get(key: string) {
       return redis.get(key);
     },
-    async set(key: string, value: string, ttlSec: number, deadlineMs?: number) {
+    async set(key: string, value: string, ttlSec: number, deadlineMs?: number, revision?: Revision) {
       const ttl = Math.max(1, Math.floor(ttlSec));
       if (deadlineMs === undefined) await redis.set(key, value, 'EX', ttl);
-      else await mutateBeforeDeadline(key, deadlineMs, value, String(ttl));
+      else await mutateBeforeDeadline(key, deadlineMs, revision, value, String(ttl));
     },
-    async del(key: string, deadlineMs?: number) {
+    async del(key: string, deadlineMs?: number, revision?: Revision) {
       if (deadlineMs === undefined) await redis.del(key);
-      else await mutateBeforeDeadline(key, deadlineMs);
+      else await mutateBeforeDeadline(key, deadlineMs, revision);
     },
     async consumeMatching(keys, expected) {
       if (!redis.eval || !keys.length) return false;
@@ -111,7 +193,7 @@ export function createRedisAuthCache(redis: {
 }
 
 // Redis errors can carry command arguments, including the entire serialized identity.
-export function protectIdentityCache(cache: AuthKeyValueCache): AuthKeyValueCache {
+export function protectIdentityCache(cache: AuthKeyValueCache): IdentityCache {
   async function run<T>(command: () => Promise<T>): Promise<T> {
     try {
       return await command();
@@ -120,7 +202,10 @@ export function protectIdentityCache(cache: AuthKeyValueCache): AuthKeyValueCach
     }
   }
   return {
-    get: (...args) => run(() => cache.get(...args)),
+    beginIdentityLookup: (...args) => run(() => {
+      if (!cache.beginIdentityLookup) throw new Error('Identity caching requires ordered mutations.');
+      return cache.beginIdentityLookup(...args);
+    }),
     set: (...args) => run(() => cache.set(...args)),
     del: (...args) => run(() => cache.del(...args)),
   };

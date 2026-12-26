@@ -1,5 +1,5 @@
 import type { AmrIdentityLookupResponse, AmrIdentityLookupResult } from './amr-identity.ts';
-import type { AuthKeyValueCache } from './key-value-cache.ts';
+import type { IdentityCache } from './key-value-cache.ts';
 
 export const MAX_AMR_IDENTITY_CACHE_TTL_SEC = 60;
 
@@ -43,7 +43,7 @@ type FetchIdentity = (
 ) => Promise<AmrIdentityLookupResult>;
 
 interface IdentityLookupOptions {
-  cache?: AuthKeyValueCache;
+  cache?: IdentityCache;
   cacheTtlSec?: number;
   timeoutMs: number;
   timeoutError: () => Error;
@@ -54,7 +54,6 @@ export class IdentityLookups {
   private readonly options: IdentityLookupOptions;
   // The client fixes the upstream origin and service credential. No end-user credentials go to AMR.
   private readonly pending = new Map<string, Promise<AmrIdentityLookupResult>>();
-  private readonly cacheWriters = new Map<string, AbortSignal>();
   private readonly cacheTtlSec: number;
 
   constructor(options: IdentityLookupOptions) {
@@ -103,7 +102,6 @@ export class IdentityLookups {
       return result;
     } finally {
       clearTimeout(timer);
-      if (this.cacheWriters.get(cacheKey) === signal) this.cacheWriters.delete(cacheKey);
     }
   }
 
@@ -116,33 +114,27 @@ export class IdentityLookups {
   ): Promise<AmrIdentityLookupResult> {
     const { cache, fetchIdentity } = this.options;
     if (!cache || options.strictGame) return fetchIdentity(authUserId, options, signal);
-    if (!options.bypassCache) {
-      const cached = await cache.get(cacheKey);
-      signal.throwIfAborted();
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached) as AmrIdentityLookupResponse;
-          if (parsed?.active === true && parsed.authUserId === authUserId && parsed.workspace &&
-              (!options.externalWorkspaceId || parsed.workspace.workspaceId === options.externalWorkspaceId)) {
-            return { kind: 'ok', data: parsed };
-          }
-        } catch {
-          await cache.del(cacheKey, deadlineMs);
-          signal.throwIfAborted();
+    // Reserve before reading. Only an authoritative result advances the applied revision.
+    const { value, revision } = await cache.beginIdentityLookup(cacheKey, deadlineMs, !!options.bypassCache);
+    signal.throwIfAborted();
+    if (value) {
+      try {
+        const parsed = JSON.parse(value) as AmrIdentityLookupResponse;
+        if (parsed?.active === true && parsed.authUserId === authUserId && parsed.workspace &&
+            (!options.externalWorkspaceId || parsed.workspace.workspaceId === options.externalWorkspaceId)) {
+          return { kind: 'ok', data: parsed };
         }
+      } catch {
+        // Treat malformed entries as misses. Deleting here could supersede a valid refresh.
       }
     }
 
-    // An earlier response must not repopulate the cache after a newer refresh.
-    this.cacheWriters.set(cacheKey, signal);
     const result = await fetchIdentity(authUserId, options, signal);
     signal.throwIfAborted();
-    if (this.cacheWriters.get(cacheKey) === signal) {
-      if (result.kind === 'ok') {
-        await cache.set(cacheKey, JSON.stringify(result.data), this.cacheTtlSec, deadlineMs);
-      } else if (options.bypassCache) {
-        await cache.del(cacheKey, deadlineMs);
-      }
+    if (result.kind === 'ok') {
+      await cache.set(cacheKey, JSON.stringify(result.data), this.cacheTtlSec, deadlineMs, revision);
+    } else {
+      await cache.del(cacheKey, deadlineMs, revision);
     }
     return result;
   }

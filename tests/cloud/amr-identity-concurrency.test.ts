@@ -162,6 +162,7 @@ test('each bypass starts a fresh read and a late success cannot undo a newer rev
   const refresh = { ...team, bypassCache: true };
   const first = amr.lookupIdentity('alice', refresh);
   const latest = amr.lookupIdentity('alice', refresh);
+  await setImmediate();
   assert.equal(requests.length, 3);
   requests[2]!.respond(Response.json({ active: false, status: 'banned', authUserId: 'alice' }));
   assert.equal((await latest).kind, 'inactive');
@@ -182,6 +183,7 @@ test('bypass ignores cached success and refreshes it while strict bypass never r
   const amr = client();
   const bypass = { ...team, bypassCache: true };
   const fresh = amr.lookupIdentity('alice', bypass);
+  await setImmediate();
   const strict = [1, 2].map(() => amr.lookupIdentity('alice', { ...bypass, strictGame: true }));
   assert.equal(requests.length, 3);
   requests[0]!.respond(Response.json(active('alice', 'team', 'Updated')));
@@ -375,6 +377,7 @@ test('late eviction after a forced denial cannot clear a newer identity', async 
     await del(...args);
   };
   const forced = assert.rejects(amr.lookupIdentity('alice', { ...team, bypassCache: true }), unavailable);
+  await setImmediate();
   requests[0]!.respond(Response.json({ active: false, authUserId: 'alice' }));
   await setImmediate();
   t.mock.timers.tick(5_000);
