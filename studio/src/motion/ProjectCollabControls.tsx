@@ -6,8 +6,15 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from './AccountSettings';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import {
+  canInviteToWorkspace,
+  openTeamInvitePage,
+  trackTeamInviteViewed,
+} from './teamInvite';
+import { trackV2ElementClicked } from './trackingV2';
 import './studioProjects.css';
-import { RiArrowDownSLine, RiCheckLine, RiGroupLine, RiLockLine } from 'open-design-ui/icons';
+import { RiAddLine, RiArrowDownSLine, RiCheckLine, RiGroupLine, RiLockLine, RiUserAddLine } from 'open-design-ui/icons';
 
 export type ProjectPresenceKind = 'design' | 'motion' | 'game';
 
@@ -119,10 +126,12 @@ export function ProjectPresenceBar({
   max?: number;
   enabled?: boolean;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
+  const cloudMode = useCloudDisklessMode();
   const { account } = useAccountSummary({ eager: false, enabled: false });
   const isTeamWorkspace = account?.activeWorkspace?.workspaceType === 'team';
+  const showHeaderInvite = Boolean(enabled && projectId && cloudMode && canInviteToWorkspace(account));
   const selfDisplayName = account?.user?.name?.trim() || account?.user?.email?.split('@')[0] || '';
   const selfAvatarUrl = account?.user?.avatarUrl ?? null;
 
@@ -130,6 +139,17 @@ export function ProjectPresenceBar({
   const [viewers, setViewers] = useState<ActiveProjectViewer[]>([]);
   const [open, setOpen] = useState(false);
   const active = Boolean(enabled && projectId && isTeamWorkspace && visibility === 'team');
+
+  useEffect(() => {
+    if (!showHeaderInvite) return;
+    trackTeamInviteViewed({
+      page: 'studio',
+      area: 'studio_toolbar',
+      workId: projectId,
+      viewKey: `project_header_invite:${kind}:${projectId}`,
+      ctx: { studio: kind },
+    });
+  }, [showHeaderInvite, kind, projectId]);
 
   useEffect(() => {
     if (!active) {
@@ -187,19 +207,19 @@ export function ProjectPresenceBar({
     };
   }, [active, kind, projectId, filePath]);
 
-  if (!active) return null;
-
-  const normalized = viewers
-    .map((viewer) => {
-      const isSelf = Boolean(selfUserId && viewer.userId === selfUserId);
-      const name = viewer.displayName?.trim() || (isSelf ? selfDisplayName : '');
-      return {
-        ...viewer,
-        displayName: name,
-        avatarUrl: viewer.avatarUrl || (isSelf ? selfAvatarUrl : null),
-      };
-    })
-    .filter((viewer) => Boolean(viewer.displayName));
+  const normalized = active
+    ? viewers
+        .map((viewer) => {
+          const isSelf = Boolean(selfUserId && viewer.userId === selfUserId);
+          const name = viewer.displayName?.trim() || (isSelf ? selfDisplayName : '');
+          return {
+            ...viewer,
+            displayName: name,
+            avatarUrl: viewer.avatarUrl || (isSelf ? selfAvatarUrl : null),
+          };
+        })
+        .filter((viewer) => Boolean(viewer.displayName))
+    : [];
 
   const selfEntry = selfUserId ? normalized.find((v) => v.userId === selfUserId) ?? null : null;
   const others = selfEntry ? normalized.filter((v) => v.userId !== selfEntry.userId) : normalized;
@@ -207,88 +227,147 @@ export function ProjectPresenceBar({
 
   // Presence answers "who ELSE is viewing" — stay hidden when alone.
   const selfIsAlone = ordered.length === 1 && Boolean(selfEntry && ordered[0]?.userId === selfEntry.userId);
-  if (ordered.length === 0 || selfIsAlone) return null;
+  const showPresence = active && ordered.length > 0 && !selfIsAlone;
+
+  if (!showPresence && !showHeaderInvite) return null;
 
   const shown = ordered.slice(0, max);
   const overflow = ordered.length - shown.length;
   const total = ordered.length;
   const ariaLabel = isZh ? `${total} 人正在查看此项目` : `${total} people viewing this project`;
 
+  const handleHeaderInvite = (fromPresencePopover: boolean) => {
+    openTeamInvitePage(account, {
+      page: 'studio',
+      area: 'studio_toolbar',
+      optionValue: fromPresencePopover ? 'invite_teammates_presence' : 'invite_teammates_header',
+      source: fromPresencePopover ? 'presence_popover' : 'project_header',
+      workId: projectId,
+      ctx: { studio: kind },
+    });
+  };
+
+  const selfSoloViewer: ActiveProjectViewer | null =
+    !showPresence && showHeaderInvite && selfDisplayName
+      ? {
+          userId: 'self',
+          displayName: selfDisplayName,
+          avatarUrl: selfAvatarUrl,
+          role: account?.activeWorkspace?.role,
+        }
+      : null;
+
   return (
-    <div className="om-presence-container" role="group" aria-label={ariaLabel}>
-      <Popover.Root modal={false} open={open} onOpenChange={setOpen}>
-        <Popover.Trigger
-          render={
-            <Button
-              type="button"
-              variant="plain"
-              className="om-presence-trigger"
-              aria-label={ariaLabel}
-              data-testid="project-presence-trigger"
-            >
-              {shown.map((viewer) => (
-                <PresenceAvatar
-                  key={viewer.userId}
-                  viewer={viewer}
-                  isSelf={Boolean(selfUserId && viewer.userId === selfUserId)}
-                />
-              ))}
-              {overflow > 0 && (
-                <span
-                  className="om-presence-overflow"
-                  title={isZh ? `还有 ${overflow} 人在线` : `${overflow} more online`}
-                >
-                  +{overflow}
-                </span>
-              )}
-            </Button>
-          }
-        />
-        <Popover.Portal>
-          <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-150">
-            <Popover.Popup
-              initialFocus={false}
-              className="om-presence-popover"
-              aria-label={isZh ? '正在查看' : 'Currently viewing'}
-              data-testid="project-presence-popover"
-            >
-              <div className="om-presence-popover-header">
-                <strong>{isZh ? '正在查看' : 'Viewing now'}</strong>
-                <span>{isZh ? `${total} 人在线` : `${total} online`}</span>
-              </div>
-              <ul className="om-presence-list">
-                {ordered.map((viewer) => {
-                  const isSelf = Boolean(selfUserId && viewer.userId === selfUserId);
-                  const activity = viewer.filePath
-                    ? isZh
-                      ? `正在查看 ${viewer.filePath}`
-                      : `Viewing ${viewer.filePath}`
-                    : isZh
-                      ? isSelf
-                        ? '你正在查看此项目'
-                        : '正在查看此项目'
-                      : isSelf
-                        ? 'You are viewing this project'
-                        : 'Viewing this project';
-                  return (
-                    <li key={viewer.userId} className="om-presence-row">
-                      <PresenceAvatar viewer={viewer} isSelf={isSelf} size="md" />
-                      <div className="om-presence-row-text">
-                        <span className="om-presence-row-name">
-                          <span className="om-presence-row-title">{viewer.displayName}</span>
-                          {isSelf && <span className="om-presence-self-tag">{isZh ? '我' : 'You'}</span>}
-                          <span className="om-presence-role-tag">{viewerRoleLabel(viewer.role, isZh)}</span>
-                        </span>
-                        <span className="om-presence-row-activity">{activity}</span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
+    <div className="om-presence-container" role="group" aria-label={showPresence ? ariaLabel : t('Invite teammates')}>
+      {showPresence && (
+        <Popover.Root modal={false} open={open} onOpenChange={setOpen}>
+          <Popover.Trigger
+            render={
+              <Button
+                type="button"
+                variant="plain"
+                className="om-presence-trigger"
+                aria-label={ariaLabel}
+                data-testid="project-presence-trigger"
+              >
+                {shown.map((viewer) => (
+                  <PresenceAvatar
+                    key={viewer.userId}
+                    viewer={viewer}
+                    isSelf={Boolean(selfUserId && viewer.userId === selfUserId)}
+                  />
+                ))}
+                {overflow > 0 && (
+                  <span
+                    className="om-presence-overflow"
+                    title={isZh ? `还有 ${overflow} 人在线` : `${overflow} more online`}
+                  >
+                    +{overflow}
+                  </span>
+                )}
+              </Button>
+            }
+          />
+          <Popover.Portal>
+            <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-150">
+              <Popover.Popup
+                initialFocus={false}
+                className="om-presence-popover"
+                aria-label={isZh ? '正在查看' : 'Currently viewing'}
+                data-testid="project-presence-popover"
+              >
+                <div className="om-presence-popover-header">
+                  <strong>{isZh ? '正在查看' : 'Viewing now'}</strong>
+                  <span>{isZh ? `${total} 人在线` : `${total} online`}</span>
+                </div>
+                <ul className="om-presence-list">
+                  {ordered.map((viewer) => {
+                    const isSelf = Boolean(selfUserId && viewer.userId === selfUserId);
+                    const activity = viewer.filePath
+                      ? isZh
+                        ? `正在查看 ${viewer.filePath}`
+                        : `Viewing ${viewer.filePath}`
+                      : isZh
+                        ? isSelf
+                          ? '你正在查看此项目'
+                          : '正在查看此项目'
+                        : isSelf
+                          ? 'You are viewing this project'
+                          : 'Viewing this project';
+                    return (
+                      <li key={viewer.userId} className="om-presence-row">
+                        <PresenceAvatar viewer={viewer} isSelf={isSelf} size="md" />
+                        <div className="om-presence-row-text">
+                          <span className="om-presence-row-name">
+                            <span className="om-presence-row-title">{viewer.displayName}</span>
+                            {isSelf && <span className="om-presence-self-tag">{isZh ? '我' : 'You'}</span>}
+                            <span className="om-presence-role-tag">{viewerRoleLabel(viewer.role, isZh)}</span>
+                          </span>
+                          <span className="om-presence-row-activity">{activity}</span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {showHeaderInvite && (
+                  <div className="om-presence-popover-footer">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="om-presence-invite-btn"
+                      data-testid="project-presence-invite-btn"
+                      icon={<RiUserAddLine size={13} />}
+                      onClick={() => handleHeaderInvite(true)}
+                    >
+                      {t('Invite teammates', undefined, 'publish popover')}
+                    </Button>
+                  </div>
+                )}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+      {selfSoloViewer && (
+        <span className="om-presence-solo-avatar" data-testid="project-solo-avatar">
+          <PresenceAvatar viewer={selfSoloViewer} isSelf={false} />
+        </span>
+      )}
+      {showHeaderInvite && (
+        <Tooltip label={t('Invite teammates', undefined, 'publish popover')}>
+          <Button
+            type="button"
+            variant="plain"
+            className="om-header-invite-circle"
+            data-testid="project-header-invite-btn"
+            aria-label={t('Invite teammates', undefined, 'publish popover')}
+            onClick={() => handleHeaderInvite(false)}
+          >
+            <RiAddLine size={14} />
+          </Button>
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -369,7 +448,10 @@ export function ProjectVisibilityControl({
       <MenuItem
         disabled={busy}
         onClick={() => {
-          if (!isTeam) void onChangeVisibility('team');
+          if (!isTeam) {
+            trackV2ElementClicked({ page: 'studio', area: 'studio_toolbar', element: 'toggle_setting', option_value: 'on' });
+            void onChangeVisibility('team');
+          }
         }}
       >
         <RiGroupLine size={14} />
@@ -384,7 +466,10 @@ export function ProjectVisibilityControl({
       <MenuItem
         disabled={busy}
         onClick={() => {
-          if (isTeam) void onChangeVisibility('private');
+          if (isTeam) {
+            trackV2ElementClicked({ page: 'studio', area: 'studio_toolbar', element: 'toggle_setting', option_value: 'off' });
+            void onChangeVisibility('private');
+          }
         }}
       >
         <RiLockLine size={14} />

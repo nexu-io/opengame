@@ -41,9 +41,18 @@ describe('teamInvite helpers', () => {
       'https://account.opendesign.ai/team?workspaceId=ext-ws-1',
     );
     expect(buildTeamConsoleUrl(makeAccount(), 'create')).toBe(
-      'https://account.opendesign.ai/team',
+      'https://account.opendesign.ai/team?workspace=create',
+    );
+    expect(buildTeamConsoleUrl(makeAccount(), 'create', { source: 'user_menu' })).toBe(
+      'https://account.opendesign.ai/team?workspace=create&source=user_menu',
     );
     expect(buildTeamInviteUrl(makeAccount())).toBe(
+      'https://account.opendesign.ai/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite',
+    );
+    expect(buildTeamInviteUrl(makeAccount(), { source: 'project_header' })).toBe(
+      'https://account.opendesign.ai/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite&source=project_header',
+    );
+    expect(buildTeamInviteUrl(makeAccount(), { source: 'invalid-source!' })).toBe(
       'https://account.opendesign.ai/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite',
     );
     expect(buildTeamInviteUrl(makeAccount({ consoleUrl: 'https://account.opendesign.ai/settings/' }))).toBe(
@@ -52,7 +61,7 @@ describe('teamInvite helpers', () => {
     expect(buildTeamInviteUrl(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 'p', name: 'P', role: 'owner', externalWorkspaceId: null } }))).toBeNull();
     expect(buildTeamConsoleUrl(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 'p', name: 'P', role: 'owner', externalWorkspaceId: null } }), 'members')).toBeNull();
     expect(buildTeamConsoleUrl(makeAccount({ activeWorkspace: null }), 'create')).toBe(
-      'https://account.opendesign.ai/team',
+      'https://account.opendesign.ai/team?workspace=create',
     );
     expect(buildTeamInviteUrl(makeAccount({ consoleUrl: 'javascript:alert(1)' }))).toBeNull();
   });

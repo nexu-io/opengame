@@ -14,7 +14,7 @@ export default [
   { from: "studio/src/motion/monetization/monetizationGateBus.ts", to: "./gates.ts",
     exports: ["openMonetizationGate", "openBalanceGate", "openConcurrencyGate", "openResolutionGate", "requiredPlanForResolution", "failureCardHookId", "handleMonetizationGateError", "detectMonetizationGateFromError", "resolveWorkspaceBillingNotice", "closeMonetizationGate", "notifyEntitlementStateChanged", "buildCloudSubscriptionUrl", "getHostedSubscriptionAccount"] },
   { from: "studio/src/motion/monetization/FirstExportUpsellBar.tsx", to: "./FirstExportUpsellBar.tsx",
-    exports: ["FirstExportUpsellBar"] },
+    exports: ["FirstExportUpsellBar", "isFirstExportUpsellVisible"] },
   { from: "studio/src/motion/monetization/SignupGrantRescueHint.tsx", to: "./SignupGrantRescueHint.tsx",
     exports: ["SignupGrantRescueHint"] },
   { from: "studio/src/motion/monetization/FailureCardGateButton.tsx", to: "./FailureCardGateButton.tsx",

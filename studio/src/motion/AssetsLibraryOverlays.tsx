@@ -11,7 +11,7 @@ import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgra
 import { SettingsDialog } from './settingsPrimitives';
 import type { useAssetBrowser } from './AssetBrowser';
 import { summarizeBulkRemovalSelection, type useAssetsLibraryActions } from './useAssetsLibraryActions';
-import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowLeftLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiDownload2Line, RiGroupLine, RiLink, RiSearchLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
+import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowLeftLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiDownload2Line, RiGroupLine, RiLink, RiSearchLine, RiSparklingLine, RiUpload2Line, RiUserAddLine } from 'open-design-ui/icons';
 
 type LibraryActions = ReturnType<typeof useAssetsLibraryActions>;
 
@@ -234,15 +234,26 @@ export function AssetsInviteBanner({
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
+  const inviteLabel = t('Invite teammates', undefined, 'publish popover');
   return (
-    <div className="om-asset-invite-pill" role="region" aria-label={t('Invite teammates')}>
+    <div className="om-asset-invite-pill" role="region" aria-label={inviteLabel}>
       <span className="om-asset-invite-pill-copy">
         <RiGroupLine size={14} />
         {t('Invite teammates for free to review designs & brainstorm')}
       </span>
-      <Button variant="plain" className="om-asset-invite-pill-action" onClick={onInvite}>
-        {t('Invite')}
-      </Button>
+      <Tooltip label={inviteLabel} side="top">
+        <Button
+          size="xs"
+          variant="plain"
+          type="button"
+          className="om-asset-invite-pill-action"
+          aria-label={inviteLabel}
+          onClick={onInvite}
+        >
+          <RiUserAddLine size={13} />
+          <span>{t('Invite')}</span>
+        </Button>
+      </Tooltip>
       <Button
         size="sm"
         variant="plain"

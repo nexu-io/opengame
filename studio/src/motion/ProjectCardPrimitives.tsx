@@ -4,9 +4,12 @@ import { Modal } from 'open-design-ui/modal';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
+import { useAccountSummary } from './AccountSettings';
+import { canInviteToWorkspace, openTeamInvitePage } from './teamInvite';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { SettingsDialog } from './settingsPrimitives';
 import './studioProjects.css';
-import { RiCheckLine, RiDeleteBinLine, RiEditLine, RiExternalLinkLine, RiGroupLine, RiLink, RiLockLine, RiMoreLine, RiSparklingLine } from 'open-design-ui/icons';
+import { RiAddLine, RiCheckLine, RiDeleteBinLine, RiEditLine, RiExternalLinkLine, RiGroupLine, RiLink, RiLockLine, RiMoreLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export type ProjectOwnerFallback = {
   name?: string | null;
@@ -389,6 +392,9 @@ export function ProjectCardMoreMenu({
 }) {
   const { locale, t } = useI18n();
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const cloudMode = useCloudDisklessMode();
+  const { account } = useAccountSummary({ eager: false, enabled: false });
+  const showInvite = Boolean(cloudMode && canInviteToWorkspace(account));
   const showOpenNewTab = Boolean(callbacks?.onOpenInNewTab);
   const showCopyLink = Boolean(callbacks?.onCopyLink);
   const showCreateWithProject = Boolean(callbacks?.onCreateWithProject);
@@ -396,7 +402,7 @@ export function ProjectCardMoreMenu({
   const editHandler = callbacks?.onEdit ?? callbacks?.onRename;
   const showEdit = Boolean(canRename && editHandler);
   const showDelete = Boolean(canDelete && callbacks?.onDelete);
-  if (!showOpenNewTab && !showCopyLink && !showCreateWithProject && !showToggle && !showEdit && !showDelete) return null;
+  if (!showInvite && !showOpenNewTab && !showCopyLink && !showCreateWithProject && !showToggle && !showEdit && !showDelete) return null;
 
   const isTeam = visibility === 'team';
   const nextVisibility: 'private' | 'team' = isTeam ? 'private' : 'team';
@@ -426,6 +432,25 @@ export function ProjectCardMoreMenu({
         ><RiMoreLine size={16} /></Button>
       }
     >
+      {showInvite && (
+        <MenuItem
+          data-testid="project-card-invite-item"
+          onClick={() => {
+            openTeamInvitePage(account, {
+              page: 'home',
+              scene: 'my_works',
+              area: 'assets_library',
+              optionValue: 'invite_teammates_card',
+              source: 'project_card',
+            });
+          }}
+        >
+          <span className="om-menu-label">
+            <RiAddLine size={15} />
+            {isZh ? '邀请同事协作' : t('Invite teammates')}
+          </span>
+        </MenuItem>
+      )}
       {showOpenNewTab && (
         <MenuItem onClick={() => callbacks!.onOpenInNewTab!()}>
           <span className="om-menu-label">
@@ -450,7 +475,7 @@ export function ProjectCardMoreMenu({
           </span>
         </MenuItem>
       )}
-      {(showOpenNewTab || showCopyLink || showCreateWithProject) && (showToggle || showEdit) && <MenuSeparator />}
+      {(showInvite || showOpenNewTab || showCopyLink || showCreateWithProject) && (showToggle || showEdit) && <MenuSeparator />}
       {showEdit && (
         <MenuItem onClick={() => editHandler!()}>
           <span className="om-menu-label">
@@ -469,7 +494,7 @@ export function ProjectCardMoreMenu({
       )}
       {showDelete && (
         <>
-          {(showOpenNewTab || showCopyLink || showToggle || showEdit) && <MenuSeparator />}
+          {(showInvite || showOpenNewTab || showCopyLink || showCreateWithProject || showToggle || showEdit) && <MenuSeparator />}
           <MenuItem tone="danger" onClick={() => callbacks!.onDelete!()}>
             <span className="om-menu-label">
               <RiDeleteBinLine size={15} />

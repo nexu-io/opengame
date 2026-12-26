@@ -62,7 +62,23 @@ describe('WebPublishCollabRow', () => {
     const button = row!.querySelector('button')!;
     act(() => button.click());
     expect(openSpy).toHaveBeenCalledWith(
-      'https://account.example.test/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite',
+      'https://account.example.test/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite&source=publish_popover',
+      '_blank',
+      'noopener,noreferrer',
+    );
+
+    cleanupMounted();
+    openSpy.mockClear();
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <WebPublishCollabRow account={makeAccount()} workId="w-1" studio="design" workType="design" copied />
+      </I18nProvider>,
+    );
+    const highlighted = document.querySelector('[data-testid="web-publish-invite-row"]');
+    expect(highlighted?.getAttribute('data-highlighted')).toBe('true');
+    act(() => highlighted!.querySelector('button')!.click());
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://account.example.test/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite&source=publish_copied',
       '_blank',
       'noopener,noreferrer',
     );
@@ -84,6 +100,22 @@ describe('WebPublishCollabRow', () => {
           workId="w-1"
           studio="design"
           workType="design"
+        />
+      </I18nProvider>,
+    );
+    expect(document.querySelector('[data-testid="web-publish-invite-row"]')).toBeNull();
+  });
+
+  it('stays hidden when suppressed by a higher-priority commercial upsell in the same popover', () => {
+    setCachedCloudDisklessMode(true);
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <WebPublishCollabRow
+          account={makeAccount({ plan: 'free' })}
+          workId="w-1"
+          studio="design"
+          workType="design"
+          suppressed
         />
       </I18nProvider>,
     );

@@ -281,6 +281,8 @@ export const V2_AREAS = [
   'render_queue',
   'media_generator',
   'feedback_card', 'offer_card', 'plugins_library',
+  'side_panel',
+  'export_complete',
 ] as const;
 export type V2Area = string;
 
@@ -438,6 +440,7 @@ export const V2_ELEMENTS = [
   'manage_api_tokens',
   'cursor_deeplink',
   'card', 'open_external', 'install_plugin', 'design_module_select', 'design_format_select', 'image_scene_select', 'open_history', 'slide_select', 'detail_previous', 'detail_next',
+  'invite_teammates', 'manage_members', 'create_workspace',
 ] as const;
 export type V2Element = string;
 
@@ -498,6 +501,7 @@ export const V2_OPTION_VALUES = [
   'explainers',
   'product_ads',
   'brand_covers', 'motion_techniques', 'mcp', 'prev', 'next', 'preview_new_tab', 'use_with_agent', 'expand_marketing_kit', 'product_photo', 'style_template', 'quick_hero', 'short_video', 'social_seed', 'storefront', 'all_channel', 'launch_x', 'auto', 'style_studio', 'style_luxury', 'style_bold', 'style_lifestyle', 'marketing_campaign', '2k', '4k', '8k', '1440p', '2160p',
+  'invite_teammates', 'invite_teammates_header', 'invite_teammates_presence', 'invite_teammates_publish', 'invite_teammates_publish_copied', 'invite_teammates_export', 'invite_teammates_comments', 'invite_teammates_assets', 'invite_teammates_card', 'manage_members', 'create_workspace',
 ] as const;
 export type V2OptionValue = string;
 

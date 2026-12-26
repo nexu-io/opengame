@@ -15,6 +15,7 @@ export function openWorkspaceInvite(
   consoleUrl: string | undefined,
   activeWorkspace: Pick<CloudWorkspaceSummary, 'externalWorkspaceId'> | null | undefined,
   onFallback: () => void,
+  options?: { source?: string },
 ): void {
   const rawBase = consoleUrl?.trim();
   const externalWsId = activeWorkspace?.externalWorkspaceId?.trim();
@@ -23,11 +24,16 @@ export function openWorkspaceInvite(
       const url = new URL(rawBase);
       if (url.protocol === 'https:' || url.protocol === 'http:') {
         url.pathname = url.pathname.replace(/\/(?:settings|team)\/?$/, '').replace(/\/?$/, '/team');
-        url.search = new URLSearchParams({
+        const params = new URLSearchParams({
           workspaceId: externalWsId,
           invite: 'auto',
           workspaceScope: 'invite',
-        }).toString();
+        });
+        const source = options?.source?.trim().toLowerCase();
+        if (source && /^[a-z0-9_]{1,48}$/.test(source)) {
+          params.set('source', source);
+        }
+        url.search = params.toString();
         url.hash = '';
         window.open(url.href, '_blank', 'noopener,noreferrer');
         return;

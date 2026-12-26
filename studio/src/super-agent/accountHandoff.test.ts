@@ -53,6 +53,8 @@ describe('account handoff reducer', () => {
       expect(accountHandoffReducer(state, summary({ plan: 'plus' }))).toBe(state);
     }
     expect(planMediaEntitlement('GO')).toBe('not-included');
+    expect(planMediaEntitlement('ultra')).toBe('included');
+    expect(planMediaEntitlement('team_plus')).toBe('included');
     expect(planMediaEntitlement()).toBe('unknown');
   });
 });

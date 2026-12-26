@@ -8,7 +8,6 @@ import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
-import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { destinationTarget, reportCreativePageView, reportHubClick } from './exploreTracking';
 import { type CSSProperties, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -24,7 +23,15 @@ import { AssetBrowserContent, useAssetBrowser, type AssetKind } from './AssetBro
 import { AssetsBulkActionBar, AssetsDetailActivityPanel, AssetsInviteBanner, AssetsLibraryDialogs, AssetsLibraryHeader, pickDetailActivityJob } from './AssetsLibraryOverlays';
 import { AssetsReferencePicker } from './AssetsReferencePicker';
 import { useAssetsLibraryActions } from './useAssetsLibraryActions';
-import { canInviteWorkspaceMembers, openWorkspaceInvite } from './workspaceInvite';
+import { openWorkspaceInvite } from './workspaceInvite';
+import {
+  TEAM_INVITE_COOLDOWN_KEYS,
+  dismissInvitePrompt,
+  isInvitePromptDismissed,
+  openTeamInvitePage,
+  shouldShowSoloTeamInvitePrompt,
+  trackTeamInviteViewed,
+} from './teamInvite';
 import { estimateGameRowColumns, GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
 import {
   AllStudioProjectsShelf,
@@ -58,7 +65,7 @@ import { peekCachedGateway } from './gatewayCache';
 import { assertRetryEpoch, buildRetryAssetRequest } from './videoSubmissionDefaults';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
-import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { ConcurrencyQueueUpgradeBar, resolveConcurrencyQueueBannerState } from './monetization/ConcurrencyQueueUpgradeBar';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { captureVideoLastFrame } from './videoLastFrame';
@@ -1113,17 +1120,39 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   useEffect(() => {
     setVisibilityFilter('all');
   }, [activeWorkspaceKey, isTeamWorkspace]);
-  const canInviteTeammates = canInviteWorkspaceMembers(account?.state === 'signed-in', activeWorkspace);
-  const INVITE_BANNER_DISMISSED_KEY = 'od:invite-colleague-banner-dismissed';
-  const [inviteBannerDismissed, setInviteBannerDismissed] = useState(() => readStorage('local', INVITE_BANNER_DISMISSED_KEY) === '1');
+  const canInviteTeammates = shouldShowSoloTeamInvitePrompt(account);
+  const [inviteBannerDismissed, setInviteBannerDismissed] = useState(() =>
+    isInvitePromptDismissed(TEAM_INVITE_COOLDOWN_KEYS.assetsBanner),
+  );
+  const concurrencyBannerActive =
+    showGalleryPlaceholders && resolveConcurrencyQueueBannerState(placeholderJobs, account?.plan) !== null;
+  const showAssetsInviteBanner = !studio && canInviteTeammates && !inviteBannerDismissed && !concurrencyBannerActive;
+  useEffect(() => {
+    if (!showAssetsInviteBanner) return;
+    trackTeamInviteViewed({
+      page: 'home',
+      scene: 'my_works',
+      area: 'banner',
+      viewKey: `assets_invite_banner:${activeWorkspaceKey ?? 'none'}`,
+    });
+  }, [showAssetsInviteBanner, activeWorkspaceKey]);
   const dismissInviteBanner = useCallback(() => {
+    trackV2ElementClicked({ page: 'home', scene: 'my_works', area: 'banner', element: 'dismiss', option_value: 'invite_teammates_assets' });
+    dismissInvitePrompt(TEAM_INVITE_COOLDOWN_KEYS.assetsBanner, 14);
     setInviteBannerDismissed(true);
-    writeStorage('local', INVITE_BANNER_DISMISSED_KEY, '1');
   }, []);
   const openInviteTeammates = useCallback(() => {
-    trackV2ElementClicked({ page: 'library', area: 'banner', element: 'share', option_value: 'invite_teammates' });
-    openWorkspaceInvite(account?.consoleUrl, activeWorkspace, openAccount);
-  }, [account?.consoleUrl, activeWorkspace, openAccount]);
+    const opened = openTeamInvitePage(account, {
+      page: 'home',
+      scene: 'my_works',
+      area: 'banner',
+      optionValue: 'invite_teammates_assets',
+      source: 'assets_banner',
+    });
+    if (!opened) {
+      openWorkspaceInvite(account?.consoleUrl, activeWorkspace, openAccount, { source: 'assets_banner' });
+    }
+  }, [account, activeWorkspace, openAccount]);
   const { design: myDesignProjects, motion: myMotionProjects, tv: myTvWorkspace } = useStudioProjectCatalogs({
     active: !studio && active, cloudWeb, kind, studioProjectView, workspaceKey: activeWorkspaceKey, externalWorkspaceId: activeWorkspace?.externalWorkspaceId ?? activeWorkspace?.id ?? null,
   });
@@ -1433,7 +1462,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         onUploadLocal={() => { tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}
         onOpenImportUrl={() => { libraryActions.setImportUrlError(null); libraryActions.setImportUrlOpen(true); }}
       />}
-      {!studio && canInviteTeammates && Boolean(account?.consoleUrl) && !inviteBannerDismissed && (
+      {showAssetsInviteBanner && (
         <AssetsInviteBanner onInvite={openInviteTeammates} onDismiss={dismissInviteBanner} />
       )}
 

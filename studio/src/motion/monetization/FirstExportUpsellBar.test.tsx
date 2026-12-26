@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18n';
 import { V2RouteContext } from '../../router/V2RouteContext';
+import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { safeLocalStorage } from '../../utils/safeStorage';
 import { FirstExportUpsellBar, resetFirstExportUpsellDismissal } from './FirstExportUpsellBar';
 
 const mocks = vi.hoisted(() => ({
@@ -35,6 +37,7 @@ vi.mock('../pageTracking', () => ({
 vi.mock('../trackingV2', () => ({
   getV2ActivePageContext: () => null,
   isTrackingV2Protocol: mocks.isTrackingV2Protocol,
+  trackV2ElementViewed: vi.fn(),
   trackV2ElementViewedWithEntryId: mocks.trackV2ElementViewedWithEntryId,
   trackV2ElementClicked: mocks.trackV2ElementClicked,
 }));
@@ -52,6 +55,8 @@ describe('FirstExportUpsellBar', () => {
       entryId: props.entry_id,
     }));
     resetFirstExportUpsellDismissal();
+    setCachedCloudDisklessMode(null);
+    safeLocalStorage()?.clear();
     mocks.account = { state: 'signed-in', appUserId: 'user-a', plan: 'free', billingUnavailable: false };
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -106,7 +111,7 @@ describe('FirstExportUpsellBar', () => {
     );
   });
 
-  it('stays hidden for Plus and above accounts', async () => {
+  it('stays hidden for Plus and above accounts without hosted workspace and shows post-export collab invite for hosted solo Plus accounts', async () => {
     mocks.account = { state: 'signed-in', plan: 'plus', billingUnavailable: false };
     await act(async () => {
       root.render(
@@ -117,7 +122,42 @@ describe('FirstExportUpsellBar', () => {
     });
 
     expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+    expect(host.querySelector('[data-testid="export-collab-invite-bar"]')).toBeNull();
     expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+
+    setCachedCloudDisklessMode(true);
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    mocks.account = {
+      state: 'signed-in',
+      plan: 'plus',
+      billingUnavailable: false,
+      consoleUrl: 'https://account.example.test',
+      activeWorkspace: {
+        id: 'ws-1',
+        slug: 'personal',
+        name: 'Personal',
+        role: 'owner',
+        externalWorkspaceId: 'ext-ws-plus',
+      },
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="design" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    const collabBar = host.querySelector('[data-testid="export-collab-invite-bar"]');
+    expect(collabBar).not.toBeNull();
+    const inviteBtn = collabBar!.querySelector<HTMLButtonElement>('[data-testid="export-collab-invite-btn"]');
+    expect(inviteBtn).not.toBeNull();
+    await act(async () => { inviteBtn!.click(); });
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://account.example.test/team?workspaceId=ext-ws-plus&invite=auto&workspaceScope=invite&source=export_done',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    openSpy.mockRestore();
   });
 
   it('dismisses permanently once closed and tracks V2 dismiss', async () => {

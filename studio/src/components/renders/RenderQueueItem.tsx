@@ -556,7 +556,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         </div>
       )}
       {isComplete && canAccessFile && (
-        <FirstExportUpsellBar studioId="motion" pageName="studio" />
+        <FirstExportUpsellBar studioId="motion" pageName="studio" suppressCollabInvite />
       )}
       {job.status === "failed" && job.error && <div className="mt-2"><ErrorNotice key={job.error} message={job.error} diagnostic={diagnostic} context="export" compact /></div>}
       <StudioToastViewport {...toast} />

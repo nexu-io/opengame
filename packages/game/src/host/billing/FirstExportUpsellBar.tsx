@@ -12,13 +12,22 @@ import { RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
 // Dismissal survives panel remounts without retaining a user identifier or writing browser storage.
 const dismissed = new WeakSet<AbortSignal>();
 
+export function isFirstExportUpsellVisible(
+  account?: { state?: string; billingUnavailable?: boolean; plan?: string } | null,
+): boolean {
+  if (!account || account.state !== 'signed-in' || account.billingUnavailable) return false;
+  if (planMediaEntitlement(account.plan) !== 'not-included') return false;
+  return !dismissed.has(gameAccount().lifetime());
+}
+
 export function FirstExportUpsellBar({
   studioId,
   className,
 }: {
-  studioId: 'motion' | 'game' | 'design' | 'super_agent' | 'ads';
+  studioId: 'motion' | 'game' | 'design' | 'super_agent' | 'ads' | 'tv';
   pageName?: string;
   className?: string;
+  suppressCollabInvite?: boolean;
 }) {
   const { t } = getGameHost().i18n.useI18n();
   const { account } = useAccountSummary();

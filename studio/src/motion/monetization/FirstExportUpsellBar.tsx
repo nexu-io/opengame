@@ -7,6 +7,16 @@ import { useI18n } from '../../i18n/I18n';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { useAccountSummary } from '../AccountSettings';
+import { useCloudDisklessMode } from '../../utils/cloudRuntime';
+import {
+  TEAM_INVITE_COOLDOWN_KEYS,
+  dismissInvitePrompt,
+  isInvitePromptDismissed,
+  openTeamInvitePage,
+  shouldShowSoloTeamInvitePrompt,
+  subscribeInvitePromptDismissal,
+  trackTeamInviteViewed,
+} from '../teamInvite';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../swrCache';
 import { newCampaignEntryId } from '../campaignAttribution';
 import { templateTrackingIds } from '../entitlementAttribution';
@@ -14,7 +24,8 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTr
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { toV2MonetizationStudio, type MonetizationStudioId } from '../../../../shared/monetization-studio';
 import { openBalanceGate } from './monetizationGateBus';
-import { RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
+import { Tooltip } from '../../components/ui/Tooltip';
+import { RiCloseLine, RiSparklingLine, RiUserAddLine } from 'open-design-ui/icons';
 import './monetizationGate.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
@@ -49,6 +60,17 @@ function writeDismissed(accountKey: string): void {
     // Keep in-memory dismissal when storage is unavailable.
   }
   for (const listener of dismissalListeners) listener();
+}
+
+/**
+ * Pure check for whether the commercial FirstExportUpsellBar will render for an account
+ * (Free/Go tier, billing healthy, and not dismissed). Used by sibling collab invite prompts
+ * to guarantee commercial upsells and team-invite prompts never stack in the same container.
+ */
+export function isFirstExportUpsellVisible(account?: AccountSummary | null): boolean {
+  if (!account || account.state !== 'signed-in' || account.billingUnavailable) return false;
+  if (planMediaEntitlement(account.plan) !== 'not-included') return false;
+  return !readDismissed(accountDismissalKey(account));
 }
 
 /** Test hook: reset all per-account dismissal state. */
@@ -87,8 +109,8 @@ const STUDIO_COPY: Record<MonetizationStudioId, { title: string; subtitle: strin
     subtitle: 'Includes 20 concurrent tasks and hosted multimodal models.',
   },
   design: {
-    title: 'Upgrade to Plus to unlock flagship models & cloud deploys',
-    subtitle: 'Includes hosted image generation and 3 cloud deploys/mo.',
+    title: 'Upgrade to Plus to unlock flagship models & hosted generation',
+    subtitle: 'Includes 20 concurrent tasks and hosted multimodal models.',
   },
   super_agent: {
     title: 'Upgrade to Plus to unlock flagship models & hosted generation',
@@ -100,6 +122,8 @@ export interface FirstExportUpsellBarProps {
   studioId: MonetizationStudioId;
   pageName?: CreativePage;
   className?: string;
+  /** Suppress the post-export solo team invite bar when a parent surface already renders one (e.g. RenderQueue). */
+  suppressCollabInvite?: boolean;
 }
 
 /**
@@ -110,12 +134,17 @@ export function FirstExportUpsellBar({
   studioId,
   pageName = 'creative_studio',
   className,
+  suppressCollabInvite = false,
 }: FirstExportUpsellBarProps) {
   const { t } = useI18n();
+  const cloudMode = useCloudDisklessMode();
   const { account } = useAccountSummary({ eager: false });
   const accountKey = accountDismissalKey(account);
   const storageEpoch = getPrivateStorageEpoch();
   const [dismissed, setDismissed] = useState(() => readDismissed(accountKey));
+  const [collabDismissed, setCollabDismissed] = useState(() =>
+    isInvitePromptDismissed(TEAM_INVITE_COOLDOWN_KEYS.exportBanner),
+  );
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
@@ -132,12 +161,36 @@ export function FirstExportUpsellBar({
     };
   }, [accountKey]);
 
+  useEffect(() => {
+    const syncCollab = () => setCollabDismissed(isInvitePromptDismissed(TEAM_INVITE_COOLDOWN_KEYS.exportBanner));
+    syncCollab();
+    return subscribeInvitePromptDismissal(syncCollab);
+  }, []);
+
   const eligible = Boolean(
     !dismissed
       && account?.state === 'signed-in'
       && !account.billingUnavailable
       && planMediaEntitlement(account.plan) === 'not-included',
   );
+  const showCollabInvite = Boolean(
+    !eligible
+      && !suppressCollabInvite
+      && cloudMode
+      && !collabDismissed
+      && shouldShowSoloTeamInvitePrompt(account),
+  );
+
+  useEffect(() => {
+    if (!showCollabInvite || routeCtx.suppressed) return;
+    trackTeamInviteViewed({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'export_complete',
+      viewKey: `export_collab_invite:${studioId}:${accountKey}`,
+      ctx: { studio: v2Studio },
+    });
+  }, [showCollabInvite, routeCtx.suppressed, routeCtx.page, routeCtx.scene, studioId, accountKey, v2Studio]);
 
   useEffect(() => {
     if (!eligible || routeCtx.suppressed || viewedAccountRef.current === accountKey) return;
@@ -166,7 +219,73 @@ export function FirstExportUpsellBar({
     });
   }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId, v2Studio]);
 
-  if (!eligible) return null;
+  if (!eligible) {
+    if (!showCollabInvite) return null;
+    const inviteLabel = t('Invite teammates', undefined, 'publish popover');
+    return (
+      <div
+        className={[
+          'mt-2 flex items-center gap-2.5 rounded-lg border border-border bg-bg-2 px-2.5 py-2 text-step-11 text-text-2',
+          className,
+        ].filter(Boolean).join(' ')}
+        role="region"
+        aria-label={inviteLabel}
+        data-testid="export-collab-invite-bar"
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <RiUserAddLine size={14} className="shrink-0 text-text-3" />
+          <span className="truncate">
+            {t('Sharing with teammates? Invite them to collaborate')}
+          </span>
+        </span>
+        <Tooltip label={inviteLabel} side="top">
+          <Button
+            size="xs"
+            variant="plain"
+            type="button"
+            className="om-collab-invite-btn"
+            data-testid="export-collab-invite-btn"
+            aria-label={inviteLabel}
+            onClick={() => {
+              openTeamInvitePage(account, {
+                page: routeCtx.page,
+                ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                area: 'export_complete',
+                optionValue: 'invite_teammates_export',
+                source: 'export_done',
+                ctx: { studio: v2Studio },
+              });
+            }}
+          >
+            <RiUserAddLine size={13} />
+            <span>{t('Invite')}</span>
+          </Button>
+        </Tooltip>
+        <Button
+          size="sm"
+          variant="plain"
+          type="button"
+          className="ml-auto shrink-0"
+          aria-label={t('Close')}
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: routeCtx.page,
+                ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                area: 'export_complete',
+                element: 'dismiss',
+                option_value: 'invite_teammates_export',
+              },
+              { studio: v2Studio },
+            );
+            dismissInvitePrompt(TEAM_INVITE_COOLDOWN_KEYS.exportBanner, 14);
+          }}
+        >
+          <RiCloseLine size={14} />
+        </Button>
+      </div>
+    );
+  }
 
   const copy = STUDIO_COPY[studioId];
 
