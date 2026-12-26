@@ -1,4 +1,4 @@
-import type { CanvasDocument } from '@shared/types';
+import type { CanvasDocument } from '../../../../../packages/opentv-shared/types.ts';
 
 // Local snapshots are immutable copies carrying the last server revision.
 // Keep the matching original without retaining evicted canvases.
