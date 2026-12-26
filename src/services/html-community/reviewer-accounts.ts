@@ -1,3 +1,5 @@
+import { createLogger } from '../../infra/logger.ts';
+import { HtmlCommunityError } from './policy.ts';
 import { z } from 'zod';
 
 const accounts = z.array(z.object({
@@ -15,6 +17,13 @@ export function reviewerAccounts(raw?: string) {
     if (new Set(ids).size !== ids.length) return [];
     return rows;
   } catch {
+    createLogger().warn('Invalid HTML reviewer account configuration');
     return [];
+  }
+}
+
+export function requireIndependentReviewer(item: { authorId: string }, account: string | undefined) {
+  if (!account || account === item.authorId) {
+    throw new HtmlCommunityError(403, 'REVIEWER_NOT_ALLOWED', 'An independent reviewer is required.');
   }
 }

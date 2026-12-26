@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { type HtmlCommunityItem, type HtmlCommunityModerationStatus } from '../../../shared/html-community.ts';
 import { reviewSettings, type ReviewConfig } from './review-card.ts';
-import { reviewerAccounts } from './reviewer-accounts.ts';
+import { requireIndependentReviewer, reviewerAccounts } from './reviewer-accounts.ts';
 import { createReviewerPreview } from './reviewer-preview.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import {
@@ -22,12 +22,6 @@ import type {
   HtmlModerationDecision,
   HtmlPolicyPort,
 } from './ports.ts';
-
-function requireIndependentReviewer(item: HtmlCommunityItem, account: string | undefined) {
-  if (!account || account === item.authorId) {
-    throw new HtmlCommunityError(403, 'REVIEWER_NOT_ALLOWED', 'An independent reviewer is required.');
-  }
-}
 
 export abstract class HtmlModerationService {
   protected readonly enqueueReview?: typeof queuePendingReview;
