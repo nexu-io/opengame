@@ -45,3 +45,10 @@
 /.agents/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting
 /.claude/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting
 /.claude/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting
+
+# Pullfrog review workflow and agent instruction/MCP files.
+/REVIEW.md @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting
+AGENTS.md @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting
+CLAUDE.md @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting
+.mcp.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting
+/.github/workflows/pullfrog.yml @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt @ivy-ting

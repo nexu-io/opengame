@@ -120,7 +120,7 @@ it('does not copy a review handoff without workspace discovery and recovers from
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   await mount();
   const card = document.querySelector('[data-mcp-scenario="review-comments"]')!;
-  const trigger = card.querySelector<HTMLButtonElement>('.om-text-link')!;
+  const trigger = card.querySelector<HTMLButtonElement>('[data-mcp-copy-example]')!;
   expect(trigger.disabled).toBe(true);
   expect(copy).not.toHaveBeenCalled();
   failed = false;
@@ -592,8 +592,8 @@ it('shows all twelve curated examples, filters by section and previews video, br
   expect(preview.querySelector('video')?.getAttribute('src')).toContain('https://r.open-design.ai/files/');
   await act(async () => [...preview.querySelectorAll('button')].find(node => node.textContent === 'Copy Prompt')!.click());
   expect(preview.querySelector('textarea')?.value).toBe(copy.mock.calls[0][0]);
-  expect([...preview.querySelectorAll('footer button')].map(node => node.textContent)).toEqual(['Copy Prompt']);
-  await act(async () => preview.querySelector<HTMLButtonElement>('.om-mcp-demo-dismiss')!.click());
+  expect([...preview.querySelectorAll('[data-slot="modal-footer"] button')].map(node => node.textContent)).toEqual(['Copy Prompt']);
+  await act(async () => button('Close').click());
   expect(document.querySelector('[role=dialog]')).toBeNull();
 });
 
@@ -722,7 +722,7 @@ it('plays the workflow clips through, then resumes rotation after manual selecti
 
 it.each([
   ['.om-mcp-stage-col', '.om-mcp-stage-prompt-copy'],
-  ['#band-ecom', '.om-mcp-carousel-primary'],
+  ['#band-ecom', '[data-copy-instruction]'],
 ])('offers the complete failed clipboard payload below %s and clears it on retry', async (section, selector) => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json(info)));
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
@@ -755,9 +755,9 @@ it('renders the 4-step hero stage, 3 feature carousels, standalone 6-item FAQ an
   const modules = document.querySelectorAll('#showcase .om-mcp-carousel-module');
   expect(modules).toHaveLength(3);
   const firstMod = modules[0];
-  await act(async () => firstMod.querySelectorAll<HTMLButtonElement>('.om-mcp-carousel-tab')[1].click());
+  await act(async () => firstMod.querySelectorAll<HTMLButtonElement>('.om-mcp-carousel-tabs [role="tab"]')[1].click());
   expect(firstMod.querySelector('.om-mcp-carousel-title')?.textContent).toContain('Harvey II');
-  await act(async () => firstMod.querySelector<HTMLButtonElement>('.om-mcp-carousel-primary')!.click());
+  await act(async () => firstMod.querySelector<HTMLButtonElement>('[data-copy-instruction]')!.click());
   expect(copy).toHaveBeenLastCalledWith(expect.stringContaining('@OpenDesign 用「Harvey II」模板'));
   expect(copy).toHaveBeenLastCalledWith(expect.stringContaining('[OpenMotion template: motion-4cab572a-4d2a-4058-8a06-84cf3fda0df0]'));
   expect(firstMod.querySelector('.om-mcp-carousel-actions')?.textContent).toBe('已复制');

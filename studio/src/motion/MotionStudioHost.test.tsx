@@ -19,7 +19,7 @@ import { recordBrowserDiagnostic } from './diagnostics';
 import type { ActiveAgentTurn } from './useWorkspace';
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(async () => ({ assets: [], total: 0, nextOffset: null })) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }), getHostedAccountState: () => null }));
 vi.mock('./ExploreStudios', async () => {
   const { useWorkspaceChrome } = await import('./WorkspaceChromeContext');
   return { ExploreStudios: () => {
@@ -360,14 +360,14 @@ it.each([true, false])('preserves the desktop sidebar when opening and dismissin
   for (const dismissal of ['close', 'escape']) {
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="导入媒体"]')!.click());
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('从资产库导入'))!.click());
-    const dialog = document.querySelector<HTMLElement>('.om-settings-dialog')!;
+    const dialog = document.querySelector<HTMLElement>('[data-slot="modal-panel"]')!;
     expect(dialog.textContent).toContain('从资产库导入');
     assertLayout();
     await act(async () => {
       if (dismissal === 'close') dialog.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click();
       else dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(document.querySelector('.om-settings-dialog')).toBeNull();
+    expect(document.querySelector('[data-slot="modal-panel"]')).toBeNull();
     expect(sidebar.getAttribute('aria-hidden') === 'true').toBe(!expanded);
     assertLayout();
   }

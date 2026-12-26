@@ -1,25 +1,22 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
-import { Button } from 'open-design-ui/button';
 import {
   findScenario,
-  scenarioConcisePrompt,
   type ScenarioCategory,
   type ScenarioId,
 } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
 import { assetMediaUrl } from '../../../shared/asset-library';
-import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
-import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { activeSignupGrant } from '../../../shared/signup-grant';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
+import { buildAdsHeroHandoffPayload } from './adsHeroHandoff';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { handleAdsMonetizationError } from './adsMonetization';
 import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
-import { Menu, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import {
@@ -28,28 +25,41 @@ import {
   type StudioDestination,
 } from '../motion/creativeStudios';
 import type { SkillParameters } from '../motion/skillCatalog';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { AdsHeroComposer, type HeroAgentSelection, type HeroPhotoState } from './AdsHeroComposer';
 import { AdsHeroKitStage } from './AdsHeroKitStage';
 import { AdsHubCampaignMenu } from './AdsHubCampaignMenu';
 import {
+  FULL_KIT_FALLBACK_NOTICE,
   HERO_CHANNEL_OPTIONS,
   HERO_STYLE_OPTIONS,
+  isPaidMarketingPlan,
+  resolveDefaultHeroChannelIndex,
+  resolveFullKitStyleActionMode,
   resolveHeroSubmitLabelKey,
   resolveSkippedStepsForChannel,
   sanitizePhotoTitle,
 } from './adsHubOptions';
 import {
+  clearAdsHeroGuestDraft,
+  consumeAdsHeroGuestDraft,
+  hasUsedMarketingStudio,
+  markMarketingStudioUsed,
+  resolveMarketingStudioAccountKey,
+  saveAdsHeroGuestDraft,
   setAdsStudioSeed,
-  writeSavedOutputsPanelPref,
   type UploadedSeedReference,
 } from './adsStudioSeed';
+import { provisionBoundAdsHeroRun } from './adsHeroRunProvision';
 import {
   AdsTemplateCollection,
   type AdsVerticalTrack,
 } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
-import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
+import { findCuratedAdTemplateById } from './adsTemplateLayout';
+import { reportAdsClick } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
-import { scenarioClient } from './scenarioClient';
+import { handleScenarioBriefAccess, initialScenarioHeroUrl } from './scenarioBriefAccess';
 import type { StudioSceneId } from './scenarioStudios';
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
@@ -107,19 +117,14 @@ export function ScenarioHub({
   const chrome = useOptionalWorkspaceChrome();
   const accountEpoch = usePrivateCacheEpoch();
   const cloudGuest = useIsKnownCloudGuest();
+  const { account } = useAccountSummary({ eager: false });
+  const isPaidPlan = useMemo(
+    () => !cloudGuest && isPaidMarketingPlan(account?.plan ?? null),
+    [account?.plan, cloudGuest],
+  );
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const hubScrollRef = useRef<HTMLElement>(null);
   const templatesSectionRef = useRef<HTMLElement>(null);
-  const trackedActiveRef = useRef(false);
-
-  useEffect(() => {
-    if (active && !trackedActiveRef.current) {
-      trackedActiveRef.current = true;
-      reportAdsHubPageView(hasProject);
-    } else if (!active) {
-      trackedActiveRef.current = false;
-    }
-  }, [active, hasProject]);
 
   const [localSkillId, setLocalSkillId] = useState<string | null>(skillId);
   useEffect(() => {
@@ -160,19 +165,62 @@ export function ScenarioHub({
     if (category === 'role') return 'social';
     return draft?.brief.current?.scene ?? 'all';
   });
-  const [heroUrl, setHeroUrl] = useState(() => draft?.brief.current?.heroUrl ?? '');
+  const [heroUrl, setHeroUrl] = useState(() => initialScenarioHeroUrl(draft?.brief.current?.heroUrl));
   useLayoutEffect(() => {
     if (draft) draft.brief.current = { heroUrl, agentFollowUp: '', verticalTrack, scene };
   }, [draft, heroUrl, verticalTrack, scene]);
 
+  const marketingAccountKey = useMemo(
+    () => resolveMarketingStudioAccountKey(account, cloudGuest),
+    [account, cloudGuest],
+  );
+  const canMarkUsed = !cloudGuest && Boolean(account) && (!account?.state || account.state === 'signed-in');
   const [heroRecreateTarget, setHeroRecreateTarget] = useState<CuratedAdTemplate | null>(null);
   const [activeHeroCaseId, setActiveHeroCaseId] = useState<string>('white-musk');
-  const [heroChannelIdx, setHeroChannelIdx] = useState(0);
+  const [hasUsedBefore, setHasUsedBefore] = useState(() => hasUsedMarketingStudio(marketingAccountKey));
+  const markAuthenticatedStudioUse = useCallback(() => {
+    if (!canMarkUsed) return;
+    markMarketingStudioUsed(marketingAccountKey);
+    setHasUsedBefore(true);
+  }, [canMarkUsed, marketingAccountKey]);
+  const handleHistoryDetected = useCallback((hasHistory: boolean) => {
+    if (!hasHistory) return;
+    markAuthenticatedStudioUse();
+  }, [markAuthenticatedStudioUse]);
+  const [heroChannelIdx, setHeroChannelIdx] = useState(() =>
+    resolveDefaultHeroChannelIndex(account?.plan ?? null, account?.hasBalance ?? null, hasUsedBefore),
+  );
+  const channelTouchedRef = useRef(false);
+  const heroAgentSelectionRef = useRef<HeroAgentSelection | null>(null);
+  const prevAccountEpochRef = useRef(accountEpoch);
+  const handleHeroAgentSelectionChange = useCallback((next: HeroAgentSelection | null) => {
+    heroAgentSelectionRef.current = next;
+  }, []);
   const [heroStyleIdx, setHeroStyleIdx] = useState(0);
   const [heroStyleTemplate, setHeroStyleTemplate] = useState<CuratedAdTemplate | null>(null);
   const [styleAppliedSeq, setStyleAppliedSeq] = useState(0);
   const [styleJustApplied, setStyleJustApplied] = useState(false);
   const stylePulseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (prevAccountEpochRef.current !== accountEpoch) {
+      prevAccountEpochRef.current = accountEpoch;
+      channelTouchedRef.current = false;
+      heroAgentSelectionRef.current = null;
+    }
+    setHasUsedBefore(hasUsedMarketingStudio(marketingAccountKey));
+  }, [accountEpoch, marketingAccountKey]);
+
+  useEffect(() => {
+    if (channelTouchedRef.current) return;
+    setHeroChannelIdx(
+      resolveDefaultHeroChannelIndex(
+        cloudGuest ? null : (account?.plan ?? null),
+        cloudGuest ? null : (account?.hasBalance ?? null),
+        hasUsedBefore,
+      ),
+    );
+  }, [account?.plan, account?.hasBalance, accountEpoch, cloudGuest, hasUsedBefore]);
 
   useEffect(() => () => {
     if (stylePulseTimerRef.current !== null) {
@@ -181,17 +229,72 @@ export function ScenarioHub({
   }, []);
   const [heroSubmitting, setHeroSubmitting] = useState(false);
   const [heroDragOver, setHeroDragOver] = useState(false);
-  const [heroPhoto, setHeroPhoto] = useState<{
-    previewUrl: string;
-    uploaded: UploadedSeedReference | null;
-    uploading: boolean;
-    name: string;
-  } | null>(null);
+  const [heroPhoto, setHeroPhoto] = useState<HeroPhotoState | null>(null);
   const heroPhotoInputRef = useRef<HTMLInputElement>(null);
   const heroInputRef = useRef<HTMLTextAreaElement>(null);
 
   const activeHeroChannel = HERO_CHANNEL_OPTIONS[heroChannelIdx] ?? HERO_CHANNEL_OPTIONS[0];
   const activeHeroStyle = HERO_STYLE_OPTIONS[heroStyleIdx] ?? HERO_STYLE_OPTIONS[0];
+
+  const latestHeroDraftRef = useRef({
+    heroUrl,
+    channelId: activeHeroChannel.id,
+    styleId: activeHeroStyle.id,
+    styleTemplateId: heroStyleTemplate?.id,
+  });
+  latestHeroDraftRef.current = {
+    heroUrl,
+    channelId: activeHeroChannel.id,
+    styleId: activeHeroStyle.id,
+    styleTemplateId: heroStyleTemplate?.id,
+  };
+
+  const persistGuestHeroDraft = useCallback((override?: { heroUrl?: string; styleTemplateId?: string }) => {
+    const current = latestHeroDraftRef.current;
+    const resolvedStyleTemplateId = override?.styleTemplateId ?? current.styleTemplateId;
+    saveAdsHeroGuestDraft({
+      heroUrl: (override?.heroUrl ?? current.heroUrl).trim(),
+      channelId: current.channelId,
+      styleId: current.styleId,
+      ...(resolvedStyleTemplateId ? { styleTemplateId: resolvedStyleTemplateId } : {}),
+    });
+  }, []);
+
+  const triggerComposerPulse = useCallback(() => {
+    setStyleAppliedSeq(prev => prev + 1);
+    setStyleJustApplied(true);
+    if (stylePulseTimerRef.current !== null) {
+      window.clearTimeout(stylePulseTimerRef.current);
+    }
+    stylePulseTimerRef.current = window.setTimeout(() => {
+      setStyleJustApplied(false);
+      stylePulseTimerRef.current = null;
+    }, 1600);
+  }, []);
+
+  useEffect(() => {
+    if (!active || cloudGuest) return;
+    const restored = consumeAdsHeroGuestDraft();
+    if (!restored) return;
+    if (restored.heroUrl) setHeroUrl(restored.heroUrl);
+    const chIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === restored.channelId);
+    if (chIdx >= 0) {
+      channelTouchedRef.current = true;
+      setHeroChannelIdx(chIdx);
+    }
+    const stIdx = HERO_STYLE_OPTIONS.findIndex(opt => opt.id === restored.styleId);
+    if (stIdx >= 0) setHeroStyleIdx(stIdx);
+    if (restored.styleTemplateId) {
+      const matchedTemplate = findCuratedAdTemplateById(restored.styleTemplateId);
+      if (matchedTemplate) setHeroStyleTemplate(matchedTemplate);
+    }
+    triggerComposerPulse();
+    toast.showToast(
+      t('Restored your product brief — click send to start generating'),
+      'info',
+      'feedback',
+    );
+  }, [active, cloudGuest, t, toast, triggerComposerPulse]);
 
   useEffect(() => {
     return () => {
@@ -236,8 +339,11 @@ export function ScenarioHub({
             }
           : prev,
       );
-    } catch {
+    } catch (err) {
       setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
+      if (handleAdsMonetizationError(err, { modality: 'image', onRetry: () => uploadHeroPhotoFile(file) })) {
+        return;
+      }
       toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');
     }
   };
@@ -281,7 +387,7 @@ export function ScenarioHub({
     void uploadHeroPhotoFile(file);
   };
 
-  const handleHeroStart = async (overrideBrief?: string) => {
+  const handleHeroStart = async (overrideBrief?: string, options?: { isRetry?: boolean }) => {
     if (heroSubmitting) return;
     if (heroPhoto?.uploading) {
       toast.showToast(t('Uploading product image, please wait a moment'), 'info', 'feedback');
@@ -299,6 +405,16 @@ export function ScenarioHub({
       return;
     }
     const trimmed = raw.trim();
+    if (cloudGuest) {
+      saveAdsHeroGuestDraft({
+        heroUrl: trimmed,
+        channelId: activeHeroChannel.id,
+        styleId: activeHeroStyle.id,
+        ...(heroStyleTemplate ? { styleTemplateId: heroStyleTemplate.id } : {}),
+      });
+    } else {
+      clearAdsHeroGuestDraft();
+    }
     const targetId: ScenarioId =
       activeHeroChannel.id === 'launch-x' ? 'design-full-chain' : 'black-friday';
 
@@ -311,10 +427,14 @@ export function ScenarioHub({
     const activeStyleLabel = t(activeHeroStyle.labelKey);
     const activeStyleSub = t(activeHeroStyle.subKey);
 
-    reportAdsClick('ads_hero', 'try_prompt', {
-      sceneId: targetId,
-      promptEdited: Boolean(trimmed || hasPhoto),
-    });
+    if (!options?.isRetry) {
+      reportAdsClick('ads_hero', 'try_prompt', {
+        sceneId: targetId,
+        filterValue: activeHeroChannel.id,
+        promptEdited: Boolean(trimmed || hasPhoto),
+      });
+    }
+    if (handleScenarioBriefAccess({ cloudGuest, chrome, instruction: trimmed })) return;
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);
@@ -332,174 +452,60 @@ export function ScenarioHub({
 
         let ensuredRun: ScenarioRun | null = null;
         if (workflowsEnabled && !cloudGuest && scenarioDef) {
-          try {
-            const briefPayload: Record<string, string | string[]> = {
-              idea: ideaPart || visiblePrompt,
-              aspect: activeHeroChannel.aspect,
-              language: locale,
-              ...(urlPart ? { pageUrl: urlPart } : {}),
-              ...(activeHeroStyle.id !== 'auto'
-                ? { visualStyle: `${activeStyleLabel} — ${activeStyleSub}` }
-                : {}),
-            };
-            const created = await scenarioClient.create({
-              requestId: `ads-hub-create-${requestToken}`,
-              scenarioId: targetId,
-              title: chatTitle,
-              brief: briefPayload,
-              locale,
-            });
-            ensuredRun = created.run;
-          } catch (err) {
-            console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
-            ensuredRun = null;
-          }
-
-          if (heroPhoto?.uploaded && ensuredRun) {
-            try {
-              const added = await scenarioClient.addPool({
-                runId: ensuredRun.id,
-                expectedRevision: ensuredRun.revision,
-                requestId: `ads-hub-pool-${requestToken}`,
-                items: [{
-                  ref: {
-                    type: 'asset',
-                    assetId: heroPhoto.uploaded.reference.assetId,
-                    versionId: heroPhoto.uploaded.reference.versionId,
-                  },
-                  label: heroPhoto.uploaded.name,
-                  tags: ['product', 'product-photo'],
-                  source: 'upload',
-                }],
-              });
-              ensuredRun = added.run;
-            } catch (err) {
-              console.warn('[marketing-studio] scenarioClient.addPool failed; keeping created run', err);
-            }
-          }
-
-          for (const stepId of skippedSteps) {
-            if (!ensuredRun || !ensuredRun.steps[stepId]) continue;
-            try {
-              const updated = await scenarioClient.updateStep({
-                runId: ensuredRun.id,
-                expectedRevision: ensuredRun.revision,
-                requestId: `ads-hub-skip-${stepId}-${requestToken}`,
-                stepId,
-                status: 'skipped',
-              });
-              ensuredRun = updated.run;
-            } catch (err) {
-              console.warn(`[marketing-studio] scenarioClient.updateStep(${stepId}) failed; keeping created run`, err);
-            }
-          }
-
-          if (ensuredRun) {
-            writeSavedOutputsPanelPref(ensuredRun.id, true);
-          }
-        }
-
-        const extraAttachments: SuperAgentResourceAttachment[] = [];
-        if (heroPhoto?.uploaded) {
-          const ref = heroPhoto.uploaded.reference;
-          extraAttachments.push({
-            id: ref.assetId,
-            kind: 'asset',
-            title: heroPhoto.uploaded.name,
-            subtitle: t('Product reference'),
-            modality: 'image',
-            versionId: ref.versionId,
-            previewUrl: assetMediaUrl(ref.assetId, ref.versionId),
+          const provisioned = await provisionBoundAdsHeroRun({
+            requestToken,
+            targetId,
+            chatTitle,
+            idea: ideaPart || visiblePrompt,
+            aspect: activeHeroChannel.aspect,
+            locale,
+            urlPart,
+            visualStyle: activeHeroStyle.id !== 'auto' ? `${activeStyleLabel} — ${activeStyleSub}` : undefined,
+            uploadedPhoto: heroPhoto?.uploaded ?? null,
+            skippedSteps,
+            onCreateError: err =>
+              handleAdsMonetizationError(err, {
+                sceneId: targetId,
+                modality: 'all',
+                onRetry: () => handleHeroStart(overrideBrief, { isRetry: true }),
+              }),
           });
+          if (provisioned.aborted) return;
+          ensuredRun = provisioned.run;
         }
 
-        const styleRefTitle = heroStyleTemplate ? t(heroStyleTemplate.titleEn) : null;
-        const styleRefPrompt = heroStyleTemplate
-          ? (locale === 'zh-CN' ? (heroStyleTemplate.promptZh || heroStyleTemplate.promptEn) : (heroStyleTemplate.promptEn || heroStyleTemplate.promptZh))
-          : null;
+        const isQuickHero = activeHeroChannel.id === 'quick-hero';
+        const activeGrant = cloudGuest ? undefined : activeSignupGrant(account?.signupGrantUsage);
+        const signupGrantImageModels = (activeGrant?.models ?? [])
+          .filter(model => model.requestKind === 'image_generations')
+          .map(model => model.modelId || model.publicModelId)
+          .filter((id): id is string => Boolean(id));
+        const payload = buildAdsHeroHandoffPayload({
+          scenarioDef,
+          ensuredRun,
+          visiblePrompt,
+          chatTitle,
+          requestToken,
+          locale,
+          urlPart,
+          uploadedPhoto: heroPhoto?.uploaded ?? null,
+          heroStyleTemplate,
+          channelAspect: activeHeroChannel.aspect,
+          workflowChannel: activeHeroChannel.id,
+          activeChannelLabel,
+          activeChannelTrigger,
+          activeChannelSub,
+          activeStyleId: activeHeroStyle.id,
+          activeStyleLabel,
+          activeStyleSub,
+          isQuickHero,
+          signupGrantImageModels,
+          preferStarterGrantModels: !isPaidPlan || account?.hasBalance === false,
+          agentSelection: heroAgentSelectionRef.current ?? undefined,
+          t,
+        });
 
-        const contextTags: SuperAgentContextTag[] = [
-          {
-            kind: 'mode',
-            label: t('Marketing Studio · {channel}', { channel: activeChannelTrigger }),
-            source: 'explicit',
-            tone: 'agent',
-          },
-          ...(styleRefTitle
-            ? [{
-                kind: 'param' as const,
-                label: t('Style · {title}', { title: styleRefTitle }),
-                source: 'explicit' as const,
-              }]
-            : activeHeroStyle.id !== 'auto'
-              ? [{
-                  kind: 'param' as const,
-                  label: activeStyleLabel,
-                  source: 'explicit' as const,
-                }]
-              : []),
-        ];
-
-        const baseWorkflowInstructions = scenarioDef
-          ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
-          : '';
-        const adsGuidanceLines = [
-          '[Marketing Studio Quick-Start Directives]',
-          `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
-          styleRefTitle
-            ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
-            : activeHeroStyle.id === 'auto'
-              ? '- Visual style direction: Auto-match palette, lighting, and typography to the product category and brand tone.'
-              : `- Visual style direction: ${activeStyleLabel} — ${activeStyleSub}.`,
-          urlPart
-            ? `- Product URL guidance: Inspect ${urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`
-            : null,
-          heroPhoto?.uploaded
-            ? `- Product reference locked: assetId="${heroPhoto.uploaded.reference.assetId}", versionId="${heroPhoto.uploaded.reference.versionId}" ("${heroPhoto.uploaded.name}"). Preserve exact product shape, color, packaging, and branding across every generated image and video.`
-            : null,
-          '- Execution: Proceed directly with the active pipeline steps (respecting any skipped steps) and write deliverables back to the workflow asset pool when a runId is bound. Do not ask redundant intake-form questions.',
-        ].filter(Boolean).join('\n');
-
-        const hiddenInstructions = [baseWorkflowInstructions, adsGuidanceLines]
-          .filter(Boolean)
-          .join('\n\n');
-
-        const basePayload: SuperAgentHandoffPayload = scenarioDef
-          ? buildSuperAgentHandoff(
-              {
-                kind: 'workflow',
-                id: scenarioDef.id,
-                title: t(scenarioDef.title),
-                subtitle: t(scenarioDef.subtitle),
-                category: scenarioDef.category,
-                ...(ensuredRun ? { runId: ensuredRun.id } : {}),
-                ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              },
-              {
-                prompt: visiblePrompt,
-                hiddenInstructions,
-                contextTags,
-                locale,
-                autoSend: true,
-                newChat: true,
-              },
-            )
-          : {
-              prompt: visiblePrompt,
-              hiddenInstructions,
-              ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              contextTags,
-              autoSend: true,
-              newChat: true,
-            };
-
-        const payload: SuperAgentHandoffPayload = {
-          ...basePayload,
-          title: chatTitle,
-          interactionTrack: 'direct',
-          requestId: `ads-hub-${requestToken}`,
-        };
-
+        markAuthenticatedStudioUse();
         chrome.openInSuperAgent(payload);
         if (overrideBrief === undefined) {
           setHeroUrl('');
@@ -524,11 +530,16 @@ export function ScenarioHub({
       batchCount: activeHeroChannel.batchCount,
       commerceGoal: activeHeroChannel.commerceGoal,
       preferredSourceMode: hasPhoto && !urlPart ? 'upload' : 'url',
-      customProductPreview: heroPhoto?.previewUrl ?? null,
+      customProductPreview: heroPhoto?.uploaded
+        ? assetMediaUrl(heroPhoto.uploaded.reference.assetId, heroPhoto.uploaded.reference.versionId)
+        : null,
       uploadedReference: heroPhoto?.uploaded ?? null,
       sourceTemplateTitle: t('Marketing Studio Quick Start'),
-      sourceTemplatePoster: heroPhoto?.previewUrl ?? curatedAdArtwork.ambrePerfumeImg,
+      sourceTemplatePoster: heroPhoto?.uploaded
+        ? assetMediaUrl(heroPhoto.uploaded.reference.assetId, heroPhoto.uploaded.reference.versionId)
+        : curatedAdArtwork.ambrePerfumeImg,
     });
+    markAuthenticatedStudioUse();
     onOpenScenario(targetId);
   };
 
@@ -563,26 +574,59 @@ export function ScenarioHub({
     }
   };
 
-  const applyTemplateStyleToComposer = useCallback((template: CuratedAdTemplate) => {
+  const applyTemplateStyleToComposer = useCallback((
+    template: CuratedAdTemplate,
+    uploadedRef?: UploadedSeedReference | null,
+    _customPreview?: string | null,
+  ) => {
     setHeroRecreateTarget(null);
     setHeroStyleTemplate(template);
-    setStyleAppliedSeq(prev => prev + 1);
-    setStyleJustApplied(true);
-    if (stylePulseTimerRef.current !== null) {
-      window.clearTimeout(stylePulseTimerRef.current);
+    if (uploadedRef) {
+      setHeroPhoto({
+        previewUrl: assetMediaUrl(uploadedRef.reference.assetId, uploadedRef.reference.versionId),
+        uploaded: uploadedRef,
+        uploading: false,
+        name: uploadedRef.name,
+      });
     }
-    stylePulseTimerRef.current = window.setTimeout(() => {
-      setStyleJustApplied(false);
-      stylePulseTimerRef.current = null;
-    }, 1600);
+    const kitActionMode = resolveFullKitStyleActionMode({
+      cloudGuest,
+      plan: account?.plan ?? null,
+      hasBalance: account?.hasBalance ?? null,
+    });
+    if (kitActionMode === 'all-channel') {
+      const allChannelIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === 'all-channel');
+      if (allChannelIdx >= 0) {
+        channelTouchedRef.current = true;
+        setHeroChannelIdx(allChannelIdx);
+      }
+    } else {
+      setHeroChannelIdx(0);
+      const notice = FULL_KIT_FALLBACK_NOTICE[kitActionMode];
+      const onAction = notice.actionKind === 'guest-signin'
+        ? (chrome?.startGuestSignIn
+            ? () => {
+                persistGuestHeroDraft({ styleTemplateId: template.id });
+                chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id });
+              }
+            : undefined)
+        : (chrome?.openSubscriptionSettings ? () => chrome.openSubscriptionSettings?.() : undefined);
+      toast.showToast(
+        t(notice.messageKey),
+        'info',
+        'feedback',
+        onAction ? { key: `ads-kit-${notice.actionKey}`, label: t(notice.actionLabelKey), onClick: onAction } : undefined,
+      );
+    }
+    triggerComposerPulse();
     hubScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     window.setTimeout(() => {
       heroInputRef.current?.focus();
     }, 220);
-  }, []);
+  }, [account?.hasBalance, account?.plan, chrome, cloudGuest, persistGuestHeroDraft, t, toast, triggerComposerPulse]);
 
   const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
-    applyTemplateStyleToComposer(payload.template);
+    applyTemplateStyleToComposer(payload.template, payload.uploadedReference, payload.customProductPreview);
   };
 
   const submitLabel = heroPhoto?.uploading || heroSubmitting
@@ -607,7 +651,12 @@ export function ScenarioHub({
           </div>
           {workflowsEnabled && !cloudGuest && (
             <div className="om-sume-topbar-float">
-              <AdsHubCampaignMenu key={`hub-kits-${accountEpoch}`} active={active} onOpenScenario={onOpenScenario} />
+              <AdsHubCampaignMenu
+                key={`hub-kits-${accountEpoch}`}
+                active={active}
+                onOpenScenario={onOpenScenario}
+                onHistoryDetected={handleHistoryDetected}
+              />
             </div>
           )}
           <div className="om-fr-container om-sume-hero-inner">
@@ -619,206 +668,50 @@ export function ScenarioHub({
               </h1>
             </div>
 
-            <div className="om-sume-composer om-sume-composer--kit">
-              <div
-                className="om-fr-hero-command-bar om-sume-composer-panel"
-                data-drag-over={heroDragOver ? 'true' : undefined}
-                data-style-applied={styleJustApplied ? 'true' : undefined}
-                onDragOver={handleHeroDragOver}
-                onDragLeave={handleHeroDragLeave}
-                onDrop={handleHeroDrop}
-              >
-                {(heroPhoto || heroStyleTemplate) && (
-                  <div className="om-sume-composer-top">
-                    {heroPhoto && (
-                      <span className="om-sume-file-chip">
-                        <img
-                          src={heroPhoto.previewUrl}
-                          alt={heroPhoto.name}
-                          className="om-sume-file-chip-thumb"
-                          draggable={false}
-                        />
-                        <span className="om-sume-file-chip-name">{heroPhoto.name}</span>
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-file-chip-remove"
-                          aria-label={t('Remove product photo')}
-                          onClick={() => setHeroPhoto(null)}
-                        >
-                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
-                        </Button>
-                      </span>
-                    )}
-                    {heroStyleTemplate && (
-                      <span
-                        key={`${heroStyleTemplate.id}-${styleAppliedSeq}`}
-                        className="om-sume-file-chip om-sume-style-chip"
-                        data-just-applied={styleJustApplied ? 'true' : undefined}
-                      >
-                        <img
-                          src={heroStyleTemplate.poster}
-                          alt={t(heroStyleTemplate.titleEn)}
-                          className="om-sume-file-chip-thumb"
-                          draggable={false}
-                        />
-                        <span className="om-sume-file-chip-name">
-                          {t('Style · {title}', { title: t(heroStyleTemplate.titleEn) })}
-                        </span>
-                        {styleJustApplied && (
-                          <RemixIcon name="check-line" size={12} className="om-sume-style-chip-check" aria-hidden="true" />
-                        )}
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-file-chip-remove"
-                          aria-label={t('Remove style reference')}
-                          onClick={() => {
-                            setHeroStyleTemplate(null);
-                            setStyleJustApplied(false);
-                          }}
-                        >
-                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
-                        </Button>
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <textarea
-                  ref={heroInputRef}
-                  rows={2}
-                  className="om-sume-composer-input"
-                  value={heroUrl}
-                  aria-label={t('Product URL or campaign brief')}
-                  placeholder={heroStyleTemplate
-                    ? t('Style applied — paste a product URL or upload a product photo to generate…')
-                    : t('Paste a product URL (Naver / Shopify / Amazon), or describe your product…')}
-                  onChange={event => setHeroUrl(event.target.value)}
-                  onPaste={handleHeroPaste}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      void handleHeroStart();
-                    }
-                  }}
-                />
-
-                <div className="om-sume-composer-footer">
-                  <div className="om-sume-composer-controls">
-                    <Menu
-                      presentation="panel"
-                      align="start"
-                      className="om-sume-select-menu om-sume-select-menu--rich"
-                      aria-label={t('Select distribution channel')}
-                      trigger={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-ghost-select"
-                          data-hero-channel-select=""
-                          aria-label={t('Select distribution channel')}
-                        >
-                          <span>{t(activeHeroChannel.triggerKey)}</span>
-                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
-                        </Button>
-                      }
-                    >
-                      {HERO_CHANNEL_OPTIONS.map((option, index) => (
-                        <MenuItem
-                          key={option.id}
-                          className="om-sume-select-item"
-                          data-selected={index === heroChannelIdx ? 'true' : undefined}
-                          onClick={() => setHeroChannelIdx(index)}
-                        >
-                          <span className="om-sume-select-item-row">
-                            <span className="om-sume-select-item-copy">
-                              <strong>{t(option.labelKey)}</strong>
-                              <small>{t(option.subKey)}</small>
-                            </span>
-                            {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </Menu>
-
-                    <Menu
-                      presentation="panel"
-                      align="start"
-                      className="om-sume-select-menu om-sume-select-menu--rich"
-                      aria-label={t('Switch visual style')}
-                      trigger={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-ghost-select"
-                          data-hero-style-select=""
-                          aria-label={t('Switch visual style')}
-                        >
-                          <span>{t(activeHeroStyle.labelKey)}</span>
-                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
-                        </Button>
-                      }
-                    >
-                      {HERO_STYLE_OPTIONS.map((option, index) => (
-                        <MenuItem
-                          key={option.id}
-                          className="om-sume-select-item"
-                          data-selected={index === heroStyleIdx ? 'true' : undefined}
-                          onClick={() => setHeroStyleIdx(index)}
-                        >
-                          <span className="om-sume-select-item-row">
-                            <span className="om-sume-select-item-copy">
-                              <strong>{t(option.labelKey)}</strong>
-                              <small>{t(option.subKey)}</small>
-                            </span>
-                            {index === heroStyleIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </Menu>
-                  </div>
-
-                  <div className="om-sume-composer-actions">
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-sume-tool-btn"
-                      data-filled={heroPhoto ? 'true' : undefined}
-                      aria-label={t('Product')}
-                      onClick={() => heroPhotoInputRef.current?.click()}
-                    >
-                      <RemixIcon name={heroPhoto ? 'image-line' : 'add-line'} size={14} aria-hidden="true" />
-                      <span>{t('Product')}</span>
-                    </Button>
-                    <input
-                      ref={heroPhotoInputRef}
-                      type="file"
-                      accept="image/*"
-                      hidden
-                      onChange={event => void handleHeroPhotoChange(event)}
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="primary"
-                      disabled={heroSubmitting}
-                      className="om-fr-hero-command-cta om-sume-submit-btn"
-                      aria-label={submitLabel}
-                      title={submitLabel}
-                      onClick={() => void handleHeroStart()}
-                    >
-                      <RemixIcon
-                        name={heroPhoto?.uploading || heroSubmitting ? 'loader-4-line' : 'arrow-up-line'}
-                        size={16}
-                        className="om-sume-submit-arrow"
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <AdsHeroComposer
+              active={active}
+              heroUrl={heroUrl}
+              onHeroUrlChange={setHeroUrl}
+              heroPhoto={heroPhoto}
+              onRemoveHeroPhoto={() => setHeroPhoto(null)}
+              heroStyleTemplate={heroStyleTemplate}
+              styleAppliedSeq={styleAppliedSeq}
+              styleJustApplied={styleJustApplied}
+              onRemoveStyleTemplate={() => {
+                setHeroStyleTemplate(null);
+                setStyleJustApplied(false);
+              }}
+              heroDragOver={heroDragOver}
+              onDragOver={handleHeroDragOver}
+              onDragLeave={handleHeroDragLeave}
+              onDrop={handleHeroDrop}
+              onPaste={handleHeroPaste}
+              onPhotoInputChange={event => void handleHeroPhotoChange(event)}
+              heroInputRef={heroInputRef}
+              heroPhotoInputRef={heroPhotoInputRef}
+              heroChannelIdx={heroChannelIdx}
+              activeHeroChannel={activeHeroChannel}
+              onSelectChannelIdx={index => {
+                channelTouchedRef.current = true;
+                setHeroChannelIdx(index);
+              }}
+              heroStyleIdx={heroStyleIdx}
+              activeHeroStyle={activeHeroStyle}
+              onSelectStyleIdx={setHeroStyleIdx}
+              onAgentSelectionChange={handleHeroAgentSelectionChange}
+              onGuestModelPick={entryId => {
+                persistGuestHeroDraft();
+                chrome?.startGuestSignIn?.({
+                  action: 'create_brief',
+                  hookId: 'model_picker_upgrade',
+                  entryId,
+                  signInClickTracked: true,
+                });
+              }}
+              heroSubmitting={heroSubmitting}
+              submitLabel={submitLabel}
+              onSubmit={() => void handleHeroStart()}
+            />
           </div>
         </header>
 
@@ -846,7 +739,9 @@ export function ScenarioHub({
               activeSkillId={activeSkillId}
               onSelectSkill={id => handleSkillSelect(activeSkillId === id ? null : id)}
               onOpenScenario={id => onOpenScenario(id)}
-              onApplyStyleTemplate={template => applyTemplateStyleToComposer(template)}
+              onApplyStyleTemplate={(template, _scenarioId, uploadedRef, customPreview) =>
+                applyTemplateStyleToComposer(template, uploadedRef, customPreview)
+              }
               onCreate={onCreate}
             />
           </section>

@@ -83,7 +83,7 @@
   }
 }
 .om-home-topnav-link {
-  position: relative; z-index: 1;
+  position: relative; z-index: 1; flex: none;
   display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px;
   border-radius: 8px; font-size: 14px; white-space: nowrap; color: var(--motion-muted);
   transition: color 180ms var(--motion-ease-out), background 160ms var(--motion-ease-out);
@@ -180,15 +180,22 @@
 @media (max-width: 1320px) {
   .om-home-topnav,
   .om-home-topnav-placeholder {
-    gap: 6px;
-    padding: 0 10px;
+    gap: 4px;
+    padding: 0 8px;
+  }
+  [data-motion-studio] .om-nav-item.om-home-topnav-brand {
+    padding: 0 4px;
+    margin-inline-end: 0;
+  }
+  .om-home-topnav-links {
+    gap: 1px;
   }
   .om-home-topnav-link {
-    padding: 0 6px;
-    font-size: 12.5px;
+    padding: 0 5px;
+    font-size: 12px;
   }
   .om-home-topnav-divider {
-    margin: 0 3px;
+    margin: 0 2px;
   }
   .om-home-topnav-actions {
     gap: 4px;

@@ -5,6 +5,7 @@ import {
 } from '../../../shared/gateway';
 import {
   DRAMA_AD_MODEL_PRESETS,
+  extractDramaScriptSpeakers,
   type DramaAdModelPreset,
   type WorkflowAppRunRecord,
 } from '../../../shared/workflow-apps';
@@ -83,8 +84,13 @@ export function estimateScriptMeta(script: string): { roles: string[]; turns: nu
     .filter(Boolean);
   const roles = new Set<string>();
   for (const line of lines) {
-    const match = /^([^:\uff1a]{1,20})[:\uff1a]/.exec(line);
-    if (match) roles.add(match[1].trim());
+    const match = /^([^:\uff1a]{1,24})[:\uff1a]/.exec(line);
+    if (!match) continue;
+    for (const speaker of extractDramaScriptSpeakers(match[1])) {
+      if (!/^(?:narrator|voiceover|vo|subtitle|旁白|画外音)$/i.test(speaker)) {
+        roles.add(speaker);
+      }
+    }
   }
   if (!lines.length) return { roles: [], turns: 0, sec: 0 };
   const turns = lines.length;

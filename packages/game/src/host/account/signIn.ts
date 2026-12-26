@@ -1,3 +1,4 @@
+import { linkSignInSignal } from './signInSignal.ts';
 import type { PendingIntent, SessionAccount, SignInRequest } from '@opendesignai/contracts';
 import type { AccountSummary } from '../../../../../shared/provider-directory.ts';
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
@@ -91,11 +92,17 @@ export function createSignIn(
         if (saved.ok && attempt !== pending) await clearIntent(intent);
         if (!saved.ok || !isCurrentGameHost(mount) || attempt !== pending) throw new Error('Could not save sign-in intent');
       }
-      const client = request.signal && signInChrome ? signInChrome(request.signal) : chrome;
-      const result = await client.requestSignIn({
-        hookId: request.hookId, entryId, mode: request.mode ?? 'account',
-        returnTo: request.returnTo ?? basePath,
-      });
+      const link = request.signal && signInChrome ? linkSignInSignal(signal, request.signal) : undefined;
+      let result;
+      try {
+        const client = link && signInChrome ? signInChrome(link.signal) : chrome;
+        result = await client.requestSignIn({
+          hookId: request.hookId, entryId, mode: request.mode ?? 'account',
+          returnTo: request.returnTo ?? basePath,
+        });
+      } finally {
+        link?.cleanup();
+      }
       signal.throwIfAborted();
       if (!isCurrentGameHost(mount) || attempt !== pending || !result.ok || !result.data.started) throw new Error('Could not start sign-in');
       pending.started = true;

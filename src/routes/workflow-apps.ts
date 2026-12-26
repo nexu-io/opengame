@@ -40,6 +40,7 @@ import {
   parseCreateBatchInput,
   sanitizeZipFolderName,
   serveRunArtifactResponse,
+  type WorkflowAppArtifactStorage,
 } from './workflow-apps-helpers.ts';
 import {
   authorizeWorkspaceAssetAccess,
@@ -56,7 +57,7 @@ export { buildStoredZip, sanitizeZipFolderName };
 export interface WorkflowAppRoutesDeps {
   readonly store: WorkflowAppsStore;
   readonly runner: WorkflowAppRunner;
-  readonly storage?: Pick<StoragePort, 'getObjectBuffer'>;
+  readonly storage?: WorkflowAppArtifactStorage;
   readonly readAssetBytes?: WorkflowAppAssetByteReader;
   readonly concurrencyLimit?: number;
   readonly getAuth?: (c: Context) => AuthContext | undefined;
@@ -73,7 +74,7 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     authorizeWorkspaceAssetAccess(c, deps.getAuth, options);
   const readOnly = { write: false } as const;
   const writeMeta = { write: true } as const;
-  const writeBillable = { write: true, requireMediaGenerate: true } as const;
+  const writeBillable = { write: true, requireMediaGenerate: true, verifySessionOwner: true } as const;
 
   app.get('/', async (c) => {
     const auth = authorize(c, readOnly);
@@ -351,7 +352,7 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     return buildRunExportZipResponse(c, auth, run, deps);
   });
 
-  app.get('/:slug/runs/:runId/artifacts/:slot', async (c) => {
+  app.on(['GET', 'HEAD'], '/:slug/runs/:runId/artifacts/:slot', async (c) => {
     const auth = authorize(c, readOnly);
     const run = await deps.store.getRun(workspaceOwner(auth), c.req.param('slug'), c.req.param('runId'));
     if (!run) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
@@ -366,7 +367,7 @@ export interface MountWorkflowAppRoutesDeps {
   readonly db: Database;
   readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
   readonly listModels?: (auth: AuthContext) => Promise<readonly Model[]>;
-  readonly storage?: Pick<StoragePort, 'putObject' | 'getObjectBuffer'>;
+  readonly storage?: Pick<StoragePort, 'putObject'> & WorkflowAppArtifactStorage;
   readonly readAssetBytes?: WorkflowAppAssetByteReader;
   readonly concurrencyLimit?: number;
   readonly logger?: Logger;

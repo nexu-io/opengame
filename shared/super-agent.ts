@@ -1,5 +1,5 @@
 import type { SuperAgentLiveMediaRemoteEndpoint, SuperAgentLiveMediaRemoteFields } from './live-media-types.ts';
-import type { AudioKind } from './audio-kind.ts';
+import type { AudioKind } from './audio-kind.ts'; import type { WorkflowChannelPack } from './workflow-channel.ts';
 export type { SuperAgentLiveMediaRemoteEndpoint };
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
@@ -344,7 +344,7 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 }
 
 export type SuperAgentResourceAttachment = {
-  id: string; runId?: string;
+  id: string; runId?: string; workflowChannel?: WorkflowChannelPack;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;

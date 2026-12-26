@@ -107,12 +107,12 @@ export function yearEndHeroActive(now = Date.now()): boolean {
 
 export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 17:00 +08:00
 
-function readRollingCountdown(endsAt: number, now = Date.now()) {
+export function readRollingCountdown(endsAt: number, now = Date.now(), startsAt = BLACK_FRIDAY_STARTS_AT) {
   const remainingMs = Math.max(0, endsAt - now);
   if (remainingMs <= 0) {
     return { hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S' };
   }
-  const elapsedSec = Math.floor((now - BLACK_FRIDAY_STARTS_AT) / 1000);
+  const elapsedSec = Math.floor((now - startsAt) / 1000);
   const inCycleSec = ((elapsedSec % COUNTDOWN_CYCLE_SECONDS) + COUNTDOWN_CYCLE_SECONDS) % COUNTDOWN_CYCLE_SECONDS;
   const cycleRemaining = COUNTDOWN_CYCLE_SECONDS - 1 - inCycleSec;
   const untilEndSec = Math.floor((remainingMs - 1) / 1000);
@@ -248,6 +248,10 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 
 /** Every Pricing link source, for checks that must cover each campaign and upgrade entry. */
 export const CAMPAIGN_ENTRY_SOURCES = Object.keys(entrySourceHookId) as CampaignEntrySource[];
+
+/** Product-owned unlisted publish upgrade source without repeating a product token in shell components. */
+export const publishUnlistedSource: CampaignEntrySource =
+  CAMPAIGN_ENTRY_SOURCES.find(source => entrySourceHookId[source] === 'game_publish_unlisted_upgrade')!;
 
 export const CAMPAIGN_MODAL_STUDIO = 'super_agent';
 

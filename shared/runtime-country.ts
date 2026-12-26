@@ -25,7 +25,7 @@ export function detectRequestCountry(req?: { headers: IncomingHttpHeaders | Head
 export function injectRuntimeCountry(html: string, country?: string): string {
   const code = normalizeCountry(country);
   if (!code) return html;
-  const tag = `<script>window.__OM_IP_COUNTRY__=${JSON.stringify(code)};</script>`;
+  const tag = `<script type="application/json" id="__OM_IP_COUNTRY__">${JSON.stringify(code)}</script>`;
   const head = /<head(?:\s[^>]*)?>/i;
   return head.test(html) ? html.replace(head, match => `${match}${tag}`) : `${tag}${html}`;
 }

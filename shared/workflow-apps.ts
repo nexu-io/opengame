@@ -232,12 +232,19 @@ export interface WorkflowAppPlanCharacter {
   readonly wardrobe: string;
 }
 
+export interface WorkflowAppPlanLine {
+  readonly speaker: string;
+  readonly text: string;
+  readonly startSec: number;
+}
+
 export interface WorkflowAppPlanBeat {
   readonly index: number;
   readonly durationSec: number;
   readonly camera: string;
   readonly action: string;
   readonly dialogue: string;
+  readonly lines?: readonly WorkflowAppPlanLine[];
   readonly visualPrompt: string;
 }
 
@@ -245,6 +252,9 @@ export interface WorkflowAppDramaPlan {
   readonly title: string;
   readonly visualStyle: string;
   readonly continuityNote?: string;
+  readonly productProp?: string;
+  readonly turnaroundPrompt?: string;
+  readonly modelUsed?: string;
   readonly lockedKeywords?: readonly string[];
   readonly characters: readonly WorkflowAppPlanCharacter[];
   readonly beats: readonly WorkflowAppPlanBeat[];
@@ -307,6 +317,7 @@ export interface WorkflowAppShotState {
   readonly durationSec: number;
   readonly camera?: string;
   readonly dialogue: string;
+  readonly lines?: readonly WorkflowAppPlanLine[];
   readonly visualPrompt: string;
   readonly mediaJobId?: string;
   readonly assetId?: string;
@@ -443,18 +454,18 @@ Girl: Hey! That was my last bag!
 Narrator: Baked crispy yam chips, light crunch in every bite, 4 bags for $9.90 today.`;
 
 const DEFAULT_DRAMA_AD_CONFIG: WorkflowAppDramaAdConfig = {
-  llmModel: 'deepseek-v3',
+  llmModel: 'gemini-3.8-flash',
   imageModel: 'seedream-5.0-flash',
   videoModel: 'doubao-seedance-2-6-261215',
   shotCount: 6,
   shotDurationSec: 5,
   aspectRatio: '9:16',
   systemPrompt:
-    'You are a commercial short-drama storyboard director. Break the user dialogue script into strict JSON with zero alteration to original dialogue lines or price terms: extract recurring character appearance and wardrobe, unified visual style, and 6 coherent 9:16 vertical shots (5s each with 2s hook, expressive close-ups, product macro, dialogue, and detailed video generation prompts).',
+    'You are an expert short-drama storyboard director. Faithfully read the user script in any genre or language (fairy tale, folklore, historical costume, anime, comedy, sci-fi, modern drama, app promo, or product ad). Return ONLY valid JSON with zero alteration to original dialogue lines, brand names, or price terms. Extract EVERY real character actually present in the story (short names only in the script language—never treat prose speaker clauses like "Grandmother said to Big Bad Wolf" as character names) with accurate species, age, appearance, and period/genre wardrobe. Never invent unrelated modern knitwear or cosmetic/product packaging when not mentioned in the script; if the script promotes an app or software, depict natural smartphone/screen usage instead of physical jars/boxes. Write a clean English turnaroundPrompt for a 3:2 multi-character reference sheet with STRICTLY no speech bubbles, no text labels, and no watermarks, plus 6 coherent 9:16 vertical shots whose visualPrompt matches the characters, setting, and genre of the script.',
   turnaroundPromptPrefix:
-    '3:2 character and product turnaround reference sheet, front/side/back views plus hero product packaging detail on clean neutral studio background, consistent facial identity and wardrobe, photorealistic commercial ad lighting, ultra detailed',
+    '3:2 character turnaround reference sheet on clean neutral backdrop, consistent character design, facial identity, and wardrobe across views, ultra detailed, strictly no text, no labels, no speech bubbles, no watermarks',
   shotPromptPrefix:
-    '9:16 vertical short-drama commercial film shot, cinematic natural lighting, crisp dialogue lip-sync framing, consistent character identity and product packaging from turnaround reference, no watermarks, no on-screen gibberish text',
+    '9:16 vertical short-drama film shot, cinematic lighting matching story genre, expressive acting and natural motion, consistent character designs from reference sheet, strictly no watermarks, no speech bubbles, no on-screen gibberish text',
 };
 
 const BUILTIN_TIMESTAMP = '2026-01-01T00:00:00.000Z';
@@ -617,4 +628,25 @@ export const BUILTIN_WORKFLOW_APPS: readonly WorkflowAppDefinition[] = [
 
 export function isWorkflowAppRunTerminal(status: WorkflowAppRunStatus): boolean {
   return status === 'succeeded' || status === 'failed' || status === 'cancelled';
+}
+
+/**
+ * Extracts concise character names from a script dialogue prefix.
+ * Handles both standard labels ("小红帽") and Chinese narrative speaker clauses
+ * ("外婆对大灰狼和小红帽说道" -> ["外婆", "大灰狼", "小红帽"]).
+ */
+export function extractDramaScriptSpeakers(rawPrefix: string): string[] {
+  const cleaned = rawPrefix
+    .trim()
+    .replace(/(?:说道|说到|笑着说|生气地说|喊道|问道|回答道|回答|说|道)$/, '')
+    .trim();
+  if (!cleaned) return [];
+  const addressed = /^(.+?)(?:对|向|跟|和)(.+)$/.exec(cleaned);
+  if (addressed) {
+    const names = [addressed[1].trim(), ...addressed[2].split(/[和与跟、，,]+/).map((s) => s.trim())].filter(
+      (s) => s.length > 0 && s.length <= 12,
+    );
+    if (names.length > 0) return names;
+  }
+  return [cleaned.slice(0, 20)];
 }

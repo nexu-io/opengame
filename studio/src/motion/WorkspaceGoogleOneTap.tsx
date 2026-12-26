@@ -1,4 +1,4 @@
-import { buildLoginUrl, useAccountSummary } from './AccountSettings';
+import { buildLoginUrl, getHostedAccountState, useAccountSummary } from './AccountSettings';
 import { useRef, useCallback } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
@@ -70,6 +70,7 @@ export function WorkspaceGoogleOneTap({
   return (
     <MotionGoogleOneTap
       account={account}
+      readAccountState={getHostedAccountState}
       accountError={error}
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}

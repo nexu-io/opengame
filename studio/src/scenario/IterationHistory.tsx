@@ -6,7 +6,6 @@ import { FieldInput } from '../components/ui/FormField';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { BriefVersionComparison } from './BriefVersionComparison';
 import { briefSnapshot } from './briefVersion';
 
@@ -217,11 +216,6 @@ export function IterationHistory({
 
       {expanded && !comparingBrief && (
         <>
-          <ConcurrencyQueueUpgradeBar
-            jobs={ordered.flatMap(it => (it.job ? [it.job] : []))}
-            pageName="creative_studio"
-            studioId="motion"
-          />
           <div className="om-scenario-history-strip">
         {ordered.map(iteration => {
           const isActive = state.activeIterationId === iteration.id;

@@ -263,10 +263,11 @@ export function DramaAdStagePanel({
               <div className="od-wa-cinema-viewport">
                 {deliveryArtifact && deliveryArtifact.kind === 'video' && deliveryArtifact.url ? (
                   <video
-                    key={`${deliveryArtifact.url}:${selectedRun.updatedAtMs}`}
+                    key={deliveryArtifact.url}
                     src={deliveryArtifact.url}
                     controls
                     playsInline
+                    preload="auto"
                     className="od-wa-media-el"
                   />
                 ) : deliveryArtifact && deliveryArtifact.kind === 'image' && deliveryArtifact.url ? (

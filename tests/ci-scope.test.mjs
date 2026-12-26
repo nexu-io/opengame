@@ -166,6 +166,7 @@ test('Harness verifies pull requests into main and pilot/mfe', async () => {
   const harness = await readFile(new URL('harness.yml', ciPath), 'utf8');
   assert(harness.includes('types: [opened, synchronize, reopened, ready_for_review]'));
   assert.match(jobBody(harness, 'harness-gates'), /^    if: github\.event\.pull_request\.draft != true$/m);
+  assert.match(jobBody(harness, 'harness-gates'), /^    runs-on: ubuntu-24\.04$/m);
   const ignored = [...harness.matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
   assert(harness.includes('    paths-ignore:'));
   assert.deepEqual(ignored, [
@@ -315,34 +316,33 @@ test('CI computes scope once without credentials and gates each full job before 
   assert.deepEqual(installEnv.match(/OPENGAME_NPM_REGISTRY: .+/g), [
     "OPENGAME_NPM_REGISTRY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OPENGAME_NPM_REGISTRY || '' }}",
   ]);
-  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)";
+  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
   // The environment and fetch step share the same condition on ready and synchronize.
   const access = new Script(trusted);
   const repository = 'nexu-io/opengame';
-  // GitHub's startsWith ignores case.
-  const startsWith = (value, prefix) => String(value).toLowerCase().startsWith(String(prefix).toLowerCase());
   const needs = { policy: { outputs: { daily_sdk: '' } } };
   for (const action of ['ready_for_review', 'synchronize']) {
     for (const full_name of [repository, 'contributor/fork']) {
       const pull_request = { base: { ref: 'pilot/mfe' }, head: { ref: 'topic', repo: { full_name } }, draft: false };
       const github = { repository, event_name: 'pull_request', event: { action, pull_request } };
-      assert.equal(access.runInNewContext({ github, needs, startsWith }), full_name === repository);
+      assert.equal(access.runInNewContext({ github, needs }), full_name === repository);
     }
   }
-  // Shared-site consolidation branches and PRs stacked on them; forks never qualify.
-  for (const [base, head, allowed] of [
-    ['feat/site-merge-1222', 'topic', true],
-    ['topic-under-review', 'feat/site-merge-mount-api-prefix', true],
-    ['feat/site-merge-mount-api-prefix', 'topic', true],
-    ['feat/other', 'topic', false],
-    ['feat/site-merge', 'feat/site-mergex', false],
+  // Every same-repository PR base is eligible, while forks never qualify.
+  for (const [base, head] of [
+    ['main', 'topic'],
+    ['feat/opendesign-2-0-strategy', 'topic'],
+    ['pilot/mfe', 'topic'],
+    ['feat/site-merge-1222', 'topic'],
+    ['topic-under-review', 'feat/site-merge-mount-api-prefix'],
+    ['unlisted-target', 'topic'],
   ]) {
     for (const full_name of [repository, 'contributor/fork']) {
       const pull_request = { base: { ref: base }, head: { ref: head, repo: { full_name } }, draft: false };
       const github = { repository, event_name: 'pull_request', event: { action: 'synchronize', pull_request } };
-      assert.equal(access.runInNewContext({ github, needs, startsWith }), allowed && full_name === repository, `${base} <- ${head} (${full_name})`);
+      assert.equal(access.runInNewContext({ github, needs }), full_name === repository, `${base} <- ${head} (${full_name})`);
     }
   }
   for (const job of ['game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
@@ -408,8 +408,9 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(shared.includes(`npm run test:studio -- --maxWorkers=3 --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
     assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
   }
+  assert.match(policy, /^    runs-on: ubuntu-24\.04$/m);
   const gate = jobBody(ci, 'standalone');
-  assert(gate.includes("runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}"));
+  assert(gate.includes("runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || 'ubuntu-24.04' }}"));
   const shim = stepBody(gate, 'Check real batch argument handling and shim resolution');
   assert(shim.includes("needs.policy.outputs.windows_shim == 'true'"));
   assert(shim.includes('node --experimental-strip-types --test tests/agent-cmd-shim.test.ts'));

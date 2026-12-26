@@ -89,6 +89,34 @@ describe('HomeGameShelf helpers', () => {
     );
   });
 
+  it('demotes low-visual community covers such as community-tennis-go-wild out of the top fold', () => {
+    const pong = makeGame({
+      id: 'community-tennis-go-wild',
+      title: 'Tennis (Go Wild)',
+      source: 'community',
+      genre: 'casual',
+      external: { url: 'https://example.com/pong', author: '@pong', postUrl: 'https://x.com/pong', model: 'Fable', embeddable: true },
+    });
+    const templateHot = makeGame({
+      id: 'hot-puzzle-hit',
+      title: 'Hot Puzzle Hit',
+      genre: 'casual',
+      genreId: 'puzzle',
+      badges: ['hot'],
+      tags: ['TOP赚钱'],
+    });
+    const templateRegular = makeGame({
+      id: 'regular-arcade',
+      title: 'Regular Arcade',
+      genre: 'casual',
+      genreId: 'arcade',
+    });
+
+    const { ordered, hotBadgeIds } = sortHomeGames([pong, templateRegular, templateHot], 'global', 'en');
+    expect(hotBadgeIds.has('community-tennis-go-wild')).toBe(false);
+    expect(ordered.at(-1)?.id).toBe('community-tennis-go-wild');
+  });
+
   it('builds informative localized tags without showing noisy Community or repetitive Hot badges', () => {
     const t = (key: string) => key;
     const hotBadgeIds = new Set(['puzzle-template']);

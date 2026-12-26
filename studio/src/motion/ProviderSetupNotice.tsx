@@ -3,9 +3,9 @@ import type { MouseEvent, ReactNode } from 'react';
 import { buildModelSubscriptionUrl } from './accountOffer';
 import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModalBus';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
-import { Button } from 'open-design-ui/button';
+import { Button, buttonClasses, buttonSizes } from 'open-design-ui-studio/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiExternalLinkLine, RiInformationLine, RiSparklingLine } from 'open-design-ui-studio/icons';
 
 export { isUnifiedCloudGateway } from './imageMenuModels';
 
@@ -14,10 +14,10 @@ export { isUnifiedCloudGateway } from './imageMenuModels';
 export function ProviderSetupNotice({ message, children }: {
   message: string; children?: ReactNode;
 }) {
-  return <div className="om-creation-setup om-provider-setup" role="status">
-    <RemixIcon name="information-line" size={18} />
-    <p className="om-muted">{message}</p>
-    {children ? <div className="om-control-row">{children}</div> : null}
+  return <div className="om-asset-setup om-provider-setup" role="status">
+    <RiInformationLine size={18} />
+    <p className="text-(--od-muted)">{message}</p>
+    {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
   </div>;
 }
 
@@ -52,7 +52,7 @@ export function CloudEmptyModelsNotice({
   };
   const actions = <>
     <a
-      className="om-button"
+      className={buttonClasses('primary', buttonSizes.md)}
       data-primary
       href={buildModelSubscriptionUrl(consoleUrl, cloudWeb)}
       target="_blank"
@@ -63,11 +63,11 @@ export function CloudEmptyModelsNotice({
       onClick={openUpgrade}
       onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}
     >
-      <RemixIcon name="sparkling-line" size={15} />
+      <RiSparklingLine size={15} />
       {t('Upgrade to Plus')}
-      <RemixIcon name="external-link-line" size={14} />
+      <RiExternalLinkLine size={14} />
     </a>
-    <Button type="button" variant="ghost" className="om-button h-auto" onClick={onOpenSubscription}>
+    <Button type="button" variant="outline" onClick={onOpenSubscription}>
       {t('Check account & plan')}
     </Button>
   </>;
@@ -79,10 +79,10 @@ export function CloudEmptyModelsNotice({
     );
   }
   return (
-    <div className="om-creation-setup" role="status" data-empty-models="true">
-      <RemixIcon name="information-line" size={18} />
-      <p className="om-muted">{message}</p>
-      <div className="om-control-row">{actions}</div>
+    <div className="om-asset-setup" role="status" data-empty-models="true">
+      <RiInformationLine size={18} />
+      <p className="text-(--od-muted)">{message}</p>
+      <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </div>
   );
 }

@@ -1,4 +1,8 @@
-import { defineConfig } from 'vite';
+import { createHash } from 'node:crypto';
+import { guideBridgeScript } from '../shared/template-motion-guide-document.ts';
+import { presenterScript } from './src/design/presenterScript';
+import { videoEscapeScript } from './src/motion/xVideoEmbed';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
@@ -9,6 +13,7 @@ import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
 import { isListedGameTemplate } from '../shared/game-contract.ts';
+import { resolveDevServerPrismVisualConfig } from '../shared/prism-visual-manifest.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -48,6 +53,15 @@ const hostedGamePreviewUrls = Object.fromEntries(
 
 function openmotionBootLoadingPlugin() {
   let bootCss = '';
+  let scriptHashes = '';
+  // Only fixed, named sources are trusted. Never derive permission from arbitrary HTML scripts.
+  const shellScript = (name: 'theme' | 'desktop') => {
+    const source = readFileSync(local('./index.html'), 'utf8');
+    const marker = `<script data-studio-boot="${name}">`;
+    const parts = source.split(marker);
+    if (parts.length !== 2 || !parts[1].includes('</script>')) throw new Error(`Missing or duplicate Studio boot script: ${name}`);
+    return parts[1].split('</script>')[0];
+  };
   return [{
     name: 'openmotion-boot-loading',
     apply: 'build' as const,
@@ -55,7 +69,7 @@ function openmotionBootLoadingPlugin() {
       order: 'pre' as const,
       async handler(html: string) {
         const tag = '<script type="module" src="/src/bootLoading.ts"></script>';
-        if (!html.includes(tag)) return html;
+        if (!html.includes(tag)) throw new Error('Missing Studio loading script');
         const result = await esbuild({
           entryPoints: [local('./src/bootLoading.ts')],
           bundle: true,
@@ -64,7 +78,11 @@ function openmotionBootLoadingPlugin() {
           write: false,
           loader: { '.svg': 'dataurl' },
         });
-        const code = result.outputFiles[0]?.text ?? '';
+        const code = result.outputFiles[0].text.replace(/<\/script>/gi, '<\\/script>');
+        scriptHashes = [
+          shellScript('theme'), shellScript('desktop'), code,
+          presenterScript, videoEscapeScript, guideBridgeScript(false), guideBridgeScript(true),
+        ].map(script => createHash('sha256').update(script.replace(/\r\n?/g, '\n')).digest('base64')).join('\n');
         const [tokensCss, loadingCss] = await Promise.all([
           readFile(local('../packages/design-system/tokens.css'), 'utf8'),
           readFile(local('../packages/design-system/loading.css'), 'utf8'),
@@ -85,11 +103,14 @@ function openmotionBootLoadingPlugin() {
         return html
           .replace('<link rel="stylesheet" href="/design-system/tokens.css" />', '<!-- openmotion:boot-css -->')
           .replace('<link rel="stylesheet" href="/design-system/loading.css" />', '')
-          .replace(tag, () => `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+          .replace(tag, () => `<script>${code}</script>`);
       },
     },
   }, {
     name: 'openmotion-inline-boot-css',
+    generateBundle(this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => void }) {
+      this.emitFile({ type: 'asset', fileName: 'script-hashes.txt', source: scriptHashes });
+    },
     apply: 'build' as const,
     transformIndexHtml: {
       order: 'post' as const,
@@ -319,6 +340,25 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+        if (pathname === '/prism-visual.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+          const viteEnv = loadEnv(server.config.mode, server.config.envDir || server.config.root, 'VITE_');
+          const manifest = resolveDevServerPrismVisualConfig(viteEnv);
+          if (!manifest) {
+            res.writeHead(404, {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Robots-Tag': 'noindex, nofollow',
+            });
+            return res.end(req.method === 'HEAD' ? undefined : 'Not Found');
+          }
+          const payload = JSON.stringify(manifest);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Robots-Tag': 'noindex, nofollow',
+          });
+          return res.end(req.method === 'HEAD' ? undefined : payload);
+        }
         // Let Vite serve hydrated drafts with byte ranges. A Git LFS pointer needs the hosted file.
         if (pathname.startsWith('/preview-media/')) {
           const asset = studioPreviews.get(pathname.slice('/preview-media/'.length));

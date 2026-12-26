@@ -1,9 +1,15 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { scenarioDeliveryIssues } from '../../../shared/scenario-delivery';
 import type { ScenarioBundleReceipt, ScenarioCommand, ScenarioRun } from '../../../shared/scenario-runs';
 import type { ScenarioDefinition } from '../../../shared/scenarios';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
+import {
+  handleAdsMonetizationError,
+  resolveScenarioMonetizationStudioId,
+  type ScenarioMonetizationStudioId,
+} from './adsMonetization';
+import { reportAdsClick } from './adsTracking';
 import { requestBundleDownloadLink, ScenarioApiError, verifyBundleDownloadLink } from './scenarioClient';
 import { isScenarioConflictError } from './steps/stepUtils';
 
@@ -28,20 +34,32 @@ const IDLE_EXPORT_STATE: ScenarioBundleExportState = {
 export function useScenarioBundleExport({
   run,
   scenario,
+  studioId,
   locale,
   mutate,
   toast,
 }: {
   run: ScenarioRun | null;
   scenario: ScenarioDefinition;
+  studioId?: ScenarioMonetizationStudioId;
   locale: string;
   mutate: <T>(key: string, command: ScenarioCommand, args: Record<string, unknown>) => Promise<T>;
   toast: ReturnType<typeof useToast>;
 }) {
   const { t } = useI18n();
+  const resolvedStudioId = studioId ?? resolveScenarioMonetizationStudioId(scenario.id);
   const [exportingBundle, setExportingBundle] = useState(false);
   const [exportReport, setExportReport] = useState<{ runId: string; bundle: ScenarioBundleReceipt } | null>(null);
   const [exportState, setExportState] = useState<ScenarioBundleExportState>(IDLE_EXPORT_STATE);
+  const retryExportRef = useRef<
+    ((options?: {
+      poolItemIds?: string[];
+      stepIds?: string[];
+      activeOnly?: boolean;
+      includeStandaloneHtml?: boolean;
+      includeMotionSource?: boolean;
+    }) => Promise<ScenarioBundleReceipt | null>) | null
+  >(null);
 
   const triggerBrowserDownload = useCallback((href: string, filename: string) => {
     const link = document.createElement('a');
@@ -52,15 +70,21 @@ export function useScenarioBundleExport({
     link.remove();
   }, []);
 
-  const handleExportBundle = useCallback(
-    async (options?: {
-      poolItemIds?: string[];
-      stepIds?: string[];
-      activeOnly?: boolean;
-      includeStandaloneHtml?: boolean;
-      includeMotionSource?: boolean;
-    }): Promise<ScenarioBundleReceipt | null> => {
+  const runExportBundle = useCallback(
+    async (
+      options: {
+        poolItemIds?: string[];
+        stepIds?: string[];
+        activeOnly?: boolean;
+        includeStandaloneHtml?: boolean;
+        includeMotionSource?: boolean;
+      } | undefined,
+      isRetry: boolean,
+    ): Promise<ScenarioBundleReceipt | null> => {
       if (exportingBundle || !run) return null;
+      if (!isRetry) {
+        reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' });
+      }
       setExportingBundle(true);
       setExportState({
         status: 'packing',
@@ -140,14 +164,28 @@ export function useScenarioBundleExport({
           error: message,
         });
         if (!isScenarioConflictError(err)) {
-          toast.showToast(message, 'error', 'feedback');
+          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, studioId: resolvedStudioId, modality: 'all', onRetry: () => retryExportRef.current?.(options) })) {
+            toast.showToast(message, 'error', 'feedback');
+          }
         }
         return null;
       } finally {
         setExportingBundle(false);
       }
     },
-    [exportingBundle, locale, mutate, run, scenario, t, toast, triggerBrowserDownload],
+    [exportingBundle, locale, mutate, resolvedStudioId, run, scenario, t, toast, triggerBrowserDownload],
+  );
+  retryExportRef.current = options => runExportBundle(options, true);
+
+  const handleExportBundle = useCallback(
+    (options?: {
+      poolItemIds?: string[];
+      stepIds?: string[];
+      activeOnly?: boolean;
+      includeStandaloneHtml?: boolean;
+      includeMotionSource?: boolean;
+    }) => runExportBundle(options, false),
+    [runExportBundle],
   );
 
   const handleDownloadCurrentBundle = useCallback(async () => {

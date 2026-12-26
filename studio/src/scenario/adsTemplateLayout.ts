@@ -10,7 +10,8 @@ import {
   SQUARE_CURATED_SUITE_IDS,
   WIDE_CURATED_SUITE_IDS,
 } from './sTierAdTemplates';
-import { TIKTOK_UGC_VIDEO_IDS } from './tiktokUgcVideoTemplates';
+import { marketplaceImageTemplates } from './marketplaceImageTemplates';
+import { TIKTOK_UGC_VIDEO_IDS, tiktokUgcVideoTemplates } from './tiktokUgcVideoTemplates';
 
 export type AdsCollectionTabId = 'all' | 'product' | 'landing' | 'ugc' | 'tiktok' | 'promo';
 
@@ -173,6 +174,14 @@ export function classifyCuratedFormatTab(item: CuratedAdTemplate): Exclude<AdsCo
   if (CURATED_LANDING_IDS.has(item.id)) return 'landing';
   if (CURATED_PROMO_IDS.has(item.id)) return 'promo';
   return 'product';
+}
+
+export function resolveCuratedTemplateTrackingModality(
+  item: CuratedAdTemplate & { formatTab?: string },
+): 'image' | 'video' | 'landing' {
+  if (item.createModality === 'video' || Boolean(item.previewVideo)) return 'video';
+  if (item.formatTab === 'landing' || classifyCuratedFormatTab(item) === 'landing') return 'landing';
+  return 'image';
 }
 
 export const PRODUCT_CINEMA_IDS = new Set([
@@ -365,4 +374,20 @@ export function interleaveMixedFormats(
   for (const item of mobilePool) push(item);
 
   return out;
+}
+
+const ALL_CURATED_AD_TEMPLATES_BY_ID: ReadonlyMap<string, CuratedAdTemplate> = new Map(
+  [
+    ...tiktokUgcVideoTemplates,
+    ...marketplaceImageTemplates,
+    ...flagshipSuiteTemplates,
+    ...curatedConversionTemplates,
+    ...curatedAdTemplatesExtra,
+    ...curatedAdTemplates,
+  ].map(item => [item.id, item] as const),
+);
+
+export function findCuratedAdTemplateById(id: string | null | undefined): CuratedAdTemplate | null {
+  if (!id) return null;
+  return ALL_CURATED_AD_TEMPLATES_BY_ID.get(id) ?? null;
 }

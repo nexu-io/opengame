@@ -12,6 +12,7 @@ import { isUuid } from '../../shared/project-validation.ts';
 import type { ScenarioRun } from '../../shared/scenario-runs.ts';
 import { findScenario, type ScenarioDefinition } from '../../shared/scenarios.ts';
 import type { SuperAgentChat, SuperAgentResourceAttachment } from '../../shared/super-agent.ts';
+import { isWorkflowChannelPack } from '../../shared/workflow-channel.ts';
 import type { ScenarioRecordStore } from '../../src/contracts/scenario-store.ts';
 import { ScenarioRuns } from '../scenario-runs.ts';
 import { motionProjectLookupFor } from './motion-projects.ts';
@@ -99,6 +100,12 @@ export function validateWorkflowAttachments(attachments: readonly SuperAgentReso
   for (const attachment of attachments ?? []) {
     if (attachment.runId !== undefined && (attachment.kind !== 'workflow' || !isUuid(attachment.runId))) {
       throw new Error('Invalid saved workflow run association');
+    }
+    if (
+      attachment.workflowChannel !== undefined
+      && (attachment.kind !== 'workflow' || !isWorkflowChannelPack(attachment.workflowChannel))
+    ) {
+      throw new Error('Invalid workflow channel association');
     }
   }
 }

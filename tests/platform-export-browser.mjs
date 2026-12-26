@@ -222,6 +222,17 @@ try {
     await page.screenshot({ path: path.join(out, `${theme}-${width}-handbook.png`) });
     await page.removeScriptToEvaluateOnNewDocument(script.identifier);
   }
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.goto(preview.previewUrl, { waitUntil: 'domcontentloaded' });
+  await waitForPreview(); await settle();
+  await page.click('[aria-label="Collapse sidebar"]');
+  await page.waitForSelector('.om-app-collapsed-bar[data-sidebar-collapsed="true"]', { visible: true });
+  await openExport();
+  check('Export opens from the desktop editor with the sidebar collapsed');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid=export-dialog]', { hidden: true });
+  await page.click('.om-app-collapsed-bar [aria-label="Open sidebar"]');
+
   // Loading, error recovery and manual-copy fallback in the real opened popup.
   for (const theme of ['light', 'dark']) {
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);

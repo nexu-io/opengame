@@ -169,3 +169,19 @@ it('ODSM-143 aborts resolve at two seconds without guessing a sign-out target', 
   expect(getHostedAccountState()).toBe('signed-out');
   expect(replace).toHaveBeenCalledOnce();
 });
+
+it('bounds a stalled session response body and releases the deadline after completion', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const response = Response.json({ current: a });
+  vi.spyOn(response, 'json').mockReturnValue(new Promise(() => {}));
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response).mockResolvedValueOnce(Response.json({ current: a }));
+  const pending = resolveAmrSession(fetcher, origin, 'binding');
+  const done = vi.fn();
+  void pending.then(done);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(done).toHaveBeenCalledWith({ target: null, failed: true });
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect((await resolveAmrSession(fetcher, origin)).target).toEqual(a);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(false);
+});

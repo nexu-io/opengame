@@ -5,7 +5,8 @@ import { useI18n } from '../i18n/I18n';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHost';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import yearendPosterUrl from './black-friday-modal/yearend-hero.webp';
 import {
   CAMPAIGN_MODAL_STUDIO,
@@ -71,6 +72,7 @@ export function Magi2LaunchModal({
   const { account } = useAccountSummary();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const forcePreview = isMagi2PreviewForced();
   const skipTracking = forcePreview || isYearEndCampaignPreview();
 
@@ -88,7 +90,7 @@ export function Magi2LaunchModal({
     cmsStatus === 'loading' ||
     (cmsStatus === 'ready' && cmsModals.length === 0);
 
-  const externallySuppressed = suppressed || isUltra || cmsBlocksModal || (!forcePreview && !blackFridayActive());
+  const externallySuppressed = suppressed || isUltra || isTeamNonOwner || cmsBlocksModal || (!forcePreview && !blackFridayActive());
   const canOpen = !dismissed && !externallySuppressed;
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, MAGI2_MODAL_HOOK_ID);
 
@@ -478,6 +480,7 @@ export function Magi2LaunchModal({
                     html={activeCmsModal.bodyHtml}
                     tracking={activeCmsModal.tracking}
                     fallbackAttributedUrl={ctaHref}
+                    extraCss="h2{text-wrap:balance;}"
                     onClose={() => closeModal(true, 'pointer', 'close_button')}
                   />
                 ) : (

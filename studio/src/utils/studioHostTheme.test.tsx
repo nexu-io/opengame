@@ -8,7 +8,7 @@ import { cleanupMounted, mountHost } from "../components/ui/mountHost.testHelper
 
 const KEY = "hf-studio-ui-preferences";
 const boot = readFileSync(path.join(__dirname, "../../index.html"), "utf8")
-  .match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  .match(/<script data-studio-boot="theme">([\s\S]*?)<\/script>/)![1]!;
 let unbind = () => {};
 
 afterEach(() => {

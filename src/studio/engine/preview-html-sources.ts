@@ -1,5 +1,8 @@
-import { parse } from 'acorn';
+import { parse, tokenizer } from 'acorn';
 import { RUNTIME_BOOTSTRAP_ATTR } from '@hyperframes/core/compiler';
+
+// Keep the main-thread AST within the measured headroom of a warm preview server.
+export const MAX_PREVIEW_SCRIPT_PARSE_BYTES = 4 * 1024 * 1024;
 
 // Only certify static markup whose HTML inputs the compiler can enumerate. Runtime scripts,
 // embedded documents, external styles and unrecognized markup retain whole-preview refresh.
@@ -18,10 +21,16 @@ export function isPreviewDataScript(el: Element): boolean {
   const type = el.getAttribute('type')?.trim().toLowerCase();
   if (type === 'application/json' || type === 'application/ld+json') return true;
   if (type && type !== 'text/javascript' && type !== 'application/javascript') return false;
-  const source = el.textContent ?? '';
+  let source = el.textContent ?? '';
   if (!source.trim()) return true;
   if (!source.includes('__')) return false;
   try {
+    // Leading trivia does not contribute any nodes to the metadata AST.
+    if (Buffer.byteLength(source) > MAX_PREVIEW_SCRIPT_PARSE_BYTES) {
+      const first = tokenizer(source, { ecmaVersion: 'latest' }).getToken();
+      source = source.slice(first.start);
+      if (Buffer.byteLength(source) > MAX_PREVIEW_SCRIPT_PARSE_BYTES) return false;
+    }
     return parse(source, { ecmaVersion: 'latest' }).body.every(statement => {
       if (statement.type === 'EmptyStatement') return true;
       if (statement.type !== 'ExpressionStatement') return false;

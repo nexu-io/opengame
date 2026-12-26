@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
+import { reportAdsClick } from './adsTracking';
 
 type SlotMeta = {
   labelKey: string;
@@ -31,38 +32,38 @@ export const KIT_CASES: readonly KitCase[] = [
   {
     id: 'white-musk',
     labelKey: 'White Musk Lotion',
-    srcImg: 'https://r.open-design.ai/files/24d364cc5f8445cd5e211a92c1dcdbef49d6773dfb7498fe13141b39598d6f7c',
+    srcImg: 'https://r.open-design.ai/files/c9e421b9dd8c156c04997ea706b2851f9abdb4f781c856cda738774463389bad',
     video: 'https://r.open-design.ai/files/7591d439da0258f4d9efefc4fb1b11fa3366cede8e9d4e4a9162d0e6c9c8d603',
     videoPoster: 'https://r.open-design.ai/files/689995a547bc0eb8ae3e134e675c4920735d3480f064d7026a99d64458c2ba42',
-    pdpImg: 'https://r.open-design.ai/files/3c401da72619df1081eb991c0e9753f8dedb69fe482405724cd9320e5cfdf722',
-    bannerImg: 'https://r.open-design.ai/files/9b257b55f0392fbb0596dfa7d70563a023c280eb3e0ae2cf1307c001802edec8',
-    feedImg: 'https://r.open-design.ai/files/b7a0eed9149125e703abd0758a655997819f0d6bd7e26481f38ced135cb878fd',
-    shelfImg: 'https://r.open-design.ai/files/0aa62ef1cb3f89485264bd8c7c9574edb4722c6b52928af951075d19ecf85639',
-    infoImg: 'https://r.open-design.ai/files/8b28a232a048c77092b2619f82637191ada7e25a4e11d46c93f690e520662fcb',
+    pdpImg: 'https://r.open-design.ai/files/a54153128d1074288dca239f934df4ed0e0a324e71fd5eecbb62d50bb66e6b3e',
+    bannerImg: 'https://r.open-design.ai/files/8e7bc4633caff3113535afa115187afd7a436bca0d8b0b06ab522100736c901e',
+    feedImg: 'https://r.open-design.ai/files/c4d5fc712e71cad9443b88630ce8e3e34c774cdcee5812ace0c9444dfc3bec81',
+    shelfImg: 'https://r.open-design.ai/files/b249d639f27d19c509a3a87896559994566f4f63147351b2d6855dd6105bded8',
+    infoImg: 'https://r.open-design.ai/files/56d2bfc38b173d8ce19681966fa378543e18b20923b325fd2c1d7e15722c0188',
   },
   {
     id: 'bo-h100',
     labelKey: 'Beoplay H100',
-    srcImg: 'https://r.open-design.ai/files/7a8909c4e724a4f45c263690a299c9885aecadd12cf9e0ff54562c83b7c5c242',
-    reelImg: 'https://r.open-design.ai/files/ce53c34b21bbb3431434cae9fee5112b4cd6eda888ea083c2a0da293d464fde2',
+    srcImg: 'https://r.open-design.ai/files/13f8262ce2590864d67854f9d72a8e5c608588911206f031d9dfb1fce38a5a8d',
+    reelImg: 'https://r.open-design.ai/files/361d1c828fd67fe5cb127ea27318e71de0dcadbb11e593c8f8b3b0f73533be02',
     pdpVideo: 'https://r.open-design.ai/files/57624a59b2daf9108c0b78150d3659007b17ae9905f60d7a4fa295227a1d82f0',
-    pdpPoster: 'https://r.open-design.ai/files/e45532b0fa29770f9cf07c7ca45020824514072855f6b4aaf5ee26ade570bd1d',
-    bannerImg: 'https://r.open-design.ai/files/1e20a51eeac831a8251e3aa4c58b934023fe0b069f23ee4b2f7c28e99a219ebb',
-    feedImg: 'https://r.open-design.ai/files/adf41e7fe273cfa0a4725fffb46b620ae33c777a693ad667ca53535d87e0ef49',
-    shelfImg: 'https://r.open-design.ai/files/12f3bdba5291ea9a07d3f146c7acac7f0da88fbeba3d50d004f748b70dec77bf',
-    infoImg: 'https://r.open-design.ai/files/87c47c5a01f1e0789b850b567aefa95587c69bda518e891f871eb5f38f770062',
+    pdpPoster: 'https://r.open-design.ai/files/f744d0a20d94313b3cf70df7098831be9b3ce273bc54d3fa5b6c5316d265a142',
+    bannerImg: 'https://r.open-design.ai/files/6db1a28e797bc1c45f255efde032bce1e809eda467152d82313a6f7341c5b21e',
+    feedImg: 'https://r.open-design.ai/files/aec41710b56ef77fd403f6370b6ba28188ea316f55e2df74c7ac2fff2ac232eb',
+    shelfImg: 'https://r.open-design.ai/files/a3af699043ac6a6d031b1f6a7854483acc0908f1ad54ef48dbb4745324a5ab5c',
+    infoImg: 'https://r.open-design.ai/files/6803398da27b5ffa9cbce96fef229edae88357b5a924c43d7656b9ac1c54f1d7',
   },
   {
     id: 'atelier-nom-jacket',
     labelKey: 'Chore 04 Jacket',
-    srcImg: 'https://r.open-design.ai/files/7f066243e00caa49ee5a61c6208d67f54595fe0ced91c5748ecfcdebc84826ce',
+    srcImg: 'https://r.open-design.ai/files/7191f720d86dca47bfdf8e7308d5d6ac74a382d7884a6eb5675735130f11751d',
     video: 'https://r.open-design.ai/files/19a66f44842c12095318dc506b81bb8a2d596f693551712040d44704b58f7577',
     videoPoster: 'https://r.open-design.ai/files/a9dc7ced843bff9a2f8cd6eae0774381d80164fcaeede1fbe7cd9b023682d414',
-    pdpImg: 'https://r.open-design.ai/files/82b9e0369925249c0965bd67e20c892d02e9ec896396ff4e83f2acefb2531a9f',
-    bannerImg: 'https://r.open-design.ai/files/5c7171ab9176cdda17c0f2d88bc8538a6e4a7e91cb201f886740ceff4d06fe96',
-    feedImg: 'https://r.open-design.ai/files/c2bbf1b2fa764afe7642952163bcc0437d8085214b0573ff14af306b8cbd092d',
-    shelfImg: 'https://r.open-design.ai/files/fa6614398d07851c26ec8511507c21145bac136ad5806e19c5ceb5b4ef2f6470',
-    infoImg: 'https://r.open-design.ai/files/2ddc764b2dae44c07c4eac88d31b52d09856341595ed32bdb4a13aadd51a0d95',
+    pdpImg: 'https://r.open-design.ai/files/36002eaf821a944dc7eb1ce4e0b274f631865b04d0bff60f65db601dc1a6d49f',
+    bannerImg: 'https://r.open-design.ai/files/17e6e6e5b9072d0a5409c09058d45c6797be01f434a643a942e2c5de59f4162c',
+    feedImg: 'https://r.open-design.ai/files/9b5828262c8f554e726bb4cef727acfc7a1429d4a89fccd1d5295e51fb3202d4',
+    shelfImg: 'https://r.open-design.ai/files/7cb531275291cee53b0ab7c16b10a3678305b8ef4715751a2ecdbb185cc71108',
+    infoImg: 'https://r.open-design.ai/files/3d345fd2126499109f5e2cbf706960b794a826903aeab998979bed490814a9a3',
   },
 ];
 
@@ -340,12 +341,16 @@ export function AdsHeroKitStage({
   };
   const handlePinFromMaterial = () => {
     setIntroExpanded(false);
+    if (!pinned) {
+      reportAdsClick('ads_hero', 'expand_preview', { filterValue: activeCase.id });
+    }
     setPinned(true);
   };
   const handleCollapsePinned = () => {
     setIntroExpanded(false);
     setPinned(false);
     setHovered(false);
+    reportAdsClick('ads_hero', 'restore_preview', { filterValue: activeCase.id });
   };
 
   return (
@@ -548,7 +553,10 @@ export function AdsHeroKitStage({
               aria-label={label}
               data-active={isActive ? 'true' : 'false'}
               onClick={() => {
-                if (idx !== caseIdx) transitionToCase(idx);
+                if (idx !== caseIdx) {
+                  reportAdsClick('ads_hero', 'slide_select', { filterValue: item.id, position: idx });
+                  transitionToCase(idx);
+                }
               }}
             >
               <span className="om-kit-thumb-img">

@@ -129,7 +129,7 @@ describe('@openmotion/observability config & HTML runtime injection', () => {
     assert.ok(rendered.includes('\\u003c/script\\u003e'));
     assert.ok(rendered.includes(`"release":"openmotion@1.2.3-$'-$$-$\\u0026"`));
     assert.equal(rendered.match(/<main>ok<\/main>/g)?.length, 1);
-    assert.ok(rendered.includes(`window.${RUNTIME_CONFIG_GLOBAL_KEY}=Object.freeze(`));
+    assert.ok(rendered.includes(`<script type="application/json" id="${RUNTIME_CONFIG_GLOBAL_KEY}">`));
 
     const strippedHtml = injectRuntimeConfigIntoHtml(html, null);
     assert.equal(strippedHtml, '<!doctype html><html><head></head><body><main>ok</main></body></html>');
@@ -534,7 +534,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     const injectedRes = await enabledApi.app.request('/editor/test-route');
     assert.equal(injectedRes.status, 200);
     const injectedHtml = await injectedRes.text();
-    assert.ok(injectedHtml.includes(`window.${RUNTIME_CONFIG_GLOBAL_KEY}=Object.freeze(`));
+    assert.ok(injectedHtml.includes(`<script type="application/json" id="${RUNTIME_CONFIG_GLOBAL_KEY}">`));
     assert.ok(injectedHtml.includes(TEST_DSN));
     assert.ok(injectedHtml.includes('"environment":"staging"'));
     assert.ok(injectedHtml.includes('"release":"openmotion@test-rel"'));
@@ -542,7 +542,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
 
     const unknownInjectedRes = await enabledApi.app.request('/projects/test-route');
     assert.equal(unknownInjectedRes.status, 404);
-    assert.ok((await unknownInjectedRes.text()).includes(`window.${RUNTIME_CONFIG_GLOBAL_KEY}=Object.freeze(`));
+    assert.ok((await unknownInjectedRes.text()).includes(`<script type="application/json" id="${RUNTIME_CONFIG_GLOBAL_KEY}">`));
 
     const headRes = await enabledApi.app.request('/', { method: 'HEAD' });
     assert.equal(headRes.status, 200);
@@ -589,7 +589,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     const ogHtml = await (await ogApi.app.request('/')).text();
     assert.ok(ogHtml.includes(TEST_DSN));
     assert.ok(ogHtml.includes(`"release":"opengame@${VERSION}"`), 'expected dynamic opengame Sentry release');
-    assert.ok(ogHtml.includes('window.__OM_SOURCE_PRODUCT__="opengame"'), 'expected runtime __OM_SOURCE_PRODUCT__ injection');
+    assert.ok(ogHtml.includes('<script type="application/json" id="__OM_SOURCE_PRODUCT__">"opengame"</script>'), 'expected runtime __OM_SOURCE_PRODUCT__ injection');
   });
 
   it('validates OTEL_EXPORTER_OTLP_TRACES_ENDPOINT and OTEL_TRACES_SAMPLE_RATE in parseConfig', () => {
@@ -985,11 +985,21 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     assert.equal(typeof beforeSendTransaction, 'function');
     assert.equal(typeof beforeBreadcrumb, 'function');
 
+    // Drop auth details before quota accounting. Keep testing URL redaction on other routes.
+    for (const url of [
+      'https://app.example.test/auth/callback', 'https://app.example.test/studio/auth/session',
+      'https://id.example.test/api/auth/sign-in/email',
+    ]) {
+      assert.equal(beforeSend({ request: { url } }), null);
+      assert.equal(beforeSend({ extra: { url } }), null);
+      assert.equal(beforeBreadcrumb({ category: 'fetch', data: { url } }), null);
+    }
+
     // 1. Scrubs om_pt_/om_pl_ preview credentials, preview_token, X-Amz-Signature, and OAuth code/state
     const scrubbed = beforeSend({
       message: `Leak om_pt_abc123.def456 and om_pl_${'x'.repeat(43)}`,
       request: {
-        url: 'https://app.open-design.ai/auth/callback?code=secret_code&state=secret_state&preview_token=tok1&X-Amz-Signature=sig123',
+        url: 'https://app.example.test/integration/callback?next=/auth/session&code=secret_code&state=secret_state&preview_token=tok1&X-Amz-Signature=sig123',
       },
     });
     assert.ok(scrubbed);
@@ -1004,7 +1014,7 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     // 2. Scrubs sensitive query params on breadcrumbs and drops /t/events breadcrumbs
     const crumb = beforeBreadcrumb({
       category: 'fetch',
-      data: { url: 'https://app.open-design.ai/api/foo?preview_token=pt_secret&X-Amz-Signature=abc' },
+      data: { url: 'https://app.open-design.ai/api/foo?next=/auth/session&preview_token=pt_secret&X-Amz-Signature=abc' },
     });
     assert.ok(crumb);
     const crumbUrl = String((crumb.data as { url?: string })?.url ?? '');

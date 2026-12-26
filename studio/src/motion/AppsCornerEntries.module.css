@@ -30,11 +30,14 @@
   transform: translateY(-1px);
 }
 
-/* Let the page receive clicks and scrolling between header controls. */
+/* Full-width transparent stage header at y=0 (blending into the top hero/canvas),
+   transitioning to a full-width frosted-glass header on scroll via stage-header-glass. */
 .stageTopRightBar > * { pointer-events: auto; }
 .stageTopRightBar {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
   pointer-events: none;
-  flex: 0 0 auto;
   height: 48px;
   min-height: 48px;
   width: 100%;
@@ -45,5 +48,5 @@
   justify-content: flex-end;
   gap: 8px;
   background: transparent;
-  z-index: 20;
+  z-index: 30;
 }

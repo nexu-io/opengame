@@ -4,11 +4,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { validProperties } from '../../../tracking/core.ts';
 import { studioEvents } from '../../../tracking/events.ts';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
 import { I18nProvider } from '../i18n/I18n';
 import * as tracking from '../motion/tracking';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../motion/trackingV2';
+import { AdsHeroComposer } from './AdsHeroComposer';
+import { HERO_CHANNEL_OPTIONS, HERO_STYLE_OPTIONS } from './adsHubOptions';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft } from './AdsTemplateRecreateDialog';
 import {
   reportAdsClick,
+  reportAdsComposerV2Click,
   reportAdsHubPageView,
   reportAdsRecreateModalShown,
   reportAdsReferenceUpload,
@@ -223,10 +228,190 @@ it('deduplicates recreate modal surface_view across rerenders and tracks CTA cli
 
   const primaryBtn = document.querySelector<HTMLButtonElement>('.om-ads-recreate-primary')!;
   await act(async () => primaryBtn.click());
+  expect(onCreateSingle).toHaveBeenCalledOnce();
+  expect(onUpgradeToKit).not.toHaveBeenCalled();
+
+  const secondaryBtn = document.querySelector<HTMLButtonElement>('.om-ads-lightbox-secondary')!;
+  await act(async () => secondaryBtn.click());
   expect(onUpgradeToKit).toHaveBeenCalledOnce();
-  expect(onCreateSingle).not.toHaveBeenCalled();
 
   const serialized = JSON.stringify(spy.mock.calls);
   expect(serialized).not.toContain('AMBRE');
   expect(serialized).not.toContain('Commercial hero shot prompt');
+});
+
+it('emits v2 Ads Studio events with template_id, 1-based position, composer area, recreate_template element, and dialog/composer controls', async () => {
+  const sent: Array<{ event_name: string; studio: string; properties: Record<string, unknown> }> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_input, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof sent };
+      if (Array.isArray(parsed.events)) sent.push(...parsed.events);
+      return Response.json({ ok: true });
+    }),
+  );
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+  configureTrackingV2(
+    buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2',
+      env: 'test',
+      surface: 'cloud_web',
+      posthogEnabled: true,
+      allowlistEnabled: true,
+      appVersion: '2.0.0',
+      appCommit: '1234567',
+      testRunId: '55555555-5555-4555-8555-555555555555',
+    }),
+  );
+
+  try {
+    reportAdsRecreateModalShown('curated-ambre-perfume');
+    reportAdsClick('ads_hero', 'try_prompt', { sceneId: 'black-friday', filterValue: 'quick-hero', promptEdited: true });
+    reportAdsClick('ads_templates', 'open_template', { templateId: 'curated-ambre-perfume', position: 0 });
+    reportAdsClick('ads_recreate', 'open_studio', { templateId: 'curated-ambre-perfume', templateAction: 'open_edit' });
+    reportAdsClick('ads_workbench', 'select_chapter', { sceneId: 'black-friday' });
+    await flushTrackingV2();
+
+    expect(sent.find(e => e.event_name === 'element_viewed')).toMatchObject({
+      studio: 'motion',
+      properties: {
+        page: 'template_detail',
+        area: 'template_detail',
+        element: 'detail',
+        template_id: 'curated-ambre-perfume',
+      },
+    });
+    expect(sent.find(e => e.event_name === 'element_viewed')?.properties).not.toHaveProperty('work_id');
+
+    const clicks = sent.filter(e => e.event_name === 'element_clicked').map(e => e.properties);
+    expect(clicks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'try_prompt', option_value: 'quick_hero' }),
+        expect.objectContaining({ page: 'studio', area: 'template_library', element: 'open_template', template_id: 'curated-ambre-perfume', position: 1 }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'recreate_template', template_id: 'curated-ambre-perfume', option_value: 'open_edit' }),
+        expect.objectContaining({ page: 'studio', area: 'studio_toolbar', element: 'select_chapter', option_value: 'marketing_campaign' }),
+      ]),
+    );
+    expect(clicks[1]).not.toHaveProperty('work_id');
+
+    // Recreate dialog controls: upload, prompt toggle, copy, prev/next, close/backdrop/escape.
+    sent.length = 0;
+    const onClose = vi.fn();
+    const onStep = vi.fn();
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <AdsTemplateRecreateDialog
+            template={SAMPLE_TEMPLATE}
+            currentIndex={0}
+            totalCount={3}
+            onStep={onStep}
+            onClose={onClose}
+            onUpgradeToKit={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-lightbox-upload-trigger')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-lightbox-prompt-toggle')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-lightbox-prompt-toggle')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-hub-lightbox-copy')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Next showcase"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Previous showcase"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+    await act(async () => {
+      document.querySelector<HTMLDivElement>('.om-ads-lightbox-backdrop')!.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLDivElement>('.om-ads-lightbox-backdrop')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    });
+    await flushTrackingV2();
+
+    const dialogClicks = sent.filter(e => e.event_name === 'element_clicked').map(e => e.properties);
+    expect(dialogClicks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'upload_asset', template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'toggle_instruction', option_value: 'on', template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'toggle_instruction', option_value: 'off', template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'copy_brief', template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'detail_next', position: 1, template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'detail_previous', position: 1, template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'dismiss', option_value: 'close_button', template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'dismiss', option_value: 'backdrop', template_id: SAMPLE_TEMPLATE.id }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'dismiss', option_value: 'escape_key', template_id: SAMPLE_TEMPLATE.id }),
+      ]),
+    );
+
+    // AdsHeroComposer controls: remove product photo, remove style chip, product upload trigger.
+    sent.length = 0;
+    const onRemoveHeroPhoto = vi.fn();
+    const onRemoveStyleTemplate = vi.fn();
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <AdsHeroComposer
+            active
+            heroUrl=""
+            onHeroUrlChange={vi.fn()}
+            heroPhoto={{ previewUrl: '/p.png', uploaded: null, uploading: false, name: 'bottle.png' }}
+            onRemoveHeroPhoto={onRemoveHeroPhoto}
+            heroStyleTemplate={SAMPLE_TEMPLATE}
+            styleAppliedSeq={1}
+            styleJustApplied={false}
+            onRemoveStyleTemplate={onRemoveStyleTemplate}
+            heroDragOver={false}
+            onDragOver={vi.fn()}
+            onDragLeave={vi.fn()}
+            onDrop={vi.fn()}
+            onPaste={vi.fn()}
+            onPhotoInputChange={vi.fn()}
+            heroInputRef={{ current: null }}
+            heroPhotoInputRef={{ current: null }}
+            heroChannelIdx={0}
+            activeHeroChannel={HERO_CHANNEL_OPTIONS[0]!}
+            onSelectChannelIdx={vi.fn()}
+            heroStyleIdx={0}
+            activeHeroStyle={HERO_STYLE_OPTIONS[0]!}
+            onSelectStyleIdx={vi.fn()}
+            onAgentSelectionChange={vi.fn()}
+            onGuestModelPick={vi.fn()}
+            heroSubmitting={false}
+            submitLabel="Generate hero visual"
+            onSubmit={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove product photo"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove style reference"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Product"]')!.click());
+    reportAdsComposerV2Click('filter', 'bf-studio');
+    reportAdsComposerV2Click('filter', 'bf-luxury');
+    reportAdsComposerV2Click('filter', 'bf-bold');
+    reportAdsComposerV2Click('filter', 'bf-lifestyle');
+    await flushTrackingV2();
+
+    expect(onRemoveHeroPhoto).toHaveBeenCalledOnce();
+    expect(onRemoveStyleTemplate).toHaveBeenCalledOnce();
+    expect(sent.filter(e => e.event_name === 'element_clicked').map(e => e.properties)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'dismiss', option_value: 'product_photo' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'dismiss', option_value: 'style_template' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'upload_asset' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_studio' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_luxury' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_bold' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_lifestyle' }),
+      ]),
+    );
+  } finally {
+    resetTrackingV2ForTests();
+    vi.unstubAllGlobals();
+  }
 });

@@ -210,7 +210,8 @@
     "Black Friday Skills": "黑五 Skill",
     "View collection": "查看专题",
     "Browse Black Friday video references and Skills for your sale.": "浏览黑五视频参考和促销 Skill。",
-    "Sale promo Skills": "促销 Skill"
+    "Sale promo Skills": "促销 Skill",
+    "Run in Super Agent": "在 Super Agent 中运行"
   },
   "ja": {
     "Editable project": "編集可能なプロジェクト",
@@ -423,7 +424,8 @@
     "Paste into Codex, Claude Code, DeepSeek, or OpenDesign Desktop, and attach your logo or .ai / .svg / image files.": "Codex、Claude Code、DeepSeek、または OpenDesign デスクトップに貼り付け、ロゴや .ai / .svg / 画像ファイルを添付してください。",
     "No OpenMotion plugin yet?": "OpenMotion プラグインが未導入ですか？",
     "30s plugin install guide": "30秒で完了するインストールガイド",
-    "Already installed, don't show again": "インストール済み（今後表示しない）"
+    "Already installed, don't show again": "インストール済み（今後表示しない）",
+    "Run in Super Agent": "Super Agent で実行"
   },
   "ko": {
     "Editable project": "편집 가능한 프로젝트",
@@ -556,7 +558,8 @@
     "Make it ready to publish:": "게시할 수 있게 완성하기:",
     "AI voiceover / BGM": "AI 내레이션 / BGM",
     "AI cover / clips": "AI 커버 / 클립",
-    "Sale promo Skills": "세일 프로모션 스킬"
+    "Sale promo Skills": "세일 프로모션 스킬",
+    "Run in Super Agent": "Super Agent에서 실행"
   },
   "de": {
     "Editable project": "Bearbeitbares Projekt",
@@ -689,7 +692,8 @@
     "Make it ready to publish:": "Bereit zur Veröffentlichung machen:",
     "AI voiceover / BGM": "KI-Voiceover / BGM",
     "AI cover / clips": "KI-Cover / Clips",
-    "Sale promo Skills": "Aktions-Skills"
+    "Sale promo Skills": "Aktions-Skills",
+    "Run in Super Agent": "In Super Agent ausführen"
   },
   "fr": {
     "Editable project": "Projet modifiable",
@@ -822,7 +826,8 @@
     "Make it ready to publish:": "Finaliser pour la publication :",
     "AI voiceover / BGM": "Voix off / BGM IA",
     "AI cover / clips": "Couverture / clips IA",
-    "Sale promo Skills": "Skills promo"
+    "Sale promo Skills": "Skills promo",
+    "Run in Super Agent": "Exécuter dans Super Agent"
   },
   "ru": {
     "Editable project": "Редактируемый проект",
@@ -955,7 +960,8 @@
     "Make it ready to publish:": "Подготовьте видео к публикации:",
     "AI voiceover / BGM": "ИИ-озвучка / BGM",
     "AI cover / clips": "ИИ-обложка / клипы",
-    "Sale promo Skills": "Промо-скиллы"
+    "Sale promo Skills": "Промо-скиллы",
+    "Run in Super Agent": "Запустить в Super Agent"
   },
   "es": {
     "Editable project": "Proyecto editable",
@@ -1088,7 +1094,8 @@
     "Make it ready to publish:": "Déjalo listo para publicar:",
     "AI voiceover / BGM": "Locución / BGM con IA",
     "AI cover / clips": "Portada / clips con IA",
-    "Sale promo Skills": "Skills promocionales"
+    "Sale promo Skills": "Skills promocionales",
+    "Run in Super Agent": "Ejecutar en Super Agent"
   },
   "pt-BR": {
     "Editable project": "Projeto editável",
@@ -1221,7 +1228,8 @@
     "Make it ready to publish:": "Deixe pronto para publicar:",
     "AI voiceover / BGM": "Narração / BGM com IA",
     "AI cover / clips": "Capa / clipes com IA",
-    "Sale promo Skills": "Skills promocionais"
+    "Sale promo Skills": "Skills promocionais",
+    "Run in Super Agent": "Executar no Super Agent"
   },
   "it": {
     "Editable project": "Progetto modificabile",
@@ -1354,7 +1362,8 @@
     "Make it ready to publish:": "Rendilo pronto per la pubblicazione:",
     "AI voiceover / BGM": "Voce / BGM IA",
     "AI cover / clips": "Copertina / clip IA",
-    "Sale promo Skills": "Skill promozionali"
+    "Sale promo Skills": "Skill promozionali",
+    "Run in Super Agent": "Esegui in Super Agent"
   },
   "tr": {
     "Editable project": "Düzenlenebilir proje",
@@ -1487,6 +1496,7 @@
     "Make it ready to publish:": "Yayınlamaya hazır hale getirin:",
     "AI voiceover / BGM": "YZ seslendirme / BGM",
     "AI cover / clips": "YZ kapak / klipler",
-    "Sale promo Skills": "Promosyon Skill’leri"
+    "Sale promo Skills": "Promosyon Skill’leri",
+    "Run in Super Agent": "Super Agent'ta çalıştır"
   }
 }

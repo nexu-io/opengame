@@ -4,6 +4,7 @@ import type {
   FlushResult,
   Properties,
 } from '@powerformer/lens';
+import { AUTH_REQUEST, protectAuthFetch } from '../../../packages/observability/auth-privacy.ts';
 import { createWebLens, type WebLensClient } from '@powerformer/lens/web';
 import type { TracertClientLike as LensTracertClientLike } from '@powerformer/lens/plugins/tracert';
 
@@ -73,6 +74,7 @@ const MAX_TAG_LENGTH = 128;
 
 let activeConfig: BrowserTracertConfig | null = null;
 let activeClient: TracertClientLike | null = null;
+let restoreFetch: (() => void) | undefined;
 let activeLens: WebLensClient | null = null;
 let identityResetListener: (() => void) | null = null;
 let loadPromise: Promise<boolean> | null = null;
@@ -344,11 +346,13 @@ function initializeClientInstance(
         tracertModule: sdkModule as unknown as Record<string, unknown>,
         createClient: (tracertCfg) => {
           const client = new sdkModule.Tracert();
+          const previous = globalThis.window?.fetch;
           client.init({
             ...(tracertCfg as unknown as TracertConfig),
             environment: config.environment,
             enabled: true,
           });
+          restoreFetch = protectAuthFetch(previous);
           capturedClient = client;
           return client as unknown as LensTracertClientLike;
         },
@@ -357,10 +361,16 @@ function initializeClientInstance(
           // enable 4-segment SPM auto-instrumentation, webPerformance, and same-origin API header
           // propagation while excluding `/t/events` and presigned-storage redirect routes (CORS).
           pageViews: false,
-          webPerformance: true,
+          // Keep Lens resource entry defaults while excluding auth from PerformanceObserver.
+          webPerformance: {
+            resources: {
+              enabled: true, mode: 'entries', slowThresholdMs: 1000, maxEntries: 150, sampleRate: 1,
+              excludeUrls: [AUTH_REQUEST],
+            },
+          },
           httpPropagation: {
             targets: ['/api/', '/motion-api/', '/cloud-api/', '/auth/', '/mcp'],
-            exclude: ['/t/events', PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN],
+            exclude: ['/t/events', PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN, AUTH_REQUEST],
           },
           autoClick: true,
           autoExpo: true,
@@ -470,6 +480,8 @@ function ensureClientLoading(): void {
 }
 
 function teardownActiveClient(): void {
+  restoreFetch?.();
+  restoreFetch = undefined;
   if (activeLens) {
     try {
       activeLens.setConsent('denied');

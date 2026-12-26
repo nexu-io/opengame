@@ -15,6 +15,7 @@ import { notifyUpgradePlansOpened, runUpgradeHandoff, useAccountLifetime } from 
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { resolveTemplateAttribution, templateTrackingIds } from '../motion/entitlementAttribution';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { SignupGrantRescueHint } from '../motion/monetization/SignupGrantRescueHint';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandoff';
 
@@ -450,6 +451,9 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
                 </span>
                 <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
               </div>
+            )}
+            {state.status !== 'awaiting_upgrade' && state.status !== 'failed' && (
+              <SignupGrantRescueHint studioId={resolvedStudio} />
             )}
           </div>
         )}

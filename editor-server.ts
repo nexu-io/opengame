@@ -10,7 +10,7 @@ import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { pluginRoot } from './hyperframes.ts';
 import { resolveDesignSystemFile } from './packages/design-system/index.js';
 import { isSpaRoutePath } from './shared/spa-routes.ts';
-import { currentProductId, type ProductId } from './shared/product-identity.ts';
+import { currentProductId, runtimeProductTag, type ProductId } from './shared/product-identity.ts';
 import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from './shared/runtime-country.ts';
 
 export { detectRequestCountry, injectRuntimeCountry };
@@ -92,7 +92,7 @@ async function compressPayload(raw: Buffer, encoding: 'br' | 'gzip'): Promise<Bu
 }
 
 export function injectRuntimeProduct(html: string, product: ProductId): string {
-  const tag = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(product)};</script>`;
+  const tag = runtimeProductTag(product);
   if (/<head(?:\s[^>]*)?>/i.test(html)) {
     return html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${tag}`);
   }

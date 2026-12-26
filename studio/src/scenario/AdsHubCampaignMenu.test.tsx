@@ -10,7 +10,11 @@ import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { clearAdsStudioSeed, peekAdsStudioSeed, setAdsStudioSeed } from './adsStudioSeed';
 import { ScenarioHub } from './ScenarioHub';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
-import { clearScenarioListCache } from './scenarioClient';
+import { clearScenarioListCache, prefetchScenarioHub } from './scenarioClient';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { clearAuthPendingDraft, readAuthPendingDraft } from '../motion/authRecoveryStore';
+import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -298,5 +302,62 @@ describe('AdsHubCampaignMenu', () => {
     expect(container.querySelectorAll('.om-ads-channel-badge').length).toBeGreaterThan(0);
     expect(container.querySelectorAll('.om-ads-size-badge').length).toBeGreaterThan(0);
     expect(container.querySelectorAll('[data-refine-in-studio]').length).toBeGreaterThan(0);
+  });
+
+  it('intercepts cloud guests clicking Generate kit without calling openInSuperAgent or phase1/call and preserves draft (OPEND-8436)', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ runs: [], nextOffset: null }));
+    vi.stubGlobal('fetch', fetchMock);
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('guest');
+    window.history.replaceState(null, '', '/studios/ads');
+
+    const modalRequests: Array<{ mode?: string; hookId?: string; returnTo?: string; preferPopup?: boolean }> = [];
+    const unsubscribe = subscribeEntitlementModal(req => modalRequests.push(req));
+    const openInSuperAgent = vi.fn();
+    const chrome = { guestMode: true, openInSuperAgent } as unknown as WorkspaceChrome;
+
+    try {
+      prefetchScenarioHub();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <WorkspaceChromeContext.Provider value={chrome}>
+              <ScenarioHub
+                category={null}
+                active
+                isMarketingRoute
+                onCategory={vi.fn()}
+                onOpenScenario={vi.fn()}
+              />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+      const input = container.querySelector<HTMLTextAreaElement>('textarea.om-sume-composer-input')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '无线降噪耳机电商推广');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const submitBtn = container.querySelector<HTMLButtonElement>('button.om-sume-submit-btn')!;
+      expect(submitBtn).toBeTruthy();
+      await act(async () => { submitBtn.click(); });
+
+      expect(openInSuperAgent).not.toHaveBeenCalled();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('phase1/call'))).toBe(false);
+      expect(modalRequests).toHaveLength(1);
+      expect(modalRequests[0]).toMatchObject({ mode: 'guest', hookId: 'studio_generate', preferPopup: true });
+      expect(input.value).toBe('无线降噪耳机电商推广');
+      expect(readAuthPendingDraft()?.instruction).toBe('无线降噪耳机电商推广');
+    } finally {
+      unsubscribe();
+      clearAuthPendingDraft();
+      setCloudAuthHint(null);
+      setCachedCloudDisklessMode(null);
+      vi.unstubAllGlobals();
+    }
   });
 });

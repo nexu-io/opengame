@@ -1,5 +1,7 @@
 // Run after build:studio with node --test tests/studio-embedded-login-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
+import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -8,6 +10,8 @@ import test from 'node:test';
 import { showcaseImages } from '../studio/src/motion/signInShowcaseImages.ts';
 import { chromium } from 'playwright';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
+import { studioScriptHashes } from '../src/entrypoints/studio-script-hashes.ts';
+import { fileURLToPath } from 'node:url';
 import { buildStudioDocumentSecurityHeaders } from '../src/entrypoints/api.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
@@ -36,6 +40,7 @@ function luminance(rgb) {
 
 test('Embedded email sign-in and registration preserve the document and drafts; hosted provider fallback returns without sending', { timeout: 120_000 }, async () => {
   const html = await readFile(new URL('index.html', build), 'utf8');
+  const scriptHashes = studioScriptHashes(fileURLToPath(new URL('../', import.meta.url)));
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
   try {
@@ -83,8 +88,8 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           const redirect = location => { res.writeHead(302, { location }); res.end(); };
           if (pathname === '/explore' || pathname === '/agent' || pathname === '/studios/game' || pathname === '/') {
             return send(html.replace('</head>',
-              '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
-              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin, embeddedAuth: true }));
+              runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
+              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin, embeddedAuth: true, scriptHashes }));
           }
           if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
             try {

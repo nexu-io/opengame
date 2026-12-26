@@ -211,6 +211,7 @@ export function adaptAmrVideoPayloadFromRejection(
         } else if (hasRefs) {
           next.images = [{ asset_id: imgs[0].asset_id, role: 'first_frame' }];
           delete next.videos;
+          delete next.ratio;
           changed = true;
         } else if (imgs.length > 1) {
           next.images = [imgs[0]];

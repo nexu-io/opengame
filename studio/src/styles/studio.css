@@ -1,7 +1,10 @@
 @import "tailwindcss" source(none);
 /* Supply the new tab tokens below the existing Studio and ODUI theme overrides. */
 @import "open-design-ui-tabs/tokens.css" layer(theme);
-@import "../../../packages/design-system/tailwind.css";
+/* Clear the default palette before either semantic theme registers its colors. */
+@import "../../../packages/design-system/studio/palette-reset.css";
+@import "open-design-ui-studio/theme.css";
+@import "../../../packages/design-system/studio/theme.css";
 @import "open-design-ui/tokens.css";
 @import "./shellPrimitives.css";
 
@@ -9,6 +12,7 @@
  * detection would walk up to the repo root and scan `data/projects`, gitignored user content. */
 @source "../**/*.{ts,tsx}";
 @source not "../**/*.test.{ts,tsx}";
+@source "../../../node_modules/open-design-ui-studio/dist/chunks/*.js";
 @source "../../../node_modules/open-design-ui/dist/chunks/*.js";
 @source "../../../node_modules/open-design-ui-tabs/dist/chunks/chunk-262S4MWX.js";
 @source "../../../node_modules/open-design-ui-prompt/dist/chunks/chunk-DNDZJBNJ.js";

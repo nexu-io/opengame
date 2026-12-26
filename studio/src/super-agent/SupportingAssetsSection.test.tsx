@@ -15,7 +15,7 @@ import {
   formatSupportingAudioClock,
 } from './SupportingAssetsSection';
 import { resolveLiveMediaStudioId } from './chatStudioId';
-import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { closeMonetizationGate } from '../motion/monetization/monetizationGateBus';
 
 const mockUseModelThumbnail = vi.fn((_src?: string, _enabled?: boolean) => ({
   thumbnailUrl: null as string | null,
@@ -526,18 +526,8 @@ describe('SupportingAssetsSection component', () => {
         expect(card.querySelector('button[aria-label*="取消"]')).toBeNull();
       }
 
-      // Non-blocking upgrade bar sits above the rail with live active/queued counts and forwards studioId.
-      const bar = container.querySelector('[data-testid="concurrency-queue-upgrade-bar"]');
-      expect(bar).not.toBeNull();
-      expect(bar!.textContent).toContain('当前套餐 4 个运行中，5 个排队等待中');
-      expect(bar!.textContent).toContain('升级套餐并行提速');
-
-      const cta = container.querySelector<HTMLButtonElement>('[data-testid="concurrency-queue-upgrade-cta"]');
-      expect(cta).not.toBeNull();
-      await act(async () => {
-        cta!.click();
-      });
-      expect(getMonetizationGateSnapshot()?.studioId).toBe('motion');
+      // ConcurrencyQueueUpgradeBar is retired; concurrency limits route through the unified blocking modal / B6 card.
+      expect(container.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
     } finally {
       closeMonetizationGate();
       vi.unstubAllGlobals();

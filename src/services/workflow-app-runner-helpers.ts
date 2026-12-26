@@ -1,5 +1,6 @@
 import {
   BUILTIN_WORKFLOW_APPS,
+  extractDramaScriptSpeakers,
   workflowAppsApiPath,
   type WorkflowAppAtomicTrace,
   type WorkflowAppDefinition,
@@ -21,6 +22,29 @@ import type { Logger } from '../infra/logger.ts';
 export const DEFAULT_DRAMA_AD_CONFIG: WorkflowAppDramaAdConfig =
   BUILTIN_WORKFLOW_APPS.find((app) => app.slug === 'drama-ad')!.config.dramaAd!;
 
+const TURNAROUND_NO_TEXT_GUARDRAIL =
+  'Strictly no speech bubbles, no dialogue captions, no Chinese or English text labels, no watermarks.';
+
+export function buildDramaAdTurnaroundPrompt(input: {
+  readonly plan: WorkflowAppDramaPlan;
+  readonly config: WorkflowAppDramaAdConfig;
+  readonly adaptationNote?: string;
+  readonly feedback?: string;
+}): string {
+  const adjustSuffix = input.feedback?.trim() ? ` Refinement: ${input.feedback.trim()}.` : '';
+  const adaptationSuffix = input.adaptationNote?.trim()
+    ? ` Adaptation note: ${input.adaptationNote.trim()}.`
+    : '';
+  if (input.plan.turnaroundPrompt?.trim()) {
+    return `${input.plan.turnaroundPrompt.trim()}${adaptationSuffix}${adjustSuffix} ${TURNAROUND_NO_TEXT_GUARDRAIL}`;
+  }
+  const castDesc = input.plan.characters
+    .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
+    .join(' | ');
+  const propSuffix = input.plan.productProp?.trim() ? ` Key prop: ${input.plan.productProp.trim()}.` : '';
+  return `${input.config.turnaroundPromptPrefix}. Style: ${input.plan.visualStyle}. Characters: ${castDesc}.${propSuffix}${adaptationSuffix}${adjustSuffix} ${TURNAROUND_NO_TEXT_GUARDRAIL}`;
+}
+
 export function renderPromptTemplate(template: string, values: Record<string, string | undefined>): string {
   return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
     const val = values[key];
@@ -28,14 +52,18 @@ export function renderPromptTemplate(template: string, values: Record<string, st
   });
 }
 
+export interface WorkflowAppLlmPlanInput {
+  readonly title: string;
+  readonly script: string;
+  readonly adaptationNote?: string;
+  readonly config: WorkflowAppDramaAdConfig;
+  readonly requestId: string;
+  readonly actor?: AuthContext;
+  readonly onHeartbeat?: () => Promise<boolean | void>;
+}
+
 export interface WorkflowAppLlmPort {
-  planDramaAd(input: {
-    title: string;
-    script: string;
-    adaptationNote?: string;
-    config: WorkflowAppDramaAdConfig;
-    requestId: string;
-  }): Promise<WorkflowAppDramaPlan>;
+  planDramaAd(input: WorkflowAppLlmPlanInput): Promise<WorkflowAppDramaPlan>;
 }
 
 export type WorkflowAppAssetByteReader = (input: {
@@ -115,8 +143,8 @@ export function buildSrtFromBeats(beats: readonly WorkflowAppPlanBeat[]): string
 }
 
 /**
- * Deterministic structured script-to-storyboard planner used as fallback when no external
- * OpenAI-compatible text endpoint is configured (or during offline tests).
+ * Deterministic structured script-to-storyboard planner used ONLY as an offline fallback in
+ * unit tests / local mock mode when no real LLM endpoint or AMR Pilot is configured.
  */
 export function compileDramaAdPlanFallback(input: {
   title: string;
@@ -132,13 +160,17 @@ export function compileDramaAdPlanFallback(input: {
   const speakerMap = new Map<string, string[]>();
   const parsedDialogues: { speaker: string; text: string }[] = [];
   for (const line of lines) {
-    const match = /^([^:\uff1a]{1,20})[:\uff1a]\s*(.+)$/.exec(line);
+    const match = /^([^:\uff1a]{1,24})[:\uff1a]\s*(.+)$/.exec(line);
     if (match) {
-      const speaker = match[1].trim();
+      const rawSpeaker = match[1].trim();
       const text = match[2].trim();
-      parsedDialogues.push({ speaker, text });
-      if (!speakerMap.has(speaker)) speakerMap.set(speaker, []);
-      speakerMap.get(speaker)!.push(text);
+      const extracted = extractDramaScriptSpeakers(rawSpeaker);
+      const primarySpeaker = extracted[0] ?? rawSpeaker;
+      parsedDialogues.push({ speaker: primarySpeaker, text });
+      for (const name of extracted) {
+        if (!speakerMap.has(name)) speakerMap.set(name, []);
+        speakerMap.get(name)!.push(text);
+      }
     } else {
       parsedDialogues.push({ speaker: 'Narrator', text: line });
     }
@@ -146,35 +178,30 @@ export function compileDramaAdPlanFallback(input: {
 
   const characters: WorkflowAppPlanCharacter[] = [];
   for (const [speaker] of speakerMap) {
-    if (/^(?:narrator|voiceover|vo|subtitle)$/i.test(speaker)) continue;
-    const isSciFi = /alien|robot|mecha|cyborg/i.test(speaker);
+    if (/^(?:narrator|voiceover|vo|subtitle|旁白|画外音)$/i.test(speaker)) continue;
     characters.push({
       name: speaker,
-      appearance: isSciFi
-        ? 'Sleek translucent lavender-metallic alien silhouette with expressive eyes and subtle forehead glow, cinematic realism'
-        : 'Expressive young urban protagonist with natural skin texture and lively commercial acting presence',
-      wardrobe: isSciFi
-        ? 'Matte white articulated lightweight spacesuit with soft teal chest indicator'
-        : 'Warm cream knitwear, clean editorial everyday styling',
+      appearance: `Distinctive appearance faithful to character "${speaker}" in the story`,
+      wardrobe: `Story-appropriate costume and styling matching "${speaker}"`,
     });
   }
   if (characters.length === 0) {
     characters.push({
       name: 'Lead',
-      appearance: 'Approachable modern lead with expressive features and natural cinematic lighting',
-      wardrobe: 'Clean contemporary everyday outfit matching commercial short-drama aesthetics',
+      appearance: 'Expressive lead character faithful to the script setting and tone',
+      wardrobe: 'Genre-accurate outfit matching the story context',
     });
   }
 
   const shotCount = Math.max(1, Math.min(12, input.config.shotCount || 6));
-  const shotDurationSec = Math.max(4, Math.min(15, input.config.shotDurationSec || 9));
+  const shotDurationSec = Math.max(4, Math.min(15, input.config.shotDurationSec || 5));
   const cameraPresets = [
     'Medium close-up establishing frame with gentle push-in',
-    'Shot-reverse-shot medium frame with subtle handheld energy',
-    'Shallow-depth close-up of character and product interaction',
-    'Macro hero product texture shot with crisp appetizing highlights',
-    'Two-shot comedy reaction beat with snappy pacing',
-    'Closing product hero packshot with warm slow pull-back',
+    'Shot-reverse-shot medium frame with natural handheld energy',
+    'Shallow-depth close-up capturing expressive facial reaction',
+    'Medium two-shot showing character interaction and key story prop',
+    'Dynamic reaction close-up with snappy narrative pacing',
+    'Closing medium-wide story payoff frame with smooth pull-back',
   ];
 
   const grouped: string[] = [];
@@ -220,9 +247,9 @@ export function compileDramaAdPlanFallback(input: {
   return {
     title: input.title,
     visualStyle: input.adaptationNote?.trim()
-      ? `Realistic vertical commercial short drama (${input.adaptationNote.trim()})`
-      : 'Warm cinematic vertical commercial short drama (9:16)',
-    continuityNote: `Cast: ${castSummary}. Original dialogue & price terms strictly locked.`,
+      ? `Story-faithful vertical short drama (${input.adaptationNote.trim()})`
+      : 'Story-faithful vertical short drama (9:16)',
+    continuityNote: `Cast: ${castSummary}. Original dialogue & promo terms strictly locked.`,
     lockedKeywords,
     characters,
     beats,
