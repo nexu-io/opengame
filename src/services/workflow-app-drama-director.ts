@@ -1,6 +1,6 @@
 import { supportsDramaReference } from '../../shared/drama-ad-video.ts';
 export { snapVideoDurationToModel } from '../../shared/drama-ad-video.ts';
-import { estimateDramaSpeechSeconds, isDramaTimingHeader, isDramaVoiceOnly, planDramaScript, type DramaTimelineMode } from '../../shared/drama-ad-timeline.ts';
+import { splitDramaDialogue, estimateDramaSpeechSeconds, isDramaTimingHeader, isDramaVoiceOnly, planDramaScript, type DramaTimelineMode } from '../../shared/drama-ad-timeline.ts';
 import { readFileSync } from 'node:fs';
 import {
   extractDramaScriptSpeakers,
@@ -20,6 +20,7 @@ export interface DramaSoftRoleHint {
 }
 
 interface ZhVideoMeta {
+  readonly retryParts: readonly [string, string];
   readonly productReference: string;
   readonly smartTiming: string;
   readonly originalTiming: string;
@@ -39,6 +40,7 @@ interface ZhVideoMeta {
 }
 
 interface EnVideoMeta {
+  readonly retryParts: readonly [string, string];
   readonly productReference: string;
   readonly smartTiming: string;
   readonly originalTiming: string;
@@ -457,10 +459,27 @@ export function resolveDramaAdVideoTarget(input: {
 export function verifyDramaSourceTimeline(
   script: string,
   maxShots: number,
-  shots: readonly Pick<WorkflowAppShotState, 'index' | 'dialogue' | 'lines' | 'durationSec'>[],
+  shots: readonly Pick<WorkflowAppShotState, 'index' | 'dialogue' | 'lines' | 'durationSec' | 'retryPart'>[],
   mode?: DramaTimelineMode,
 ): void {
-  const expected = planDramaScript(script, maxShots, mode).shots;
+  const sources = planDramaScript(script, maxShots, mode).shots;
+  const expected: { durationSec: number; lines: readonly WorkflowAppPlanLine[] }[] = [];
+  for (const [i, source] of sources.entries()) {
+    const next = shots[expected.length]?.retryPart;
+    if (!next) {
+      expected.push(source);
+      continue;
+    }
+    const second = shots[expected.length + 1]?.retryPart;
+    const restSec = source.durationSec - next.firstSec;
+    if (next.sourceIndex !== i + 1 || next.part !== 1 || second?.sourceIndex !== i + 1 ||
+        second.part !== 2 || next.firstSec !== second.firstSec || ![4, 5].includes(next.firstSec) ||
+        ![4, 5].includes(restSec)) {
+      throw new Error('Invalid retry clip pair. Please recheck the storyboard.');
+    }
+    const [a, b] = splitDramaDialogue(source.lines, source.durationSec, next.firstSec);
+    expected.push({ durationSec: next.firstSec, lines: a }, { durationSec: restSec, lines: b });
+  }
   if (!expected.length || expected.length !== shots.length) {
     throw new Error('Storyboard no longer matches the script. Please replan before generating.');
   }

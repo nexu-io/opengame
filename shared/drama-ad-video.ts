@@ -1,5 +1,6 @@
 import { modelReferenceLimit, type Model } from './gateway.ts';
 import { generationOptions } from './generation-options.ts';
+import type { WorkflowAppRunRecord } from './workflow-apps.ts';
 
 export function supportsDramaReference(model: Model): boolean {
   const roles = model.nativeOptions?.image_roles;
@@ -25,6 +26,29 @@ export function supportsDramaProductReference(
   }
   if (model.modality === 'image') return modelReferenceLimit(model) >= 1;
   return model.modality === 'video' && modelReferenceLimit(model) >= 2 && supportsDramaReference(model);
+}
+
+export type DramaRetrySplit = { index: number; firstSec: number };
+
+/** Only offer a paid split if every failed clip can keep its exact duration with the selected model. */
+export function retryDramaSplits(run: WorkflowAppRunRecord, model: Model | undefined): DramaRetrySplit[] | undefined {
+  const shots = run.state.shots ?? [];
+  if (!model || model.modality !== 'video' || run.status !== 'failed' || run.currentStep !== 'shots' ||
+      !run.state.plan?.sourceTimeline || incompatibleDramaClip(model, []) !== undefined ||
+      (run.input.productReference && !supportsDramaProductReference(model))) return undefined;
+
+  const supports = (durationSec: number) => snapVideoDurationToModel(durationSec, model, true).effectiveSec === durationSec;
+  const splits: DramaRetrySplit[] = [];
+  for (const shot of shots) {
+    if (shot.status === 'succeeded') continue;
+    if (shot.status !== 'failed') return undefined;
+    if (supports(shot.durationSec)) continue;
+    if (shot.retryPart || !Number.isInteger(shot.durationSec) || shot.durationSec < 8 || shot.durationSec > 10) return undefined;
+    const firstSec = Math.floor(shot.durationSec / 2);
+    if (!supports(firstSec) || !supports(shot.durationSec - firstSec)) return undefined;
+    splits.push({ index: shot.index, firstSec });
+  }
+  return splits.length > 0 && shots.length + splits.length <= 12 ? splits : undefined;
 }
 
 /** Returns the first unsupported duration, 0 for an incompatible reference/ratio, or undefined if compatible. */

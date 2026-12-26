@@ -324,6 +324,8 @@ export interface WorkflowAppShotVersion {
 }
 
 export interface WorkflowAppShotState {
+  /** Index in the original script, retained across shorter model-specific retry clips. */
+  readonly retryPart?: { readonly sourceIndex: number; readonly part: 1 | 2; readonly firstSec: number };
   readonly index: number;
   readonly slot: string;
   readonly label: string;

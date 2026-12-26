@@ -791,6 +791,65 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ retryAllFailed: true, videoModel: 'doubao-seedance-2-6-261215' });
   });
 
+  it('quotes and retries split clips in one guarded batch without changing the original shot index', async () => {
+    const base = interruptedVideo('failed');
+    const run: WorkflowAppRunRecord = {
+      ...base,
+      input: { ...base.input, videoModel: 'doubao-seedance-2-6-261215' },
+      state: { ...base.state, shots: [
+        base.state.shots![0],
+        ...[8, 10, 8, 10].map((durationSec, i) => ({
+          ...base.state.shots![1], index: i + 2, slot: `shot_0${i + 2}`, durationSec, mediaJobId: `failed${i + 2}`,
+        })),
+      ] },
+    };
+    const path = `${dramaRunsPath}/${run.runId}/shots/2/reroll`;
+    const { requests } = await renderWorkbench([run], (url) =>
+      url === path ? Response.json({ run: { ...run, status: 'queued' } }) : videoCatalog(url));
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    await selectVideo('Seedance 2.6');
+    expect(button('Retry all failed (4)', stage()!).textContent).toContain('Est. $0.28');
+    await selectVideo('Magi 2');
+    await act(async () => button('Delivery', stage()!).click());
+    expect(stage()?.textContent).toContain('Total duration stays the same.');
+    expect(stage()?.textContent).not.toContain('cannot render');
+    expect(button('Split and retry with Magi 2 (8 clips)', stage()!).textContent).toContain('Billed again · Est. $0.88');
+    await act(async () => button('View clips and retry individually', stage()!).click());
+    expect(button('Retry · Billed again', stage()!).disabled).toBe(true);
+    const retry = button('Split and retry with Magi 2 (8 clips)', stage()!);
+    expect(retry.disabled).toBe(false);
+    await act(async () => retry.click());
+    const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts.map(([url]) => url)).toEqual([path]);
+    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({
+      videoModel: 'magi-2', retryAllFailed: true,
+      expectedFailedClips: ['2:1:failed2', '3:1:failed3', '4:1:failed4', '5:1:failed5'],
+      retrySplits: [
+        { index: 2, firstSec: 4 }, { index: 3, firstSec: 5 },
+        { index: 4, firstSec: 4 }, { index: 5, firstSec: 5 },
+      ],
+    });
+  });
+
+  it('keeps split retries unavailable while another clip is rendering', async () => {
+    const base = interruptedVideo('failed');
+    const run: WorkflowAppRunRecord = {
+      ...base, status: 'running',
+      state: { ...base.state, shots: [
+        { ...base.state.shots![0], status: 'running', progress: 60 },
+        { ...base.state.shots![1], durationSec: 8 },
+      ] },
+    };
+    const { requests } = await renderWorkbench([run], videoCatalog);
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    await selectVideo('Magi 2');
+    expect(stage()?.textContent).not.toContain('Split and retry');
+    expect(button('Retry all failed (1)', stage()!).disabled).toBe(true);
+    expect(requests.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
   it('checks the original failed jobs without a generation payload, independently of the current model', async () => {
     const run = interruptedVideo('failed');
     const path = `${dramaRunsPath}/${run.runId}/recover-clips`;

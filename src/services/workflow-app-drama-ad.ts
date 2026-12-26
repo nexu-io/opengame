@@ -562,6 +562,10 @@ export async function advanceDramaAdRun(
         turnaroundAssetId: state.turnaround.assetId,
         turnaroundVersionId: state.turnaround.versionId,
       });
+    if (needsVideo && existingShots.some(s => s.retryPart) &&
+        (!matchedVideoModel || matchedVideoModel.modelId !== cfg.videoModel)) {
+      throw new Error('Selected video model is unavailable for split retries. No substitute was submitted.');
+    }
     if (needsVideo && state.plan.sourceTimeline && incompatibleDramaClip(matchedVideoModel, [], cfg.aspectRatio) === 0) {
       throw new Error('The selected video model cannot use a turnaround reference for this aspect ratio.');
     }

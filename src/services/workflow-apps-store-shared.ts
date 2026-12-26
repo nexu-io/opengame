@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type { DramaRetrySplit } from '../../shared/drama-ad-video.ts';
+import { expandRetryShots } from './workflow-app-retry-split.ts';
+import { buildSrtFromBeats } from './workflow-app-runner-helpers.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
@@ -170,6 +173,7 @@ export interface WorkflowAppsStore {
       readonly videoModel?: string;
       readonly retryAllFailed?: boolean;
       readonly expectedFailedClips?: readonly string[];
+      readonly retrySplits?: readonly DramaRetrySplit[];
     },
   ): Promise<WorkflowAppRunRecord | null>;
   recoverClips(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
@@ -325,6 +329,7 @@ export function buildRerollShotState(
   nowIso: string,
   retryAllFailed = false,
   expectedFailedClips?: readonly string[],
+  retrySplits?: readonly DramaRetrySplit[],
 ): WorkflowAppRunState {
   const shots = existing.state.shots ?? [];
   const target = shots.find((s) => s.index === shotIndex);
@@ -343,6 +348,13 @@ export function buildRerollShotState(
     }
   } else if (existing.status === 'running' || existing.status === 'queued') {
     throw new CloudError('VERSION_CONFLICT', 'Cannot reroll an active clip individually', { status: 409 });
+  }
+
+  if (retrySplits && (!retryAllFailed || !expectedFailedClips?.length || existing.status !== 'failed' ||
+    !existing.state.plan?.sourceTimeline || !retrySplits.length || target.status !== 'failed' ||
+    shots.some(s => s.status !== 'succeeded' && s.status !== 'failed') ||
+    retrySplits.some(split => !shots.some(s => s.index === split.index && s.status === 'failed' && !s.retryPart)))) {
+    throw new CloudError('VERSION_CONFLICT', 'Only failed clips with a saved timeline can be split.', { status: 409 });
   }
 
   const shouldResetShot = (shot: WorkflowAppShotState): boolean =>
@@ -410,9 +422,28 @@ export function buildRerollShotState(
   delete nextOutputs.rough_cut;
   delete nextOutputs.clean;
 
+  let plan = existing.state.plan;
+  let nextShots: readonly WorkflowAppShotState[] = updatedShots;
+  if (retrySplits && plan) {
+    nextShots = expandRetryShots(updatedShots, retrySplits);
+    resetCount += retrySplits.length;
+    const beats = nextShots.map(s => ({
+      index: s.index, durationSec: s.durationSec, dialogue: s.dialogue, lines: s.lines,
+      camera: s.camera ?? '', action: s.camera ?? s.visualPrompt, visualPrompt: s.visualPrompt,
+    }));
+    plan = { ...plan, beats, srt: buildSrtFromBeats(beats, plan.lockedKeywords) };
+    if (nextOutputs.storyboard) nextOutputs.storyboard = {
+      ...nextOutputs.storyboard, summary: `${beats.length} shots · ${plan.characters.length} characters`,
+    };
+    for (const split of retrySplits) {
+      const source = shots.find(s => s.index === split.index);
+      if (source) delete nextOutputs[source.slot];
+    }
+  }
   return {
     ...existing.state,
-    shots: updatedShots,
+    plan,
+    shots: nextShots,
     outputs: nextOutputs,
     steps: existing.state.steps.map((step) => {
       if (step.id === 'shots') {
@@ -470,6 +501,7 @@ export function createWorkflowRunResetMethods(
             nowIso,
             Boolean(options?.retryAllFailed),
             options?.expectedFailedClips,
+            options?.retrySplits,
           ),
         };
       });

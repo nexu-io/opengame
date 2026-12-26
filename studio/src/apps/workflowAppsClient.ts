@@ -1,3 +1,4 @@
+import type { DramaRetrySplit } from '../../../shared/drama-ad-video';
 import {
   workflowAppsApiPath,
   type CloneVariantsInput,
@@ -147,6 +148,7 @@ export async function rerollWorkflowAppShot(
         readonly videoModel?: string;
         readonly retryAllFailed?: boolean;
         readonly expectedFailedClips?: readonly string[];
+        readonly retrySplits?: readonly DramaRetrySplit[];
       },
 ): Promise<WorkflowAppRunRecord> {
   const payload: Record<string, unknown> = {};
@@ -157,6 +159,7 @@ export async function rerollWorkflowAppShot(
     if (options.videoModel?.trim()) payload.videoModel = options.videoModel.trim();
     if (options.retryAllFailed) payload.retryAllFailed = true;
     if (options.expectedFailedClips) payload.expectedFailedClips = options.expectedFailedClips;
+    if (options.retrySplits) payload.retrySplits = options.retrySplits;
   }
   const data = await requestJson<{ run: WorkflowAppRunRecord }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/shots/${encodeURIComponent(String(shotIndex))}/reroll`,

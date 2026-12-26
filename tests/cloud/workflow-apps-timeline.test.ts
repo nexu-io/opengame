@@ -4,12 +4,72 @@ import {
   dramaSpeakerName,
   isDramaVoiceOnly,
   planDramaScript,
+  splitDramaDialogue,
   type DramaScriptPlan,
 } from '../../shared/drama-ad-timeline.ts';
 
 function dialogue(plan: DramaScriptPlan): string {
   return plan.shots.flatMap(shot => shot.lines).map(line => line.text).join('');
 }
+
+describe('Dialogue in paired provider clips', () => {
+  const line = (text: string, startSec = 0.1, speaker = '旁白') => ({ text, startSec, speaker });
+
+  it('balances continuous speech at 4+4, 4+5 and 5+5 without losing spaces', () => {
+    const words = 'one two three four five six seven eight nine ten'.split(' ');
+    for (const [first, second] of [[4, 4], [4, 5], [5, 5]]) {
+      const text = words.slice(0, first + second).join(' ');
+      assert.deepEqual(splitDramaDialogue([line(text)], first + second, first), [
+        [line(words.slice(0, first).join(' ') + ' ')],
+        [line(words.slice(first, first + second).join(' '))],
+      ]);
+    }
+  });
+
+  it('uses a nearby clause boundary and preserves prices, punctuation and the voice source', () => {
+    const first = '这款新鲜出炉的山药片今天只要19块9，';
+    const second = '马上下单还送一整箱低糖零食和新口味试吃装！';
+    assert.deepEqual(splitDramaDialogue([line(first + second)], 9, 4), [[line(first)], [line(second)]]);
+    for (const amount of ['￥1,299.99元', '1元购', '39块9', '20%']) {
+      const text = '今天的价格是' + amount + '你觉得怎么样？';
+      const fragments = splitDramaDialogue([line(text)], 8, 4).flat().map(part => part.text);
+      assert.equal(fragments.length, 2);
+      assert.ok(fragments.some(fragment => fragment.includes(amount)));
+      assert.equal(fragments.join(''), text);
+    }
+  });
+
+  it('keeps English compounds, contractions and every original space intact', () => {
+    const first = "  Don't miss this limited-time offer!  ";
+    const second = "It's only $19.99 today! ";
+    assert.deepEqual(splitDramaDialogue([line(first + second)], 8, 4), [[line(first)], [line(second)]]);
+    const text = 'buy this limited-time deal today';
+    assert.ok(splitDramaDialogue([line(text)], 8, 4).flat().some(part => part.text.includes('limited-time')));
+  });
+
+  it('keeps speaker turns together and schedules each clip on its own local clock', () => {
+    const lines = [
+      line('一份多少钱？', 0.1, '顾客'), line('一份只要19块9！', 2, '老板'),
+      line('那就来一份。', 5.2, '顾客'), line('马上为你下单！', 7.5, '画外音'),
+    ];
+    const clips = splitDramaDialogue(lines, 10, 5);
+    for (const [i, clip] of clips.entries()) {
+      assert.deepEqual(clip.map(({ speaker, text }) => [speaker, text]),
+        lines.slice(i * 2, i * 2 + 2).map(({ speaker, text }) => [speaker, text]));
+      assert.equal(clip[0].startSec, 0.1);
+      assert.ok(clip[1].startSec > clip[0].startSec && clip[1].startSec < 5);
+    }
+    assert.deepEqual(lines.map(part => part.startSec), [0.1, 2, 5.2, 7.5]);
+  });
+
+  it('preserves silence and does not duplicate an indivisible utterance', () => {
+    assert.deepEqual(splitDramaDialogue([], 8, 4), [[], []]);
+    assert.deepEqual(splitDramaDialogue([line(' \n\t ')], 9, 4), [[], []]);
+    assert.deepEqual(splitDramaDialogue([line('19块9！')], 8, 4), [[line('19块9！')], []]);
+    assert.deepEqual(splitDramaDialogue([line('新品上市！', 5.2)], 10, 5), [[], [line('新品上市！')]]);
+    assert.throws(() => splitDramaDialogue([], 9, 9), RangeError);
+  });
+});
 
 describe('Drama ad dialogue timeline', () => {
   it('extracts the speaking subject without clothing, stage directions or listeners', () => {

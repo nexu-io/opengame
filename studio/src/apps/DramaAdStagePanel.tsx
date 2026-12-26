@@ -1,7 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
-import { supportsDramaProductReference } from '../../../shared/drama-ad-video';
+import { retryDramaSplits, supportsDramaProductReference } from '../../../shared/drama-ad-video';
 import type { Model } from '../../../shared/gateway';
 import {
   canRecoverDuringRender,
@@ -171,9 +171,11 @@ export function DramaAdStagePanel({
     (selectedRun.mode === 'auto' || selectedRun.state.turnaround.confirmedAt);
   const canRecover = canHandleFailures && allShots.some(s => (s.status === 'failed' || s.status === 'pending') && s.mediaJobId);
   const missingReferenceSupport = selectedRun?.input.productReference && selectedVideoModel && !supportsDramaProductReference(selectedVideoModel);
+  const retrySplits = selectedRun && retryDramaSplits(selectedRun, selectedVideoModel);
+  const retryCount = errCount + pendingClips.length + (retrySplits?.length ?? 0);
   const modelWarning = missingReferenceSupport
     ? t('Choose a video model that accepts both the cast and product photos.')
-    : canHandleFailures && selectedRun.state.plan?.sourceTimeline
+    : canHandleFailures && selectedRun.state.plan?.sourceTimeline && !retrySplits
       ? dramaVideoWarning(selectedVideoModel, allShots.filter(s => s.status === 'failed' || pendingClips.includes(s)), t)
       : undefined;
   const retryWarning = modelWarning && `${modelWarning} · ${t('Script Intake')} → ${t('Video model engine')}`;
@@ -211,8 +213,10 @@ export function DramaAdStagePanel({
       disabled={!selectedVideoModel || recoveringClips || retryingClips || Boolean(retryWarning) || !canHandleFailures}
       onClick={() => onRerollShot(selectedRun, firstFailedShot.index, true)}
     >
-      {pendingClips.length && selectedVideoModel
-        ? t('Continue with {model} ({count})', { model: selectedVideoModel.label, count: errCount + pendingClips.length })
+      {retrySplits && selectedVideoModel
+        ? t('Split and retry with {model} ({count} clips)', { model: selectedVideoModel.label, count: retryCount })
+        : pendingClips.length && selectedVideoModel
+        ? t('Continue with {model} ({count})', { model: selectedVideoModel.label, count: retryCount })
         : switchedVideoModel
         ? t('Retry failed with {model} ({count})', {
             model: switchedVideoModel.label,
@@ -220,7 +224,7 @@ export function DramaAdStagePanel({
           })
         : t('Retry all failed ({count})', { count: errCount })}
       {` · ${t('Billed again')}`}
-      {rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(rerollPreset, errCount + pendingClips.length)) })}`}
+      {rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(rerollPreset, retryCount)) })}`}
     </Button>
   );
   const waiting = trouble.filter(isUnconfirmed);
@@ -230,6 +234,7 @@ export function DramaAdStagePanel({
     <div className="od-wa-stage-empty-desc" role="status">
       <strong>{t('Check clips {clips}', { clips: trouble.map(s => String(s.index).padStart(2, '0')).join(', ') })}</strong>
       <div>{t('Completed clips are kept. Assembly resumes when every clip is ready.')}</div>
+      {retrySplits && <div>{t('Only failed clips with unsupported lengths are split. Total duration stays the same.')}</div>}
       {waiting.length > 0 && canRecover && <div>{t('Check original jobs first. A new attempt may incur another charge.')}</div>}
     </div>
   );

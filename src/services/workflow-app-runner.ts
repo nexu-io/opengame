@@ -9,6 +9,7 @@ import {
   type WorkflowAppStepStatus,
 } from '../../shared/workflow-apps.ts';
 import type { Model } from '../../shared/gateway.ts';
+import { retryDramaSplits } from '../../shared/drama-ad-video.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Logger } from '../infra/logger.ts';
@@ -125,6 +126,16 @@ export class WorkflowAppRunner {
     await preflightDramaProducts(
       { resolveProducts: this.resolveProducts, listModels: this.listModels }, actor, app, items, videoOnly,
     );
+  }
+
+  async planRetrySplits(actor: AuthContext, app: WorkflowAppDefinition, run: WorkflowAppRunRecord, videoModel: string) {
+    if (app.orchestratorKind !== 'drama_ad') return undefined;
+    const models = run.input.productReference
+      ? await preflightDramaProducts({ resolveProducts: this.resolveProducts, listModels: this.listModels },
+        actor, app, [{ ...run.input, videoModel }], true)
+      : await this.listModels?.(actor);
+    return retryDramaSplits(run, models?.find(m => m.modality === 'video' &&
+      (m.modelId === videoModel || m.id === videoModel)));
   }
 
   /** Trigger a prompt background tick after creating or confirming a run. */

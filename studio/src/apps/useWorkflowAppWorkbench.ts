@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assetVersion } from '../../../shared/asset-library';
+import { retryDramaSplits } from '../../../shared/drama-ad-video';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import {
   BUILTIN_WORKFLOW_APPS,
@@ -637,12 +638,14 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     if (retryingClips || recoveringClips) return;
     setRetryingClips(true);
     const nextVideoModel = models.selectedVideoModel?.modelId;
+    const retrySplits = retryAllFailed ? retryDramaSplits(run, models.selectedVideoModel) : undefined;
     const modelChanged = Boolean(nextVideoModel && nextVideoModel !== run.input.videoModel);
     try {
       const updated = await rerollWorkflowAppShot(activeSlug, run.runId, shotIndex, {
         videoModel: nextVideoModel,
         retryAllFailed,
-        ...(retryAllFailed && run.status === 'running' ? { expectedFailedClips: failedClipKeys(run) } : {}),
+        retrySplits,
+        ...(retryAllFailed && (run.status === 'running' || retrySplits) ? { expectedFailedClips: failedClipKeys(run) } : {}),
       });
       applyRunChanges([updated]);
       if (retryAllFailed && !run.state.shots?.some(s => s.status === 'failed') && models.selectedVideoModel) {

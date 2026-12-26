@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import type { Model } from '../../shared/gateway.ts';
-import type { WorkflowAppRunRecord } from '../../shared/workflow-apps.ts';
+import { retryDramaSplits } from '../../shared/drama-ad-video.ts';
+import { failedClipKeys, type WorkflowAppRunRecord } from '../../shared/workflow-apps.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { createWorkflowAppRoutes } from '../../src/routes/workflow-apps.ts';
@@ -26,7 +27,7 @@ const video: Model = {
 const script = { title: 'Bag', script: '(1) 4s\nHost: Try this!\n(2) 4s\nGuest: So crispy!', imageModel: image.id, videoModel: video.id };
 const item = { ...script, productReference };
 
-function setup() {
+function setup(failFirstBatch = false) {
   const store = createMemoryWorkflowAppsStore();
   const settings = {
     actor: auth, models: [image, video], available: true,
@@ -54,6 +55,9 @@ function setup() {
       async submitGeneration(_actor, input) {
         const output = { assetId: randomUUID(), versionId: randomUUID() };
         jobs.push({ modality: input.modality, references: input.references, output });
+        if (failFirstBatch && input.modality === 'video' && jobs.length <= 6 && jobs.length !== 4) {
+          return { job: { id: randomUUID(), state: 'failed', error: 'test outage' } };
+        }
         return { job: { id: randomUUID(), state: 'completed', ...output } };
       },
       async getJob() { throw new Error('No pending jobs'); },
@@ -85,6 +89,45 @@ function setup() {
 }
 
 describe('Drama ad product photos', () => {
+  it('retries only the missing part of a saved timeline as eight approved short clips, preserving the original third clip', async () => {
+    const { post, runner, read, settings, jobs, paidPlans } = setup(true);
+    const durations = [8, 10, 9, 9, 10];
+    const original = durations.map((d, i) => `(${i + 1}) ${d}s\nHost: Show the bag.\nGuest: Pass it here!`).join('\n');
+    const response = await post('', { mode: 'auto', items: [{ ...item, script: original, timingMode: 'original' }] });
+    assert.equal(response.status, 201);
+    const { runs } = await response.json() as { runs: WorkflowAppRunRecord[] };
+    const id = runs[0].runId;
+    for (let i = 0; i < 4; i++) await runner.tickOnce();
+    const before = (await read(id))!;
+    assert.equal(before.status, 'failed');
+    assert.equal(jobs.length, 6);
+    const prior = before.state.shots![2];
+    assert.equal(prior.status, 'succeeded');
+    const short: Model = { ...video, id: 'opendesign:short', modelId: 'short',
+      nativeOptions: { durations: { values: [5, 4], default: 5 }, ratios: ['9:16'] } };
+    settings.models.push(short);
+    const path = '/' + id + '/shots/1/reroll';
+    const retrySplits = retryDramaSplits(before, short);
+    assert.deepEqual(retrySplits?.map(s => s.firstSec), [4, 5, 4, 5]);
+    const payload = { videoModel: short.modelId, retryAllFailed: true, expectedFailedClips: failedClipKeys(before), retrySplits };
+    assert.equal((await post(path, { ...payload, expectedFailedClips: undefined })).status, 400);
+    assert.equal((await post(path, { ...payload, retrySplits: retrySplits!.slice(1) })).status, 409);
+    assert.equal((await post(path, { ...payload, expectedFailedClips: ['stale'] })).status, 409);
+    assert.equal((await post(path, payload)).status, 200);
+    assert.equal((await post(path, payload)).status, 409);
+    for (let i = 0; i < 4; i++) await runner.tickOnce();
+    const final = (await read(id))!;
+    assert.equal(final.status, 'succeeded', final.errorMessage ?? undefined);
+    assert.deepEqual(final.state.shots!.map(s => s.durationSec), [4, 4, 5, 5, 9, 4, 5, 5, 5]);
+    assert.equal(final.state.plan!.beats.length, 9);
+    assert.deepEqual(final.state.shots![4], { ...prior, index: 5 });
+    assert.equal(jobs.length, 14);
+    assert.equal(paidPlans.length, 1);
+    for (const job of jobs.slice(6)) assert.deepEqual(job.references, [
+      { ...jobs[0].output, role: 'reference' }, { ...productReference, role: 'reference' },
+    ]);
+  });
+
   it('pins the product version through planning, both sheet versions, every clip, clip reroll and cloning', async () => {
     const { create, post, read, runner, jobs, paidPlans } = setup();
     const id = await create();

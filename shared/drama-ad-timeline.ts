@@ -162,6 +162,57 @@ function timedLines(units: Unit[], durationSec: number): Line[] {
   return lines;
 }
 
+/** Re-time an existing shot for two provider clips without changing the saved plan. */
+export function splitDramaDialogue(lines: readonly Line[], totalSec: number, firstSec: number): [Line[], Line[]] {
+  if (!Number.isFinite(totalSec) || !(firstSec > 0 && firstSec < totalSec)) {
+    throw new RangeError('Both dialogue clips must have a positive duration.');
+  }
+  const secondSec = totalSec - firstSec;
+  const words = new Intl.Segmenter('zh', { granularity: 'word' });
+  const units: Unit[] = [];
+  for (const [turn, { speaker, text }] of lines.entries()) {
+    if (!text.trim()) continue;
+    const previous = units.at(-1);
+    if (previous && previous.speaker !== speaker) previous.seconds += 0.1;
+    const parts = speechUnits(turn, speaker, text, true);
+    if (!parts.length) parts.push({ turn, speaker, text, seconds: 0.1, adSeconds: 0.1 });
+    // A speech unit can be a single syllable. Only cut at boundaries shared
+    // by the word segmenter and the quantity-aware speech tokenizer.
+    const boundaries = new Set(Array.from(words.segment(text), word => word.index));
+    let offset = 0;
+    for (const part of parts) {
+      const last = units.at(-1);
+      if (last?.turn === turn && (!boundaries.has(offset) || /[\p{L}\p{N}][-‐‑]$/u.test(last.text))) {
+        last.text += part.text;
+        last.seconds += part.adSeconds;
+      } else {
+        units.push({ ...part, seconds: part.adSeconds });
+      }
+      offset += part.text.length;
+    }
+  }
+  if (!units.length) return [[], []];
+  if (units.every(unit => lines[unit.turn].startSec >= firstSec)) return [[], timedLines(units, secondSec)];
+
+  // Compare candidate boundaries in seconds on the requested timeline, so
+  // a 4+5 split gives the second clip more speech than the first.
+  const total = speechSeconds(units);
+  let elapsed = 0;
+  let cut = units.length;
+  let best = Infinity;
+  for (let i = 1; i < units.length; i++) {
+    const unit = units[i - 1];
+    elapsed += unit.seconds;
+    const penalty = unit.turn !== units[i].turn ? 0 : pauseSeconds(unit.text) ? 0.4 : 1.8;
+    const cost = Math.abs(totalSec * elapsed / total - firstSec) + penalty;
+    if (cost < best) {
+      best = cost;
+      cut = i;
+    }
+  }
+  return [timedLines(units.slice(0, cut), firstSec), timedLines(units.slice(cut), secondSec)];
+}
+
 function schedule(section: Section, sectionIndex?: number, smart = false): Shot[] {
   const shots: Shot[] = [];
   let { seconds, units } = section;

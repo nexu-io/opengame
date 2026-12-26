@@ -71,6 +71,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
   "zh": {
     "smartTiming": "信息流广告节奏，中文含短停顿平均每秒约5.2个发音字。开口利落，按时间表立即接话，动作和反应与对白同步。价格、品牌和活动条件说清楚。原话逐字说完，不增删、不截尾，不为动作停下来等。",
     "originalTiming": "严格按原稿时长完成对白。口播短促紧凑、清晰利落，按时间表立即接话，动作与对白同时进行，不留空拍。所有台词逐字说完，不增删、不改写、不截尾。",
+    "retryParts": ["立即进入动作，结尾留出动作衔接。", "承接上段动作与视线，保持场景与道具一致，不重演开场。"],
     "productReference": "图1定人物、服饰与其他道具，图2是商品原图，商品外观以图2为准。仅在本镜需要商品时展示，保持轮廓、比例、颜色、材质、包装和原有标识一致。不要复制原图人物、背景或额外文案，不增加商品、不改包装，不展示参考图本身。",
     "propContinuity": "道具连戏优先。保持持有人、持物手和摆放位置一致。交给他人、放下或收起都要拍出过程。手中有物时只用空手比划，不做双手合拢动作。",
     "deviceBlocking": "设备拍法优先于前述分镜。屏幕始终朝使用者，镜头只见设备背面或侧边。屏幕特写一律改拍操作手指侧面和人物反应，不生成界面、字样、商品列表或价格。设备始终留在原手中，除非拍出放下或交接过程。",
@@ -89,6 +90,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
   "en": {
     "smartTiming": "Use a brisk ad cadence for dialogue. Average about 5.2 spoken Chinese syllables or 2.6 English words per second including brief pauses. Pick up each cue immediately, with gestures and reactions under speech. Keep every word clear, especially names, prices and conditions. Preserve silent beats.",
     "originalTiming": "Keep the original timing. Deliver every spoken word clearly at a brisk, compact pace. Pick up each cue immediately and perform actions during speech. Preserve every line verbatim without additions, omissions, paraphrases or clipped endings.",
+    "retryParts": ["Start in action and cut on motion.", "Continue the movement and eyelines from the previous shot. Match the setting and props without replaying the opening."],
     "productReference": "Use image 1 for the cast, wardrobe and supporting props. Image 2 is authoritative for the product. When the shot calls for it, preserve the exact silhouette, proportions, colors, materials, packaging and existing marks. Exclude the photo background, people and overlays. Never add extra products or show the reference itself.",
     "propContinuity": "Match each prop to its holder, hand and position through cuts. Show transfers, pocketing and set-downs. Gesture with the free hand while holding objects.",
     "deviceBlocking": "Override any screen insert with a side view of the tapping hand or a reaction shot. Keep the display facing its user throughout. Show only the device edge or back. Never synthesize UI, text, listings or prices. Maintain the grip until a visible handoff or set-down.",

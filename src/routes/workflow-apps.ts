@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import type { DramaRetrySplit } from '../../shared/drama-ad-video.ts';
 import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import {
   DRAMA_AD_MODEL_PRESETS,
@@ -327,14 +328,33 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
         }
         expectedFailedClips = keys;
       }
-      await checkRunProduct(auth, c.req.param('slug'), c.req.param('runId'), true, videoModel);
+      let retrySplits: DramaRetrySplit[] | undefined;
+      if (body.retrySplits !== undefined) {
+        const requested = body.retrySplits;
+        if (!retryAllFailed || !videoModel || !expectedFailedClips || !Array.isArray(requested) ||
+            !requested.length || requested.length > 6 || !requested.every(s =>
+              s && Number.isInteger(s.index) && [4, 5].includes(s.firstSec))) {
+          throw new CloudError('INVALID_ARGUMENT', 'Invalid split retry request', { status: 400 });
+        }
+        const slug = c.req.param('slug');
+        const run = await deps.store.getRun(workspaceOwner(auth), slug, c.req.param('runId'));
+        const app = await deps.store.getApp(slug, auth.workspaceId);
+        if (!app || !run) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
+        retrySplits = await deps.runner.planRetrySplits(auth, app, run, videoModel);
+        if (!retrySplits || retrySplits.length !== requested.length || retrySplits.some((split, i) =>
+          split.index !== requested[i].index || split.firstSec !== requested[i].firstSec)) {
+          throw new CloudError('VERSION_CONFLICT', 'Clip timing or model changed. Review the retry estimate.', { status: 409 });
+        }
+      } else {
+        await checkRunProduct(auth, c.req.param('slug'), c.req.param('runId'), true, videoModel);
+      }
       const updated = await deps.store.rerollShot(
         workspaceOwner(auth),
         c.req.param('slug'),
         c.req.param('runId'),
         shotIndex,
         adjustPrompt,
-        videoModel || retryAllFailed ? { videoModel, retryAllFailed, expectedFailedClips } : undefined,
+        videoModel || retryAllFailed ? { videoModel, retryAllFailed, expectedFailedClips, retrySplits } : undefined,
       );
       if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
       deps.runner.nudge();
