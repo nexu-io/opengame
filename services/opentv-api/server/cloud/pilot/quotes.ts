@@ -15,6 +15,12 @@ import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, isSpee
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
+import {
+  hasAvailableModelsForModality,
+  summarizeCatalogModels,
+  type CloudAvailableModelsSummary,
+  type GuardedMediaModality,
+} from './catalog-guard.ts';
 import { graphSchema, normalizeCloudMediaModel, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media, type PreparedMediaEstimateSpec } from './media.ts';
 import { findCatalogModel } from './model-capabilities.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
@@ -433,6 +439,63 @@ export function buildQuoteDisplayMetadata(
   };
 }
 
+const MEDIA_NODE_MODALITIES = new Set<GuardedMediaModality>(['image', 'video', 'audio']);
+
+/**
+ * Inspects unpriced media nodes against a workspace's live model catalog so `INVALID_BATCH`
+ * never misleads agents into guessing hardcoded models like `nano-banana-3` or `happywan`
+ * when no cloud models exist for the required modality in this workspace.
+ */
+export function inspectUnpricedNodesAgainstCatalog<
+  T extends { id: string; type?: unknown; data?: Record<string, unknown> },
+>(
+  nodes: readonly T[],
+  unpricedNodeIds: readonly string[],
+  liveCatalog: readonly CloudCatalogModelEntry[] | undefined,
+): {
+  readonly availableModels?: CloudAvailableModelsSummary;
+  readonly unavailableModalities: readonly GuardedMediaModality[];
+  readonly availableHint?: string;
+} {
+  if (!liveCatalog || liveCatalog.length === 0) {
+    return { unavailableModalities: [] };
+  }
+  const availableModels = summarizeCatalogModels(liveCatalog);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const neededModalities = new Set<GuardedMediaModality>();
+  for (const nodeId of unpricedNodeIds) {
+    const found = byId.get(nodeId);
+    if (!found || isNonBillableQuotedNode(found)) continue;
+    const rawKind = String(found.type ?? found.data?.nodeType ?? '').trim().toLowerCase();
+    if (MEDIA_NODE_MODALITIES.has(rawKind as GuardedMediaModality)) {
+      neededModalities.add(rawKind as GuardedMediaModality);
+    }
+  }
+  const unavailableModalities: GuardedMediaModality[] = [];
+  const availableParts: string[] = [];
+  for (const modality of neededModalities) {
+    if (!hasAvailableModelsForModality(modality, availableModels)) {
+      unavailableModalities.push(modality);
+    } else if (modality === 'image') {
+      availableParts.push(`image=[${availableModels.image.slice(0, 8).join(', ')}]`);
+    } else if (modality === 'video') {
+      availableParts.push(`video=[${availableModels.video.slice(0, 8).join(', ')}]`);
+    } else {
+      const audioIds = [
+        ...availableModels.audio.tts,
+        ...availableModels.audio.music,
+        ...availableModels.audio.sfx,
+      ];
+      availableParts.push(`audio=[${audioIds.slice(0, 8).join(', ')}]`);
+    }
+  }
+  return {
+    availableModels,
+    unavailableModalities,
+    ...(availableParts.length > 0 ? { availableHint: `Available workspace models: ${availableParts.join('; ')}.` } : {}),
+  };
+}
+
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
   nodeScope?: string,
@@ -472,7 +535,7 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
       }
       if (unpricedNodeIds.length > 0) {
         reasons.push(
-          `node(s) missing data.model: ${unpricedNodeIds.join(', ')} (configure a supported model ID such as "nano-banana-3" or "happywan")`,
+          `node(s) missing data.model: ${unpricedNodeIds.join(', ')} (configure an available cloud model ID from this workspace's model catalog on data.model)`,
         );
       }
       throw new Denied(400, 'INVALID_BATCH', {
@@ -899,7 +962,22 @@ async function price(
           skippedNonBillableIds: [] as string[],
         };
       })()
-    : resolveQuoteBatchSelection(nodes, { nodeId: input.nodeId, nodeIds: input.nodeIds });
+    : await (async () => {
+        try {
+          return resolveQuoteBatchSelection(nodes, { nodeId: input.nodeId, nodeIds: input.nodeIds });
+        } catch (error) {
+          if (error instanceof Denied && error.message === 'INVALID_BATCH' && error.unpricedNodeIds?.length && typeof media.catalog === 'function') {
+            const inspection = inspectUnpricedNodesAgainstCatalog(nodes, error.unpricedNodeIds, await media.catalog(actor).catch(() => undefined));
+            if (inspection.unavailableModalities.length > 0) {
+              throw new Denied(403, 'UNAVAILABLE_CLOUD_MODEL', {
+                detail: `UNAVAILABLE_CLOUD_MODEL: No cloud ${inspection.unavailableModalities.join('/')} models are currently available in this workspace (unpriced nodes: ${error.unpricedNodeIds.slice(0, 12).join(', ')}). Do not retry by guessing model IDs; inform the user that cloud media generation is unavailable in this workspace.`,
+                unpricedNodeIds: error.unpricedNodeIds,
+              });
+            }
+          }
+          throw error;
+        }
+      })();
   const nodeScope = batchSelection.nodeScope;
   const rawSelected = batchSelection.selected;
   const skippedNonBillableIds = batchSelection.skippedNonBillableIds;

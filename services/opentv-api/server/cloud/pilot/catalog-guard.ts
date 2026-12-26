@@ -1,5 +1,5 @@
 import type { CloudCatalogModelEntry } from './media.ts';
-import { normalizeCloudMediaModel } from './media.ts';
+import { hasCloudMediaModels, normalizeCloudMediaModel } from './media.ts';
 
 export type GuardedMediaModality = 'image' | 'video' | 'audio';
 
@@ -30,6 +30,7 @@ export interface AuthoredModelViolation {
   readonly model: string;
   readonly normalizedModel: string;
   readonly reason: AuthoredModelViolationReason;
+  readonly modalityUnavailable?: boolean;
   readonly message: string;
 }
 
@@ -38,6 +39,8 @@ export interface AuthoredModelValidationResult {
   readonly violations: readonly AuthoredModelViolation[];
   readonly issues: ReadonlyArray<{ path: string; message: string }>;
   readonly availableModels?: CloudAvailableModelsSummary;
+  readonly unavailableModalities?: readonly GuardedMediaModality[];
+  readonly retryable?: boolean;
   readonly message: string;
 }
 
@@ -132,6 +135,16 @@ function formatAudioAvailability(audio: CloudAvailableModelsSummary['audio']): s
   return parts.join(', ');
 }
 
+export function hasAvailableModelsForModality(
+  modality: GuardedMediaModality,
+  summary: CloudAvailableModelsSummary | undefined,
+): boolean {
+  if (!summary) return false;
+  if (modality === 'image') return summary.image.length > 0;
+  if (modality === 'video') return summary.video.length > 0;
+  return summary.audio.tts.length > 0 || summary.audio.music.length > 0 || summary.audio.sfx.length > 0;
+}
+
 function formatModalityAvailability(
   modality: GuardedMediaModality,
   summary: CloudAvailableModelsSummary | undefined,
@@ -188,19 +201,25 @@ export function validateAuthoredNodeModels(
     const normalizedModel = normalizeCloudMediaModel(rawModel, env);
     const normalizedLower = normalizedModel.toLowerCase();
     const catalogMatch = liveByBare.get(normalizedLower) ?? liveByBare.get(bareLower);
+    const modalityUnavailable = Boolean(availableModels && !hasAvailableModelsForModality(nodeType, availableModels));
+    const noModalityGuidance =
+      `No cloud ${nodeType} models are currently available in this workspace. Do not retry by guessing other ${nodeType} model IDs; inform the user that cloud ${nodeType} generation is unavailable in this workspace (check plan entitlement or workspace credits).`;
 
     if (!catalogMatch && isKnownNonModelCapabilitySlug(bareRaw)) {
       const sfxRequested = nodeType === 'audio' && isSfxIntent(node, bareLower);
       const noCloudSfx = !availableModels || availableModels.audio.sfx.length === 0;
-      const guidance = sfxRequested && noCloudSfx
-        ? `No cloud sound-effects (sfx) model is currently available in this workspace.${formatModalityAvailability('audio', availableModels)} Omit SFX audio nodes (or use native video audio / BGM) instead of setting model="${rawModel}".`
-        : `Use a concrete model ID from GET /api/opentv/models instead of capability/mode slug "${rawModel}".${formatModalityAvailability(nodeType, availableModels)}`;
+      const guidance = modalityUnavailable
+        ? noModalityGuidance
+        : sfxRequested && noCloudSfx
+          ? `No cloud sound-effects (sfx) model is currently available in this workspace.${formatModalityAvailability('audio', availableModels)} Omit SFX audio nodes (or use native video audio / BGM) instead of setting model="${rawModel}".`
+          : `Use a concrete model ID from GET /api/opentv/models instead of capability/mode slug "${rawModel}".${formatModalityAvailability(nodeType, availableModels)}`;
       violations.push({
         nodeId: node.id,
         nodeType,
         model: rawModel,
         normalizedModel,
         reason: 'capability_not_model',
+        ...(modalityUnavailable ? { modalityUnavailable: true } : {}),
         message: `Node "${node.id}" (${nodeType}, model="${rawModel}") is not a valid cloud model ID. ${guidance}`,
       });
       continue;
@@ -211,28 +230,35 @@ export function validateAuthoredNodeModels(
     if (!catalogMatch) {
       const sfxRequested = nodeType === 'audio' && isSfxIntent(node, bareLower);
       const noCloudSfx = availableModels && availableModels.audio.sfx.length === 0;
-      const guidance = sfxRequested && noCloudSfx
-        ? `No cloud sound-effects (sfx) model is currently available in this workspace.${formatModalityAvailability('audio', availableModels)} Omit SFX audio nodes or switch to an available cloud audio model.`
-        : `Switch to an authorized model from GET /api/opentv/models.${formatModalityAvailability(nodeType, availableModels)}`;
+      const guidance = modalityUnavailable
+        ? noModalityGuidance
+        : sfxRequested && noCloudSfx
+          ? `No cloud sound-effects (sfx) model is currently available in this workspace.${formatModalityAvailability('audio', availableModels)} Omit SFX audio nodes or switch to an available cloud audio model.`
+          : `Switch to an authorized model from GET /api/opentv/models.${formatModalityAvailability(nodeType, availableModels)}`;
       violations.push({
         nodeId: node.id,
         nodeType,
         model: rawModel,
         normalizedModel,
         reason: 'unavailable_model',
+        ...(modalityUnavailable ? { modalityUnavailable: true } : {}),
         message: `Node "${node.id}" (${nodeType}, model="${rawModel}") is unavailable in this workspace's cloud model catalog. ${guidance}`,
       });
       continue;
     }
 
     if (catalogMatch.modality !== nodeType) {
+      const guidance = modalityUnavailable
+        ? ` ${noModalityGuidance}`
+        : formatModalityAvailability(nodeType, availableModels);
       violations.push({
         nodeId: node.id,
         nodeType,
         model: rawModel,
         normalizedModel,
         reason: 'modality_mismatch',
-        message: `Node "${node.id}" (${nodeType}, model="${rawModel}") uses a "${catalogMatch.modality}" model on a "${nodeType}" node.${formatModalityAvailability(nodeType, availableModels)}`,
+        ...(modalityUnavailable ? { modalityUnavailable: true } : {}),
+        message: `Node "${node.id}" (${nodeType}, model="${rawModel}") uses a "${catalogMatch.modality}" model on a "${nodeType}" node.${guidance}`,
       });
     }
   }
@@ -241,6 +267,10 @@ export function validateAuthoredNodeModels(
     return { ok: true, violations: [], issues: [], availableModels, message: '' };
   }
 
+  const unavailableModalities = [
+    ...new Set(violations.filter((v) => v.modalityUnavailable).map((v) => v.nodeType)),
+  ];
+  const allModalityUnavailable = violations.every((v) => v.modalityUnavailable === true);
   const issues = violations.map((v) => ({
     path: `nodes.${v.nodeId}.data.model`,
     message: v.message,
@@ -252,6 +282,8 @@ export function validateAuthoredNodeModels(
     violations,
     issues,
     availableModels,
+    ...(unavailableModalities.length > 0 ? { unavailableModalities } : {}),
+    ...(allModalityUnavailable ? { retryable: false } : {}),
     message: `UNAVAILABLE_CLOUD_MODEL: ${summaryLines.join(' ')}${overflow}`,
   };
 }
@@ -298,11 +330,13 @@ export interface CatalogActorKey {
   readonly workspaceId: string;
   readonly memberId: string;
   readonly role: string;
+  readonly appUserId?: string;
 }
 
 /**
  * Short-TTL per-workspace+member catalog cache with in-flight deduplication and fail-open behavior
  * so burst SuperAgent authoring calls do not stampede AMR or fail on transient catalog hiccups.
+ * Never caches a catalog snapshot with zero media models (only hardcoded text models).
  */
 export function createCachedCatalogLoader(
   fetchCatalog: (actor: CatalogActorKey) => Promise<readonly CloudCatalogModelEntry[]>,
@@ -315,7 +349,7 @@ export function createCachedCatalogLoader(
   const inFlight = new Map<string, Promise<readonly CloudCatalogModelEntry[] | undefined>>();
 
   return async (actor: CatalogActorKey): Promise<readonly CloudCatalogModelEntry[] | undefined> => {
-    const key = `${actor.workspaceId}:${actor.memberId}`;
+    const key = `${actor.workspaceId}:${actor.memberId}:${actor.role}:${actor.appUserId ?? ''}`;
     const ts = now();
     const hit = cache.get(key);
     if (hit && hit.expiresAt > ts) {
@@ -328,11 +362,13 @@ export function createCachedCatalogLoader(
       try {
         const models = await fetchCatalog(actor);
         if (Array.isArray(models) && models.length > 0) {
-          if (cache.size >= maxEntries) {
-            const oldestKey = cache.keys().next().value;
-            if (oldestKey !== undefined) cache.delete(oldestKey);
+          if (hasCloudMediaModels(models)) {
+            if (cache.size >= maxEntries) {
+              const oldestKey = cache.keys().next().value;
+              if (oldestKey !== undefined) cache.delete(oldestKey);
+            }
+            cache.set(key, { expiresAt: now() + ttlMs, models });
           }
-          cache.set(key, { expiresAt: now() + ttlMs, models });
           return models;
         }
         return undefined;
