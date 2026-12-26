@@ -725,12 +725,12 @@ describe('legacy hand-off issuance metrics', () => {
     const original = await createBrowserSession(f.store, await f.user());
     const set = f.cache.set.bind(f.cache);
     let fail = true;
-    f.cache.set = async (key, ...args) => {
+    f.cache.set = async (key, value, ttl) => {
       if (key.startsWith('om:auth:legacy-handoff:')) {
         if (fail) throw new Error('private cache details');
         clock += 60_000;
       }
-      await set(key, ...args);
+      await set(key, value, ttl);
     };
     const logs = await handoffLogs(async () => {
       assert.equal((await handOff(f, original.token)).code, null);

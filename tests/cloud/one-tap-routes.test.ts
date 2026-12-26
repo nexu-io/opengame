@@ -2301,8 +2301,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       // Return sessionProof from AMR and trigger logout right while cache.set persists sessionProof
       const originalCacheSet = cache.set.bind(cache);
       let proofRaceTriggered = false;
-      cache.set = async (key, ...args) => {
-        await originalCacheSet(key, ...args);
+      cache.set = async (key, value, ttlSec) => {
+        await originalCacheSet(key, value, ttlSec);
         if (!proofRaceTriggered && key.startsWith(oneTapSessionProofCacheKey(''))) {
           proofRaceTriggered = true;
           const lRes = await app.request('/auth/logout', {
@@ -2400,8 +2400,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const c4Tok = extractCookieValue(c4Res.headers.getSetCookie(), c4Name)!;
 
       // Wire logout during saveSessionProof to use c4Name/c4Tok
-      cache.set = async (key, ...args) => {
-        await originalCacheSet(key, ...args);
+      cache.set = async (key, value, ttlSec) => {
+        await originalCacheSet(key, value, ttlSec);
         if (key.startsWith(oneTapSessionProofCacheKey(''))) {
           const lRes = await appProofRace.request('/auth/logout', {
             method: 'POST',

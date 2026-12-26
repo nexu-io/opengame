@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inspect } from 'node:util';
 import { AmrIdentityClient } from '../../src/auth/amr-identity.ts';
-import { InMemoryAuthCache } from '../../src/auth/key-value-cache.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createAmrIdentityFetch, createCloudNodeLens } from '../../src/infra/node-lens.ts';
@@ -125,13 +126,14 @@ for (const scenario of ['success', 'timeout', 'transport', 'http', 'malformed', 
 test('identity cache failures never expose command arguments', async () => {
   for (const operation of ['get', 'set', 'del']) {
     const fail = () => { throw Object.assign(new Error(body), { command: { args: sensitive } }); };
-    const cache = new InMemoryAuthCache();
-    cache.get = async () => operation === 'get' ? fail() : null;
-    cache.set = async () => fail();
-    cache.del = async () => fail();
     const client = new AmrIdentityClient({
-      apiUrl: 'https://example.test', internalToken, cache,
-      fetcher: async () => Response.json(operation === 'del' ? { active: false } : identity),
+      apiUrl: 'https://example.test', internalToken,
+      fetcher: async () => Response.json(identity),
+      cache: {
+        get: async () => operation === 'get' ? fail() : operation === 'del' ? body : null,
+        set: async () => fail(),
+        del: async () => fail(),
+      },
     });
     await assert.rejects(client.lookupIdentity(authUserId), (error: unknown) => {
       assert.ok(error instanceof Error);
@@ -139,4 +141,53 @@ test('identity cache failures never expose command arguments', async () => {
       return true;
     });
   }
+});
+
+test('redacting cache diagnostics preserves the public error code and HTTP status', async () => {
+  const client = new AmrIdentityClient({
+    apiUrl: 'https://example.test', internalToken,
+    cache: {
+      async get() {
+        throw new CloudError('AUTH_UNAVAILABLE', body, { status: 503, cause: new Error(email), details: { workspaceId } });
+      },
+      async set() { assert.fail('unexpected write'); },
+      async del() { assert.fail('unexpected eviction'); },
+    },
+  });
+  await assert.rejects(client.lookupIdentity(authUserId), (error: unknown) => {
+    assert.ok(error instanceof CloudError);
+    assert.equal(error.status, 503);
+    assert.equal(error.toJSON().errorCode, 'auth_unavailable');
+    assertPrivate(error);
+    return true;
+  });
+});
+
+test('account reads release stalled error responses before their upstream timeout', async t => {
+  const statuses = [429, 500, 502, 503, 403, 503];
+  let received = 0;
+  let open = 0;
+  const server = createServer((_req, res) => {
+    open++;
+    res.once('close', () => { open--; });
+    res.writeHead(statuses[received++]!);
+    res.flushHeaders();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const client = new AmrIdentityClient({
+    apiUrl: `http://127.0.0.1:${address.port}`, internalToken, logger: { warn() {} }, timeoutMs: 5000,
+  });
+  for (const status of statuses.slice(0, -1)) {
+    await assert.rejects(client.lookupIdentity(authUserId, { strictGame: status === 403 }), {
+      code: 'AUTH_UNAVAILABLE', status: 503, message: new RegExp(`HTTP ${status}`),
+    });
+  }
+  assert.equal(await client.lookupBillingPlanTier(appUserId), 'unknown');
+  assert.equal(received, statuses.length);
+  for (let i = 0; i < 100 && open; i++) await delay(10);
+  assert.equal(open, 0);
 });
