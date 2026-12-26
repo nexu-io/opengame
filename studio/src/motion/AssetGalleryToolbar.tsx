@@ -308,7 +308,7 @@ export function AssetGalleryToolbar({
           </MenuRadioGroup>
         </Menu>
       )}
-      {onToggleSelecting && !inExternalSection && (
+      {onToggleSelecting && !brandKits && (
         <Button
           size="sm"
           variant={selecting ? 'secondary' : 'ghost'}

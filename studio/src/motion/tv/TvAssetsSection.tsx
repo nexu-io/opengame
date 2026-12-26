@@ -340,17 +340,20 @@ function TvProjectTile({
   const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
   const typeLabel = tvKindLabel(project.kind, t);
   const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
+  const canSelect = !readOnly;
   const selecting = Boolean(selection?.active);
-  const isSelected = selecting && canManage && Boolean(selection?.isSelected(project.id));
+  const isSelected = selecting && canSelect && Boolean(selection?.isSelected(project.id));
   const collageCount = Math.min(3, covers.length);
 
   return (
     <ProjectSelectableTileShell
       selecting={selecting}
       canManage={canManage}
+      canSelect={canSelect}
       isSelected={isSelected}
       onOpen={() => openTvProject(project.id, project.activeCanvasId)}
       onToggle={() => selection?.onToggle(project.id)}
+      onQuickToggle={selection?.onQuickToggle ? () => selection.onQuickToggle!(project.id) : undefined}
       preview={
         <span className="om-asset-preview om-media-surface" data-kind="tv">
           {collageCount >= 2 ? (
@@ -471,6 +474,7 @@ export function TvAssetsGrid({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   sort,
   viewMode,
 }: {
@@ -482,6 +486,7 @@ export function TvAssetsGrid({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<TvProjectCard>;
+  selection?: StudioProjectSelection;
   sort: string;
   viewMode: AssetLibraryViewMode;
 }) {
@@ -540,6 +545,7 @@ export function TvAssetsGrid({
   }
 
   if (viewMode === 'list') {
+    const selecting = Boolean(selection?.active);
     return (
       <div className="om-asset-list" role="list" aria-label={projectsHeading}>
         {shownProjects.map(project => {
@@ -559,6 +565,11 @@ export function TvAssetsGrid({
               visibility={project.visibility}
               isTeamWorkspace={isTeamWorkspace}
               typePill={`# ${tvKindLabel(project.kind, t)}`}
+              selecting={selecting}
+              canManage={canManage}
+              canSelect={!readOnly}
+              isSelected={selecting && !readOnly && Boolean(selection?.isSelected(project.id))}
+              onToggle={() => selection?.onToggle(project.id)}
               onOpen={() => openTvProject(project.id, project.activeCanvasId)}
               menu={actions ? (
                 <ProjectCardMoreMenu
@@ -589,6 +600,7 @@ export function TvAssetsGrid({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={actions}
+          selection={selection}
           t={t}
         />
       ))}

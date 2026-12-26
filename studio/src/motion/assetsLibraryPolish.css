@@ -1,7 +1,12 @@
 /* Assets Library polish: card menu, selection checks, bulk action bar, version delete, dialogs, list view, and toolbar */
 [data-motion-studio] .om-asset-tile[data-has-menu],
+[data-motion-studio] .om-asset-tile[data-project-card],
 [data-motion-studio] .om-asset-tile[data-selectable],
 [data-motion-studio] .om-asset-tile[data-selected] { position: relative; }
+[data-motion-studio] .om-asset-tile[data-project-card]:is(:hover, :focus-within, [data-selectable="true"], [data-selected="true"]) .om-asset-game-status {
+  opacity: 0;
+  pointer-events: none;
+}
 [data-motion-studio] .om-asset-tile[data-selected="true"] { border-color: var(--motion-accent); }
 [data-motion-studio] .om-asset-tile[data-select-disabled="true"] { opacity: 0.48; }
 .om-asset-preview-wrap { position: relative; width: 100%; }

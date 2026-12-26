@@ -1,7 +1,9 @@
 import { useCallback, useMemo } from 'react';
-import { assetMediaUrl, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
-import type { DesignProject } from '../../../shared/design-project';
+import { assetMediaUrl, assetVersion, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
+import { buildSuperAgentHandoff, capabilityRefToAttachment, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { designRoutes, type DesignProject } from '../../../shared/design-project';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { designClient } from '../design/designClient';
 import type { Translate } from '../i18n/I18n';
 import { publicUrl } from '../utils/publicBase';
@@ -10,7 +12,7 @@ import type { AssetDraft } from './AssetComposer';
 import type { AssetQuickStudioAction } from './AssetDetailWorkspace';
 import type { AssetToolbarTabCounts } from './AssetGalleryToolbar';
 import { mediaEditorDestination, type StudioDestination } from './studioDestinations';
-import type { StudioProjectSelection } from './StudioProjectsSection';
+import type { AssetVisibilityFilter, StudioProjectSelection } from './StudioProjectsSection';
 import type { GameCard } from '../../../shared/game-contract';
 import type { TvProjectCard } from './tv/TvAssetsSection';
 import { motionApi, type SavedProject } from './useWorkspace';
@@ -142,6 +144,8 @@ export function useAssetsLibrarySummary({
   studio,
   kind,
   studioProjectView,
+  designScenarioFilter = null,
+  visibilityFilter = 'all',
   showAllProjectsShelf,
   workspaceReadOnly,
   isTeamWorkspace,
@@ -162,6 +166,8 @@ export function useAssetsLibrarySummary({
   studio: boolean;
   kind: AssetKind;
   studioProjectView: string | null;
+  designScenarioFilter?: string | null;
+  visibilityFilter?: AssetVisibilityFilter;
   showAllProjectsShelf: boolean;
   workspaceReadOnly: boolean;
   isTeamWorkspace: boolean;
@@ -237,39 +243,86 @@ export function useAssetsLibrarySummary({
     trashedProjectCount,
   ]);
 
-  const visibleBulkIds = useMemo(() => {
+  const { visibleBulkIds, unmanageableBulkIds } = useMemo(() => {
     const ids: string[] = [];
+    const unmanageable = new Set<string>();
+    const canManage = (isOwner?: boolean) => (isTeamWorkspace ? isOwner !== false : true);
+    const pushProject = (prefix: 'design' | 'motion' | 'game' | 'tv', id: string, isOwner?: boolean) => {
+      const fullId = `${prefix}:${id}`;
+      ids.push(fullId);
+      if (!canManage(isOwner)) unmanageable.add(fullId);
+    };
+    const matchesVisibility = (visibility?: 'private' | 'team') => (
+      visibilityFilter === 'all'
+        ? true
+        : visibilityFilter === 'team'
+          ? visibility === 'team'
+          : visibility !== 'team'
+    );
+    const q = query.trim();
     if (!studio && kind === 'trash' && !workspaceReadOnly) {
       for (const project of trashedDesignProjects) ids.push(`trash-design:${project.id}`);
       for (const project of trashedMotionProjects) ids.push(`trash-motion:${project.id}`);
-    } else if (showAllProjectsShelf && !workspaceReadOnly) {
-      const canManage = (isOwner?: boolean) => (isTeamWorkspace ? isOwner !== false : true);
-      const q = query.trim();
+      for (const asset of visibleAssets) ids.push(asset.id);
+      return { visibleBulkIds: ids, unmanageableBulkIds: unmanageable };
+    }
+    if (!studio && !workspaceReadOnly && studioProjectView === 'design') {
+      const base = (designProjects ?? []).filter(project => {
+        const scenarioOk = !designScenarioFilter
+          || project.scenario === designScenarioFilter
+          || (designScenarioFilter === 'design-system' && Boolean(project.designSystemId));
+        return scenarioOk && matchesVisibility(project.visibility);
+      });
+      const shown = q
+        ? rankSearchResults(base, q, p => ({ id: p.id, title: p.title, subtitle: p.scenario ?? 'design', tags: [p.scenario ?? 'design'] })).map(r => r.item)
+        : base;
+      for (const project of shown) pushProject('design', project.id, project.isOwner);
+      return { visibleBulkIds: ids, unmanageableBulkIds: unmanageable };
+    }
+    if (!studio && !workspaceReadOnly && studioProjectView === 'motion') {
+      const base = (motionProjects ?? []).filter(project => matchesVisibility(project.visibility));
+      const shown = q
+        ? rankSearchResults(base, q, p => ({ id: p.id, title: p.title, subtitle: 'Motion' })).map(r => r.item)
+        : base;
+      for (const project of shown) pushProject('motion', project.id, project.isOwner);
+      return { visibleBulkIds: ids, unmanageableBulkIds: unmanageable };
+    }
+    if (!studio && !workspaceReadOnly && studioProjectView === 'games' && gameStudioEnabled) {
+      const base = (games ?? []).filter(game => matchesVisibility(game.visibility));
+      const shown = q
+        ? rankSearchResults(base, q, toGameSearchable).map(r => r.item)
+        : base;
+      for (const game of shown) pushProject('game', game.id, game.isOwner);
+      return { visibleBulkIds: ids, unmanageableBulkIds: unmanageable };
+    }
+    if (!studio && !workspaceReadOnly && studioProjectView === 'tv' && opentvCloudEnabled) {
+      const base = (tvProjects ?? []).filter(project => matchesVisibility(project.visibility));
+      const shown = q
+        ? rankSearchResults(base, q, p => ({ id: p.id, title: p.title, subtitle: p.kind ?? 'tv', tags: [p.kind ?? 'tv'] })).map(r => r.item)
+        : base;
+      for (const project of shown) pushProject('tv', project.id, project.isOwner);
+      return { visibleBulkIds: ids, unmanageableBulkIds: unmanageable };
+    }
+    if (showAllProjectsShelf && !workspaceReadOnly) {
       const designBase = designProjects ?? [];
       const designShelf = (q
         ? rankSearchResults(designBase, q, p => ({ id: p.id, title: p.title, tags: [p.scenario ?? 'design'] })).map(r => r.item)
         : [...designBase].sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
       ).slice(0, 5);
-      for (const project of designShelf) {
-        if (canManage(project.isOwner)) ids.push(`design:${project.id}`);
-      }
+      for (const project of designShelf) pushProject('design', project.id, project.isOwner);
       const motionBase = motionProjects ?? [];
       const motionShelf = (q
         ? rankSearchResults(motionBase, q, p => ({ id: p.id, title: p.title, subtitle: 'Motion' })).map(r => r.item)
         : [...motionBase].sort((a, b) => (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0))
       ).slice(0, 5);
-      for (const project of motionShelf) {
-        if (canManage(project.isOwner)) ids.push(`motion:${project.id}`);
-      }
+      for (const project of motionShelf) pushProject('motion', project.id, project.isOwner);
       if (gameStudioEnabled) {
         const gameBase = games ?? [];
         const gameShelf = (q
           ? rankSearchResults(gameBase, q, toGameSearchable).map(r => r.item)
           : gameBase
         ).slice(0, gameRowColumns);
-        for (const game of gameShelf) {
-          if (canManage(game.isOwner)) ids.push(`game:${game.id}`);
-        }
+        for (const game of gameShelf) pushProject('game', game.id, game.isOwner);
       }
       if (opentvCloudEnabled) {
         const tvBase = tvProjects ?? [];
@@ -277,16 +330,17 @@ export function useAssetsLibrarySummary({
           ? rankSearchResults(tvBase, q, p => ({ id: p.id, title: p.title, tags: [p.kind ?? 'tv'] })).map(r => r.item)
           : [...tvBase].sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt ?? '') - Date.parse(a.updatedAt ?? a.createdAt ?? ''))
         ).slice(0, 5);
-        for (const project of tvShelf) {
-          if (canManage(project.isOwner)) ids.push(`tv:${project.id}`);
-        }
+        for (const project of tvShelf) pushProject('tv', project.id, project.isOwner);
       }
     }
     for (const asset of visibleAssets) ids.push(asset.id);
-    return ids;
+    return { visibleBulkIds: ids, unmanageableBulkIds: unmanageable };
   }, [
     studio,
     kind,
+    studioProjectView,
+    designScenarioFilter,
+    visibilityFilter,
     trashedDesignProjects,
     trashedMotionProjects,
     showAllProjectsShelf,
@@ -303,19 +357,176 @@ export function useAssetsLibrarySummary({
     visibleAssets,
   ]);
 
-  return { trashedProjectCount, hasMatchingProjectsInAll, tabCounts, visibleBulkIds };
+  return { trashedProjectCount, hasMatchingProjectsInAll, tabCounts, visibleBulkIds, unmanageableBulkIds };
+}
+
+export function resolveBulkSuperAgentAttachments({
+  selectedIds,
+  visibleAssets,
+  designProjects,
+  motionProjects,
+  games,
+  tvProjects,
+}: {
+  selectedIds: readonly string[];
+  visibleAssets: readonly LibraryAsset[];
+  designProjects?: readonly DesignProject[] | null;
+  motionProjects?: readonly SavedProject[] | null;
+  games?: readonly GameCard[] | null;
+  tvProjects?: readonly TvProjectCard[] | null;
+}): SuperAgentResourceAttachment[] {
+  if (!selectedIds.length) return [];
+  const assetById = new Map(visibleAssets.map(item => [item.id, item]));
+  const designById = new Map((designProjects ?? []).map(item => [item.id, item]));
+  const motionById = new Map((motionProjects ?? []).map(item => [item.id, item]));
+  const gameById = new Map((games ?? []).map(item => [item.id, item]));
+  const tvById = new Map((tvProjects ?? []).map(item => [item.id, item]));
+  const out: SuperAgentResourceAttachment[] = [];
+  for (const id of selectedIds) {
+    const projectMatch = /^(design|motion|game|tv):(.+)$/.exec(id);
+    if (projectMatch) {
+      const [, projectKind, projectId] = projectMatch;
+      if (projectKind === 'design') {
+        const project = designById.get(projectId);
+        if (project) {
+          out.push({
+            kind: 'design-project',
+            id: project.id,
+            title: project.title,
+            scenario: project.scenario,
+            subtitle: project.scenario,
+            updatedAt: project.updatedAt,
+            previewUrl: project.previewBase ? project.previewBase + project.entry : designRoutes.raw(project.id, project.entry),
+          });
+        }
+      } else if (projectKind === 'motion') {
+        const project = motionById.get(projectId);
+        if (project) {
+          out.push({
+            kind: 'motion-project',
+            id: project.id,
+            title: project.title,
+            subtitle: 'Video',
+            updatedAt: project.openedAt ?? project.createdAt,
+          });
+        }
+      } else if (projectKind === 'game') {
+        const game = gameById.get(projectId);
+        if (game) {
+          const updatedAt = Date.parse(game.updatedAt);
+          out.push({
+            kind: 'game-project',
+            id: game.id,
+            title: game.title,
+            subtitle: 'Game project',
+            ...(Number.isFinite(updatedAt) ? { updatedAt } : {}),
+            ...(game.playableAd !== undefined ? { playableAd: game.playableAd } : {}),
+          });
+        }
+      } else if (projectKind === 'tv') {
+        const project = tvById.get(projectId);
+        if (project) {
+          const rawUpdated = project.updatedAt ?? project.createdAt;
+          const updatedAt = typeof rawUpdated === 'string' ? Date.parse(rawUpdated) : undefined;
+          out.push({
+            kind: 'tv-project',
+            id: project.id,
+            title: project.title,
+            subtitle: 'Short Drama Studio',
+            ...(typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? { updatedAt } : {}),
+          });
+        }
+      }
+      continue;
+    }
+    const asset = assetById.get(id);
+    const current = asset ? assetVersion(asset) : undefined;
+    if (!asset || !current) continue;
+    const attachment = capabilityRefToAttachment({
+      kind: 'asset',
+      id: asset.id,
+      title: asset.name,
+      modality: asset.modality,
+      versionId: current.id,
+      previewUrl: assetMediaUrl(asset.id, current.id),
+      model: current.model,
+      prompt: current.prompt,
+    });
+    if (attachment) out.push(attachment);
+  }
+  return out;
+}
+
+function inferBulkHandoffMode(
+  attachments: readonly SuperAgentResourceAttachment[],
+): SuperAgentHandoffPayload['mode'] {
+  const kinds = new Set(attachments.map(item => item.kind));
+  if (kinds.size !== 1) return undefined;
+  const [only] = kinds;
+  if (only === 'design-project') return 'design';
+  if (only === 'motion-project') return 'motion';
+  if (only === 'game-project') return 'game';
+  if (only === 'tv-project') return 'tv';
+  return undefined;
+}
+
+export function buildBulkSuperAgentHandoff(
+  attachments: readonly SuperAgentResourceAttachment[],
+  locale: string,
+  t?: Translate,
+): SuperAgentHandoffPayload | null {
+  if (!attachments.length) return null;
+  const first = attachments[0];
+  if (attachments.length === 1 && first.kind === 'asset' && first.modality && first.versionId) {
+    return buildSuperAgentHandoff({
+      kind: 'asset',
+      id: first.id,
+      title: first.title,
+      modality: first.modality,
+      versionId: first.versionId,
+      previewUrl: first.previewUrl,
+    }, {
+      locale,
+      newChat: true,
+      autoSend: false,
+    });
+  }
+  const prompt = attachments.length === 1
+    ? (t ? t('Continue creating with "{title}".', { title: first.title }) : `Continue creating with "${first.title}".`)
+    : (t ? t('Create with these {count} selected workspace items.', { count: attachments.length }) : `Create with these ${attachments.length} selected workspace items.`);
+  const lines = attachments.map(item => (
+    item.kind === 'asset'
+      ? `- asset (${item.modality ?? 'media'}) "${item.title}" (assetId="${item.id}"${item.versionId ? `, versionId="${item.versionId}"` : ''})`
+      : `- ${item.kind} "${item.title}" (projectId="${item.id}")`
+  ));
+  const hiddenInstructions = [
+    `Use the following ${attachments.length} attached workspace items as references/context and present the result in the Artifact Viewer:`,
+    ...lines,
+    locale ? `Reply to the user in ${locale}.` : '',
+  ].filter(Boolean).join('\n');
+  const mode = inferBulkHandoffMode(attachments);
+  return {
+    prompt,
+    hiddenInstructions,
+    attachments: [...attachments],
+    ...(mode ? { mode } : {}),
+    newChat: true,
+    autoSend: false,
+  };
 }
 
 export function useProjectShelfSelections(
   active: boolean,
   selectedIdSet: ReadonlySet<string>,
   toggleId: (id: string) => void,
+  quickToggleId?: (id: string) => void,
 ) {
   return useMemo(() => {
     const makeSelection = (prefix: string): StudioProjectSelection => ({
       active,
       isSelected: (id: string) => selectedIdSet.has(`${prefix}:${id}`),
       onToggle: (id: string) => toggleId(`${prefix}:${id}`),
+      ...(quickToggleId ? { onQuickToggle: (id: string) => quickToggleId(`${prefix}:${id}`) } : {}),
     });
     return {
       trashedDesign: makeSelection('trash-design'),
@@ -325,7 +536,7 @@ export function useProjectShelfSelections(
       game: makeSelection('game'),
       tv: makeSelection('tv'),
     };
-  }, [active, selectedIdSet, toggleId]);
+  }, [active, selectedIdSet, toggleId, quickToggleId]);
 }
 
 export function useAssetDetailQuickActions({

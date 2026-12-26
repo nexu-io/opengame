@@ -34,6 +34,7 @@ export type StudioProjectSelection = {
   active: boolean;
   isSelected: (id: string) => boolean;
   onToggle: (id: string) => void;
+  onQuickToggle?: (id: string) => void;
 };
 
 export type StudioProjectCardActions<T> = ProjectCardActionHandlers<T>;
@@ -381,6 +382,7 @@ export function DesignProjectsGrid({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   sort,
   viewMode,
   active = true,
@@ -394,6 +396,7 @@ export function DesignProjectsGrid({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<DesignProject>;
+  selection?: StudioProjectSelection;
   sort: string;
   viewMode: AssetLibraryViewMode;
   active?: boolean;
@@ -449,6 +452,7 @@ export function DesignProjectsGrid({
   }
 
   if (viewMode === 'list') {
+    const selecting = Boolean(selection?.active);
     return (
       <div className="om-asset-list" role="list" aria-label={t('Design projects')}>
         {shown.map(project => {
@@ -467,6 +471,11 @@ export function DesignProjectsGrid({
               visibility={project.visibility}
               isTeamWorkspace={isTeamWorkspace}
               typePill={`# ${designScenarioLabel(project.scenario, t)}`}
+              selecting={selecting}
+              canManage={canManage}
+              canSelect={!readOnly}
+              isSelected={selecting && !readOnly && Boolean(selection?.isSelected(project.id))}
+              onToggle={() => selection?.onToggle(project.id)}
               onOpen={() => openDesignProject(project.id)}
               menu={
                 <ProjectCardMoreMenu
@@ -496,6 +505,7 @@ export function DesignProjectsGrid({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={actions}
+          selection={selection}
           active={active}
           onAuthExpired={handleThumbAuthExpired}
           t={t}
@@ -668,15 +678,18 @@ function DesignProjectTile({
   const typeLabel = designScenarioLabel(project.scenario, t);
   const previewSrc = designPreviewHref(project, project.entry);
   const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
+  const canSelect = !readOnly;
   const selecting = Boolean(selection?.active);
-  const isSelected = selecting && canManage && Boolean(selection?.isSelected(project.id));
+  const isSelected = selecting && canSelect && Boolean(selection?.isSelected(project.id));
   return (
     <ProjectSelectableTileShell
       selecting={selecting}
       canManage={canManage}
+      canSelect={canSelect}
       isSelected={isSelected}
       onOpen={() => openDesignProject(project.id)}
       onToggle={() => selection?.onToggle(project.id)}
+      onQuickToggle={selection?.onQuickToggle ? () => selection.onQuickToggle!(project.id) : undefined}
       preview={
         <span className="om-asset-preview om-media-surface" data-kind="design">
           {previewSrc ? (
@@ -748,15 +761,18 @@ function MotionProjectTile({
   const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, t);
   const canToggleVisibility = !readOnly && (isTeamWorkspace ? project.isOwner !== false : false);
   const canMutate = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
+  const canSelect = !readOnly;
   const selecting = Boolean(selection?.active);
-  const isSelected = selecting && canMutate && Boolean(selection?.isSelected(project.id));
+  const isSelected = selecting && canSelect && Boolean(selection?.isSelected(project.id));
   return (
     <ProjectSelectableTileShell
       selecting={selecting}
       canManage={canMutate}
+      canSelect={canSelect}
       isSelected={isSelected}
       onOpen={() => navigateToMotionProject(project.id)}
       onToggle={() => selection?.onToggle(project.id)}
+      onQuickToggle={selection?.onQuickToggle ? () => selection.onQuickToggle!(project.id) : undefined}
       preview={<MotionProjectThumb project={project} isTeamWorkspace={isTeamWorkspace} active={active} />}
       caption={
         <span className="om-asset-tile-caption">
@@ -1065,6 +1081,7 @@ export function MotionProjectsGrid({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   sort,
   viewMode,
   active = true,
@@ -1077,6 +1094,7 @@ export function MotionProjectsGrid({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<SavedProject>;
+  selection?: StudioProjectSelection;
   sort: string;
   viewMode: AssetLibraryViewMode;
   active?: boolean;
@@ -1127,6 +1145,7 @@ export function MotionProjectsGrid({
 
   const badge = '# Motion';
   if (viewMode === 'list') {
+    const selecting = Boolean(selection?.active);
     return (
       <div className="om-asset-list" role="list" aria-label={t('Motion projects')}>
         {shown.map(project => {
@@ -1146,6 +1165,11 @@ export function MotionProjectsGrid({
               visibility={project.visibility}
               isTeamWorkspace={isTeamWorkspace}
               typePill={badge}
+              selecting={selecting}
+              canManage={canMutate}
+              canSelect={!readOnly}
+              isSelected={selecting && !readOnly && Boolean(selection?.isSelected(project.id))}
+              onToggle={() => selection?.onToggle(project.id)}
               onOpen={() => navigateToMotionProject(project.id)}
               menu={
                 <ProjectCardMoreMenu
@@ -1176,6 +1200,7 @@ export function MotionProjectsGrid({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={actions}
+          selection={selection}
           active={active}
           t={t}
         />

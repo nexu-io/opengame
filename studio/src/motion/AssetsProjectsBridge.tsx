@@ -3,7 +3,9 @@ import { apiPath } from '../../../shared/public-base';
 import { publicUrl } from '../utils/publicBase';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import type { DesignProject } from '../../../shared/design-project';
+import { designRoutes, type DesignProject } from '../../../shared/design-project';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { GameCard } from '../../../shared/game-contract';
 import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
@@ -12,6 +14,8 @@ import { gameApi } from './game/gameCatalogRuntime';
 import { gameProjectUrl } from './game/GameAssetsSection';
 import { ProjectDeleteDialog, ProjectEditDialog, type ProjectOwnerFallback } from './ProjectCardPrimitives';
 import { SettingsDialog } from './settingsPrimitives';
+import { trackV2ElementClicked } from './trackingV2';
+import { buildBulkSuperAgentHandoff } from './useAssetsPageUpgrades';
 import {
   DesignProjectsGrid,
   DesignProjectsRow,
@@ -155,6 +159,8 @@ function resolveProjectHref(target: ManagedProjectTarget): string {
 export function useStudioProjectCardManager({
   tvWorkspaceId,
   isTeamWorkspace = false,
+  readOnly = false,
+  openInSuperAgent,
   onInviteTeammates,
   refreshDesign,
   refreshMotion,
@@ -165,6 +171,8 @@ export function useStudioProjectCardManager({
 }: {
   tvWorkspaceId?: string;
   isTeamWorkspace?: boolean;
+  readOnly?: boolean;
+  openInSuperAgent?: (handoff: SuperAgentHandoffPayload) => void;
   onInviteTeammates?: () => void;
   refreshDesign: () => void;
   refreshMotion: () => void;
@@ -195,6 +203,71 @@ export function useStudioProjectCardManager({
       onError(t('Could not copy link'));
     }
   }, [onError, onToast, t]);
+
+  const createWithProject = useCallback((target: ManagedProjectTarget) => {
+    if (readOnly || !openInSuperAgent) return;
+    let attachment: SuperAgentResourceAttachment;
+    let optionValue: 'design' | 'motion' | 'game' | 'video';
+    if (target.kind === 'design') {
+      const p = target.project;
+      optionValue = 'design';
+      attachment = {
+        kind: 'design-project',
+        id: p.id,
+        title: p.title,
+        scenario: p.scenario,
+        subtitle: p.scenario,
+        updatedAt: p.updatedAt,
+        previewUrl: p.previewBase ? p.previewBase + p.entry : designRoutes.raw(p.id, p.entry),
+      };
+    } else if (target.kind === 'motion') {
+      const p = target.project;
+      optionValue = 'motion';
+      attachment = {
+        kind: 'motion-project',
+        id: p.id,
+        title: p.title,
+        subtitle: 'Video',
+        updatedAt: p.openedAt ?? p.createdAt,
+      };
+    } else if (target.kind === 'game') {
+      const g = target.project;
+      const updatedAt = Date.parse(g.updatedAt);
+      optionValue = 'game';
+      attachment = {
+        kind: 'game-project',
+        id: g.id,
+        title: g.title,
+        subtitle: 'Game project',
+        ...(Number.isFinite(updatedAt) ? { updatedAt } : {}),
+        ...(g.playableAd !== undefined ? { playableAd: g.playableAd } : {}),
+      };
+    } else {
+      const p = target.project;
+      const rawUpdated = ('updatedAt' in p ? p.updatedAt : undefined) ?? p.createdAt;
+      const updatedAt = typeof rawUpdated === 'string' ? Date.parse(rawUpdated) : undefined;
+      optionValue = 'video';
+      attachment = {
+        kind: 'tv-project',
+        id: p.id,
+        title: p.title,
+        subtitle: 'Short Drama Studio',
+        ...(typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? { updatedAt } : {}),
+      };
+    }
+    const handoff = buildBulkSuperAgentHandoff([attachment], locale, t);
+    if (!handoff) return;
+    trackV2ElementClicked({
+      page: 'home',
+      scene: 'my_works',
+      area: 'assets_library',
+      element: 'continue_in_agent',
+      work_id: target.project.id,
+      option_value: optionValue,
+      nav_target: 'chat',
+    });
+    openInSuperAgent(handoff);
+  }, [locale, openInSuperAgent, readOnly, t]);
 
   const toggleVisibility = useCallback(async (target: ManagedProjectTarget, nextVisibility: 'private' | 'team') => {
     const id = target.project.id;
@@ -342,45 +415,51 @@ export function useStudioProjectCardManager({
     }
   }, [deleting, dialogBusy, isZh, onToast, refreshDesign, refreshGames, refreshMotion, refreshTv, t, tvWorkspaceId]);
 
+  const canCreateWithAgent = !readOnly && Boolean(openInSuperAgent);
+
   const designActions = useMemo<StudioProjectCardActions<DesignProject>>(() => ({
     busyId,
     onOpenInNewTab: project => openInNewTab({ kind: 'design', project }),
     onCopyLink: project => void copyLink({ kind: 'design', project }),
+    onCreateWithProject: canCreateWithAgent ? project => createWithProject({ kind: 'design', project }) : undefined,
     onToggleVisibility: (project, next) => void toggleVisibility({ kind: 'design', project }, next),
     onEdit: project => { setDialogError(null); setEditing({ kind: 'design', project }); },
     onRename: project => { setDialogError(null); setEditing({ kind: 'design', project }); },
     onDelete: project => { setDialogError(null); setDeleting({ kind: 'design', project }); },
-  }), [busyId, copyLink, openInNewTab, toggleVisibility]);
+  }), [busyId, canCreateWithAgent, copyLink, createWithProject, openInNewTab, toggleVisibility]);
 
   const motionActions = useMemo<StudioProjectCardActions<SavedProject>>(() => ({
     busyId,
     onOpenInNewTab: project => openInNewTab({ kind: 'motion', project }),
     onCopyLink: project => void copyLink({ kind: 'motion', project }),
+    onCreateWithProject: canCreateWithAgent ? project => createWithProject({ kind: 'motion', project }) : undefined,
     onToggleVisibility: (project, next) => void toggleVisibility({ kind: 'motion', project }, next),
     onEdit: project => { setDialogError(null); setEditing({ kind: 'motion', project }); },
     onRename: project => { setDialogError(null); setEditing({ kind: 'motion', project }); },
     onDelete: project => { setDialogError(null); setDeleting({ kind: 'motion', project }); },
-  }), [busyId, copyLink, openInNewTab, toggleVisibility]);
+  }), [busyId, canCreateWithAgent, copyLink, createWithProject, openInNewTab, toggleVisibility]);
 
   const gameActions = useMemo<StudioProjectCardActions<GameCard>>(() => ({
     busyId,
     onOpenInNewTab: project => openInNewTab({ kind: 'game', project }),
     onCopyLink: project => void copyLink({ kind: 'game', project }),
+    onCreateWithProject: canCreateWithAgent ? project => createWithProject({ kind: 'game', project }) : undefined,
     onToggleVisibility: (project, next) => void toggleVisibility({ kind: 'game', project }, next),
     onEdit: project => { setDialogError(null); setEditing({ kind: 'game', project }); },
     onRename: project => { setDialogError(null); setEditing({ kind: 'game', project }); },
     onDelete: project => { setDialogError(null); setDeleting({ kind: 'game', project }); },
-  }), [busyId, copyLink, openInNewTab, toggleVisibility]);
+  }), [busyId, canCreateWithAgent, copyLink, createWithProject, openInNewTab, toggleVisibility]);
 
   const tvActions = useMemo<StudioProjectCardActions<TvProjectSummary | TvProjectCard>>(() => ({
     busyId,
     onOpenInNewTab: project => openInNewTab({ kind: 'tv', project }),
     onCopyLink: project => void copyLink({ kind: 'tv', project }),
+    onCreateWithProject: canCreateWithAgent ? project => createWithProject({ kind: 'tv', project }) : undefined,
     onToggleVisibility: (project, next) => void toggleVisibility({ kind: 'tv', project }, next),
     onEdit: project => { setDialogError(null); setEditing({ kind: 'tv', project }); },
     onRename: project => { setDialogError(null); setEditing({ kind: 'tv', project }); },
     onDelete: project => { setDialogError(null); setDeleting({ kind: 'tv', project }); },
-  }), [busyId, copyLink, openInNewTab, toggleVisibility]);
+  }), [busyId, canCreateWithAgent, copyLink, createWithProject, openInNewTab, toggleVisibility]);
 
   const dialogs = (
     <>

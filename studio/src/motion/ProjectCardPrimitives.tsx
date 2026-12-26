@@ -6,7 +6,7 @@ import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
 import { SettingsDialog } from './settingsPrimitives';
 import './studioProjects.css';
-import { RiCheckLine, RiDeleteBinLine, RiEditLine, RiExternalLinkLine, RiGroupLine, RiLink, RiLockLine, RiMoreLine } from 'open-design-ui/icons';
+import { RiCheckLine, RiDeleteBinLine, RiEditLine, RiExternalLinkLine, RiGroupLine, RiLink, RiLockLine, RiMoreLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export type ProjectOwnerFallback = {
   name?: string | null;
@@ -16,6 +16,7 @@ export type ProjectOwnerFallback = {
 export type ProjectCardMenuCallbacks = {
   onOpenInNewTab?: () => void;
   onCopyLink?: () => void;
+  onCreateWithProject?: () => void;
   onToggleVisibility?: (nextVisibility: 'private' | 'team') => void;
   onEdit?: () => void;
   onRename?: () => void;
@@ -27,6 +28,7 @@ export type ProjectCardMenuCallbacks = {
 export type ProjectCardActionHandlers<T> = {
   onOpenInNewTab?: (project: T) => void;
   onCopyLink?: (project: T) => void;
+  onCreateWithProject?: (project: T) => void;
   onToggleVisibility?: (project: T, nextVisibility: 'private' | 'team') => void;
   onEdit?: (project: T) => void;
   onRename?: (project: T) => void;
@@ -45,6 +47,7 @@ export function buildProjectMenuCallbacks<T extends { id: string }>(
     deleteKind,
     onOpenInNewTab: actions.onOpenInNewTab ? () => actions.onOpenInNewTab!(project) : undefined,
     onCopyLink: actions.onCopyLink ? () => actions.onCopyLink!(project) : undefined,
+    onCreateWithProject: actions.onCreateWithProject ? () => actions.onCreateWithProject!(project) : undefined,
     onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
     onEdit: actions.onEdit ? () => actions.onEdit!(project) : undefined,
     onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
@@ -55,35 +58,42 @@ export function buildProjectMenuCallbacks<T extends { id: string }>(
 export function ProjectSelectableTileShell({
   selecting,
   canManage,
+  canSelect: canSelectProp,
   isSelected,
   onOpen,
   onToggle,
+  onQuickToggle,
   preview,
   caption,
   menu,
 }: {
   selecting: boolean;
   canManage: boolean;
+  canSelect?: boolean;
   isSelected: boolean;
   onOpen: () => void;
   onToggle?: () => void;
+  onQuickToggle?: () => void;
   preview: ReactNode;
   caption: ReactNode;
   menu?: ReactNode;
 }) {
-  const canSelect = selecting && canManage;
+  const { t } = useI18n();
+  const selectable = canSelectProp ?? canManage;
+  const canSelect = selecting && selectable;
+  const showHoverCheck = selectable && (selecting || Boolean(onQuickToggle));
   return (
     <div
       className="om-asset-tile om-card"
       data-project-card=""
       data-selectable={selecting ? 'true' : undefined}
       data-selected={isSelected ? 'true' : undefined}
-      data-select-disabled={selecting && !canManage ? 'true' : undefined}
+      data-select-disabled={selecting && !selectable ? 'true' : undefined}
     >
       <Button
         variant="plain"
         className="om-nav-item om-asset-open"
-        disabled={selecting && !canManage}
+        disabled={selecting && !selectable}
         aria-pressed={canSelect ? isSelected : undefined}
         onClick={() => {
           if (selecting) {
@@ -94,13 +104,26 @@ export function ProjectSelectableTileShell({
         }}
       >
         {preview}
-        {canSelect && (
-          <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
-            {isSelected && <RiCheckLine size={13} />}
-          </span>
-        )}
         {caption}
       </Button>
+      {showHoverCheck && (
+        <Button
+          variant="plain"
+          type="button"
+          className="om-asset-hover-check"
+          data-checked={isSelected ? 'true' : undefined}
+          data-always-visible={selecting || isSelected ? 'true' : undefined}
+          aria-label={isSelected ? t('Deselect asset') : t('Select asset')}
+          aria-pressed={isSelected}
+          onClick={event => {
+            event.stopPropagation();
+            if (selecting) onToggle?.();
+            else onQuickToggle?.();
+          }}
+        >
+          {isSelected && <RiCheckLine size={13} />}
+        </Button>
+      )}
       {!selecting && menu}
     </div>
   );
@@ -118,6 +141,11 @@ export function ProjectListRowShell({
   visibility,
   isTeamWorkspace,
   typePill,
+  selecting = false,
+  canManage = true,
+  canSelect: canSelectProp,
+  isSelected = false,
+  onToggle,
   onOpen,
   menu,
 }: {
@@ -132,14 +160,38 @@ export function ProjectListRowShell({
   visibility?: 'private' | 'team';
   isTeamWorkspace: boolean;
   typePill: string;
+  selecting?: boolean;
+  canManage?: boolean;
+  canSelect?: boolean;
+  isSelected?: boolean;
+  onToggle?: () => void;
   onOpen: () => void;
   menu?: ReactNode;
 }) {
   const { t } = useI18n();
   const isTeamItem = visibility === 'team';
+  const selectable = canSelectProp ?? canManage;
+  const canSelect = selecting && selectable;
   return (
-    <div className="om-asset-list-row om-card" role="listitem">
-      <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={onOpen}>
+    <div className="om-asset-list-row om-card" role="listitem" data-selected={canSelect && isSelected ? 'true' : undefined}>
+      <Button
+        variant="plain"
+        className="om-nav-item om-asset-list-open"
+        disabled={selecting && !selectable}
+        aria-pressed={canSelect ? isSelected : undefined}
+        onClick={() => {
+          if (selecting) {
+            if (canSelect) onToggle?.();
+            return;
+          }
+          onOpen();
+        }}
+      >
+        {canSelect && (
+          <span className="om-asset-list-check" data-checked={isSelected || undefined} aria-hidden="true">
+            {isSelected && <RiCheckLine size={13} />}
+          </span>
+        )}
         <span className="om-asset-list-thumb om-media-surface">{thumb}</span>
         <span className="om-asset-list-main">
           <strong title={title}>{title}</strong>
@@ -160,7 +212,7 @@ export function ProjectListRowShell({
         )}
         <span className="om-asset-type-pill">{typePill}</span>
       </Button>
-      {menu}
+      {!selecting && menu}
     </div>
   );
 }
@@ -339,11 +391,12 @@ export function ProjectCardMoreMenu({
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const showOpenNewTab = Boolean(callbacks?.onOpenInNewTab);
   const showCopyLink = Boolean(callbacks?.onCopyLink);
+  const showCreateWithProject = Boolean(callbacks?.onCreateWithProject);
   const showToggle = Boolean(isTeamWorkspace && canToggleVisibility && callbacks?.onToggleVisibility);
   const editHandler = callbacks?.onEdit ?? callbacks?.onRename;
   const showEdit = Boolean(canRename && editHandler);
   const showDelete = Boolean(canDelete && callbacks?.onDelete);
-  if (!showOpenNewTab && !showCopyLink && !showToggle && !showEdit && !showDelete) return null;
+  if (!showOpenNewTab && !showCopyLink && !showCreateWithProject && !showToggle && !showEdit && !showDelete) return null;
 
   const isTeam = visibility === 'team';
   const nextVisibility: 'private' | 'team' = isTeam ? 'private' : 'team';
@@ -389,7 +442,15 @@ export function ProjectCardMoreMenu({
           </span>
         </MenuItem>
       )}
-      {(showOpenNewTab || showCopyLink) && (showToggle || showEdit) && <MenuSeparator />}
+      {showCreateWithProject && (
+        <MenuItem onClick={() => callbacks!.onCreateWithProject!()}>
+          <span className="om-menu-label">
+            <RiSparklingLine size={15} />
+            {t('Create from asset')}
+          </span>
+        </MenuItem>
+      )}
+      {(showOpenNewTab || showCopyLink || showCreateWithProject) && (showToggle || showEdit) && <MenuSeparator />}
       {showEdit && (
         <MenuItem onClick={() => editHandler!()}>
           <span className="om-menu-label">

@@ -11,7 +11,7 @@ import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgra
 import { SettingsDialog } from './settingsPrimitives';
 import type { useAssetBrowser } from './AssetBrowser';
 import { summarizeBulkRemovalSelection, type useAssetsLibraryActions } from './useAssetsLibraryActions';
-import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowLeftLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiDownload2Line, RiGroupLine, RiLink, RiSearchLine, RiUpload2Line } from 'open-design-ui/icons';
+import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowLeftLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiDownload2Line, RiGroupLine, RiLink, RiSearchLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type LibraryActions = ReturnType<typeof useAssetsLibraryActions>;
 
@@ -273,18 +273,20 @@ export function AssetsBulkActionBar({
 }) {
   const { t } = useI18n();
   const { bulkSelecting, bulkSelectedIds, bulkActionBusy } = actions;
+  const removableIds = actions.removableSelectedIds ?? bulkSelectedIds;
   const downloadableCount = actions.downloadableSelectedAssets?.length ?? 0;
+  const creatableCount = actions.creatableSelectedCount ?? downloadableCount;
   const allSelectableIds = selectableIds ?? visibleAssets.map(item => item.id);
-  const removalSummary = summarizeBulkRemovalSelection(bulkSelectedIds);
+  const removalSummary = summarizeBulkRemovalSelection(removableIds);
   const effectiveTrashCount = totalTrashCount ?? visibleAssets.length;
   const showBar = (!workspaceReadOnly && bulkSelecting && allSelectableIds.length > 0) || kind === 'trash';
   if (!showBar) return null;
 
   const bulkRemoveLabel = removalSummary.permanentCount === 0
-    ? t('Move to trash ({count})', { count: bulkSelectedIds.length })
+    ? t('Move to trash ({count})', { count: removableIds.length })
     : removalSummary.trashCount === 0
-      ? t('Delete permanently ({count})', { count: bulkSelectedIds.length })
-      : t('Remove ({count})', { count: bulkSelectedIds.length });
+      ? t('Delete permanently ({count})', { count: removableIds.length })
+      : t('Remove ({count})', { count: removableIds.length });
 
   return (
     <div
@@ -324,6 +326,16 @@ export function AssetsBulkActionBar({
         <div className="om-asset-trash-bulkbar-group">
           {kind !== 'trash' && bulkSelecting && (
             <>
+              {actions.canBulkCreate && creatableCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={actions.runBulkCreateInSuperAgent}
+                >
+                  <RiSparklingLine size={15} />
+                  {t('Create with selected ({count})', { count: creatableCount })}
+                </Button>
+              )}
               {downloadableCount > 0 && (
                 <Button
                   size="sm"
@@ -339,7 +351,7 @@ export function AssetsBulkActionBar({
                 variant="danger"
                 className="om-button h-auto"
                 loading={bulkActionBusy}
-                disabled={bulkSelectedIds.length === 0}
+                disabled={removableIds.length === 0}
                 onClick={() => actions.setTrashingBulk(true)}
               >
                 <RiDeleteBinLine size={15} />
@@ -452,7 +464,8 @@ export function AssetsLibraryDialogs({
         </SettingsDialog>
       )}
       {trashingBulk && (() => {
-        const { trashCount, permanentCount } = summarizeBulkRemovalSelection(bulkSelectedIds);
+        const removableIds = actions.removableSelectedIds ?? bulkSelectedIds;
+        const { trashCount, permanentCount } = summarizeBulkRemovalSelection(removableIds);
         const hasPermanent = permanentCount > 0;
         const isMixed = trashCount > 0 && permanentCount > 0;
         const dialogTitle = !hasPermanent

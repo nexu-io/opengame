@@ -6,7 +6,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioIte
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatRelativeTime } from './StudioProjectsSection';
-import { RiArrowGoBackLine, RiCheckLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFilter3Line, RiGamepadLine, RiGroupLine, RiLockLine, RiMoreLine, RiSearchLine, RiSparklingLine } from 'open-design-ui/icons';
+import { RiArrowGoBackLine, RiCheckLine, RiClapperboardLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFilter3Line, RiGamepadLine, RiGroupLine, RiLockLine, RiMoreLine, RiSearchLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export function AssetSearchInput({
   query,
@@ -107,6 +107,8 @@ export type AssetCardActions = {
   onDownload?: (asset: LibraryAsset) => void;
   onRename?: (asset: LibraryAsset) => void;
   onReuse?: (asset: LibraryAsset) => void;
+  onContinueFromLastFrame?: (asset: LibraryAsset) => void;
+  continuingLastFrameAssetId?: string | null;
   onToggleVisibility?: (asset: LibraryAsset, nextVisibility: 'private' | 'team') => void;
   onTrash?: (asset: LibraryAsset) => void;
   onRestore?: (asset: LibraryAsset) => void;
@@ -121,7 +123,14 @@ export function hasVisibleAssetCardActions(
   if (isTrashed) {
     return Boolean(cardActions.onRestore || cardActions.onDeletePermanently);
   }
-  return Boolean(cardActions.onDownload || cardActions.onRename || cardActions.onReuse || cardActions.onToggleVisibility || cardActions.onTrash);
+  return Boolean(
+    cardActions.onDownload
+    || cardActions.onRename
+    || cardActions.onReuse
+    || cardActions.onContinueFromLastFrame
+    || cardActions.onToggleVisibility
+    || cardActions.onTrash,
+  );
 }
 
 export function modalityTypeTag(modality: LibraryAsset['modality'], t: Translate): string {
@@ -220,6 +229,17 @@ export function AssetCardActionMenu({
           {cardActions.onReuse && (
             <MenuItem onClick={() => cardActions.onReuse!(asset)}>
               <span className="om-menu-label"><RiSparklingLine size={15} />{t('Create from asset')}</span>
+            </MenuItem>
+          )}
+          {asset.modality === 'video' && cardActions.onContinueFromLastFrame && (
+            <MenuItem
+              disabled={cardActions.continuingLastFrameAssetId === asset.id}
+              onClick={() => cardActions.onContinueFromLastFrame!(asset)}
+            >
+              <span className="om-menu-label">
+                <RiClapperboardLine size={15} />
+                {t(cardActions.continuingLastFrameAssetId === asset.id ? 'Extracting last frame…' : 'Continue from last frame')}
+              </span>
             </MenuItem>
           )}
           {cardActions.onTrash && (

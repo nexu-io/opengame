@@ -206,20 +206,22 @@ function GameAssetTile({
   const timeLabel = formatRelativeTime(game.updatedAt || game.createdAt, t);
   const genreText = `${t(genreLabels[game.genre])}${game.multiplayer ? ` · ${t('Multiplayer')}` : ''}`;
   const canManage = !readOnly && (isTeamWorkspace ? game.isOwner !== false : true);
+  const selectable = !readOnly;
   const selecting = Boolean(selection?.active);
-  const canSelect = selecting && canManage;
+  const canSelect = selecting && selectable;
   const isSelected = canSelect && Boolean(selection?.isSelected(game.id));
+  const showHoverCheck = selectable && (selecting || Boolean(selection?.onQuickToggle));
   return <div
     className="om-asset-tile om-card"
     data-project-card=""
     data-selectable={selecting ? 'true' : undefined}
     data-selected={isSelected ? 'true' : undefined}
-    data-select-disabled={selecting && !canManage ? 'true' : undefined}
+    data-select-disabled={selecting && !selectable ? 'true' : undefined}
   >
     <Button
       variant="plain"
       className="om-nav-item om-asset-open"
-      disabled={selecting && !canManage}
+      disabled={selecting && !selectable}
       aria-label={t('Open {title} in Game Studio', { title })}
       aria-pressed={canSelect ? isSelected : undefined}
       onClick={() => {
@@ -236,11 +238,6 @@ function GameAssetTile({
         <span className="om-asset-game-status" data-tone={game.status}>{game.status === 'building' && <RiLoader4Line size={13} />}{t(statusLabels[game.status])}</span>
         <ProjectCoverVisibilityBadge visibility={game.visibility} isTeamWorkspace={isTeamWorkspace} />
       </span>
-      {canSelect && (
-        <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
-          {isSelected && <RiCheckLine size={13} />}
-        </span>
-      )}
       <span className="om-asset-tile-caption">
         <strong title={title}>{title}</strong>
         <ProjectCreatorMeta
@@ -256,6 +253,24 @@ function GameAssetTile({
         </span>
       </span>
     </Button>
+    {showHoverCheck && (
+      <Button
+        variant="plain"
+        type="button"
+        className="om-asset-hover-check"
+        data-checked={isSelected ? 'true' : undefined}
+        data-always-visible={selecting || isSelected ? 'true' : undefined}
+        aria-label={isSelected ? t('Deselect asset') : t('Select asset')}
+        aria-pressed={isSelected}
+        onClick={event => {
+          event.stopPropagation();
+          if (selecting) selection?.onToggle(game.id);
+          else selection?.onQuickToggle?.(game.id);
+        }}
+      >
+        {isSelected && <RiCheckLine size={13} />}
+      </Button>
+    )}
     {!selecting && (
       <ProjectCardMoreMenu
         visibility={game.visibility}
@@ -279,6 +294,7 @@ export function GameAssetsGrid({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   sort = 'newest',
   viewMode = 'grid',
 }: {
@@ -290,6 +306,7 @@ export function GameAssetsGrid({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<GameCard>;
+  selection?: StudioProjectSelection;
   sort?: string;
   viewMode?: AssetLibraryViewMode;
 }) {
@@ -328,6 +345,7 @@ export function GameAssetsGrid({
     <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameAssetClick('open_game_studio'); openGameStudio(); }}><RiGamepadLine size={16} />{t('Go to Game Studio')}</Button></div>;
   if (!shown.length) return <div className="om-empty om-asset-empty"><RiSearchLine size={40} /><h2 className="om-subtitle">{t('No matching games')}</h2></div>;
   if (viewMode === 'list') {
+    const selecting = Boolean(selection?.active);
     return (
       <div className="om-asset-list" role="list" aria-label={t('Games')}>
         {shown.map(game => {
@@ -346,6 +364,11 @@ export function GameAssetsGrid({
               visibility={game.visibility}
               isTeamWorkspace={isTeamWorkspace}
               typePill={`# ${t(genreLabels[game.genre])}`}
+              selecting={selecting}
+              canManage={canManage}
+              canSelect={!readOnly}
+              isSelected={selecting && !readOnly && Boolean(selection?.isSelected(game.id))}
+              onToggle={() => selection?.onToggle(game.id)}
               onOpen={() => { reportGameAssetClick('open_game', game); openGameStudio(game.id); }}
               menu={
                 <ProjectCardMoreMenu
@@ -364,7 +387,7 @@ export function GameAssetsGrid({
       </div>
     );
   }
-  return <div className="om-asset-grid" data-card-size={cardSize}>{shown.map(game => <GameAssetTile key={game.id} game={game} isTeamWorkspace={isTeamWorkspace} readOnly={readOnly} currentUser={currentUser} actions={actions} />)}</div>;
+  return <div className="om-asset-grid" data-card-size={cardSize}>{shown.map(game => <GameAssetTile key={game.id} game={game} isTeamWorkspace={isTeamWorkspace} readOnly={readOnly} currentUser={currentUser} actions={actions} selection={selection} />)}</div>;
 }
 
 export function estimateGameRowColumns(): number {

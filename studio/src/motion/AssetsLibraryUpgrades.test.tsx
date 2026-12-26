@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import { PUBLIC_BASE_META_NAME, resetPublicBaseCache } from '../../../shared/public-base';
 import { AssetDetailWorkspace } from './AssetDetailWorkspace';
+import { AssetCardActionMenu } from './AssetBrowserMenu';
 import { AssetGalleryToolbar } from './AssetGalleryToolbar';
+import { AssetsBulkActionBar } from './AssetsLibraryOverlays';
+import { useAssetsLibraryActions } from './useAssetsLibraryActions';
 import { useAssetBrowser } from './AssetBrowser';
 import { ProjectCardMoreMenu, ProjectEditDialog } from './ProjectCardPrimitives';
 import { TvAssetsGrid, type MyTvWorkspace } from './tv/TvAssetsSection';
 import { TrashedMotionProjectsSection } from './TrashedStudioProjectsSection';
 import { useStudioProjectCardManager } from './AssetsProjectsBridge';
-import { useAssetDetailQuickActions } from './useAssetsPageUpgrades';
+import { useAssetDetailQuickActions, resolveBulkSuperAgentAttachments, buildBulkSuperAgentHandoff } from './useAssetsPageUpgrades';
 import { assetRequest } from './assetClient';
 import { invalidateAssetListCache } from './assetCache';
 
@@ -333,5 +336,270 @@ describe('Asset Library UX upgrades', () => {
       meta.remove();
       resetPublicBaseCache();
     }
+  });
+
+  it('ProjectCardMoreMenu exposes Create from asset even on teammate shared projects', async () => {
+    const onCreateWithProject = vi.fn();
+    await act(async () => {
+      root.render(
+        <ProjectCardMoreMenu
+          isTeamWorkspace
+          visibility="team"
+          canToggleVisibility={false}
+          canRename={false}
+          canDelete={false}
+          callbacks={{ onOpenInNewTab: vi.fn(), onCopyLink: vi.fn(), onCreateWithProject }}
+        />,
+      );
+    });
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!;
+    await act(async () => trigger.click());
+    const items = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')];
+    expect(items.map(i => i.textContent)).toEqual(['Open in new tab', 'Copy link', 'Create from asset']);
+    await act(async () => items[2].click());
+    expect(onCreateWithProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows selecting teammate shared projects for Super Agent creation while disabling removal', async () => {
+    const openInSuperAgent = vi.fn();
+    const onBulkRemoveProject = vi.fn();
+    const sharedDesign = {
+      id: 'd-team',
+      title: 'Shared Brand System',
+      scenario: 'design-system' as const,
+      source: 'blank' as const,
+      entry: 'index.html',
+      revision: 'r1',
+      designSystemId: 'ds-1',
+      templateId: null,
+      versionId: null,
+      versionLabel: null,
+      visibility: 'team' as const,
+      isOwner: false,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+
+    function SharedSelectHarness() {
+      const selectedAssetRef = { current: undefined };
+      const actions = useAssetsLibraryActions({
+        studio: false,
+        kind: 'all',
+        gamesView: false,
+        designView: true,
+        motionView: false,
+        isTeamWorkspace: true,
+        workspaceReadOnly: false,
+        visibleAssets: [],
+        designProjects: [sharedDesign],
+        selectableIds: ['design:d-team'],
+        unmanageableIds: new Set(['design:d-team']),
+        onBulkRemoveProject,
+        selected: undefined,
+        selectedAssetRef,
+        versionId: '',
+        setSelected: () => {},
+        setVersionId: () => {},
+        closePreview: () => {},
+        refresh: () => {},
+        update: async () => true,
+        startDraft: () => {},
+        openInSuperAgent,
+        locale: 'en',
+        t: (text: string, params?: Record<string, string | number>) =>
+          params ? text.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? '')) : text,
+        showToast: () => {},
+        onError: () => {},
+      });
+      return (
+        <div>
+          <button type="button" data-testid="select-shared" onClick={() => actions.quickToggleSelectId('design:d-team')}>
+            pick
+          </button>
+          <AssetsBulkActionBar
+            kind="all"
+            workspaceReadOnly={false}
+            visibleAssets={[]}
+            selectableIds={['design:d-team']}
+            actions={actions}
+            onExitTrash={() => {}}
+          />
+        </div>
+      );
+    }
+
+    await act(async () => root.render(<SharedSelectHarness />));
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="select-shared"]')!.click());
+    const createBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('Create with selected (1)'))!;
+    const trashBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('Move to trash (0)'))!;
+    expect(createBtn).toBeTruthy();
+    expect(createBtn.disabled).toBe(false);
+    expect(trashBtn).toBeTruthy();
+    expect(trashBtn.disabled).toBe(true);
+    await act(async () => createBtn.click());
+    expect(openInSuperAgent).toHaveBeenCalledTimes(1);
+    expect(openInSuperAgent.mock.calls[0][0].attachments).toEqual([
+      expect.objectContaining({ kind: 'design-project', id: 'd-team', title: 'Shared Brand System' }),
+    ]);
+    expect(onBulkRemoveProject).not.toHaveBeenCalled();
+  });
+
+  it('AssetCardActionMenu shows Continue from last frame only on video assets', async () => {
+    const onContinue = vi.fn();
+    const makeAsset = (modality: 'video' | 'image'): LibraryAsset => ({
+      id: `${modality}-1`,
+      name: `Sample ${modality}`,
+      modality,
+      currentVersionId: 'v1',
+      createdAt: 1000,
+      updatedAt: 1000,
+      versions: [{
+        id: 'v1',
+        source: 'generated',
+        mimeType: modality === 'video' ? 'video/mp4' : 'image/png',
+        bytes: 2048,
+        createdAt: 1000,
+        references: [],
+      }],
+    });
+
+    await act(async () => {
+      root.render(
+        <AssetCardActionMenu
+          key="image"
+          asset={makeAsset('image')}
+          isTrashed={false}
+          cardActions={{ onReuse: vi.fn(), onContinueFromLastFrame: onContinue }}
+          triggerClassName="menu-btn"
+        />,
+      );
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click());
+    expect([...document.querySelectorAll<HTMLElement>('[role=menuitem]')].map(el => el.textContent)).toEqual(['Create from asset']);
+
+    await act(async () => {
+      root.render(
+        <AssetCardActionMenu
+          key="video"
+          asset={makeAsset('video')}
+          isTrashed={false}
+          cardActions={{ onReuse: vi.fn(), onContinueFromLastFrame: onContinue }}
+          triggerClassName="menu-btn"
+        />,
+      );
+    });
+    const videoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!;
+    await act(async () => videoBtn.click());
+    const videoItems = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')];
+    expect(videoItems.map(el => el.textContent)).toEqual(['Create from asset', 'Continue from last frame']);
+    await act(async () => videoItems[1].click());
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  it('AssetsBulkActionBar sends multiple selected assets together into Super Agent', async () => {
+    const openInSuperAgent = vi.fn();
+    const makeAsset = (id: string, name: string): LibraryAsset => ({
+      id,
+      name,
+      modality: 'image',
+      currentVersionId: `v-${id}`,
+      createdAt: 1000,
+      updatedAt: 1000,
+      versions: [{
+        id: `v-${id}`,
+        source: 'generated',
+        mimeType: 'image/png',
+        bytes: 1024,
+        createdAt: 1000,
+        references: [],
+      }],
+    });
+    const assets = [makeAsset('a1', 'Poster A'), makeAsset('a2', 'Poster B')];
+
+    function BulkCreateHarness() {
+      const selectedAssetRef = { current: undefined };
+      const actions = useAssetsLibraryActions({
+        studio: false,
+        kind: 'all',
+        gamesView: false,
+        designView: false,
+        motionView: false,
+        workspaceReadOnly: false,
+        visibleAssets: assets,
+        selected: undefined,
+        selectedAssetRef,
+        versionId: '',
+        setSelected: () => {},
+        setVersionId: () => {},
+        closePreview: () => {},
+        refresh: () => {},
+        update: async () => true,
+        startDraft: () => {},
+        openInSuperAgent,
+        locale: 'en',
+        t: (text: string, params?: Record<string, string | number>) =>
+          params ? text.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? '')) : text,
+        showToast: () => {},
+        onError: () => {},
+      });
+      return (
+        <div>
+          <button type="button" data-testid="select-all-now" onClick={() => { actions.setBulkSelecting(true); actions.setBulkSelectedIds(['a1', 'a2']); }}>
+            arm
+          </button>
+          <AssetsBulkActionBar
+            kind="all"
+            workspaceReadOnly={false}
+            visibleAssets={assets}
+            actions={actions}
+            onExitTrash={() => {}}
+          />
+        </div>
+      );
+    }
+
+    await act(async () => root.render(<BulkCreateHarness />));
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="select-all-now"]')!.click());
+    const createBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('Create with selected (2)'))!;
+    expect(createBtn).toBeTruthy();
+    await act(async () => createBtn.click());
+    expect(openInSuperAgent).toHaveBeenCalledTimes(1);
+    const handoff = openInSuperAgent.mock.calls[0][0];
+    expect(handoff.attachments).toHaveLength(2);
+    expect(handoff.attachments.map((item: { id: string }) => item.id)).toEqual(['a1', 'a2']);
+  });
+
+  it('resolveBulkSuperAgentAttachments & buildBulkSuperAgentHandoff bundle design, motion, game, tv projects and media assets together', () => {
+    const attachments = resolveBulkSuperAgentAttachments({
+      selectedIds: ['design:d1', 'motion:m1', 'game:g1', 'tv:t1', 'img-1'],
+      visibleAssets: [{
+        id: 'img-1',
+        name: 'Key Visual',
+        modality: 'image',
+        currentVersionId: 'v1',
+        createdAt: 1000,
+        updatedAt: 1000,
+        versions: [{ id: 'v1', source: 'generated', mimeType: 'image/png', bytes: 1024, createdAt: 1000, references: [] }],
+      }],
+      designProjects: [{ id: 'd1', title: 'Landing Page', scenario: 'web', source: 'blank', entry: 'index.html', revision: 'r1', designSystemId: null, templateId: null, versionId: null, versionLabel: null, createdAt: 1000, updatedAt: 2000 }],
+      motionProjects: [{ id: 'm1', title: 'Launch Reel', createdAt: 1000, openedAt: 2000 }],
+      games: [{ id: 'g1', title: 'Arcade Run', description: '', genre: 'arcade', status: 'ready', source: 'mine', cover: '', createdAt: '2026-12-26T00:00:00Z', updatedAt: '2026-12-26T01:00:00Z' }],
+      tvProjects: [{ id: 't1', title: 'Cyber Drama Ep1', kind: 'short-drama', createdAt: '2026-12-26T00:00:00Z' }],
+    });
+    expect(attachments.map(a => `${a.kind}:${a.id}`)).toEqual([
+      'design-project:d1',
+      'motion-project:m1',
+      'game-project:g1',
+      'tv-project:t1',
+      'asset:img-1',
+    ]);
+    const mixed = buildBulkSuperAgentHandoff(attachments, 'zh-CN')!;
+    expect(mixed.mode).toBeUndefined();
+    expect(mixed.attachments).toHaveLength(5);
+    expect(mixed.prompt).toContain('5');
+
+    const designOnly = buildBulkSuperAgentHandoff([attachments[0]], 'en')!;
+    expect(designOnly.mode).toBe('design');
+    expect(designOnly.attachments?.map(a => a.kind)).toEqual(['design-project']);
   });
 });
