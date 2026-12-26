@@ -3511,3 +3511,21 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     assert.equal(normalQueued.attemptNo, 1);
   });
 });
+
+it('validates clip windows and forwards them to the loudness worker', async () => {
+  const env = createStudioTestEnv();
+  const { projectId } = await env.workspace.createProject(env.auth, { title: 'Audio' });
+  const sourcePath = 'assets/clip.wav';
+  await env.files.commitChanges(env.auth, { projectId, source: 'studio', summary: 'Audio',
+    ops: [{ op: 'upsert_binary', path: sourcePath, data: Buffer.from('audio'), mimeType: 'audio/wav' }] });
+  const post = (clip?: unknown) => env.studioApp.request(`/api/projects/${projectId}/loudness/normalize`, {
+    method: 'POST', body: JSON.stringify({ sourcePath, clip }),
+  });
+  const clip = { mediaStart: 3, duration: 2, playbackRate: 2, volume: 0.5 };
+  for (const invalid of [{ duration: 0 }, { playbackRate: -1 }, { mediaStart: -1 }, { volume: -1 }])
+    assert.equal((await post({ ...clip, ...invalid })).status, 400);
+  for (const input of [undefined, clip]) {
+    assert.equal((await post(input)).status, 202);
+    assert.deepEqual((env.enqueued.at(-1)?.payload as { clip?: unknown }).clip, input);
+  }
+});

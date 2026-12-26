@@ -2849,7 +2849,7 @@ export async function handleLoudnessNormalizeJob(
     const localFile = path.join(workDir, 'audio.bin');
     await streamS3ObjectToFile(deps.storage, sourceKey, localFile, MAX_ASSET_BYTES);
 
-    const args = loudnessMeasureArgs(localFile, { mediaStart: 0, duration: null }, 0);
+    const args = loudnessMeasureArgs(localFile, payload.clip ?? { mediaStart: 0, duration: null }, 0);
     const result = await runCmd('ffmpeg', args, workDir, 60_000);
     if (result.code !== 0) {
       throw new CloudError('INVALID_ARGUMENT', `FFmpeg loudness measurement failed: ${result.stderr.slice(-500)}`, {
@@ -2862,14 +2862,17 @@ export async function handleLoudnessNormalizeJob(
     const plan = absoluteLoudnessPlan(
       {
         id: payload.targetPath,
-        volume: 1,
+        volume: payload.clip?.volume ?? 1,
         integratedLufs: measured.integratedLufs,
         truePeakDbfs: measured.truePeakDbfs,
       },
       targetLufs,
     );
 
-    const derivedKey = derivedAssetKey(payload.workspaceId, payload.sha256, 'loudness.json');
+    const name = payload.clip
+      ? `loudness-${createHash('sha256').update(JSON.stringify([payload.clip, targetLufs])).digest('hex')}.json`
+      : 'loudness.json';
+    const derivedKey = derivedAssetKey(payload.workspaceId, payload.sha256, name);
     const summaryPayload = {
       derivedKey,
       targetPath: payload.targetPath,
@@ -2886,7 +2889,7 @@ export async function handleLoudnessNormalizeJob(
     const jsonBuf = Buffer.from(JSON.stringify(summaryPayload), 'utf8');
     await deps.storage.putObject(derivedKey, jsonBuf, 'application/json', jsonBuf.byteLength);
 
-    if (payload.blobScope === 'workspace') {
+    if (!payload.clip && payload.blobScope === 'workspace') {
       await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, {
         loudnessLufs: measured.integratedLufs,
       });

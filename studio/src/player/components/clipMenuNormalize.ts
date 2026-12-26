@@ -76,18 +76,32 @@ function waitForPlan(projectId: string, jobId: string, signal: AbortSignal): Pro
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const url = studioProjectUrl(`/api/media-jobs/${encodeURIComponent(jobId)}/progress`, projectId);
-    const events = new EventSource(url);
-    const finish = (plan?: NormalizePlan) => {
+    function connect() {
+      const source = new EventSource(url);
+      source.onerror = () => { if (source.readyState === EventSource.CLOSED) finish(); };
+      source.addEventListener("progress", progress);
+      return source;
+    }
+    let events = connect();
+    const disconnect = () => {
+      events.onerror = null;
       events.removeEventListener("progress", progress);
       events.close();
+    };
+    // Re-read the persisted snapshot even if a missed terminal event leaves a healthy stream.
+    const refresh = setInterval(() => {
+      disconnect();
+      events = connect();
+    }, 15_000);
+    const finish = (plan?: NormalizePlan) => {
+      clearInterval(refresh);
+      disconnect();
       signal.removeEventListener("abort", abort);
       if (plan) resolve(plan);
       else reject(new Error("Could not measure this clip"));
     };
     const abort = () => finish();
     signal.addEventListener("abort", abort, { once: true });
-    // EventSource reconnects automatically and the route sends the latest job snapshot.
-    events.onerror = () => { if (events.readyState === EventSource.CLOSED) finish(); };
     function progress(event: Event) {
       try {
         const { state, result } = JSON.parse((event as MessageEvent).data);
@@ -97,7 +111,6 @@ function waitForPlan(projectId: string, jobId: string, signal: AbortSignal): Pro
         finish();
       }
     }
-    events.addEventListener("progress", progress);
   });
 }
 
@@ -114,11 +127,15 @@ export async function requestNormalizePlan(
     origin,
   );
   if (!relative) throw new Error("Only project media can be normalized");
+  const request = normalizeRequestBody(el, relative);
+  const { mediaStart, duration, playbackRate, volume } = request;
   const res = await fetchImpl(buildProjectApiPath(projectId, "/loudness/normalize"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     signal: cloudSignal,
-    body: JSON.stringify(cloudSignal ? { sourcePath: relative } : normalizeRequestBody(el, relative)),
+    body: JSON.stringify(cloudSignal
+      ? { sourcePath: relative, clip: { mediaStart, duration: duration ?? null, playbackRate, volume } }
+      : request),
   });
   const body: unknown = await res.json().catch(() => null);
   if (cloudSignal && res.status === 202 && body && typeof body === "object") {
