@@ -133,12 +133,22 @@ export function classifyPilotMediaFailure(
     explicitCategory === 'insufficient_quota' ||
     explicitCode === 'insufficient_balance' ||
     explicitCode === 'insufficient_quota' ||
+    explicitCode === 'quota_exceeded' ||
+    explicitCode === 'billing_past_due' ||
+    explicitCode === 'insufficient_credits' ||
+    explicitCode === 'credits_exhausted' ||
+    explicitCode === 'balance_low' ||
+    explicitCode === 'payment_required' ||
+    explicitCode === 'insufficient_funds' ||
     explicitCode === 'signup_grant_exhausted' ||
     explicitCode === 'signup_grant_expired' ||
     explicitCode === 'signup_grant_insufficient' ||
     explicitCode === 'signup_grant_unavailable' ||
+    httpStatus === 402 ||
     lower.includes('insufficient_quota') ||
     lower.includes('insufficient balance') ||
+    lower.includes('quota_exceeded') ||
+    lower.includes('billing_past_due') ||
     lower.includes('signup_grant_exhausted') ||
     lower.includes('signup_grant_expired') ||
     lower.includes('signup_grant_insufficient') ||
@@ -199,23 +209,14 @@ export function classifyPilotMediaFailure(
   }
 
   if (
-    explicitCode === 'signup_grant_unsupported_operation' ||
-    lower.includes('signup_grant_unsupported_operation')
-  ) {
-    return {
-      outcome: 'failure',
-      failureStage: 'validation',
-      failureCode: 'entitlement_required',
-      failureCategory: 'user',
-    };
-  }
-
-  if (
     explicitCategory === 'permission_denied' ||
     explicitCode === 'paid_generation_forbidden' ||
     explicitCode === 'paid_media_forbidden' ||
     explicitCode === 'tier_model_not_entitled' ||
     explicitCode === 'tier_request_kind_not_entitled' ||
+    explicitCode === 'plan_not_entitled' ||
+    explicitCode === 'plan_required' ||
+    explicitCode === 'upgrade_required' ||
     explicitCode === 'signup_grant_required' ||
     explicitCode === 'signup_grant_restricted' ||
     explicitCode === 'model_access_denied' ||
@@ -223,6 +224,8 @@ export function classifyPilotMediaFailure(
     lower.includes('paid_generation_forbidden') ||
     lower.includes('tier_model_not_entitled') ||
     lower.includes('tier_request_kind_not_entitled') ||
+    lower.includes('plan_not_entitled') ||
+    lower.includes('plan_required') ||
     lower.includes('signup_grant_required') ||
     lower.includes('signup_grant_restricted') ||
     lower.includes('model_access_denied') ||
@@ -257,8 +260,15 @@ export function classifyPilotMediaFailure(
     explicitCode === 'invalid_parameters' ||
     explicitCode === 'invalid_filename' ||
     explicitCode === 'invalid_argument' ||
+    explicitCode === 'asset_too_large' ||
+    explicitCode === 'reference_too_large' ||
+    explicitCode === 'unsupported_media_type' ||
+    explicitCode === 'reference_invalid_format' ||
     explicitCode === 'reference_image_not_found' ||
     lower.includes('invalid_parameters') ||
+    lower.includes('asset_too_large') ||
+    lower.includes('reference_too_large') ||
+    lower.includes('unsupported_media_type') ||
     lower.includes('reference_image_not_found') ||
     lower.includes('invalid_filename') ||
     lower.includes('parameter validation failed')
@@ -327,7 +337,16 @@ export function classifyPilotMediaFailure(
     };
   }
 
-  if (explicitCategory === 'media_api_disabled' || explicitCode === 'media_api_disabled') {
+  if (
+    explicitCategory === 'media_api_disabled' ||
+    explicitCode === 'media_api_disabled' ||
+    explicitCode === 'unauthorized' ||
+    explicitCode === 'unauthenticated' ||
+    explicitCode === 'forbidden_api_key' ||
+    explicitCode === 'invalid_api_key' ||
+    explicitCode === 'database_unavailable' ||
+    httpStatus === 401
+  ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',

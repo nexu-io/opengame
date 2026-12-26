@@ -8,6 +8,7 @@ import {
   streamMedia,
   type Fetcher,
 } from '../../gateway/network.ts';
+import { OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES } from '../../shared/asset-limits.ts';
 import { OPEN_DESIGN_MEDIA_MODELS_PATH } from '../../gateway/opendesign.ts';
 import { parseErrorBody, signupRestrictionError } from './amr-error.ts';
 import { signupRestrictionMessage } from './signup-restriction.ts';
@@ -51,7 +52,7 @@ const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
 const MODEL_CACHE_TTL_SEC = 300;
-const DEFAULT_MAX_REF_IMAGE_BYTES = 20 * 1024 * 1024;
+const DEFAULT_MAX_REF_IMAGE_BYTES = OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES;
 
 export interface ModelCatalogCache {
   get(key: string): Promise<string | null>;

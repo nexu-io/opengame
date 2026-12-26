@@ -1,4 +1,5 @@
 import { SIGNUP_RESTRICTED, signupRestrictionMessage } from './signup-restriction.ts';
+import { OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES } from '../../shared/asset-limits.ts';
 import { signupGrantUpgradeUrl, signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { randomUUID } from 'node:crypto';
 import type { Model, Modality } from '../../shared/gateway.ts';
@@ -205,6 +206,44 @@ export function validateImageReferencesWithGuidance(input: {
       suggestedModels,
     },
   });
+}
+
+/** Synchronously reject image reference inputs above OpenDesign's 30 MiB source cap before queueing worker jobs. */
+export function validateReferenceSizesWithGuidance(input: {
+  readonly resolvedRefs: readonly {
+    readonly assetId?: string;
+    readonly modality?: string;
+    readonly sizeBytes?: number;
+  }[];
+  readonly maxSourceBytes?: number;
+}): void {
+  const maxBytes = input.maxSourceBytes ?? OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES;
+  const maxMiB = Math.round((maxBytes / (1024 * 1024)) * 10) / 10;
+  for (const ref of input.resolvedRefs) {
+    if (ref.modality !== undefined && ref.modality !== 'image') continue;
+    if (typeof ref.sizeBytes !== 'number' || !Number.isFinite(ref.sizeBytes) || ref.sizeBytes <= 0) continue;
+    if (ref.sizeBytes > maxBytes) {
+      const actualMiB = (ref.sizeBytes / (1024 * 1024)).toFixed(1);
+      throw new CloudError(
+        'ASSET_TOO_LARGE',
+        `Reference image (${actualMiB} MiB) exceeds the ${maxMiB} MiB OpenDesign reference limit. Resize or compress the image before retrying.`,
+        {
+          status: 413,
+          applied: false,
+          retryable: false,
+          details: {
+            rejectedField: 'references',
+            invalidField: 'references',
+            errorCode: 'asset_too_large',
+            errorReason: 'reference_exceeds_max_bytes',
+            maxBytes,
+            actualBytes: ref.sizeBytes,
+            ...(ref.assetId ? { assetId: ref.assetId } : {}),
+          },
+        },
+      );
+    }
+  }
 }
 
 function findAlternativeModelsForAspectRatio(input: {
@@ -441,7 +480,10 @@ export function extractInvalidInputTrackingFields(errorOrCode: unknown): Structu
   if (upperCode.includes('RESOLUTION')) {
     return { errorCode: 'unsupported_resolution', invalidField: 'resolution', errorReason: 'resolution_not_supported' };
   }
-  if (upperCode.includes('SIZE') || upperCode === 'ASSET_TOO_LARGE') {
+  if (upperCode === 'ASSET_TOO_LARGE') {
+    return { errorCode: 'asset_too_large', invalidField: 'references', errorReason: 'reference_exceeds_max_bytes' };
+  }
+  if (upperCode.includes('SIZE')) {
     return { errorCode: 'unsupported_size', invalidField: 'size', errorReason: 'size_not_supported' };
   }
   if (upperCode.includes('PROMPT')) {
@@ -521,7 +563,7 @@ export function runMediaGenerationPreflight(input: {
   readonly catalogModels: readonly Model[];
   readonly parameters: Record<string, unknown>;
   readonly prompt: string;
-  readonly resolvedRefs: readonly { role?: string }[];
+  readonly resolvedRefs: readonly { role?: string; assetId?: string; modality?: string; sizeBytes?: number }[];
   readonly requireSignupGrant?: boolean;
   readonly signupGrantModelIds?: readonly string[];
   readonly signup?: { rule: SignupGrantModel; consoleUrl: string };
@@ -553,6 +595,7 @@ export function runMediaGenerationPreflight(input: {
       refCount: resolvedRefs.length,
       catalogModels,
     });
+    validateReferenceSizesWithGuidance({ resolvedRefs });
     // Resolve pixel aliases before checking grant tiers, but prefer grant defaults over catalog defaults.
     let parameters = normalizeImagePixelSize(modelForValidation, input.parameters, hasInputRefs);
     if (input.signup) {
