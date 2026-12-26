@@ -273,7 +273,7 @@ export function PricingModal({ triggerHookId }: { triggerHookId?: OpenTvHookId }
                       testId="pricing-modal-recharge-link"
                       icon={<RiArrowRightUpLine size={13} aria-hidden="true" />}
                     >
-                      <span>{isZh ? '充值云端积分' : 'Top up Credits'}</span>
+                      <span>{isZh ? '充值余额' : 'Top up balance'}</span>
                     </AttributedOutboundLink>
                   </WorkspaceBillingActions>
                 ) : (

@@ -1,4 +1,9 @@
 import type { Locale } from './locale.ts';
+import { formatCloudCreditsAsUsd } from '../store/cloudQuotePlan.ts';
+
+function formatQuotePrice(raw: string): string {
+  return formatCloudCreditsAsUsd(raw) || raw;
+}
 
 export const unconfirmedResult: Record<Locale, string> = {
   'zh-CN': '结果未确认，请先刷新查看，再决定要不要重试',
@@ -43,7 +48,7 @@ export const cloudEn = {
       size: 'The film exceeds the review size limit. Play it to check manually.',
       media: 'Could not read the film. Try again later.',
       model: 'The review service could not process this video. Try again later.',
-      credits: 'Insufficient credits for a film check.',
+      credits: 'Insufficient balance for a film check.',
       invalid: 'The model returned no usable review. Play the film before retrying.',
       timeout: 'The review status is unknown. Wait four minutes before retrying.',
     },
@@ -67,10 +72,10 @@ export const cloudEn = {
     retaking: (n: number) => 'Retaking shot ' + n + '. The previous take is still shown.',
     retakeFailed: 'Retake did not finish. The previous take is still in use.',
     dialogueTiming: (n: number) => 'Check shot ' + n + '. Use one speaker and line per row. Shorten the dialogue to fit each camera setup.',
-    balance: 'Insufficient credits. No new shots were submitted. Your script is saved, so you can continue after adding credits.',
-    direct: 'Director pass', directCost: 'Check dialogue and continuity in up to two extra AI calls. May use credits.',
+    balance: 'Insufficient balance. No new shots were submitted. Your script is saved, so you can continue after topping up.',
+    direct: 'Director pass', directCost: 'Check dialogue and continuity in up to two extra AI calls. May incur additional usage.',
     directFallback: 'The director pass did not return a usable edit. Your script is saved.',
-    review: 'Check film', reviewing: 'Checking film…', reviewCost: 'Films up to 10 MiB. AI review may use credits and will not regenerate shots.',
+    review: 'Check film', reviewing: 'Checking film…', reviewCost: 'Films up to 10 MiB. AI review may incur usage and will not regenerate shots.',
     reviewPassed: 'AI found no obvious issues. Play the film to check for yourself.',
     reviewPending: 'A check is already in progress. No new request was started.', filmChanged: 'This film has changed. Open the latest version to check it.',
     reviewUnavailable: 'No review result is available. Play the film to check it.',
@@ -86,7 +91,7 @@ export const cloudEn = {
       : 'Shot ' + shot + ' needs an unsupported duration of ' + seconds + 's',
     notice: 'Generate video from the script with original audio. Assembly starts when all shots are ready.', draft: 'View script', canvas: 'Open canvas',
     confirm: 'Confirm cost and start', cancel: 'Cancel', wait: 'Working…',
-    price: (n: number, cost: string, model: string) => model + ' · ' + n + ' shot(s) · estimated ' + cost + ' credits',
+    price: (n: number, cost: string, model: string) => model + ' · ' + n + ' shot(s) · estimated ' + formatQuotePrice(cost),
     estimate: 'Final cost depends on actual use.', changed: 'The price or shots changed. Request a new quote.',
     unavailable: 'Model or price unavailable. Try another video model.', failed: 'Refresh to check existing jobs before submitting again.',
   },
@@ -95,7 +100,7 @@ export const cloudEn = {
   branches: 'Interactive branches', prompt: 'Describe the scene you want to create', send: 'Add to canvas',
   saved: 'Added the idea to your canvas. The director is unavailable.',
   conflict: 'The canvas changed elsewhere. Refresh and merge your edits? Your draft is kept and your changes take priority. Cancel to leave the draft unsaved.',
-  quote: (cost: string, cap: string) => `Generation estimate • ${cost} credits\nRetake limit • ${cap} credits\nConfirm to start this batch.`,
+  quote: (cost: string, cap: string) => `Generation estimate • ${formatQuotePrice(cost)}\nRetake limit • ${formatQuotePrice(cap)}\nConfirm to start this batch.`,
   changed: 'The draft or quote changed. Review your canvas and request a new quote.',
   selection: 'Choose one or more nodes (up to 500), or run the whole canvas for a cloud quote.',
   tooManyNodes: (count: number, max: number) =>
@@ -182,8 +187,8 @@ export const cloudZh = {
     retaking: (n: number) => '正在重拍第 ' + n + ' 镜，当前显示的是旧版。',
     retakeFailed: '重拍未完成，已保留上次的镜头。',
     dialogueTiming: (n: number) => '请检查第 ' + n + ' 镜的合拍对白。每行写「角色：台词」，过长的台词请缩短，给下一段动作留出时间。',
-    balance: '可用积分不足，未提交本次拍摄。剧本已保存，可补充积分后继续。',
-    direct: '导演精修', directCost: '检查对白和动作衔接，最多额外调用两次模型，可能消耗积分。',
+    balance: '可用余额不足，未提交本次拍摄。剧本已保存，可充值后继续。',
+    direct: '导演精修', directCost: '检查对白和动作衔接，最多额外调用两次模型，可能产生额外费用。',
     directFallback: '导演精修未能完成，已保留有效剧本。',
     review: '检查成片', reviewing: '正在检查成片…', reviewCost: '支持 10 MiB 以内的成片。AI 检查可能消耗额度，不会自动重拍。',
     reviewPassed: 'AI 未发现明显问题，建议播放确认。', reviewUnavailable: '暂时无法获取检查结果，请播放确认。',
@@ -200,7 +205,7 @@ export const cloudZh = {
       : '不支持第 ' + shot + ' 镜所需的 ' + seconds + ' 秒时长',
     notice: '按剧本直接生成视频，保留模型原声。所有镜头完成后自动合成。', draft: '查看剧本', canvas: '打开画布',
     confirm: '确认费用并开拍', cancel: '取消', wait: '正在处理…',
-    price: (n: number, cost: string, model: string) => model + ' · ' + n + ' 镜 · 预计 ' + cost + ' 点',
+    price: (n: number, cost: string, model: string) => model + ' · ' + n + ' 镜 · 预计 ' + formatQuotePrice(cost),
     estimate: '最终费用以实际用量为准。', changed: '报价或分镜已变化，请重新查看费用。',
     unavailable: '当前模型或报价不可用，请尝试其他视频模型。', failed: '请刷新查看最新任务状态，避免重复提交。',
   },
@@ -209,7 +214,7 @@ export const cloudZh = {
   branches: '互动剧分支', prompt: '描述你想拍摄的画面', send: '添加到画布',
   saved: '创意已添加到画布，导演服务暂不可用。',
   conflict: '画布已在其他位置更新。要刷新并合并你的编辑吗？将保留草稿，冲突字段以你的修改为准。取消后草稿仍未保存。',
-  quote: (cost: string, cap: string) => `生成报价 · ${cost} 点\n重拍上限 · ${cap} 点\n确认后将开始本批次生成。`,
+  quote: (cost: string, cap: string) => `生成报价 · ${formatQuotePrice(cost)}\n重拍上限 · ${formatQuotePrice(cap)}\n确认后将开始本批次生成。`,
   changed: '草稿或报价已变化，请检查画布并重新获取报价。',
   selection: '云端支持单节点、框选多节点（最多 500 个）或整张画布报价运行。',
   tooManyNodes: (count: number, max: number) =>

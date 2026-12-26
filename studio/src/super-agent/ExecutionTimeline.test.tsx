@@ -3635,7 +3635,7 @@ it.each([false, true])('gates TV quote requests and keeps enabled quotes in thei
   }
   expect(cards.map(c => c.getAttribute('data-tv-quote-state'))).toEqual(['confirmed', 'history', 'ready']);
   expect(cards.slice(0, 2).every(c => !c.querySelector('[data-primary]'))).toBe(true);
-  expect(cards[2].textContent).toContain('202 credits');
+  expect(cards[2].textContent).toContain('$0.02');
   expect(onContinue).not.toHaveBeenCalled();
   expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
 });

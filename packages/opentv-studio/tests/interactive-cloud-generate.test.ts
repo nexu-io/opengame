@@ -323,8 +323,8 @@ describe('OPEND-8892: Cloud interactive generation quote-confirm loop', () => {
         calls.push(`quote:${batch.expectedRevision}:${batch.nodeId}`);
         const card: CloudQuoteCard = {
           quoteId: 'q-123',
-          baselineCost: '40',
-          retakeCap: '8',
+          baselineCost: '4000',
+          retakeCap: '800',
           nodeId: batch.nodeId,
           pricedNodeIds: batch.nodeId ? [batch.nodeId] : [],
         };
@@ -394,7 +394,8 @@ describe('OPEND-8892: Cloud interactive generation quote-confirm loop', () => {
     assert.equal(result.failedMessage, undefined);
     assert.equal(result.story.nodes[0].media.assetPath, 'asset-new-img-1');
     assert.equal(confirmationPrompts.length, 1);
-    assert.match(confirmationPrompts[0], /40/);
+    assert.match(confirmationPrompts[0], /\$0\.40/);
+    assert.doesNotMatch(confirmationPrompts[0], /\d+\s*点|积分/);
     assert.match(confirmationPrompts[0], /S1 · Rainy Platform/);
     assert.deepEqual(calls, [
       'refreshModels',

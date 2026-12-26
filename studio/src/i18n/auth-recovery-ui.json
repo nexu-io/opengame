@@ -62,7 +62,7 @@
     "and": "和",
     "Your name": "你的名字",
     "Enter your email address": "输入邮箱地址",
-    "Sign up with your work email for 2× free credits.": "使用工作邮箱注册，可获双倍免费积分。",
+    "Sign up with your work email for 2× free credits.": "使用工作邮箱注册，可获双倍免费体验额度。",
     "Enter your password to continue.": "请输入密码以继续。",
     "Resend in {seconds}s": "{seconds} 秒后重新发送",
     "or": "或",
@@ -77,7 +77,7 @@
     "Sign in to access top AI models": "登录后使用顶尖 AI 模型",
     "Sign in to create it all": "登录后自由创作",
     "Sign in to build games": "登录后制作游戏",
-    "Free starter credits for new accounts": "新账号可获免费初始积分"
+    "Free starter credits for new accounts": "新账号可获免费体验额度"
   },
   "ja": {
     "Sign-in failed. Choose another sign-in method or try again.": "ログインできませんでした。別の方法でログインするか、もう一度お試しください。",

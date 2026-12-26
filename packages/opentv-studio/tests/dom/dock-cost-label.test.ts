@@ -43,8 +43,8 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   mocks.workspace = { id: 'ws', generation: 1, controller: new AbortController() };
-  mocks.preview.mockReset().mockResolvedValue({ baselineCost: '40' });
-  mocks.estimate.mockReset().mockImplementation(async () => Response.json({ credits: 12, costUsd: 0.12 }));
+  mocks.preview.mockReset().mockResolvedValue({ baselineCost: '4000' });
+  mocks.estimate.mockReset().mockImplementation(async () => Response.json({ credits: 1200, costUsd: 0.12 }));
   container = document.createElement('div');
   root = createRoot(container);
 });
@@ -62,15 +62,15 @@ it('ignores a late saved response after a fast node switch', async () => {
   await tick();
   render(snapshot([{ ...image, id: 'other' }]));
   await tick();
-  expect(container.textContent).toBe('⚡40');
-  await act(async () => old.resolve({ baselineCost: '80' }));
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
+  await act(async () => old.resolve({ baselineCost: '8000' }));
+  expect(container.textContent).toBe('$0.40');
 });
 
 it.each(['workspace', 'canvas'])('clears prices immediately on a %s switch', async change => {
   render(snapshot());
   await tick();
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
   if (change === 'workspace') mocks.workspace = { id: 'other', generation: 2, controller: new AbortController() };
   render(snapshot([image], '1', change === 'canvas' ? 'other' : 'c'));
   expect(container.textContent).toBe('');
@@ -95,10 +95,10 @@ it('keeps a saved total across dragging, unrelated edits and autosave', async ()
   const draft = { ...base, nodes: [moved, { ...base.nodes[1], data: { resolution: '4K' } }] };
   rememberCanvasBase(base, draft);
   render(draft);
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
   await tick();
   render(snapshot(draft.nodes, '2'));
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
   await tick();
   expect(mocks.estimate).not.toHaveBeenCalled();
   expect(mocks.preview).toHaveBeenCalledTimes(1);
@@ -126,7 +126,7 @@ it('invalidates the total before a price edit is saved and requests the new revi
   render(draft);
   expect(container.textContent).toBe('');
   await tick();
-  expect(container.textContent).toBe('Est. ⚡12');
+  expect(container.textContent).toBe('Est. $0.12');
   render(snapshot(draft.nodes, '2'));
   expect(container.textContent).toBe('');
   await tick();
@@ -178,7 +178,7 @@ it.each(['image', 'video'] as const)('uses only explicit quote inputs for %s dra
 it('clears a draft price on canvas change even for identical estimate payloads', async () => {
   render({ ...snapshot() });
   await tick();
-  expect(container.textContent).toBe('Est. ⚡12');
+  expect(container.textContent).toBe('Est. $0.12');
   render({ ...snapshot(), id: 'another' });
   expect(container.textContent).toBe('');
   await tick();
@@ -198,8 +198,8 @@ it('uses the latest revision during debounce and shares an in-flight quote on re
   render(snapshot([image], '2'));
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(2);
-  await act(async () => pending.resolve({ baselineCost: '18' }));
-  expect(container.textContent).toBe('⚡18');
+  await act(async () => pending.resolve({ baselineCost: '1800' }));
+  expect(container.textContent).toBe('$0.18');
 });
 
 it('does not reuse a failed preview on a later selection', async () => {
@@ -211,7 +211,7 @@ it('does not reuse a failed preview on a later selection', async () => {
   render(snapshot());
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(3);
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
 });
 
 it('invalidates a saved quote when the batch size changes', async () => {
@@ -236,7 +236,7 @@ it('recovers a conflicted preview once the saved revision advances', async () =>
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(2);
   expect(mocks.preview).toHaveBeenLastCalledWith('p', expect.objectContaining({ expectedRevision: '2' }), expect.anything());
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
 });
 
 it('recovers when a newer revision arrives before the old request rejects', async () => {
@@ -250,14 +250,14 @@ it('recovers when a newer revision arrives before the old request rejects', asyn
   await act(async () => pending.reject(conflict()));
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(2);
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
 });
 
 it('keeps a successful price across revision changes without a new request', async () => {
   render(snapshot());
   await tick();
   render(snapshot([image], '2'));
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(1);
 });
@@ -292,7 +292,7 @@ function setVisibility(state: DocumentVisibilityState) {
 it('expires a hidden price without polling and resumes only once when visible', async () => {
   render(snapshot());
   await tick();
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
   setVisibility('hidden');
   await tick(95_000);
   expect(mocks.preview).toHaveBeenCalledTimes(1);
@@ -304,8 +304,8 @@ it('expires a hidden price without polling and resumes only once when visible', 
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(2);
   expect(container.textContent).toBe('');
-  await act(async () => next.resolve({ baselineCost: '54' }));
-  expect(container.textContent).toBe('⚡54');
+  await act(async () => next.resolve({ baselineCost: '5400' }));
+  expect(container.textContent).toBe('$0.54');
 });
 
 it('defers an initially hidden request and keeps an unexpired price on a short tab switch', async () => {
@@ -320,7 +320,7 @@ it('defers an initially hidden request and keeps an unexpired price on a short t
   setVisibility('visible');
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(1);
-  expect(container.textContent).toBe('⚡40');
+  expect(container.textContent).toBe('$0.40');
 });
 
 it('clears a stale price on return even if the browser suspended its expiry timer', async () => {

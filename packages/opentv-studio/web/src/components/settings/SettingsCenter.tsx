@@ -552,8 +552,8 @@ export function SettingsCenter() {
                   </div>
                   <div className="otv-sc-row-desc">
                     {isZh
-                      ? '前往官网查看账号额度、云端积分与会员套餐方案'
-                      : 'Open OpenDesign Go to view account quotas, cloud credits, and subscription plans.'}
+                      ? '前往官网查看账号额度、云端余额与会员套餐方案'
+                      : 'Open OpenDesign Go to view account quotas, cloud balance, and subscription plans.'}
                   </div>
                 </div>
                 <WorkspaceBillingActions>
@@ -570,7 +570,7 @@ export function SettingsCenter() {
                     <span>
                       {accountStatus?.signedIn
                         ? isZh
-                          ? '管理套餐与积分'
+                          ? '管理套餐与余额'
                           : 'Manage billing'
                         : isZh
                           ? '访问 OpenDesign Go'
@@ -691,7 +691,7 @@ export function SettingsCenter() {
                         testId="settings-subscription-recharge-link"
                         icon={<RiArrowRightUpLine size={13} aria-hidden="true" />}
                       >
-                        <span>{isZh ? '充值积分' : 'Top up credits'}</span>
+                        <span>{isZh ? '充值余额' : 'Top up balance'}</span>
                       </AttributedOutboundLink>
                     )}
                   </WorkspaceBillingActions>

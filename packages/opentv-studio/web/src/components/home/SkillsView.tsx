@@ -80,7 +80,7 @@ function boundaryOutcomeStep(boundary: SkillExecutionBoundary, isZh: boolean): s
   switch (boundary) {
     case 'plan-only':
       return isZh
-        ? '直接获得完整方案与可执行结果，全程不消耗生成积分'
+        ? '直接获得完整方案与可执行结果，全程不消耗生成额度'
         : 'Receive a complete plan and ready-to-use prompts with zero generation spend';
     case 'canvas-confirm':
       return isZh

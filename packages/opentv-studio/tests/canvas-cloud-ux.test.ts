@@ -291,8 +291,8 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     );
     const card: CloudQuoteCard = {
       quoteId: 'q-1',
-      baselineCost: '45',
-      retakeCap: '9',
+      baselineCost: '4500',
+      retakeCap: '900',
       pricedNodeIds: nodes.map((n) => n.id),
     };
     const summaryZh = formatCloudQuoteSummary(
@@ -301,10 +301,20 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
       { targetIds: nodes.map((n) => n.id), skippedCompletedCount: 2, skippedUnpricedCount: 1 },
       'zh-CN',
     );
-    assert.match(summaryZh, /本次将运行 10 个节点 · 预计消耗 45 点/);
+    assert.match(summaryZh, /本次将运行 10 个节点 · 预计消耗 \$0\.45/);
+    assert.match(summaryZh, /重拍上限：\$0\.09/);
     assert.match(summaryZh, /已自动跳过 2 个已完成且未变更节点/);
     assert.match(summaryZh, /Shot 1 \(nano-banana-3\)/);
     assert.match(summaryZh, /其余 2 个节点/);
+
+    const summaryEn = formatCloudQuoteSummary(
+      makeCanvas(nodes),
+      { ...card, baselineCost: '181660', retakeCap: '36332' },
+      { targetIds: nodes.map((n) => n.id), skippedCompletedCount: 0, skippedUnpricedCount: 0 },
+      'en-US',
+    );
+    assert.match(summaryEn, /Running 10 nodes · Estimated \$18\.17/);
+    assert.match(summaryEn, /Retake cap: \$3\.63/);
 
     const fallback = { changed: 'changed', failed: 'failed' };
     assert.equal(
@@ -313,7 +323,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     );
     assert.match(
       formatCloudQuoteError(new ApiError('HTTP 402', 402), 'zh-CN', fallback),
-      /积分不足/,
+      /余额不足/,
     );
     assert.match(
       formatCloudQuoteError(
@@ -583,7 +593,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.equal(confirmCalls3, 1);
     assert.equal(toasts3.length, 1);
     assert.equal(toasts3[0].tone, 'error');
-    assert.match(toasts3[0].message, /Insufficient credits/i);
+    assert.match(toasts3[0].message, /Insufficient balance/i);
 
     // 4. Non-renderable editor stops at scope planning with 0 prepareCanvas / quoteBatch / confirm calls
     const orphanCanvas = makeCanvas([makeNode('ed-orphan', 'editor')]);
@@ -778,11 +788,35 @@ it('counts unique draft references without treating text edges or audio assets a
 
 it('uses saved batch totals verbatim and multiplies draft unit prices only once', async () => {
   const { cloudDockLabel } = await import('../web/src/store/cloudQuotePlan.ts');
-  assert.equal(cloudDockLabel({ saved: true, credits: '40' }, 12, 4, 'Est.'), '⚡40');
-  assert.equal(cloudDockLabel({ saved: true, credits: '0' }, 12, 4, 'Est.'), '⚡0');
-  assert.equal(cloudDockLabel({ saved: true }, 12, 4, 'Est.'), '');
-  assert.equal(cloudDockLabel({ saved: false }, 12, 4, 'Est.'), 'Est. ⚡48');
-  assert.equal(cloudDockLabel({ saved: false }, 0, 4, '预估'), '预估 ⚡0');
+  assert.equal(cloudDockLabel({ saved: true, credits: '4000' }, 1200, 4, 'Est.'), '$0.40');
+  assert.equal(cloudDockLabel({ saved: true, credits: '40' }, 1200, 4, 'Est.'), '<$0.01');
+  assert.equal(cloudDockLabel({ saved: true, credits: '0' }, 1200, 4, 'Est.'), '$0.00');
+  assert.equal(cloudDockLabel({ saved: true }, 1200, 4, 'Est.'), '');
+  assert.equal(cloudDockLabel({ saved: false }, 1200, 4, 'Est.'), 'Est. $0.48');
+  assert.equal(cloudDockLabel({ saved: false }, 0, 4, '预估'), '预估 $0.00');
+});
+
+it('formats 402 required credits and cloud adapt/batch quotes as two-decimal USD in zh and en', async () => {
+  const { formatUserError } = await import('../web/src/utils/errorDisplay.ts');
+  const { cloudZh } = await import('../web/src/i18n/cloud.ts');
+  assert.equal(
+    formatUserError('HTTP 402 Insufficient credits (Required credits: 181660)', 'zh-CN'),
+    'OpenDesign 余额不足（本次需 $18.17），本次未扣费',
+  );
+  assert.equal(
+    formatUserError('HTTP 402 Insufficient credits (Required credits: 181660)', 'en-US'),
+    'Insufficient OpenDesign balance ($18.17 required, not charged)',
+  );
+  assert.equal(cloudZh.film.price(5, '12000', 'seedance-2.0'), 'seedance-2.0 · 5 镜 · 预计 $1.20');
+  assert.equal(cloudEn.film.price(5, '12000', 'seedance-2.0'), 'seedance-2.0 · 5 shot(s) · estimated $1.20');
+  assert.equal(
+    cloudZh.quote('181660', '36332'),
+    '生成报价 · $18.17\n重拍上限 · $3.63\n确认后将开始本批次生成。',
+  );
+  assert.equal(
+    cloudEn.quote('181660', '36332'),
+    'Generation estimate • $18.17\nRetake limit • $3.63\nConfirm to start this batch.',
+  );
 });
 
 it('keeps reference assets for image targets even on a frame handle', async () => {

@@ -12,6 +12,35 @@ import type { CloudQuoteBatch, CloudQuoteCard } from '../api/cloudJobs.ts';
 
 /** Re-exported from packages/opentv-contracts/quote-scope.ts as the single source of truth. */
 export const TV_CLOUD_QUOTE_MAX_NODES = TV_QUOTE_MAX_NODES;
+export const TV_CLOUD_CREDITS_PER_USD = 10_000;
+
+const USD_TWO_DECIMALS = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  signDisplay: 'negative',
+});
+
+/**
+ * Format a USD amount strictly with two decimal places (`0` → `$0.00`, `18.166` → `$18.17`).
+ * Positive amounts below half a cent read `<$0.01` so paid calls never appear free.
+ */
+export function formatUsdTwoDecimals(usd: number): string {
+  if (!Number.isFinite(usd)) return '';
+  if (usd > 0 && usd < 0.005) return `<${USD_TWO_DECIMALS.format(0.01)}`;
+  return USD_TWO_DECIMALS.format(Object.is(usd, -0) ? 0 : usd);
+}
+
+/**
+ * Convert raw cloud quote credits (`10,000 credits = $1`) to a two-decimal USD string.
+ */
+export function formatCloudCreditsAsUsd(raw: string | number): string {
+  if (typeof raw === 'string' && raw.trim() === '') return '';
+  const credits = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(credits) || credits < 0) return typeof raw === 'string' ? raw : '';
+  return formatUsdTwoDecimals(credits / TV_CLOUD_CREDITS_PER_USD);
+}
 
 const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
 
@@ -64,8 +93,8 @@ export function cloudDockLabel(
   count: number,
   estimate: string,
 ): string {
-  if (total.saved) return total.credits === undefined ? '' : `⚡${total.credits}`;
-  return unitCredits === undefined ? '' : `${estimate} ⚡${unitCredits * count}`;
+  if (total.saved) return total.credits === undefined ? '' : formatCloudCreditsAsUsd(total.credits);
+  return unitCredits === undefined ? '' : `${estimate} ${formatCloudCreditsAsUsd(unitCredits * count)}`;
 }
 
 function isCompletedAndFresh(node: CanvasNode, staleIds: ReadonlySet<string>): boolean {
@@ -279,11 +308,13 @@ export function formatCloudQuoteSummary(
   );
   const ids = extraEditors.length > 0 ? [...baseIds, ...extraEditors] : baseIds;
 
+  const baselineUsd = formatCloudCreditsAsUsd(card.baselineCost);
+  const retakeCapUsd = formatCloudCreditsAsUsd(card.retakeCap);
   const lines: string[] = [];
   if (isZh) {
-    lines.push(`本次将运行 ${ids.length} 个节点 · 预计消耗 ${card.baselineCost} 点`);
+    lines.push(`本次将运行 ${ids.length} 个节点 · 预计消耗 ${baselineUsd}`);
     if (Number(card.retakeCap) > 0) {
-      lines.push(`重拍上限：${card.retakeCap} 点`);
+      lines.push(`重拍上限：${retakeCapUsd}`);
     }
     if (meta.skippedCompletedCount > 0) {
       lines.push(`已自动跳过 ${meta.skippedCompletedCount} 个已完成且未变更节点`);
@@ -293,10 +324,10 @@ export function formatCloudQuoteSummary(
     }
   } else {
     lines.push(
-      `Running ${ids.length} node${ids.length === 1 ? '' : 's'} · Estimated ${card.baselineCost} credits`,
+      `Running ${ids.length} node${ids.length === 1 ? '' : 's'} · Estimated ${baselineUsd}`,
     );
     if (Number(card.retakeCap) > 0) {
-      lines.push(`Retake cap: ${card.retakeCap} credits`);
+      lines.push(`Retake cap: ${retakeCapUsd}`);
     }
     if (meta.skippedCompletedCount > 0) {
       lines.push(`Skipped ${meta.skippedCompletedCount} completed unchanged node(s)`);
@@ -363,8 +394,8 @@ export function formatCloudQuoteError(
     }
     if (error.status === 402) {
       return isZh
-        ? '可用积分不足，本次未提交生成，请充值后重试。'
-        : 'Insufficient credits. No generation was submitted.';
+        ? '可用余额不足，本次未提交生成，请充值后重试。'
+        : 'Insufficient balance. No generation was submitted.';
     }
     if (code?.toUpperCase() === 'UNAVAILABLE_CLOUD_MODEL') {
       return isZh

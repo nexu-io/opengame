@@ -17,6 +17,7 @@ import { ModelAvatar } from '@/components/common/BrandIcons';
 import { AttributedOutboundLink } from '@/components/common/AttributedOutboundLink';
 import { modelKey } from '@/platform/models';
 import { hasConfiguredByokProvider, isPaidMultimodalPlan } from '@/utils/monetization';
+import { formatUsdTwoDecimals } from '@/store/cloudQuotePlan';
 import type { VideoModelSelectionPlan } from './nodeModeSelection';
 
 export interface IncompatibleModelEntry {
@@ -87,7 +88,9 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
     const primaryTag = meta.tags[0];
     const priceText =
       m.priceLabel ??
-      (meta.powerCredits !== undefined ? `⚡ ${meta.powerCredits}` : undefined);
+      (typeof m.priceUsd === 'number' && Number.isFinite(m.priceUsd) && m.priceUsd >= 0
+        ? formatUsdTwoDecimals(m.priceUsd)
+        : undefined);
 
     const button = (
       <Button

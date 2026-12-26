@@ -5,6 +5,7 @@ import { contentPolicyCategory } from '../../../../../packages/opentv-shared/con
 import { outputPolicyNotice } from '../i18n/content-policy.ts';
 import { failureGuide, localizeWorkflowSummary } from '../i18n/workflow-failure.ts';
 import type { Locale } from '../i18n/locale.ts';
+import { formatCloudCreditsAsUsd } from '../store/cloudQuotePlan.ts';
 
 // Defer the brand pattern so mounted builds can drop this module from the store entry.
 function archivePattern() {
@@ -94,13 +95,14 @@ function formatByErrorCode(code: string, raw: string, isZh: boolean): string {
   if (code === 'insufficient_balance') {
     const credits = extractRequiredCredits(raw);
     if (credits) {
+      const amount = formatCloudCreditsAsUsd(credits);
       return isZh
-        ? `OpenDesign 积分不足（本次需 ${credits} 积分），本次未扣费`
-        : `Not enough OpenDesign credits (${credits} required, not charged)`;
+        ? `OpenDesign 余额不足（本次需 ${amount}），本次未扣费`
+        : `Insufficient OpenDesign balance (${amount} required, not charged)`;
     }
     return isZh
-      ? 'OpenDesign 额度不足，本次未扣费'
-      : 'OpenDesign credits exhausted (not charged)';
+      ? 'OpenDesign 余额不足，本次未扣费'
+      : 'Insufficient OpenDesign balance (not charged)';
   }
   if (code === 'tier_limit_exceeded') {
     return isZh

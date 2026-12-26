@@ -11,6 +11,7 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
+import { formatBalance } from '../motion/balanceFormat';
 import { newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import {
   getHostedSubscriptionAccount,
@@ -113,9 +114,10 @@ const STAGE_LABEL_KEYS: Record<string, string> = {
   retake: 'Retake',
 };
 
-function formatCreditCount(raw: string, formatNumber: (n: number) => string): string {
-  const num = Number(raw);
-  return Number.isSafeInteger(num) ? formatNumber(num) : raw;
+export function formatTvQuoteUsd(raw: string): string {
+  const usd = estimateTvQuoteCostUsd(raw);
+  if (usd === null) return raw;
+  return formatBalance(String(usd));
 }
 
 export function TvStageQuoteCard(props: TvStageQuoteCardProps) {
@@ -138,7 +140,7 @@ function TvStageQuoteSession({
   onContinueTvWorkflow,
   onNotify,
 }: TvStageQuoteCardProps & Pick<ReturnType<typeof useAccountSummary>, 'account' | 'refresh'> & { workspaceId?: string }) {
-  const { t, formatNumber } = useI18n();
+  const { t } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'chat' });
   const campaign = useBlackFridayActive();
   const e07DescriptionId = useId();
@@ -474,10 +476,10 @@ function TvStageQuoteSession({
     return activeCard.pricedNodeIds;
   }, [activeCard.nodeId, activeCard.nodeIds, activeCard.pricedNodeIds]);
 
-  const creditsLabel = formatCreditCount(activeCard.baselineCost, formatNumber);
+  const amountLabel = formatTvQuoteUsd(activeCard.baselineCost);
   const retakeCapNum = Number(activeCard.retakeCap);
   const hasRetakeCap = Number.isFinite(retakeCapNum) && retakeCapNum > 0;
-  const retakeCapLabel = formatCreditCount(activeCard.retakeCap, formatNumber);
+  const retakeCapLabel = formatTvQuoteUsd(activeCard.retakeCap);
   const stageKey = activeCard.stage ? STAGE_LABEL_KEYS[activeCard.stage.toLowerCase()] : undefined;
   const nodeCount = activeCard.pricedNodeIds.length || focusNodeIds.length;
   const isPartial = isPartialTvStageQuote(activeCard);
@@ -605,7 +607,7 @@ function TvStageQuoteSession({
         return;
       }
       setState('ready');
-      onNotify?.(t('Quote refreshed with latest canvas state. Review credits and confirm.'), 'info');
+      onNotify?.(t('Quote refreshed with latest canvas state. Review the estimate and confirm.'), 'info');
       return;
     }
     if (result.kind === 'auth') {
@@ -628,8 +630,8 @@ function TvStageQuoteSession({
       {isSettled ? t('Focus on canvas') : t('Open canvas')}
     </Button>
   );
-  const estimate = t('Estimate: {credits} credits', { credits: creditsLabel });
-  const reserve = hasRetakeCap && t('Retakes may cost up to {credits} extra credits.', { credits: retakeCapLabel });
+  const estimate = t('Estimate: {amount}', { amount: amountLabel });
+  const reserve = hasRetakeCap && t('Retakes may cost up to {amount} extra.', { amount: retakeCapLabel });
   const scope = nodeCount > 0 ? t('Items: {count}', { count: nodeCount }) : null;
   const items = nodeNames.length > 0 && (
     <ul className="om-sa-tv-items">{nodeNames.map((name, i) => <li key={activeCard.pricedNodeIds[i]}>{name}</li>)}</ul>
@@ -678,8 +680,8 @@ function TvStageQuoteSession({
   const needsRefresh = errorInfo?.kind === 'expired_or_conflict';
   const canReview = activeCard.canConfirmInChat && workspaceId;
   const showPriceInAction = canReview && !needsRefresh && !checkingQuote && !locked;
-  const budget = activeCard.fullEstimate && t('Full canvas estimate: {credits} credits', {
-    credits: formatCreditCount(activeCard.fullEstimate, formatNumber),
+  const budget = activeCard.fullEstimate && t('Full canvas estimate: {amount}', {
+    amount: formatTvQuoteUsd(activeCard.fullEstimate),
   });
   return (
     <section className="om-sa-approval om-sa-tv-quote" aria-label={heading}
@@ -731,7 +733,7 @@ function TvStageQuoteSession({
         ) : (
           <Button variant="plain" type="button" className="om-sa-approval-btn" data-primary disabled={locked}
             onClick={() => { void handleConfirm(); }}>
-            {locked ? t('Confirming…') : t('Confirm & run · {credits} credits', { credits: creditsLabel })}
+            {locked ? t('Confirming…') : t('Confirm & run · {amount}', { amount: amountLabel })}
           </Button>
         )}
         {onAdjustTvQuote && (

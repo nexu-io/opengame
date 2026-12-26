@@ -9,7 +9,7 @@ import type { CanvasDocument, CanvasNode, ModelDescriptor } from '@shared/types'
 import { api } from '@/api/client';
 import { extractApiErrorCode } from '@/api/apiError';
 import { ApiError } from '@/api/job-poll';
-import { cloudDockLabel, dockPricingKey, savedDockQuote } from '@/store/cloudQuotePlan';
+import { cloudDockLabel, dockPricingKey, formatUsdTwoDecimals, savedDockQuote } from '@/store/cloudQuotePlan';
 import { cloudScope, isCloud } from '@/api/cloud';
 import { tvMembership } from '@/i18n/tvMembership';
 import { apiFetch } from '@/api/transport';
@@ -316,7 +316,7 @@ export function useDockCostLabel({
   if (isCloud() && media) return cloudDockLabel(total, online?.credits, count, text.estimate);
   if (online?.waived) {
     const prefix = count > 1 ? text.costEach : text.cost;
-    return online.concurrency ? prefix + ' $0 · ' + text.concurrent(online.concurrency) : prefix + ' $0';
+    return online.concurrency ? prefix + ' $0.00 · ' + text.concurrent(online.concurrency) : prefix + ' $0.00';
   }
   // Never fall back to catalog per-output-second rates when a cloud video-conditioned node has no live estimate.
   if (cloud && !lite && !online && isVideoConditionedEstimate(node, canvas)) return '';
@@ -324,6 +324,6 @@ export function useDockCostLabel({
     ? online?.costUsd ?? quoteModelGenerationCostUsd(model, { durationSec, resolution, charCount: promptLength })
     : modelId && computeEstimatedCostUsd(modelId, { durationSec });
   const cost = unitCost ? unitCost * count : 0;
-  if (cost) return `~$${cost < 0.001 ? Number(cost.toPrecision(3)) : cost.toFixed(3)}`;
+  if (cost) return `~${formatUsdTwoDecimals(cost)}`;
   return '';
 }

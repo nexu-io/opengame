@@ -9,7 +9,7 @@ import * as accountSettings from '../motion/AccountSettings';
 import { setHostedSubscriptionAccount } from '../motion/accountOffer';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import * as trackingV2 from '../motion/trackingV2';
-import { estimateTvQuoteCostUsd, TV_QUOTE_CREDITS_PER_USD, TvStageQuoteCard } from './TvStageQuoteCard';
+import { estimateTvQuoteCostUsd, formatTvQuoteUsd, TV_QUOTE_CREDITS_PER_USD, TvStageQuoteCard } from './TvStageQuoteCard';
 import { resetTvQuoteConfirmationCacheForTest, type TvStageQuoteCardData } from './tvStageQuote';
 
 const QUOTE_ID = 'c'.repeat(128);
@@ -81,10 +81,10 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       });
       return container.querySelector('.om-sa-tv-cost')?.textContent;
     };
-    expect(await render('365')).toContain('Retakes may cost up to 365 extra credits.');
+    expect(await render('365')).toContain('Retakes may cost up to $0.04 extra.');
     for (const cap of ['0', '', 'invalid']) {
       const summary = await render(cap);
-      expect(summary).toContain('Estimate: 2,352 credits');
+      expect(summary).toContain('Estimate: $0.24');
       expect(summary).not.toMatch(/retake|%/i);
     }
   });
@@ -128,9 +128,9 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(button('Confirm & run')).toBeUndefined();
     await act(async () => { button('Refresh quote')!.click(); });
     await renderTurn();
-    expect(container.textContent).toContain('4,600 credits');
-    expect(container.textContent).toContain('788 extra credits');
-    expect(container.textContent).not.toContain('2,352');
+    expect(container.textContent).toContain('$0.46');
+    expect(container.textContent).toContain('$0.08 extra');
+    expect(container.textContent).not.toContain('$0.24');
     expect(container.textContent).not.toContain('Other nodes will wait');
     expect(confirmCalls).toEqual([]);
     await act(async () => { button('Confirm & run')!.click(); });
@@ -144,7 +144,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     resetTvQuoteConfirmationCacheForTest();
     root = createRoot(container);
     await renderTurn();
-    expect(container.querySelector('summary')?.textContent).toContain('4,600 credits');
+    expect(container.querySelector('summary')?.textContent).toContain('$0.46');
     expect(container.querySelector('[data-tv-quote-state="confirmed"]')).toBeTruthy();
     expect(button('Confirm & run')).toBeUndefined();
     expect(button('Continue remaining nodes')).toBeUndefined();
@@ -334,6 +334,10 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(estimateTvQuoteCostUsd('10000')).toBe(1);
     expect(estimateTvQuoteCostUsd('2352')).toBeCloseTo(0.2352, 6);
     expect(estimateTvQuoteCostUsd('0')).toBe(0);
+    expect(formatTvQuoteUsd('0')).toBe('$0.00');
+    expect(formatTvQuoteUsd('181660')).toBe('$18.17');
+    expect(formatTvQuoteUsd('36332')).toBe('$3.63');
+    expect(formatTvQuoteUsd('40')).toBe('<$0.01');
   });
 
   it('keeps the original TV quote card when available balance covers the estimated credits', async () => {
@@ -572,7 +576,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
 
     expect(container.querySelector('summary')?.textContent).toContain('Quote confirmed');
     expect(container.querySelector('.om-sa-tv-items')?.textContent).toBe('主角三视图 · 侦探林夜');
-    expect(container.textContent).toContain('Estimate: 0 credits');
+    expect(container.textContent).toContain('Estimate: $0.00');
     expect(onContinue).not.toHaveBeenCalled();
 
     const continueBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -606,8 +610,8 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
         </I18nProvider>,
       );
     });
-    expect(container.querySelector('[data-primary]')?.textContent).toContain('364 credits');
-    expect(container.textContent).toContain('Retakes may cost up to 72 extra credits.');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('$0.04');
+    expect(container.textContent).toContain('Retakes may cost up to $0.01 extra.');
     expect(container.textContent).not.toContain('includes up to');
 
     await ensureLocaleNamespaces('zh-CN', ['super-agent']);
@@ -619,8 +623,9 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       );
       await Promise.resolve();
     });
-    expect(container.querySelector('[data-primary]')?.textContent).toContain('364 积分');
-    expect(container.textContent).toContain('重拍另计，最多 72 积分');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('$0.04');
+    expect(container.textContent).toContain('重拍另计，最多 $0.01');
+    expect(container.textContent).not.toContain('积分');
     expect(container.textContent).not.toContain('含最高');
 
     expect(container.textContent).toContain('后续生成需另行确认');
@@ -641,8 +646,9 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       );
       await Promise.resolve();
     });
-    expect(container.querySelector('[data-primary]')?.textContent).toContain('364 积分');
-    expect(container.textContent).toContain('重拍另计，最多 72 积分');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('$0.04');
+    expect(container.textContent).toContain('重拍另计，最多 $0.01');
+    expect(container.textContent).not.toContain('积分');
     expect(container.textContent).not.toContain('含最高');
 
     expect(container.textContent).not.toContain('后续生成需另行确认');
@@ -663,7 +669,8 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       );
       await Promise.resolve();
     });
-    expect(container.querySelector('[data-primary]')?.textContent).toContain('0 积分');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('$0.00');
+    expect(container.textContent).not.toContain('积分');
     expect(container.textContent).not.toContain('重拍');
   });
 
@@ -684,7 +691,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(container.querySelector('[data-tv-quote-state="paused"]')).toBeTruthy();
     expect(container.querySelector('[data-primary]')).toBeNull();
     await click('Review quote');
-    expect(container.querySelector('[data-primary]')?.textContent).toContain('2,352 credits');
+    expect(container.querySelector('[data-primary]')?.textContent).toContain('$0.24');
     expect(adjust).toHaveBeenCalledTimes(2);
     expect(send).not.toHaveBeenCalled();
     expect(fetchSpy.mock.calls.filter(([url, init]) => String(url).includes('/opentv/') && init?.method === 'POST')).toEqual([]);
