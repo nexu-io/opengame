@@ -9102,7 +9102,46 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
       diagnosticErrorSummary: 'Pass sound effect description in top-level prompt',
     });
 
-    // 3. Success & cancelled -> must NOT emit failure logs
+    // 3. Replaying the exact same failed (generationId, attemptNo) must NOT double-log,
+    //    while a failure dropped by Tracking v2 (e.g. missing accountId) STILL logs with tracking_dropped: true.
+    await cloudTrackingHooks.onGenerationFinished?.(actor, {
+      generationId: 'pilot:job:gen_unknown_1',
+      attemptNo: 1,
+      modality: 'image',
+      modelId: 'seedream-5.5',
+      modelProvider: 'amr_media',
+      billingRoute: 'platform',
+      caller: 'own_agent',
+      outcome: 'failure',
+      failureStage: 'upstream',
+      failureCode: 'unknown_error',
+      failureCategory: 'product',
+      durationMs: 412,
+      workType: 'none',
+      studio: 'super_agent',
+    });
+    await cloudTrackingHooks.onGenerationFinished?.(
+      { ...actor, accountId: '' },
+      {
+        generationId: 'pilot:job:gen_dropped_1',
+        attemptNo: 1,
+        modality: 'image',
+        modelId: 'seedream-5.5',
+        modelProvider: 'amr_media',
+        billingRoute: 'platform',
+        caller: 'own_agent',
+        outcome: 'failure',
+        failureStage: 'validation',
+        failureCode: 'invalid_input',
+        failureCategory: 'product',
+        durationMs: 18,
+        workType: 'none',
+        studio: 'super_agent',
+        diagnosticErrorSummary: '{"parameters":{"text":"SECRET_SFX_TEXT"}}',
+      },
+    );
+
+    // 4. Success & cancelled -> must NOT emit failure logs
     await cloudTrackingHooks.onGenerationFinished?.(actor, {
       generationId: 'pilot:job:gen_ok_1',
       attemptNo: 1,
@@ -9134,7 +9173,13 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
     await cloudTracking.shutdown({ timeoutMs: 2000 });
 
     const failureLogs = logRecords.filter(entry => entry.record.msg === 'media_generation_finished_failure');
-    assert.equal(failureLogs.length, 2, 'only outcome=failure events should emit media_generation_finished_failure logs');
+    assert.equal(failureLogs.length, 3, 'distinct outcome=failure events (including tracking-dropped) should log once each');
+
+    const droppedLog = failureLogs.find(entry => entry.record.generation_id === 'pilot:job:gen_dropped_1');
+    assert.ok(droppedLog);
+    assert.equal(droppedLog.level, 'error');
+    assert.equal(droppedLog.record.tracking_dropped, true);
+    assert.doesNotMatch(String(droppedLog.record.error_summary), /SECRET_SFX_TEXT/);
 
     const unknownLog = failureLogs.find(entry => entry.record.generation_id === 'pilot:job:gen_unknown_1');
     assert.ok(unknownLog);

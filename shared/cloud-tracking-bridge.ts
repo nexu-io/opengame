@@ -182,7 +182,8 @@ export interface CloudBridgeGenerationFinishedEvent {
 
 const DIAGNOSTIC_MAX_INPUT_CHARS = 16_384;
 const DIAGNOSTIC_SENSITIVE_JSON_FIELD_RE =
-  /("(?:prompt|input_prompt|system_prompt|negative_prompt|cookie|cookies|authorization|token|access_token|refresh_token|id_token|api_?key|secret|password)"\s*:\s*)"(?:\\.|[^"\\])*(?:"|$)/gi;
+  /("(?:prompt|input_prompt|system_prompt|negative_prompt|text|cookie|cookies|authorization|token|access_token|refresh_token|id_token|api_?key|secret|password)"\s*:\s*)"(?:\\.|[^"\\])*(?:"|$)/gi;
+const DIAGNOSTIC_PROMPT_KV_RE = /\b((?:input_|system_|negative_)?prompt)\s*=\s*[^\r\n&;,}"']+/gi;
 const DIAGNOSTIC_COOKIE_HEADER_RE = /\b((?:set-)?cookie)\s*:\s*[^\r\n}"']+/gi;
 const DIAGNOSTIC_AUTH_HEADER_RE = /\b(authorization)\s*[:=]\s*(?:[A-Za-z0-9._-]+\s+)?[^\r\n,"'}]+/gi;
 const DIAGNOSTIC_QUERY_SECRET_RE =
@@ -194,14 +195,16 @@ const DIAGNOSTIC_EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 
 /**
  * Single-source redactor and truncator for structured media failure log summaries.
- * Strips JSON prompt/credential fields (including truncated JSON values), multi-pair Cookie and
- * Authorization headers, signed-URL query tokens, API keys, JWTs, handoff tickets, and emails.
+ * Strips JSON prompt/audio-text/credential fields (including truncated JSON values), unquoted
+ * `prompt=...` pairs, multi-pair Cookie and Authorization headers, signed-URL query tokens,
+ * API keys, JWTs, handoff tickets, and emails.
  */
 export function sanitizeDiagnosticErrorSummary(raw: string | undefined, maxLen = 240): string | undefined {
   if (!raw || !raw.trim()) return undefined;
   const cleaned = raw
     .slice(0, DIAGNOSTIC_MAX_INPUT_CHARS)
     .replace(DIAGNOSTIC_SENSITIVE_JSON_FIELD_RE, '$1"[REDACTED]"')
+    .replace(DIAGNOSTIC_PROMPT_KV_RE, '$1=[REDACTED]')
     .replace(DIAGNOSTIC_COOKIE_HEADER_RE, '$1: [REDACTED]')
     .replace(DIAGNOSTIC_AUTH_HEADER_RE, '$1: [REDACTED]')
     .replace(DIAGNOSTIC_QUERY_SECRET_RE, '$1[REDACTED]')

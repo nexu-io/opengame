@@ -7,6 +7,24 @@ import {
   type CloudTrackingBridgeActor,
 } from '../../shared/cloud-tracking-bridge.ts';
 
+const MAX_LOGGED_FAILURE_KEYS_PER_TRACKER = 2048;
+const loggedFailureKeysByTracker = new WeakMap<CloudTrackingHandle, Set<string>>();
+
+function rememberLoggedFailureKey(cloudTracking: CloudTrackingHandle, key: string): boolean {
+  let seen = loggedFailureKeysByTracker.get(cloudTracking);
+  if (!seen) {
+    seen = new Set<string>();
+    loggedFailureKeysByTracker.set(cloudTracking, seen);
+  }
+  if (seen.has(key)) return false;
+  if (seen.size >= MAX_LOGGED_FAILURE_KEYS_PER_TRACKER) {
+    const oldest = seen.values().next().value;
+    if (oldest !== undefined) seen.delete(oldest);
+  }
+  seen.add(key);
+  return true;
+}
+
 function sanitizeMediaFailureLogSummary(raw: string | undefined): string | undefined {
   const preRedacted = sanitizeDiagnosticErrorSummary(raw, 240);
   return preRedacted ? sanitizeLogErrorMessage(preRedacted, 240) : undefined;
@@ -64,11 +82,17 @@ export function forwardCloudBridgeGenerationFinished(
     event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
   );
 
-  if (logger && event.outcome === 'failure' && (accepted || !cloudTracking.isEnabled())) {
+  if (
+    logger &&
+    event.outcome === 'failure' &&
+    rememberLoggedFailureKey(cloudTracking, `${event.generationId}:${event.attemptNo}`)
+  ) {
     const errorSummary = sanitizeMediaFailureLogSummary(event.diagnosticErrorSummary);
+    const trackingDropped = cloudTracking.isEnabled() && !accepted;
     const isHighSeverity =
       !actor.isSynthetic &&
-      (event.failureCode === 'unknown_error' ||
+      (trackingDropped ||
+        event.failureCode === 'unknown_error' ||
         event.failureCode === 'internal_error' ||
         event.failureCategory === 'infra' ||
         event.failureCategory === 'upstream');
@@ -95,6 +119,7 @@ export function forwardCloudBridgeGenerationFinished(
       trace_id: traceId,
       duration_ms: event.durationMs,
       ...(errorSummary ? { error_summary: errorSummary } : {}),
+      ...(trackingDropped ? { tracking_dropped: true } : {}),
       ...(actor.isSynthetic ? { is_synthetic: true } : {}),
     });
   }

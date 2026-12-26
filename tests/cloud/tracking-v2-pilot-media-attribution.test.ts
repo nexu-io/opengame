@@ -1030,20 +1030,23 @@ test('OPEND-9271: classifies plain-text guards, runtime_authority_unavailable, e
     /SUPER_SECRET_COOKIE|dXNlcjpzZWNyZXRwYXNz|deadbeef99|tok999|SyTestKey|alice@company\.com|test1234567890abcd|hbGciOiJIUzI1NiJ9|TRUNCATED_PRIVATE_PROMPT/,
   );
 
-  // Also verify truncated JSON prompt near the start of an error string is redacted even without closing quote
+  // Also verify truncated JSON prompt, audio parameters.text, and unquoted prompt=... are redacted
   const [truncatedJsonPromptErr] = extractPilotMediaGenerationEvents({
     chatId: 'chat-9271-redact-trunc',
     callId: 'call-9271-redact-trunc',
     tool: 'opendesign_capability_run',
-    args: { requestId: 'req-9271-redact-trunc', capabilityId: 'text-to-image' },
-    output: '{"error":"rejected","prompt":"LEAK_ME_IF_UNCLOSED_' + 'a'.repeat(3000),
+    args: { requestId: 'req-9271-redact-trunc', capabilityId: 'sound-effects' },
+    output: 'Bad input prompt=PRIVATE_UNQUOTED_PROMPT {"parameters":{"text":"PRIVATE_AUDIO_TEXT"},"prompt":"LEAK_ME_IF_UNCLOSED_' + 'a'.repeat(3000),
     ok: false,
     durationMs: 30,
     boundProjects: [],
     activeArtifacts: [],
   });
   assert.ok(truncatedJsonPromptErr?.diagnosticErrorSummary);
-  assert.doesNotMatch(truncatedJsonPromptErr.diagnosticErrorSummary, /LEAK_ME_IF_UNCLOSED/);
+  assert.doesNotMatch(
+    truncatedJsonPromptErr.diagnosticErrorSummary,
+    /PRIVATE_UNQUOTED_PROMPT|PRIVATE_AUDIO_TEXT|LEAK_ME_IF_UNCLOSED/,
+  );
 
   // 7. Precedence hardening (Maker != Checker P1 fixes):
   //    - <harness> non-abort errors, peer aborts, and structured errors with AbortError must NOT become cancelled
