@@ -164,6 +164,9 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
       stats.set(itemId, next);
       return next;
     },
+    withModerationTransaction(fn) {
+      return fn(store);
+    },
     async appendModerationLog() {
       // No-op in memory test store.
     },

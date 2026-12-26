@@ -386,3 +386,44 @@ test('an administrator can enqueue a specific existing pending version once', pg
   await legacy.service.withdrawSubmission(author, second.submission.id);
   assert.equal((await h.retry({ submissionId: second.submission.id, version: seoVersion(second.submission) })).status, 409);
 });
+
+test('card decisions require a mapped non-author and leave the card available to another reviewer', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.service.uploadAndDeploy({ ...author, userId: 'reviewer-a' }, bundle);
+  await h.next();
+  const message = h.messages.get(h.requests[0].uuid)!;
+  for (const decision of ['approved', 'rejected', 'taken_down'] as const) {
+    assert.match(await h.post(signed(payload(h.previews[0], message, decision))), /没有审核权限/);
+  }
+  assert.deepEqual(await h.logs(), []);
+  assert.equal((await h.pool.query('SELECT count(*) FROM html_review_receipts')).rows[0].count, '0');
+  assert.match(await h.post(signed(payload(h.previews[0], message, 'approved', reviewerB))), /审核已完成/);
+  assert.deepEqual(await h.logs(), [{ actor_id: reviewerB, decision: 'approved' }]);
+});
+
+test('unmapped and ambiguous reviewers cannot decide a card', pgOnly, async t => {
+  const duplicate = JSON.stringify([{ userId: 'one', openId: reviewerA }, { userId: 'two', openId: reviewerA }]);
+  for (const accounts of [undefined, duplicate]) {
+    const h = await pgReview(t, false, undefined, { review: { ...config, HTML_COMMUNITY_REVIEWER_ACCOUNTS: accounts } });
+    await h.service.uploadAndDeploy(author, bundle);
+    await h.next();
+    const message = h.messages.get(h.requests[0].uuid)!;
+    assert.match(await h.post(signed(payload(h.previews[0], message, 'approved'))), /没有审核权限/);
+    assert.deepEqual(await h.logs(), []);
+  }
+});
+
+test('CMS decisions roll back on audit failure and persist the authenticated account', pgOnly, async t => {
+  const h = await pgReview(t);
+  const { submission } = await h.service.uploadAndDeploy(author, bundle);
+  const request = () => h.app.request('/internal/cms/html-explore/items/' + submission.id + '/takedown', {
+    method: 'POST', headers: { 'x-test-user': 'reviewer', 'x-html-community-admin-token': h.adminToken },
+    body: JSON.stringify({ actorId: 'someone-else' }),
+  });
+  await h.pool.query('ALTER TABLE html_community_moderation_log ADD CONSTRAINT unavailable CHECK (false)');
+  assert.equal((await request()).status, 500);
+  assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, 'pending');
+  await h.pool.query('ALTER TABLE html_community_moderation_log DROP CONSTRAINT unavailable');
+  assert.equal((await request()).status, 200);
+  assert.deepEqual(await h.logs(), [{ actor_id: 'reviewer', decision: 'taken_down' }]);
+});

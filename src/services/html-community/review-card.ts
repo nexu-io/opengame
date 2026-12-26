@@ -9,7 +9,7 @@ import { seoVersion } from './seo-review.ts';
 
 export type ReviewConfig = Partial<Pick<AppConfig, 'FEISHU_APP_ID' | 'FEISHU_APP_SECRET' | 'FEISHU_HTML_REVIEW_CHAT_ID' |
   'FEISHU_HTML_REVIEW_OPEN_IDS' | 'FEISHU_HTML_REVIEW_ENCRYPT_KEY' | 'FEISHU_HTML_REVIEW_VERIFICATION_TOKEN' |
-  'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN' | 'HTML_COMMUNITY_REVIEW_PREVIEW_SECRET'>>;
+  'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN' | 'HTML_COMMUNITY_REVIEWER_ACCOUNTS' | 'HTML_COMMUNITY_REVIEW_PREVIEW_SECRET'>>;
 export type ReviewTarget = { submissionId: string; version: string };
 export type CreateReviewerPreviewUrl = (input: ReviewTarget) => Promise<string>;
 export type ReviewJob = typeof htmlReviewCards.$inferSelect;

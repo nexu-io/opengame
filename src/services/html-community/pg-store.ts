@@ -579,6 +579,12 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       });
     },
 
+    async withModerationTransaction(fn) {
+      if (inTransaction) return fn(store);
+      if (!exec.transaction) throw new Error('Moderation requires a transaction');
+      return exec.transaction(tx => fn(createTransactionalHtmlCommunityStore(tx)));
+    },
+
     async appendModerationLog(entry) {
       await exec.insert(htmlCommunityModerationLog).values(asInsert(htmlCommunityModerationLog, {
         itemId: entry.itemId,

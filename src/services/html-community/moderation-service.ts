@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { type HtmlCommunityItem, type HtmlCommunityModerationStatus } from '../../../shared/html-community.ts';
 import { reviewSettings, type ReviewConfig } from './review-card.ts';
+import { reviewerAccounts } from './reviewer-accounts.ts';
 import { createReviewerPreview } from './reviewer-preview.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import {
@@ -22,6 +23,12 @@ import type {
   HtmlPolicyPort,
 } from './ports.ts';
 
+function requireIndependentReviewer(item: HtmlCommunityItem, account: string | undefined) {
+  if (!account || account === item.authorId) {
+    throw new HtmlCommunityError(403, 'REVIEWER_NOT_ALLOWED', 'An independent reviewer is required.');
+  }
+}
+
 export abstract class HtmlModerationService {
   protected readonly enqueueReview?: typeof queuePendingReview;
   readonly reviewerPreview: ReturnType<typeof createReviewerPreview>;
@@ -30,6 +37,7 @@ export abstract class HtmlModerationService {
   protected readonly policy: HtmlPolicyPort;
   protected readonly catalog: HtmlCatalogPort;
   private readonly adminToken?: string;
+  private readonly cardReviewers: Map<string, string>;
   protected readonly seoLlmConfig?: HtmlSeoLlmConfig;
 
   constructor(options: {
@@ -43,6 +51,8 @@ export abstract class HtmlModerationService {
     seoLlmConfig?: HtmlSeoLlmConfig;
   }) {
     this.store = options.store;
+    const accounts = reviewerAccounts(options.reviewConfig?.HTML_COMMUNITY_REVIEWER_ACCOUNTS);
+    this.cardReviewers = new Map(accounts.flatMap(row => row.openId ? [[row.openId, row.userId] as const] : []));
     const review = options.reviewConfig && reviewSettings(options.reviewConfig, options.reviewLogger);
     this.reviewerPreview = createReviewerPreview(this.store, review?.preview);
     if (this.reviewerPreview) this.enqueueReview = queuePendingReview;
@@ -144,21 +154,27 @@ export abstract class HtmlModerationService {
   }
 
   async reviewSeoDraft(input: {
-    providedToken?: string; id: string; version: string; digest: string; decision: 'approved' | 'rejected';
+    actorId: string; providedToken?: string; id: string; version: string; digest: string; decision: 'approved' | 'rejected';
   }) {
     this.assertAdminToken(input.providedToken);
-    const item = await this.store.getSubmission(input.id);
-    const current = item && currentSeoDraft(item);
-    const stale = () => new HtmlCommunityError(409, 'STALE_REVIEW', 'Refresh the review queue');
-    if (!item || item.id !== input.id || !current || current.review.version !== input.version ||
-        current.review.digest !== input.digest) throw stale();
-    const withdrawal = input.decision === 'rejected' && current.review.status === 'approved';
-    if (current.review.status !== 'pending' && !withdrawal) throw stale();
-    const saved = await this.store.updateSeoDraft(item, {
-      ...current.fields, review: { ...current.review, status: input.decision },
+    return this.store.withModerationTransaction(async store => {
+      const item = await store.getSubmission(input.id);
+      if (item) requireIndependentReviewer(item, input.actorId);
+      const current = item && currentSeoDraft(item);
+      const stale = () => new HtmlCommunityError(409, 'STALE_REVIEW', 'Refresh the review queue');
+      if (!item || item.id !== input.id || !current || current.review.version !== input.version ||
+          current.review.digest !== input.digest) throw stale();
+      const withdrawal = input.decision === 'rejected' && current.review.status === 'approved';
+      if (current.review.status !== 'pending' && !withdrawal) throw stale();
+      const saved = await store.updateSeoDraft(item, {
+        ...current.fields, review: { ...current.review, status: input.decision },
+      });
+      if (!saved) throw stale();
+      await store.appendModerationLog({
+        itemId: item.id, decision: input.decision, actorId: input.actorId, reason: 'SEO draft ' + input.digest,
+      });
+      return { id: item.id, decision: input.decision };
     });
-    if (!saved) throw stale();
-    return { id: item.id, decision: input.decision };
   }
 
   async enrichSubmissionSeo(options: {
@@ -198,9 +214,12 @@ export abstract class HtmlModerationService {
     reason?: string | null; editorialRank?: number | null; providedToken?: string;
   }): Promise<{ submission: HtmlCommunityItem }> {
     this.assertAdminToken(input.providedToken);
-    const existing = await this.store.getSubmission(input.itemId);
-    if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
-    const updated = await this.writeModeration(this.store, existing, input);
+    const updated = await this.store.withModerationTransaction(async store => {
+      const existing = await store.getSubmission(input.itemId);
+      if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+      requireIndependentReviewer(existing, input.actorId);
+      return this.writeModeration(store, existing, input);
+    });
     this.afterModeration(updated);
     return { submission: displayHtmlItem(updated) };
   }
@@ -211,6 +230,7 @@ export abstract class HtmlModerationService {
     const item = await store.getSubmission(input.submissionId);
     if (!item || item.id !== input.submissionId || item.visibility !== 'public' ||
         item.moderationStatus !== 'pending' || seoVersion(item) !== input.version) return null;
+    requireIndependentReviewer(item, this.cardReviewers.get(input.actorId));
     try {
       return await this.writeModeration(store, item, input);
     } catch (error) {

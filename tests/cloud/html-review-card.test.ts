@@ -6,7 +6,7 @@ import { createCardSender, pendingCard, reviewSettings } from '../../src/service
 import { seoVersion } from '../../src/services/html-community/seo-review.ts';
 import { reviewerPreviewRoutes } from '../../src/routes/html-community/reviewer-preview.ts';
 import { createFeishuReviewRoutes } from '../../src/routes/html-community/feishu-review.ts';
-import { author, bundle, config, fakeFeishu, payload, settings, signed } from './html-review.fixture.ts';
+import { author, bundle, config, fakeFeishu, payload, reviewerA, reviewerB, settings, signed } from './html-review.fixture.ts';
 
 test('manual submissions bypass the outbox without Feishu credentials', async t => {
   const h = await createHarness();
@@ -152,11 +152,11 @@ test('a memory store and local sender bind review decisions to the current versi
   assert.deepEqual(await h.store.listPublicSubmissions(), []);
   const log: string[] = [];
   h.store.appendModerationLog = async input => { log.push(input.actorId); };
-  const results = await Promise.all(['reviewer-a', 'reviewer-b'].map(actorId =>
+  const results = await Promise.all([reviewerA, reviewerB].map(actorId =>
     h.service.moderateReviewCard(h.store, { ...target, actorId, decision: 'approved' })));
   assert.equal(results.filter(Boolean).length, 1);
   assert.equal(log.length, 1);
-  assert.equal(await h.service.moderateReviewCard(h.store, { ...target, actorId: 'reviewer-b', decision: 'taken_down' }), null);
+  assert.equal(await h.service.moderateReviewCard(h.store, { ...target, actorId: reviewerB, decision: 'taken_down' }), null);
   assert.equal((await open()).status, 403);
   assert.equal((await h.store.listPublicSubmissions())[0]?.id, submission.id);
   assert.deepEqual(await send(job, await h.store.getSubmission(submission.id)), { status: 'closed' });
@@ -182,6 +182,10 @@ test('valid reviewer lists enable review only with a complete isolated preview c
   const parsed = reviewSettings(config, { warn: message => warnings.push(message) });
   assert.deepEqual([...parsed!.reviewers], config.FEISHU_HTML_REVIEW_OPEN_IDS.split(', '));
   assert.deepEqual(warnings, []);
-  for (const key of Object.keys(config)) assert.equal(Boolean(reviewSettings({ ...config, [key]: undefined })), false, key);
+  for (const key of Object.keys(config)) {
+    // Account mappings gate decisions, not delivery or preview.
+    const delivery = key === 'HTML_COMMUNITY_REVIEWER_ACCOUNTS';
+    assert.equal(Boolean(reviewSettings({ ...config, [key]: undefined })), delivery, key);
+  }
   assert.equal(Boolean(reviewSettings({ ...config, PREVIEW_PUBLIC_ORIGIN: config.APP_PUBLIC_ORIGIN })), false);
 });

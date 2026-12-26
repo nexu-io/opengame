@@ -194,7 +194,8 @@ export function mountHtmlCommunityApiRoutes(
       input => applyReviewAction(deps.db, deps.service, input)));
   }
   app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({
-    service: deps.service, retryCard: deps.service.reviewerPreview ? target => retryReviewCard(deps.db, target) : undefined,
+    service: deps.service, authenticate: deps.authenticate, reviewerAccounts: deps.config.HTML_COMMUNITY_REVIEWER_ACCOUNTS,
+    retryCard: deps.service.reviewerPreview ? target => retryReviewCard(deps.db, target) : undefined,
   }));
 
   const serveHtmlSitemap = async () => {

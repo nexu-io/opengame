@@ -20,6 +20,9 @@ export const config = {
   APP_PUBLIC_ORIGIN: 'https://app.example.org', PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.org',
   HTML_COMMUNITY_REVIEW_PREVIEW_SECRET: randomUUID(),
   FEISHU_APP_ID: randomUUID(), FEISHU_APP_SECRET: randomUUID(), FEISHU_HTML_REVIEW_CHAT_ID: randomUUID(),
+  HTML_COMMUNITY_REVIEWER_ACCOUNTS: JSON.stringify([
+    { userId: 'reviewer-a', openId: reviewerA }, { userId: 'reviewer-b', openId: reviewerB },
+  ]),
   FEISHU_HTML_REVIEW_OPEN_IDS: reviewerA + ', ' + reviewerB, FEISHU_HTML_REVIEW_ENCRYPT_KEY: randomUUID(),
   FEISHU_HTML_REVIEW_VERIFICATION_TOKEN: randomUUID(),
 };
@@ -135,7 +138,7 @@ export async function pgReview(t: TestContext, autoApproveEnabled = false,
   const run = (send: typeof fake.send) => syncNextReview(db, send, logger);
   const next = () => run(fake.send);
   const callbacks = createFeishuReviewRoutes(reviewConfig, input => applyReviewAction(db, h.service, input));
-  const cms = createHtmlCommunityCmsRoutes({ service: h.service, retryCard: target => retryReviewCard(db, target) });
+  const cms = createHtmlCommunityCmsRoutes({ service: h.service, authenticate: h.authenticate, retryCard: target => retryReviewCard(db, target) });
   const retry = (target: ReviewTarget, token: string = h.adminToken) => cms.request('/items/' + target.submissionId + '/retry-review-card', {
     method: 'POST', headers: { 'x-html-community-admin-token': token }, body: JSON.stringify({ version: target.version }),
   });

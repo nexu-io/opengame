@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { makeAuth } from './html-community.fixture.ts';
 import { describe, it } from 'node:test';
 import { decodeHtmlTitle } from '../../shared/html-title.ts';
 import { createHtmlCommunityRoutes } from '../../src/routes/html-community/index.ts';
@@ -587,10 +588,20 @@ it('applies text checks and a minimum content threshold to fixed rules', async (
   }
 });
 
+function seoCms(service: HtmlCommunityService, userId = 'reviewer') {
+  return createHtmlCommunityCmsRoutes({
+    service, reviewerAccounts: JSON.stringify([{ userId: 'reviewer' }, { userId: 'u-1' }]),
+    authenticate: async (c, next) => {
+      c.set('auth', makeAuth({ appUserId: userId }));
+      await next();
+    },
+  });
+}
+
 async function pendingReview() {
   const f = await seoFixture(sampleItem(), async () => completion({ ...publicDraft, moderationHint: 'review' }));
   await f.run();
-  const cms = createHtmlCommunityCmsRoutes({ service: f.service });
+  const cms = seoCms(f.service);
   const headers = { 'x-html-community-admin-token': f.item.id, 'Content-Type': 'application/json' };
   const queue = async () => {
     const res = await cms.request('/seo/queue', { headers });
@@ -726,7 +737,7 @@ it('renders a read-only localized CMS queue and accepts authenticated decisions'
     adminToken: token,
   });
   await f.run();
-  const cms = createHtmlCommunityCmsRoutes({ service });
+  const cms = seoCms(service);
   const headers = { 'x-html-community-admin-token': token, Accept: 'text/html', 'Accept-Language': 'zh-CN' };
   const page = await cms.request('/seo/queue', { headers });
   assert.match(page.headers.get('content-type') ?? '', /text\/html/);
@@ -888,4 +899,25 @@ it('holds drafts when either content check requires review', async () => {
     assert.equal(draft?.review?.status, expected);
     assert.equal(Boolean((await f.service.findSeoItem(f.item.id))?.seoDisplay), expected === 'automatic');
   }
+});
+
+
+it('rejects author SEO reviews on both CMS routes and logs the independent decision', async t => {
+  const f = await pendingReview();
+  const [entry] = await f.queue();
+  const audit = t.mock.method(f.store, 'appendModerationLog');
+  const self = seoCms(f.service, f.item.authorId);
+  const data = { id: f.item.id, version: entry!.version, digest: entry!.digest, decision: 'approved' };
+  for (const path of ['/seo/queue', '/items/' + f.item.id + '/seo-review']) {
+    const result = await self.request(path, {
+      method: 'POST', headers: { 'x-html-community-admin-token': f.item.id },
+      body: path === '/seo/queue' ? new URLSearchParams(data) : JSON.stringify(data),
+    });
+    assert.equal(result.status, 403);
+  }
+  assert.equal(audit.mock.callCount(), 0);
+  assert.equal((await f.decide(entry!)).status, 200);
+  assert.deepEqual(audit.mock.calls[0]!.arguments[0], {
+    itemId: f.item.id, decision: 'approved', actorId: 'reviewer', reason: 'SEO draft ' + entry!.digest,
+  });
 });

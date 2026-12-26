@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { createLogger, type Logger } from '../../infra/logger.ts';
 import { reviewSettings, type ReviewConfig, type ReviewAction } from '../../services/html-community/review-card.ts';
+import { HtmlCommunityError } from '../../services/html-community/policy.ts';
 import type { applyReviewAction } from '../../services/html-community/review-queue.ts';
 
 const id = z.string().min(1).max(128);
@@ -149,12 +150,16 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply, log
   const warn = (reason: 'reviewer' | 'expired' | 'processed' | 'invalid' | 'replay' | 'processing_error') =>
     logger.warn('html_review_callback_rejected', { reason });
   // Observe the final result even when the response deadline wins the race.
-  const applyWithDiagnostics: Apply = async input => {
+  const applyWithDiagnostics = async (input: ReviewAction) => {
     try {
       const status = await apply(input);
       if (status === 'expired' || status === 'processed' || status === 'invalid' || status === 'replay') warn(status);
       return status;
     } catch (error) {
+      if (error instanceof HtmlCommunityError && error.code === 'REVIEWER_NOT_ALLOWED') {
+        warn('reviewer');
+        return 'denied' as const;
+      }
       warn('processing_error');
       throw error;
     }
@@ -224,6 +229,7 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply, log
       const status = await Promise.race([action, new Promise<'pending'>(resolve => {
         timer = setTimeout(() => resolve('pending'), 2200);
       })]);
+      if (status === 'denied') return c.json({ toast: { type: 'error', content: reviewCopy.denied } });
       if (status === 'refresh') return c.json({ toast: { type: 'info', content: reviewCopy.refreshing } });
       if (status === 'accepted') return c.json({ toast: { type: 'success', content: reviewCopy.accepted } });
       if (status === 'pending') return c.json({ toast: { type: 'info', content: reviewCopy.pending } });

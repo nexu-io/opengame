@@ -295,6 +295,7 @@ const rawConfigSchema = z.object({
   // OpenDesign Explore (HTML Community) cloud controls & quotas
   HTML_COMMUNITY_ENABLED: z.preprocess(htmlCommunityEnabled, z.boolean()),
   HTML_COMMUNITY_REVIEW_PREVIEW_SECRET: optionalNonEmptyString,
+  HTML_COMMUNITY_REVIEWER_ACCOUNTS: optionalNonEmptyString,
   OPENDESIGN_HTML_MODERATION_TOKEN: optionalNonEmptyString,
   OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN: optionalNonEmptyString,
   HTML_COMMUNITY_AUTO_APPROVE: booleanEnv.default(false),

@@ -55,6 +55,7 @@ export interface HtmlCommunityStorePort {
   getProfile(userId: string): Promise<HtmlUserProfile | null>;
   saveProfile(profile: HtmlUserProfile): Promise<HtmlUserProfile>;
   withUserLock<T>(userId: string, fn: (scopedStore: HtmlCommunityStorePort) => Promise<T>): Promise<T>;
+  withModerationTransaction<T>(fn: (store: HtmlCommunityStorePort) => Promise<T>): Promise<T>;
   appendModerationLog(entry: {
     itemId: string;
     decision: HtmlModerationDecision;

@@ -191,6 +191,12 @@ export function createHtmlCommunityRoutes(deps: {
 }) {
   const app = new Hono<AuthEnv>();
 
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+    c.header('CDN-Cache-Control', 'no-store');
+  });
+
   const optionalAuth: MiddlewareHandler<AuthEnv> = (c, next) => {
     if (c.req.header('authorization') !== undefined || readBrowserSessionToken(parseCookies(c.req.header('cookie')))) {
       return deps.authenticate(c, next);
@@ -285,7 +291,6 @@ export function createHtmlCommunityRoutes(deps: {
       status: 200,
       headers: {
         'Content-Type': media.contentType,
-        'Cache-Control': 'public, max-age=31536000, immutable',
         'X-Content-Type-Options': 'nosniff',
       },
     });
