@@ -242,6 +242,7 @@ export interface WorkflowAppPlanCharacter {
 }
 
 export interface WorkflowAppPlanLine {
+  readonly offscreen?: true;
   readonly speaker: string;
   readonly text: string;
   readonly startSec: number;
@@ -258,6 +259,7 @@ export interface WorkflowAppPlanBeat {
 }
 
 export interface WorkflowAppDramaPlan {
+  readonly templateId?: 'commerce-dialogue/yam-v1' | 'commerce-dialogue' | 'commerce-dialogue/locked';
   readonly title: string;
   readonly visualStyle: string;
   readonly continuityNote?: string;
@@ -363,7 +365,7 @@ export interface WorkflowAppArtifactRecord {
 export interface WorkflowAppAtomicTrace {
   readonly id: string;
   readonly stepId: string;
-  readonly operation: 'atomic_llm' | 'atomic_image' | 'atomic_video' | 'atomic_stitch';
+  readonly operation: 'template' | 'atomic_llm' | 'atomic_image' | 'atomic_video' | 'atomic_stitch';
   readonly model: string;
   readonly requestId: string;
   readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';

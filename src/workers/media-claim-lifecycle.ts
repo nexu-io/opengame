@@ -35,6 +35,7 @@ export interface UploadedReferenceRecord {
 
 export interface ParsedGenerationInput {
   requireSignupGrant?: boolean;
+  preserveVideoParameters?: true;
   modality: AssetModality;
   mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
   modelId: string;
@@ -152,6 +153,7 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
 
   return {
     ...(raw.requireSignupGrant === true ? { requireSignupGrant: true } : {}),
+    ...(modalityRaw === 'video' && raw.preserveVideoParameters === true ? { preserveVideoParameters: true } : {}),
     modality: modalityRaw,
     mode,
     modelId,

@@ -3,20 +3,23 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { WorkflowAppShotState } from '../../shared/workflow-apps.ts';
+import type { WorkflowAppDramaPlan, WorkflowAppShotState } from '../../shared/workflow-apps.ts';
 import { timedCaptionCues } from './workflow-app-captions.ts';
 import type { ProbedClipMeta } from './workflow-app-stitcher.ts';
 
 const run = promisify(execFile);
 const finishScript = fileURLToPath(new URL('./workflow-app-drama-finish.py', import.meta.url));
+const templateFinishScript = fileURLToPath(new URL('./commerce-dialogue/finish_adapter.py', import.meta.url));
 
 export interface DramaFinishingPlan {
+  readonly templateId?: WorkflowAppDramaPlan['templateId'];
   readonly aspectRatio?: string;
   readonly shots: readonly Pick<WorkflowAppShotState, 'index' | 'durationSec' | 'lines' | 'dialogue'>[];
   readonly keywords?: readonly string[];
 }
 
 type Scene = {
+  index: number;
   duration: number;
   lines: { start: number; text: string }[];
 };
@@ -27,6 +30,10 @@ export function prepareDramaFinish(plan: DramaFinishingPlan, indices: readonly n
       !indices.length || indices.length > 12) {
     throw new Error('Invalid clip list for ad finishing.');
   }
+  if (plan.templateId && plan.aspectRatio && plan.aspectRatio !== '9:16') {
+    throw new Error('The commerce-dialogue template requires a 9:16 delivery.');
+  }
+  const aspectRatio = plan.templateId ? '9:16' : plan.aspectRatio;
   const keywords = plan.keywords ?? [];
   const cues: { text: string; start: number; end: number }[] = [];
   let offset = 0;
@@ -44,44 +51,44 @@ export function prepareDramaFinish(plan: DramaFinishingPlan, indices: readonly n
       if (!Number.isFinite(line.start) || line.start < 0 || line.start >= end || end > duration) {
         throw new Error('Invalid dialogue timing for ad finishing.');
       }
+      if (plan.templateId) {
+        // The packaged template owns phrase segmentation and timing. Only
+        // retain full lines here for the CJK font availability check.
+        cues.push({ text: line.text, start: offset + line.start, end: offset + end });
+        continue;
+      }
       for (const cue of timedCaptionCues(line.text, offset + line.start, offset + end, keywords)) {
         cues.push({ text: cue.phrase, start: cue.start, end: cue.end });
       }
     }
     offset += duration;
-    return { duration, lines };
+    return { index, duration, lines };
   });
-  return { scenes, cues, keywords, music: true, duration: offset, aspectRatio: plan.aspectRatio };
+  return { scenes, cues, keywords, music: true, duration: offset, aspectRatio, templateId: plan.templateId };
 }
 
 type Dimensions = Pick<ProbedClipMeta, 'width' | 'height'>;
 
 export function resolveDramaCanvas(clips: readonly Dimensions[], aspectRatio?: string) {
   const first = clips[0] ?? { width: 720, height: 1280 };
-  if (aspectRatio !== '9:16') return { width: first.width, height: first.height, portrait: false };
-  // The provider can return a landscape clip even for a portrait request.
-  // Preserve the first portrait's native width, including when it arrives later.
-  const width = clips.find(clip => clip.height > clip.width)?.width ?? Math.min(first.width, first.height);
-  return { width, height: 2 * Math.round(width * 8 / 9), portrait: true };
+  if (!aspectRatio) return { width: first.width, height: first.height, targetRatio: undefined };
+  const ratio = /^([1-9]\d{0,2}):([1-9]\d{0,2})$/.exec(aspectRatio);
+  if (!ratio) throw new Error('Invalid drama ad aspect ratio.');
+  const targetRatio = Number(ratio[1]) / Number(ratio[2]);
+  // Keep the native long edge and correct only the encoder's small rounding differences.
+  const even = (pixels: number) => 2 * Math.max(1, Math.round(pixels / 2));
+  return targetRatio < 1
+    ? { width: even(first.height * targetRatio), height: first.height, targetRatio }
+    : { width: first.width, height: even(first.width / targetRatio), targetRatio };
 }
 
-export function dramaFrameFilter(index: number, source: Dimensions, canvas: ReturnType<typeof resolveDramaCanvas>) {
-  const { width, height, portrait } = canvas;
-  if (!portrait || source.width < source.height) {
-    return `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
-  }
-  // Only crop the defocused background. Keep the foreground's complete
-  // horizontal frame, including objects held at its extreme edges.
-  const w = 2 * Math.max(1, Math.round(width / 8));
-  const h = 2 * Math.max(1, Math.round(height / 8));
-  return [
-    `split=2[back${index}][front${index}]`,
-    `[back${index}]scale=-2:${h},crop=${w}:${h},gblur=sigma=${Math.max(2, Math.round(w / 16))},` +
-      `eq=brightness=-0.18:contrast=0.68:saturation=0.75,scale=${width}:${height},setsar=1[blur${index}]`,
-    `[front${index}]scale=${width}:-2,setsar=1[fit${index}]`,
-    `[blur${index}][fit${index}]overlay=x=0:y=(H-h)/2:shortest=1`,
-  ].join(';');
+export function dramaFrameFilter(canvas: ReturnType<typeof resolveDramaCanvas>) {
+  const { width, height, targetRatio } = canvas;
+  // Declared formats have already passed the template's per-clip geometry check.
+  if (targetRatio !== undefined) return `scale=${width}:${height},setsar=1`;
+  // Legacy calls without an explicit format retain the complete source frame.
+  return `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
 }
 
 export async function finishDramaVideo(input: {
@@ -95,6 +102,16 @@ export async function finishDramaVideo(input: {
   ffmpeg: string;
 }) {
   const { dir, env, clips, metadata, timeline, font, fontsDir, ffmpeg } = input;
+  if (timeline.templateId) {
+    // No paths, user-provided code or reviewed edits cross this boundary.
+    const { scenes, keywords, music } = timeline;
+    await writeFile(path.join(dir, 'finish.json'), JSON.stringify({ scenes, keywords, music, font }));
+    await run('python3', ['-I', '-B', templateFinishScript], {
+      cwd: dir, env: { ...env, OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1' },
+      timeout: 330_000, maxBuffer: 2 * 1024 * 1024,
+    });
+    return readFile(path.join(dir, 'subs.srt'), 'utf8');
+  }
   const canvas = resolveDramaCanvas(metadata, timeline.aspectRatio);
   const { width, height } = canvas;
   const { frameRate } = metadata[0];
@@ -108,9 +125,6 @@ export async function finishDramaVideo(input: {
   for (const [i, clip] of clips.entries()) {
     const scene = timeline.scenes[i];
     const frames = Math.round(scene.duration * fps);
-    if (metadata[i].durationSec < scene.duration - 0.65) {
-      throw new Error('Clip ' + (i + 1) + ' ends too early for the planned dialogue.');
-    }
     const pcm = path.join(dir, String(i + 1).padStart(2, '0') + '.f32');
     if (metadata[i].hasAudio) {
       await run(ffmpeg, [...common, ...localInput, clip, '-vn', '-map', '0:a:0', '-t', String(scene.duration),
@@ -120,7 +134,7 @@ export async function finishDramaVideo(input: {
     }
     args.push(...localInput, clip);
     filters.push(
-      `[${i}:v]setpts=PTS-STARTPTS,fps=${fps},${dramaFrameFilter(i, metadata[i], canvas)},format=yuv420p,` +
+      `[${i}:v]setpts=PTS-STARTPTS,fps=${fps},${dramaFrameFilter(canvas)},format=yuv420p,` +
       'tpad=stop_mode=clone:stop_duration=1,trim=end_frame=' + frames + '[v' + i + ']',
     );
     labels.push('[v' + i + ']');

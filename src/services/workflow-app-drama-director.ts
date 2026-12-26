@@ -1,3 +1,4 @@
+import { templateTimeline } from '../../shared/drama-ad-template.ts';
 import { supportsDramaReference } from '../../shared/drama-ad-video.ts';
 export { snapVideoDurationToModel } from '../../shared/drama-ad-video.ts';
 import { splitDramaDialogue, estimateDramaSpeechSeconds, isDramaTimingHeader, isDramaVoiceOnly, planDramaScript, type DramaTimelineMode } from '../../shared/drama-ad-timeline.ts';
@@ -20,6 +21,8 @@ export interface DramaSoftRoleHint {
 }
 
 interface ZhVideoMeta {
+  readonly offscreenPrefix: string;
+  readonly sheetProductReference: string;
   readonly retryParts: readonly [string, string];
   readonly productReference: string;
   readonly smartTiming: string;
@@ -278,6 +281,8 @@ export function compileDramaAdVideoPrompt(input: {
   readonly feedback?: string;
   readonly hasProductReference?: boolean;
 }): string {
+  // The template compiled the entire prompt including dialogue and blocking.
+  if (input.plan.templateId) return input.shot.visualPrompt;
   const skill = loadDramaAdDirectorSkill();
   const sampleText = [
     input.script ?? '',
@@ -347,7 +352,8 @@ export function compileDramaAdVideoPrompt(input: {
     const formattedLines = rawLines.map((line) => {
       const spoken = lang === 'zh' ? expandChineseSpokenNumbers(line.text.trim()) : line.text.trim();
       const who = line.speaker.trim();
-      const speakerPrefix = who ? `${who}${m.colon}` : '';
+      const name = line.offscreen && !isDramaVoiceOnly(who) ? (lang === 'zh' ? skill.meta.zh.offscreenPrefix + who : who + ' (V.O.)') : who;
+      const speakerPrefix = name ? `${name}${m.colon}` : '';
       return `${formatStartSec(line.startSec)}${m.secondUnit} ${speakerPrefix}${m.openQuote}${spoken}${m.closeQuote}`;
     });
     parts.push(`${m.dialogueLabel}${formattedLines.join(' ')}`);
@@ -441,9 +447,9 @@ export function resolveDramaAdVideoTarget(input: {
 
   let resolvedRatio: string | undefined;
   if (!omitVideoRatio) {
-    if (!matchedVideoModel) {
+    if (!matchedVideoModel || !ratioField) {
       resolvedRatio = input.aspectRatio;
-    } else if (ratioField) {
+    } else {
       const choices = (ratioField.choices ?? []).map((c) => String(c.value));
       if (choices.length === 0 || choices.includes(input.aspectRatio)) {
         resolvedRatio = input.aspectRatio;
@@ -461,12 +467,17 @@ export function verifyDramaSourceTimeline(
   maxShots: number,
   shots: readonly Pick<WorkflowAppShotState, 'index' | 'dialogue' | 'lines' | 'durationSec' | 'retryPart'>[],
   mode?: DramaTimelineMode,
+  templateId?: WorkflowAppDramaPlan['templateId'],
 ): void {
-  const sources = planDramaScript(script, maxShots, mode).shots;
+  const sources = templateId === 'commerce-dialogue/yam-v1'
+    ? templateTimeline(script)?.shots ?? []
+    : templateId === 'commerce-dialogue'
+      ? templateTimeline(script, 'variant')?.shots ?? []
+      : planDramaScript(script, maxShots, mode).shots;
   const expected: { durationSec: number; lines: readonly WorkflowAppPlanLine[] }[] = [];
   for (const [i, source] of sources.entries()) {
     const next = shots[expected.length]?.retryPart;
-    if (!next) {
+    if (!next || templateId) {
       expected.push(source);
       continue;
     }
@@ -489,6 +500,7 @@ export function verifyDramaSourceTimeline(
     if (shot.index !== i + 1 || shot.durationSec !== source.durationSec ||
         shot.dialogue !== dialogueFromBeatLines(source.lines) || lines.length !== source.lines.length ||
         lines.some((line, j) => line.speaker !== source.lines[j].speaker ||
+          (templateId && line.offscreen !== source.lines[j].offscreen) ||
           line.text !== source.lines[j].text || line.startSec !== source.lines[j].startSec)) {
       throw new Error(`Dialogue or timing mismatch at shot ${i + 1}. Please replan before generating.`);
     }

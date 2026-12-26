@@ -1,4 +1,5 @@
 import { dramaSpeakerName, isDramaVoiceOnly, planDramaScript } from '../../shared/drama-ad-timeline.ts';
+import { commercePlanner } from './workflow-app-drama-template.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
   WorkflowAppDramaAdConfig,
@@ -462,8 +463,10 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
   }
 
   return {
+    commerceDirector: true,
     async planDramaAd(input) {
-      const { instructions, text } = buildDramaPlannerPrompts(input);
+      const commerce = await commercePlanner(input);
+      const { instructions, text } = commerce ?? buildDramaPlannerPrompts(input);
       const identity = await resolveAmrIdentityForActor(amrPilotAuth, input.actor);
       let grant: AmrPilotGrant | null = null;
       try {
@@ -486,7 +489,10 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
         }
         if (!modelList) throw lastErr instanceof Error ? lastErr : new Error('Pilot model discovery unavailable');
 
-        const selectedModel = selectPilotTextModel(modelList.models ?? [], input.config.llmModel);
+        const models = modelList.models ?? [];
+        const preferred = commerce && models.some(m => m.id?.split('/').at(-1) === commerce.model)
+          ? commerce.model : input.config.llmModel;
+        const selectedModel = selectPilotTextModel(models, preferred);
         if (!selectedModel) {
           throw new Error('No entitled text LLM model is available in this workspace for script planning');
         }
@@ -607,6 +613,7 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
           throw new Error('LLM script planner returned invalid JSON storyboard output');
         }
 
+        if (commerce) return await commerce.complete(parsedJson, selectedModel.provider + '/' + selectedModel.id);
         return normalizeParsedDramaPlan(
           parsedJson,
           input,

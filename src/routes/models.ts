@@ -23,6 +23,8 @@ export interface MediaJobSubmissionContext {
   readonly entrySurface?: MediaGenerationEntrySurface;
   readonly hostContext?: HostContext;
   readonly isSynthetic?: boolean;
+  /** Internal workflows can require an exact video request, including reference roles. */
+  readonly preserveVideoParameters?: true;
 }
 
 export interface MediaJobPort {

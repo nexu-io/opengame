@@ -77,6 +77,8 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
     "deviceBlocking": "设备拍法优先于前述分镜。屏幕始终朝使用者，镜头只见设备背面或侧边。屏幕特写一律改拍操作手指侧面和人物反应，不生成界面、字样、商品列表或价格。设备始终留在原手中，除非拍出放下或交接过程。",
     "dialogueLabel": "对白时间表：",
     "secondUnit": "秒",
+    "offscreenPrefix": "画外",
+    "sheetProductReference": "商品以用户原图的包装、材质、颜色和现有标记为准。不要复制原图中的背景、人物或叠字。只在下方的道具区展示样品，不摆到演员手中。",
     "openQuote": "“",
     "closeQuote": "”",
     "colon": "：",

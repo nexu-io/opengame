@@ -130,8 +130,8 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   );
   const maxShots = activeApp.config.dramaAd?.shotCount;
   const drafts = useMemo(
-    () => draftInputs.map((draft) => analyzeDraft(draft, maxShots)),
-    [draftInputs, maxShots],
+    () => draftInputs.map((draft) => analyzeDraft(draft, maxShots, adaptationNote)),
+    [draftInputs, maxShots, adaptationNote],
   );
   const activeDraft = useMemo(
     () => drafts.find((item) => item.id === activeDraftId) ?? drafts[0] ?? null,

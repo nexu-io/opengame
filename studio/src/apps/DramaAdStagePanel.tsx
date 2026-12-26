@@ -169,13 +169,16 @@ export function DramaAdStagePanel({
   const canResume = failedVideoStep && firstPending && doneCount + pendingClips.length === allShots.length &&
     selectedRun.state.turnaround?.status === 'succeeded' && selectedRun.state.plan &&
     (selectedRun.mode === 'auto' || selectedRun.state.turnaround.confirmedAt);
-  const canRecover = canHandleFailures && allShots.some(s => (s.status === 'failed' || s.status === 'pending') && s.mediaJobId);
-  const missingReferenceSupport = selectedRun?.input.productReference && selectedVideoModel && !supportsDramaProductReference(selectedVideoModel);
-  const retrySplits = selectedRun && retryDramaSplits(selectedRun, selectedVideoModel);
+  const canRecover = canHandleFailures && allShots.some(s => (s.status === 'failed' || s.status === 'pending') && s.mediaJobId && s.stage !== 'invalid_output');
+  const templateId = selectedRun?.state.plan?.templateId;
+  const missingReferenceSupport = !templateId && selectedRun?.input.productReference &&
+    selectedVideoModel && !supportsDramaProductReference(selectedVideoModel);
+  const retrySplits = selectedRun && !templateId
+    ? retryDramaSplits(selectedRun, selectedVideoModel) : undefined;
   const retryCount = errCount + pendingClips.length + (retrySplits?.length ?? 0);
   const modelWarning = missingReferenceSupport
     ? t('Choose a video model that accepts both the cast and product photos.')
-    : canHandleFailures && selectedRun.state.plan?.sourceTimeline && !retrySplits
+    : canHandleFailures && (templateId || selectedRun.state.plan?.sourceTimeline) && !retrySplits
       ? dramaVideoWarning(selectedVideoModel, allShots.filter(s => s.status === 'failed' || pendingClips.includes(s)), t)
       : undefined;
   const retryWarning = modelWarning && `${modelWarning} · ${t('Script Intake')} → ${t('Video model engine')}`;
@@ -880,7 +883,7 @@ export function DramaAdStagePanel({
                           icon={<RemixIcon name="refresh-line" size={12} />}
                           disabled={recoveringClips || retryingClips || selectedRun.status === 'queued' || selectedRun.status === 'running' ||
                             Boolean(missingReferenceSupport) ||
-                            Boolean(selectedRun.state.plan?.sourceTimeline && dramaVideoWarning(selectedVideoModel, [shot], t))}
+                            Boolean((templateId || selectedRun.state.plan?.sourceTimeline) && dramaVideoWarning(selectedVideoModel, [shot], t))}
                           onClick={() => onRerollShot(selectedRun, shot.index)}
                         >
                           {isErr ? `${t('Retry')} · ${t('Billed again')}` : t('Reroll')}

@@ -1,5 +1,5 @@
 /** Deterministic dialogue timing shared by the Studio preview and AMR planner. */
-type Line = { speaker: string; text: string; startSec: number };
+type Line = { speaker: string; text: string; startSec: number; offscreen?: true };
 type Shot = { durationSec: number; lines: Line[]; sectionIndex?: number };
 export type DramaTimingMode = 'smart' | 'original';
 export type DramaTimelineMode = DramaTimingMode | 'smart-v1' | 'legacy';
@@ -58,7 +58,7 @@ function speakerSubject(prefix: string): string {
   return /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’_-]{0,23}$/u.test(name) ? name : '';
 }
 
-type Unit = { turn: number; speaker: string; text: string; seconds: number; adSeconds: number };
+type Unit = Omit<Line, 'startSec'> & { turn: number; seconds: number; adSeconds: number };
 type Section = { seconds: number; units: Unit[]; visual?: boolean };
 const SYLLABLE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const PRICE = /[$€£¥￥]?\p{N}+(?:[.,]\p{N}+)*(?:元|块|折|%)?/u;
@@ -153,7 +153,7 @@ function timedLines(units: Unit[], durationSec: number): Line[] {
   for (const [i, unit] of units.entries()) {
     if (unit.turn !== units[i - 1]?.turn) {
       const startSec = Number((0.1 + (durationSec - 0.2) * elapsed / total).toFixed(3));
-      lines.push({ speaker: unit.speaker, text: unit.text, startSec });
+      lines.push({ speaker: unit.speaker, text: unit.text, startSec, ...(unit.offscreen && { offscreen: true }) });
     } else {
       lines[lines.length - 1].text += unit.text;
     }
@@ -170,7 +170,7 @@ export function splitDramaDialogue(lines: readonly Line[], totalSec: number, fir
   const secondSec = totalSec - firstSec;
   const words = new Intl.Segmenter('zh', { granularity: 'word' });
   const units: Unit[] = [];
-  for (const [turn, { speaker, text }] of lines.entries()) {
+  for (const [turn, { speaker, text, offscreen }] of lines.entries()) {
     if (!text.trim()) continue;
     const previous = units.at(-1);
     if (previous && previous.speaker !== speaker) previous.seconds += 0.1;
@@ -186,7 +186,7 @@ export function splitDramaDialogue(lines: readonly Line[], totalSec: number, fir
         last.text += part.text;
         last.seconds += part.adSeconds;
       } else {
-        units.push({ ...part, seconds: part.adSeconds });
+        units.push({ ...part, seconds: part.adSeconds, ...(offscreen && { offscreen: true }) });
       }
       offset += part.text.length;
     }
@@ -327,6 +327,9 @@ export function planDramaScript(
       previous.adSeconds += 0.1;
     }
     for (const word of words) {
+      // The same actor can alternate between visible speech and voice-over.
+      // Tag the whole turn so a cut inside a sentence retains its delivery.
+      if (current && offscreen) word.offscreen = true;
       units.push(word);
       section?.units.push(word);
     }

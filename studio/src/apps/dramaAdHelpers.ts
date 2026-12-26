@@ -1,3 +1,4 @@
+import { commerceSchedule } from '../../../shared/drama-ad-template';
 import { planDramaScript } from '../../../shared/drama-ad-timeline';
 import { incompatibleDramaClip, supportsDramaProductReference } from '../../../shared/drama-ad-video';
 import {
@@ -110,17 +111,20 @@ export function dramaVideoWarning(model: Model | undefined, clips: readonly Time
 }
 
 export function productPhotoWarning(
-  selectedDrafts: readonly DraftScriptItem[],
+  selectedDrafts: readonly PlannedDraft[],
   imageModel: Model | undefined,
   videoModel: Model | undefined,
   t: Translate,
 ): string | undefined {
-  for (const { productPhoto } of selectedDrafts) {
+  for (const { productPhoto, templateId } of selectedDrafts) {
     if (!productPhoto) continue;
     if (productPhoto.status === 'uploading') return t('Uploading reference...');
     if (productPhoto.status !== 'ready') return t('Replace or remove the flagged product photo.');
     if (!supportsDramaProductReference(imageModel, productPhoto)) return t('Choose a turnaround model that supports product photos.');
-    if (!supportsDramaProductReference(videoModel, productPhoto)) return t('Choose a video model that accepts both the cast and product photos.');
+    // Template videos consume the finished cast sheet, which already contains the product.
+    if (!templateId && !supportsDramaProductReference(videoModel, productPhoto)) {
+      return t('Choose a video model that accepts both the cast and product photos.');
+    }
   }
   return undefined;
 }
@@ -140,15 +144,17 @@ export function clipSummary(clips: readonly TimedClip[], t: Translate): string {
   return clips.length ? t('Clips: {count} · {sec}s', { count: clips.length, sec: totalSeconds(clips) }) : '';
 }
 
-export function analyzeDraft(draft: DraftScriptItem, maxShots?: number) {
+export function analyzeDraft(draft: DraftScriptItem, maxShots?: number, adaptationNote?: string) {
   // Keep an explicit opt-out. Otherwise revalidate the script's timing after every edit.
-  const plan = planDramaScript(draft.script, maxShots, draft.timingMode === 'smart' ? 'smart' : undefined);
+  const mode = draft.timingMode === 'smart' ? 'smart' : undefined;
+  const schedule = commerceSchedule(draft.script, maxShots, mode, adaptationNote);
+  const plan = schedule?.timeline ?? planDramaScript(draft.script, maxShots, mode);
   const { timingMode, canUseOriginal } = plan;
   const sections = new Map<number, number>();
   for (const { sectionIndex, durationSec } of plan.shots) {
     if (sectionIndex !== undefined) sections.set(sectionIndex, (sections.get(sectionIndex) ?? 0) + durationSec);
   }
-  return { ...draft, timingMode, canUseOriginal, plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
+  return { ...draft, templateId: schedule?.templateId, timingMode, canUseOriginal, plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
 }
 
 export type PlannedDraft = ReturnType<typeof analyzeDraft>;

@@ -131,6 +131,7 @@ export interface GatewayUploadedInput {
 }
 export interface GatewaySubmitInput {
   readonly requireSignupGrant?: boolean;
+  readonly preserveVideoParameters?: true;
   readonly jobId: string;
   readonly modality: AssetModality;
   readonly mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
@@ -950,6 +951,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             prompt: spec.prompt,
             parameters: spec.parameters,
             ...(spec.requireSignupGrant ? { requireSignupGrant: true } : {}),
+            ...(spec.preserveVideoParameters ? { preserveVideoParameters: true } : {}),
             inputs: uploadedInputs,
           }).catch((error: unknown) => {
             submitRefused = error instanceof GatewayError && !error.outcomeUnknown;

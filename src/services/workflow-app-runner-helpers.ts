@@ -1,3 +1,4 @@
+import type { commerceSchedule } from '../../shared/drama-ad-template.ts';
 import { planDramaScript, type DramaScriptPlan } from '../../shared/drama-ad-timeline.ts';
 import { timedCaptionCues } from './workflow-app-captions.ts';
 import { dialogueFromBeatLines, extractSoftRoleRoster, loadDramaAdDirectorSkill } from './workflow-app-drama-director.ts';
@@ -56,6 +57,13 @@ export function buildDramaAdTurnaroundPrompt(input: {
   readonly hasProductReference?: boolean;
 }): string {
   const { plan } = input;
+  if (plan.templateId && plan.turnaroundPrompt) {
+    return [
+      plan.turnaroundPrompt,
+      input.hasProductReference && loadDramaAdDirectorSkill().meta.zh.sheetProductReference,
+      input.feedback?.trim(),
+    ].filter(Boolean).join('\n');
+  }
   const props = turnaroundProps(plan);
   // The film style may contain the portrait video ratio, which conflicts with the landscape sheet.
   const style = plan.visualStyle.replace(/(?:竖屏\s*)?9[:：]16(?:\s*vertical)?/gi, '').trim();
@@ -106,6 +114,7 @@ export function renderPromptTemplate(template: string, values: Record<string, st
 }
 
 export interface WorkflowAppLlmPlanInput {
+  readonly commerce?: ReturnType<typeof commerceSchedule>;
   readonly title: string;
   readonly script: string;
   readonly timingMode?: WorkflowAppDramaPlan['timingMode'];
@@ -118,6 +127,8 @@ export interface WorkflowAppLlmPlanInput {
 }
 
 export interface WorkflowAppLlmPort {
+  /** The AMR port implements the original director's shots/camera schema. */
+  readonly commerceDirector?: true;
   planDramaAd(input: WorkflowAppLlmPlanInput): Promise<WorkflowAppDramaPlan>;
 }
 
@@ -307,6 +318,7 @@ export function createDefaultWorkflowAppLlmPort(
 
   return {
     async planDramaAd(input) {
+      if (input.commerce) throw new Error('The commerce-dialogue director requires AMR Pilot.');
       if (!apiUrl || !apiKey) {
         return compileDramaAdPlanFallback(input);
       }

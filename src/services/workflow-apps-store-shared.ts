@@ -424,6 +424,9 @@ export function buildRerollShotState(
 
   let plan = existing.state.plan;
   let nextShots: readonly WorkflowAppShotState[] = updatedShots;
+  if (retrySplits && plan?.templateId) {
+    throw new CloudError('INVALID_ARGUMENT', 'Select a model supporting the original scene durations.', { status: 400 });
+  }
   if (retrySplits && plan) {
     nextShots = expandRetryShots(updatedShots, retrySplits);
     resetCount += retrySplits.length;
@@ -510,13 +513,13 @@ export function createWorkflowRunResetMethods(
       return resetRunForStep(owner, appSlug, runId, 'recover clips', 'shots', (existing) => {
         assertFailedVideoStep(existing);
         const { state } = existing;
-        if (!state.shots?.some(s => s.mediaJobId && s.status !== 'succeeded')) {
+        if (!state.shots?.some(s => s.mediaJobId && s.status !== 'succeeded' && s.stage !== 'invalid_output')) {
           throw new CloudError('VERSION_CONFLICT', 'No original video jobs to inspect', { status: 409 });
         }
         return { state: {
           ...state,
           shots: state.shots.map(shot => {
-            if (shot.status === 'succeeded' || shot.status === 'running') return shot;
+            if (shot.status === 'succeeded' || shot.status === 'running' || shot.stage === 'invalid_output') return shot;
             if (!shot.mediaJobId) return { ...shot, stage: 'recovery_only' };
             return { ...shot, status: 'pending', stage: 'checking_original', error: undefined };
           }),

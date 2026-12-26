@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
+import { supportsDramaFrame } from '../../../shared/drama-ad-video';
 import type { Model } from '../../../shared/gateway';
+import { usesInputImageRatio } from '../../../shared/generation-options';
 import { activeSignupGrant } from '../../../shared/signup-grant';
 import {
   DRAMA_AD_MODEL_PRESETS,
@@ -73,12 +75,18 @@ export function useDramaAdModels(
     const previews = guestMediaCatalog.models.filter((m) => m.modality === 'image' && !liveIds.has(m.id));
     return [...liveImageModels, ...previews];
   }, [liveImageModels, previewCatalogNeeded]);
-  const pickerVideoModels = useMemo(() => {
+  const catalogVideoModels = useMemo(() => {
     if (!previewCatalogNeeded) return liveVideoModels;
     const liveIds = new Set(liveVideoModels.map((m) => m.id));
     const previews = guestMediaCatalog.models.filter((m) => m.modality === 'video' && !liveIds.has(m.id));
     return [...liveVideoModels, ...previews];
   }, [liveVideoModels, previewCatalogNeeded]);
+  const pickerVideoModels = useMemo(() => {
+    const compatible = catalogVideoModels.filter(model => supportsDramaFrame(model));
+    // An empty picker falls back to static presets. Keep an incompatible-only
+    // catalogue visible so the existing model warning blocks paid generation.
+    return compatible.length ? compatible : catalogVideoModels;
+  }, [catalogVideoModels]);
 
   const selectedImageModel = useMemo(
     () => pickPreferredCatalogModel(pickerImageModels, catalogProviders, PREFERRED_IMAGE_MODEL_IDS, selectedImageModelId),
@@ -104,38 +112,46 @@ export function useDramaAdModels(
     });
   }, []);
 
+  const pickerPresets = useMemo(() => {
+    const presets = bootstrapPresets?.length ? bootstrapPresets : DRAMA_AD_MODEL_PRESETS;
+    if (pickerVideoModels.length) return presets;
+    return presets.filter(({ modelId }) => !usesInputImageRatio(
+      { provider: 'opendesign', modality: 'video', modelId }, [{ role: 'reference' }],
+    ));
+  }, [bootstrapPresets, pickerVideoModels]);
+
   const modelSelectOptions = useMemo<SelectOption[]>(
     () =>
-      (bootstrapPresets ?? DRAMA_AD_MODEL_PRESETS).map((preset) => ({
+      pickerPresets.map((preset) => ({
         value: preset.id,
         label: `${t(preset.label)} (${t('Est. per clip: {usd}', { usd: fmtUsd(preset.shotUsd) })})`,
         description: `${t(preset.discountBadge)} · ${t(preset.useCase)}`,
       })),
-    [bootstrapPresets, t],
+    [pickerPresets, t],
   );
 
   const pricingRows = useMemo(
     () =>
       buildPricingComparisonRows(
         pickerVideoModels,
-        bootstrapPresets,
+        pickerPresets,
         selectedVideoModel?.modelId,
         effectivePresetId,
       ),
-    [pickerVideoModels, bootstrapPresets, selectedVideoModel?.modelId, effectivePresetId],
+    [pickerVideoModels, pickerPresets, selectedVideoModel?.modelId, effectivePresetId],
   );
 
   const runVideoModelLabel = useCallback(
     (run: WorkflowAppRunRecord): string => {
       const explicitModelId = run.input.videoModel;
       if (explicitModelId) {
-        const matched = pickerVideoModels.find((m) => m.modelId === explicitModelId || m.id === explicitModelId);
+        const matched = catalogVideoModels.find((m) => m.modelId === explicitModelId || m.id === explicitModelId);
         if (matched) return matched.label;
         return explicitModelId;
       }
       return findDramaAdModelPreset(run.input.modelPresetId).label;
     },
-    [pickerVideoModels],
+    [catalogVideoModels],
   );
 
   return {

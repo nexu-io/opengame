@@ -766,7 +766,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     };
     const submitted = await submitWithAmrVideoAdaptation({
       modality: input.modality, payload, baseIdempotencyKey: ctx.idempotencyKey ?? input.jobId, postSubmit,
-      isAdaptableError: (err) => err instanceof GatewayError && err.status === 400 && err.code === 'invalid_request' && !err.outcomeUnknown ? (err.invalidParams ?? []) : null,
+      // Never turn a template's cast sheet into the first frame or drop its locked timing/canvas.
+      isAdaptableError: (err) => !input.preserveVideoParameters && err instanceof GatewayError &&
+        err.status === 400 && err.code === 'invalid_request' && !err.outcomeUnknown ? (err.invalidParams ?? []) : null,
       onRetryError: rethrowOrTimeout,
       onNonAdaptableError: async (err) => {
         if (err instanceof MissingSignupOptionsError) err.message = signupRestrictionMessage(signupGrantImageModel(await this.getSignupGrantOffer(ctx.signal), input.modelId)?.parameters);

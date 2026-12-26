@@ -1,4 +1,5 @@
-import { incompatibleDramaClip, supportsDramaProductReference } from '../../shared/drama-ad-video.ts';
+import { dramaVideoResolution, incompatibleDramaClip, supportsDramaProductReference } from '../../shared/drama-ad-video.ts';
+import { commerceSchedule } from '../../shared/drama-ad-template.ts';
 import {
   DRAMA_AD_MODEL_PRESETS,
   findDramaAdModelPreset,
@@ -41,7 +42,8 @@ import {
 } from './workflow-app-drama-director.ts';
 import { normalizeGatewayErrorMessage } from './model-gateway.ts';
 import { WorkflowAppLeaseLostError } from './workflow-app-llm.ts';
-import type { WorkflowAppStitchPort } from './workflow-app-stitcher.ts';
+import { authoredDramaPlan } from './workflow-app-drama-template.ts';
+import { DramaClipAspectError, DramaClipDurationError, type WorkflowAppStitchPort } from './workflow-app-stitcher.ts';
 import type { WorkflowAppsStore } from './workflow-apps-store.ts';
 
 // Stagger dispatch by a poll interval, without waiting for earlier renders to finish.
@@ -96,6 +98,7 @@ export async function preflightDramaProducts(
   app: WorkflowAppDefinition,
   inputs: readonly WorkflowAppRunInput[],
   videoOnly = false,
+  useSheetOnly?: boolean,
 ): Promise<readonly Model[]> {
   const items = inputs.filter((input): input is WorkflowAppRunInput & { productReference: ProductReference } =>
     Boolean(input.productReference));
@@ -135,7 +138,14 @@ export async function preflightDramaProducts(
     if (!videoOnly && !supportsDramaProductReference(image, photo)) {
       throw new CloudError('INVALID_ARGUMENT', 'Select an image model that accepts a product photo.', { status: 400 });
     }
-    if (!supportsDramaProductReference(video, photo) || incompatibleDramaClip(video, [], config.aspectRatio) === 0) {
+    const sheetOnly = useSheetOnly ?? Boolean(commerceSchedule(
+      item.script || item.title, config.shotCount, item.timingMode, item.adaptationNote,
+    ));
+    if (sheetOnly) {
+      if (!video || incompatibleDramaClip(video, [], config.aspectRatio) === 0) {
+        throw new CloudError('INVALID_ARGUMENT', 'Select a model that accepts a cast reference for portrait video.', { status: 400 });
+      }
+    } else if (!supportsDramaProductReference(video, photo) || incompatibleDramaClip(video, [], config.aspectRatio) === 0) {
       throw new CloudError('INVALID_ARGUMENT', 'Select a video model that accepts two reference images.', { status: 400 });
     }
   }
@@ -169,6 +179,20 @@ async function loadLiveModels(ctx: DramaAdRunnerContext, actor: AuthContext): Pr
   }
 }
 
+function checkTemplateModel(
+  models: readonly Model[], cfg: WorkflowAppDramaAdConfig, shots: readonly { durationSec: number }[],
+): void {
+  const video = models.find(m => m.modality === 'video' && m.modelId === cfg.videoModel);
+  if (!video || cfg.aspectRatio !== '9:16') {
+    throw new Error('The selected model is unavailable for the 9:16 template. Choose another model.');
+  }
+  const issue = incompatibleDramaClip(video, shots, cfg.aspectRatio);
+  if (issue !== undefined) {
+    const reason = issue === 0 ? 'use a cast reference for portrait video' : `render ${issue}s clips`;
+    throw new Error(`The selected video model cannot ${reason}. Choose another model before generating.`);
+  }
+}
+
 export async function advanceDramaAdRun(
   ctx: DramaAdRunnerContext,
   app: WorkflowAppDefinition,
@@ -182,18 +206,28 @@ export async function advanceDramaAdRun(
   const nowIso = new Date().toISOString();
   let state: WorkflowAppRunState = run.state;
 
-  // Stage 1A: Script breakdown & cinematography plan (atomic LLM)
+  // Stage 1A: Preserve authored direction or request the director plan through Pilot.
   if (!state.plan) {
     if (!(await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs))) {
       return;
     }
-    if (product) await preflightDramaProducts(ctx, actor, app, [run.input]);
+    const script = run.input.script || run.title;
+    const schedule = ctx.llm.commerceDirector
+      ? commerceSchedule(script, cfg.shotCount, run.input.timingMode, run.input.adaptationNote)
+      : undefined;
+    const models = product ? await preflightDramaProducts(ctx, actor, app, [run.input]) : undefined;
+    const authored = await authoredDramaPlan(script, run.input.adaptationNote);
+    if (schedule && !authored) {
+      const live = models ?? await loadLiveModels(ctx, actor);
+      checkTemplateModel(live, cfg, schedule.timeline.shots);
+    }
     const requestId = `${run.runId}_llm_plan`;
-    let plan;
+    let plan: WorkflowAppDramaPlan;
     try {
-      plan = await ctx.llm.planDramaAd({
+      plan = authored ?? await ctx.llm.planDramaAd({
         title: run.title,
-        script: run.input.script || run.title,
+        script,
+        commerce: schedule,
         timingMode: run.input.timingMode,
         hasProductReference,
         adaptationNote: run.input.adaptationNote,
@@ -209,12 +243,28 @@ export async function advanceDramaAdRun(
       throw error;
     }
 
+    if (schedule && plan.templateId !== schedule.templateId) {
+      throw new Error('The packaged director is unavailable. No images or videos were submitted.');
+    }
     if (run.input.timingMode === 'original' && (!plan.sourceTimeline || plan.timingMode !== 'original')) {
       throw new Error('The storyboard did not preserve the requested original timing.');
     }
     if (plan.sourceTimeline) {
-      verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats, savedTimelineMode(plan));
+      verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats, savedTimelineMode(plan), plan.templateId);
     }
+    const shots: WorkflowAppShotState[] = plan.beats.map((beat) => ({
+      index: beat.index,
+      slot: `shot_${pad2(beat.index)}`,
+      label: `Clip ${pad2(beat.index)}`,
+      version: 1,
+      durationSec: beat.durationSec,
+      camera: beat.camera,
+      dialogue: beat.dialogue,
+      ...(beat.lines?.length ? { lines: beat.lines } : {}),
+      visualPrompt: beat.visualPrompt,
+      status: 'pending',
+    }));
+
     const finishedIso = new Date().toISOString();
     const outputs: Record<string, WorkflowAppArtifactRecord> = {
       ...state.outputs,
@@ -236,19 +286,6 @@ export async function advanceDramaAdRun(
       },
     };
 
-    const shots: WorkflowAppShotState[] = plan.beats.map((beat) => ({
-      index: beat.index,
-      slot: `shot_${pad2(beat.index)}`,
-      label: `Clip ${pad2(beat.index)}`,
-      version: 1,
-      durationSec: beat.durationSec,
-      camera: beat.camera,
-      dialogue: beat.dialogue,
-      ...(beat.lines?.length ? { lines: beat.lines } : {}),
-      visualPrompt: beat.visualPrompt,
-      status: 'pending',
-    }));
-
     state = {
       ...state,
       plan,
@@ -263,8 +300,8 @@ export async function advanceDramaAdRun(
       traces: upsertTrace(state.traces, {
         id: `trace_${requestId}`,
         stepId: 'plan',
-        operation: 'atomic_llm',
-        model: plan.modelUsed ?? cfg.llmModel,
+        operation: plan.templateId === 'commerce-dialogue/yam-v1' ? 'template' : 'atomic_llm',
+        model: plan.modelUsed ?? plan.templateId ?? cfg.llmModel,
         requestId,
         status: 'succeeded',
         startedAt: nowIso,
@@ -294,7 +331,7 @@ export async function advanceDramaAdRun(
   }
   if (state.plan.sourceTimeline && (needsImage || needsVideo)) {
     verifyDramaSourceTimeline(
-      run.input.script || run.title, cfg.shotCount, state.shots ?? [], savedTimelineMode(state.plan),
+      run.input.script || run.title, cfg.shotCount, state.shots ?? [], savedTimelineMode(state.plan), state.plan.templateId,
     );
   }
 
@@ -308,21 +345,26 @@ export async function advanceDramaAdRun(
       if (!(await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs))) {
         return;
       }
-      const liveModels = product ? await preflightDramaProducts(ctx, actor, app, [run.input]) : await loadLiveModels(ctx, actor);
+      const liveModels = product
+        ? await preflightDramaProducts(ctx, actor, app, [run.input], false, Boolean(state.plan.templateId))
+        : await loadLiveModels(ctx, actor);
+      if (state.plan.templateId) checkTemplateModel(liveModels, cfg, state.shots ?? []);
       // Check the whole locked plan before spending on a sheet. Recheck at
       // video submission because the catalog can change during review.
-      if (state.plan.sourceTimeline) {
-        const { matchedVideoModel } = resolveDramaAdVideoTarget({
-          liveModels, preferredModelId: cfg.videoModel, fallbackModelIds: preset.fallbackModelIds,
-          aspectRatio: cfg.aspectRatio,
-        });
-        const issue = incompatibleDramaClip(matchedVideoModel, state.shots ?? [], cfg.aspectRatio);
-        if (issue !== undefined) {
-          const detail = issue === 0 ? 'use a turnaround reference for this aspect ratio' : `render ${issue}s clips`;
-          throw new Error(`The selected video model cannot ${detail}. Choose another model before generating.`);
-        }
+      const { matchedVideoModel } = resolveDramaAdVideoTarget({
+        liveModels, preferredModelId: cfg.videoModel, fallbackModelIds: preset.fallbackModelIds,
+        aspectRatio: cfg.aspectRatio,
+      });
+      const issue = incompatibleDramaClip(matchedVideoModel, state.plan.sourceTimeline ? state.shots ?? [] : [], cfg.aspectRatio);
+      if (issue !== undefined) {
+        const detail = issue === 0 ? 'use a turnaround reference for this aspect ratio' : `render ${issue}s clips`;
+        throw new Error(`The selected video model cannot ${detail}. Choose another model before generating.`);
       }
       const resolvedImage = resolveLiveImageModel(cfg.imageModel, liveModels, '3:2', hasProductReference);
+      if (state.plan.templateId && (resolvedImage.modelId !== cfg.imageModel ||
+          !liveModels.some(m => m.modality === 'image' && m.modelId === cfg.imageModel))) {
+        throw new Error('The selected turnaround model is unavailable. Choose another image model.');
+      }
       const prompt = buildDramaAdTurnaroundPrompt({
         plan: state.plan,
         config: cfg,
@@ -551,7 +593,9 @@ export async function advanceDramaAdRun(
   if (!allShotsDone) {
     let liveModels: readonly Model[] = [];
     if (needsVideo) {
-      liveModels = product ? await preflightDramaProducts(ctx, actor, app, [run.input], true) : await loadLiveModels(ctx, actor);
+      liveModels = product
+        ? await preflightDramaProducts(ctx, actor, app, [run.input], true, Boolean(state.plan.templateId))
+        : await loadLiveModels(ctx, actor);
     }
     const { matchedVideoModel, resolvedVideoModelId, turnaroundRef, resolvedRatio, enableAudioToggle } =
       resolveDramaAdVideoTarget({
@@ -562,18 +606,20 @@ export async function advanceDramaAdRun(
         turnaroundAssetId: state.turnaround.assetId,
         turnaroundVersionId: state.turnaround.versionId,
       });
+    if (needsVideo && state.plan.templateId) {
+      checkTemplateModel(liveModels, cfg, existingShots.filter(s => s.status === 'pending' && !s.mediaJobId));
+    }
     if (needsVideo && existingShots.some(s => s.retryPart) &&
         (!matchedVideoModel || matchedVideoModel.modelId !== cfg.videoModel)) {
       throw new Error('Selected video model is unavailable for split retries. No substitute was submitted.');
     }
-    if (needsVideo && state.plan.sourceTimeline && incompatibleDramaClip(matchedVideoModel, [], cfg.aspectRatio) === 0) {
+    if (needsVideo && incompatibleDramaClip(matchedVideoModel, [], cfg.aspectRatio) === 0) {
       throw new Error('The selected video model cannot use a turnaround reference for this aspect ratio.');
     }
-    if (needsVideo && product) {
+    if (needsVideo && (product || state.plan.templateId)) {
       if (turnaroundRef.length !== 1 || turnaroundRef[0].role !== 'reference') {
         throw new Error('Missing turnaround reference for the product shot.');
       }
-      turnaroundRef.push({ ...product, role: 'reference' });
     }
     const currentPlan = state.plan;
     const turnaroundFeedback = state.turnaround.feedback;
@@ -594,6 +640,9 @@ export async function advanceDramaAdRun(
       if (currentPlan.sourceTimeline && duration.effectiveSec !== targetSec) {
         throw new Error(`The selected model cannot render shot ${shot.index} at ${targetSec}s. Choose a model supporting the script timing.`);
       }
+      const references = product && !currentPlan.templateId
+        ? [...turnaroundRef, { ...product, role: 'reference' as const }]
+        : turnaroundRef;
       const prompt = compileDramaAdVideoPrompt({
         plan: currentPlan,
         shot,
@@ -601,7 +650,7 @@ export async function advanceDramaAdRun(
         feedback: turnaroundFeedback,
         hasProductReference,
       });
-      return { ...duration, prompt };
+      return { ...duration, paramDuration: duration.paramDuration ?? (currentPlan.templateId ? targetSec : undefined), prompt, references };
     });
     const updatedShots: WorkflowAppShotState[] = [];
     let traces = state.traces;
@@ -637,10 +686,12 @@ export async function advanceDramaAdRun(
         if (!stillOwned) {
           return;
         }
-        const { paramDuration, effectiveSec, prompt: compiledPrompt } = submissions[i]!;
+        const { paramDuration, effectiveSec, prompt: compiledPrompt, references } = submissions[i]!;
+        const resolution = dramaVideoResolution(matchedVideoModel, cfg.aspectRatio);
         effectiveDurationSec = effectiveSec;
         const videoParams: Record<string, unknown> = {
           ...(resolvedRatio ? { ratio: resolvedRatio } : {}),
+          ...(resolution ? { resolution } : {}),
           ...(paramDuration !== undefined ? { duration: paramDuration } : {}),
           ...(enableAudioToggle ? { generate_audio: true } : {}),
         };
@@ -653,8 +704,8 @@ export async function advanceDramaAdRun(
             requestId,
             name: `${run.title} - ${shot.label} v${shotVersion}`,
             parameters: videoParams,
-            ...(turnaroundRef.length > 0 ? { references: turnaroundRef } : {}),
-          }),
+            ...(references.length > 0 ? { references } : {}),
+          }, currentPlan.templateId ? { preserveVideoParameters: true } : undefined),
         );
         if (result.state === 'queued' || result.state === 'running') {
           newActiveClips += 1;
@@ -897,8 +948,36 @@ export async function advanceDramaAdRun(
       runId: run.runId,
       clips,
       srt: state.plan.srt,
-      finish: { shots: existingShots, keywords: state.plan.lockedKeywords, aspectRatio: cfg.aspectRatio },
+      finish: { shots: existingShots, keywords: state.plan.lockedKeywords, templateId: state.plan.templateId, aspectRatio: cfg.aspectRatio },
     });
+  } catch (error) {
+    if (!(error instanceof DramaClipAspectError || error instanceof DramaClipDurationError)) throw error;
+    // A technically successful provider job may deliver unusable footage.
+    // Preserve the raw take and its billing receipt, and only reopen the bad slots.
+    const wrongAspect = error instanceof DramaClipAspectError ? error.clipIndices : [];
+    const wrongLength = error instanceof DramaClipAspectError ? error.durationClipIndices : error.clipIndices;
+    const shots = existingShots.map(shot => {
+      const issues = [
+        ...(wrongAspect.includes(shot.index) ? [`Expected ${cfg.aspectRatio} video.`] : []),
+        ...(wrongLength.includes(shot.index) ? [`Expected a ${shot.durationSec}s clip.`] : []),
+      ];
+      if (!issues.length) return shot;
+      return { ...shot, status: 'failed' as const, stage: 'invalid_output', error: issues.join(' ') };
+    });
+    const failed = shots.filter(s => s.stage === 'invalid_output');
+    const errorMessage = failed.map(s => s.label + ': ' + s.error).join(' ');
+    await ctx.store.updateRunProgress(run.workspaceId, run.runId, {
+      status: 'failed', currentStep: 'shots', errorMessage,
+      state: {
+        ...state, shots,
+        steps: upsertStep(state.steps, 'shots', {
+          status: 'failed', error: errorMessage, finishedAt: new Date().toISOString(),
+          summary: `${shots.length - failed.length}/${shots.length} clips ready`,
+        }),
+      },
+      expectedLeaseOwner: ctx.workerId, releaseLease: true,
+    });
+    return;
   } finally {
     clearInterval(renewTimer);
   }

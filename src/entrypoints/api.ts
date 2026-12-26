@@ -1372,10 +1372,12 @@ function createCloudMediaJobsPort(deps: {
     if (grantOnly && (modality !== 'image' || rawRefs.length > 0 || editTarget || (Array.isArray(parameters.images) && parameters.images.length))) {
       throw new CloudError('INVALID_ARGUMENT', 'Signup credit requires text-to-image generation.', { status: 400, applied: false });
     }
+    const preserveVideoParameters = modality === 'video' && context?.preserveVideoParameters === true;
     const requestHash = createHash('sha256')
       .update(
         JSON.stringify({
           ...(grantOnly ? { requireSignupGrant: true } : {}),
+          ...(preserveVideoParameters ? { preserveVideoParameters: true } : {}),
           modality,
           mode: requestedMode,
           modelId,
@@ -1550,6 +1552,7 @@ function createCloudMediaJobsPort(deps: {
       : Promise.resolve();
     const inputPayload: Record<string, unknown> = {
       ...(grantOnly ? { requireSignupGrant: true } : {}),
+      ...(preserveVideoParameters ? { preserveVideoParameters: true } : {}),
       modality,
       mode,
       modelId,

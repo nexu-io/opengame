@@ -65,6 +65,7 @@ export interface ProbedClipMeta {
   readonly width: number;
   readonly height: number;
   readonly durationSec: number;
+  readonly videoDurationSec?: number;
   readonly hasAudio: boolean;
   readonly frameRate?: number;
   readonly videoCodec?: string;
@@ -72,6 +73,60 @@ export interface ProbedClipMeta {
   readonly audioCodec?: string;
   readonly audioSampleRate?: string;
   readonly audioChannels?: number;
+}
+
+export class DramaClipAspectError extends Error {
+  readonly clipIndices: readonly number[];
+  readonly expectedAspectRatio: string;
+  readonly durationClipIndices: readonly number[];
+
+  constructor(clipIndices: readonly number[], expectedAspectRatio: string, durationClipIndices: readonly number[] = []) {
+    super(`Expected ${expectedAspectRatio} video for clips ${clipIndices.join(', ')}.`);
+    this.name = 'DramaClipAspectError';
+    this.clipIndices = clipIndices;
+    this.expectedAspectRatio = expectedAspectRatio;
+    this.durationClipIndices = durationClipIndices;
+  }
+}
+
+export class DramaClipDurationError extends Error {
+  readonly clipIndices: readonly number[];
+
+  constructor(clipIndices: readonly number[]) {
+    super(`Unexpected video duration for clips ${clipIndices.join(', ')}.`);
+    this.name = 'DramaClipDurationError';
+    this.clipIndices = clipIndices;
+  }
+}
+
+export function validateDramaClips(probed: readonly ProbedClipMeta[], timeline: ReturnType<typeof prepareDramaFinish>) {
+  if (probed.length !== timeline.scenes.length) throw new Error('Missing video metadata for drama ad finishing.');
+  const canvas = resolveDramaCanvas(probed, timeline.aspectRatio);
+  const { targetRatio } = canvas;
+  const wrongAspect: number[] = [];
+  const wrongDuration: number[] = [];
+  // Apply the original template's gateway tolerances before any copy, encode or upload.
+  // Report the full batch so a retry can retain every other clip.
+  for (const [i, meta] of probed.entries()) {
+    const scene = timeline.scenes[i];
+    const ratio = meta.width / meta.height;
+    if (targetRatio !== undefined && !(ratio >= targetRatio - 0.02 && ratio <= targetRatio + 0.02)) {
+      wrongAspect.push(scene.index);
+    }
+    // An audio tail must not conceal a short video stream.
+    const videoSec = meta.videoDurationSec ?? meta.durationSec;
+    if (!(videoSec >= scene.duration - 0.65 && meta.durationSec >= scene.duration - 0.65 &&
+        (!timeline.aspectRatio || meta.durationSec <= scene.duration + 0.65))) {
+      wrongDuration.push(scene.index);
+    }
+  }
+  if (timeline.aspectRatio && wrongAspect.length) {
+    throw new DramaClipAspectError(wrongAspect, timeline.aspectRatio, wrongDuration);
+  }
+  if (wrongDuration.length) throw new DramaClipDurationError(wrongDuration);
+  // finish.assemble uses the first accepted source's native dimensions.
+  if (timeline.templateId) return { width: probed[0].width, height: probed[0].height, targetRatio };
+  return canvas;
 }
 
 export function buildFfprobeClipArgs(filePath: string): string[] {
@@ -105,9 +160,9 @@ export function buildFfmpegNormalizeConcatArgs(
   clipPaths: readonly string[],
   probed: readonly ProbedClipMeta[],
   cleanPath: string,
-  aspectRatio?: string,
+  format?: string | ReturnType<typeof resolveDramaCanvas>,
 ): string[] {
-  const canvas = resolveDramaCanvas(probed, aspectRatio);
+  const canvas = typeof format === 'object' ? format : resolveDramaCanvas(probed, format);
   const anyAudio = probed.some((m) => m.hasAudio);
   const ffmpegArgs: string[] = ['-y'];
   for (const clipPath of clipPaths) {
@@ -119,7 +174,7 @@ export function buildFfmpegNormalizeConcatArgs(
   for (let i = 0; i < clipPaths.length; i += 1) {
     const meta = probed[i];
     filterParts.push(
-      `[${i}:v]${dramaFrameFilter(i, meta, canvas)},fps=24,format=yuv420p[v${i}]`,
+      `[${i}:v]${dramaFrameFilter(canvas)},fps=24,format=yuv420p[v${i}]`,
     );
     if (anyAudio) {
       if (meta.hasAudio) {
@@ -255,18 +310,19 @@ async function probeVideoClip(filePath: string, env: Record<string, string>): Pr
     const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
     const video = streams.find((s) => s.codec_type === 'video');
     if (!video) return null;
-    const rawW = Number(video.width ?? 720);
-    const rawH = Number(video.height ?? 1280);
-    const width = Math.max(2, Math.floor((Number.isFinite(rawW) && rawW > 0 ? rawW : 720) / 2) * 2);
-    const height = Math.max(2, Math.floor((Number.isFinite(rawH) && rawH > 0 ? rawH : 1280) / 2) * 2);
-    const rawDur = Number(parsed.format?.duration ?? video.duration ?? 5);
-    const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 5;
+    const width = Math.floor(Number(video.width) / 2) * 2;
+    const height = Math.floor(Number(video.height) / 2) * 2;
+    const videoDurationSec = Number(video.duration);
+    const containerSec = Number(parsed.format?.duration);
+    const durationSec = Number.isFinite(containerSec) && containerSec > 0 ? containerSec : videoDurationSec;
+    if (!(width > 0 && height > 0 && Number.isFinite(durationSec) && durationSec > 0)) return null;
     const [num, den] = String(video.avg_frame_rate ?? '').split('/').map(Number);
     const audio = streams.find((s) => s.codec_type === 'audio');
     return {
       width,
       height,
       durationSec,
+      ...(Number.isFinite(videoDurationSec) ? { videoDurationSec } : {}),
       hasAudio: Boolean(audio),
       ...(den && Number.isFinite(num / den) ? { frameRate: num / den } : {}),
       videoCodec: video.codec_name,
@@ -412,7 +468,9 @@ export function createFfmpegWorkflowAppStitcher(
 
         const clipPaths: string[] = [];
         for (const clip of sortedClips) {
-          const clipPath = path.join(tempDir, `shot_${pad2(clip.index)}.mp4`);
+          // The original assembly contract uses consecutive 01.mp4, 02.mp4, ...
+          const slot = timeline?.templateId ? pad2(clipPaths.length + 1) : `shot_${pad2(clip.index)}`;
+          const clipPath = path.join(tempDir, `${slot}.mp4`);
           await writeFile(clipPath, clip.buffer);
           clipPaths.push(clipPath);
         }
@@ -430,8 +488,8 @@ export function createFfmpegWorkflowAppStitcher(
           probed.push(meta);
         }
 
+        const canvas = timeline ? validateDramaClips(probed, timeline) : resolveDramaCanvas(probed);
         const assemblyPath = timeline ? path.join(tempDir, 'rough.mp4') : cleanPath;
-        const canvas = resolveDramaCanvas(probed, timeline?.aspectRatio);
         const matchesCanvas = probed[0].width === canvas.width && probed[0].height === canvas.height;
         if (clipPaths.length === 1 && matchesCanvas) {
           await execFileAsync(ffmpegBin, buildFfmpegSingleClipArgs(clipPaths[0], assemblyPath), {
@@ -472,7 +530,7 @@ export function createFfmpegWorkflowAppStitcher(
           }
 
           if (!streamCopied) {
-            await execFileAsync(ffmpegBin, buildFfmpegNormalizeConcatArgs(clipPaths, probed, assemblyPath, timeline?.aspectRatio), {
+            await execFileAsync(ffmpegBin, buildFfmpegNormalizeConcatArgs(clipPaths, probed, assemblyPath, canvas), {
               timeout: 180_000,
               maxBuffer: 16 * 1024 * 1024,
               env: subprocessEnv,
@@ -489,6 +547,10 @@ export function createFfmpegWorkflowAppStitcher(
             dir: tempDir, env: subprocessEnv, clips: clipPaths, metadata: probed, timeline,
             font, fontsDir: resolveContainerFontsDir(), ffmpeg: ffmpegBin,
           });
+          const roughMeta = await probeVideoClip(assemblyPath, subprocessEnv);
+          if (roughMeta?.width !== canvas.width || roughMeta.height !== canvas.height) {
+            throw new Error('Drama rough cut failed: check output dimensions.');
+          }
           for (const output of [cleanPath, finalPath]) {
             const result = await probeVideoClip(output, subprocessEnv);
             if (!result?.hasAudio || result.width !== canvas.width || result.height !== canvas.height ||

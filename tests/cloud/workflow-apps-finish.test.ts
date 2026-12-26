@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import { prepareDramaFinish, resolveDramaCanvas } from '../../src/services/workflow-app-drama-finish.ts';
-import { createFfmpegWorkflowAppStitcher } from '../../src/services/workflow-app-stitcher.ts';
+import {
+  createFfmpegWorkflowAppStitcher,
+  DramaClipAspectError,
+  DramaClipDurationError,
+  validateDramaClips,
+} from '../../src/services/workflow-app-stitcher.ts';
 
 function hasMediaRuntime() {
   const filters = spawnSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' });
@@ -74,28 +79,84 @@ describe('drama ad post-production', () => {
     assert.ok(frame(final).some(px => px > 128));
   });
 
-  it('sizes a portrait delivery from the first portrait clip regardless of the opening orientation', () => {
-    const wide = { width: 1280, height: 720 };
-    const portrait = { width: 1080, height: 1920 };
-    const expected = { ...portrait, portrait: true };
-    assert.deepEqual(resolveDramaCanvas([wide, portrait], '9:16'), expected);
-    assert.deepEqual(resolveDramaCanvas([portrait, wide], '9:16'), expected);
-    assert.deepEqual(resolveDramaCanvas([wide, wide], '9:16'), { width: 720, height: 1280, portrait: true });
-    assert.deepEqual(resolveDramaCanvas([wide, portrait]), { ...wide, portrait: false });
-  });
-
-  it('keeps both edges of wide shots and fills portrait deliveries with the same dimmed frame', async t => {
+  it('runs packaged assembly for authored and new template plans, keeping its cue boundaries and text rules', async t => {
     if (!hasMediaRuntime()) {
       t.skip('requires the worker-media runtime with FFmpeg, libass, ffprobe and NumPy');
       return;
     }
-    const clip = (source: string) => execFileSync('ffmpeg', [
-      '-loglevel', 'error', '-f', 'lavfi', '-i', source, '-t', '1', '-c:v', 'libx264', '-threads', '1',
-      '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+    const buffer = execFileSync('ffmpeg', [
+      '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=s=180x320:r=25', '-t', '2',
+      '-c:v', 'libx264', '-threads', '1', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
     ], { timeout: 15000 });
-    // Wide gray frame with white edge markers. Cropping the subject loses both markers.
-    const wide = clip('color=c=gray:s=320x180:r=24,drawbox=0:0:40:180:white:fill,drawbox=280:0:40:180:white:fill');
-    const portrait = clip('color=c=blue:s=270x480:r=24');
+    const shots = [{
+      index: 4, durationSec: 2, dialogue: '', lines: [
+        { speaker: 'A', text: 'Try this.', startSec: 0.08 },
+        { speaker: 'B', text: 'Sure!', startSec: 1.02 },
+      ],
+    }];
+    for (const templateId of ['commerce-dialogue', 'commerce-dialogue/yam-v1'] as const) {
+      const finish = { templateId, shots };
+      assert.equal(prepareDramaFinish(finish, [4]).aspectRatio, '9:16');
+      assert.throws(() => prepareDramaFinish({ ...finish, aspectRatio: '16:9' }, [4]), /9:16/);
+      const result = await createFfmpegWorkflowAppStitcher().stitchDramaAd({
+        workspaceId: 'w', runId: 'packaged', srt: 'discard', clips: [{ index: 4, buffer }], finish,
+      });
+      assert.equal(result.durationSec, 2);
+      assert.ok(result.cleanBytes && result.finalBytes && result.roughCut?.bytes);
+      assert.equal(result.alignedSrt, [
+        '1', '00:00:00,080 --> 00:00:01,020', 'Try this', '',
+        '2', '00:00:01,020 --> 00:00:02,000', 'Sure!', '',
+      ].join('\n'));
+    }
+  });
+
+  it('reports every out-of-format clip with its persisted index, including incorrect durations', () => {
+    const indices = [1, 3, 4, 6, 7];
+    const shots = indices.map(index => ({ index, durationSec: 5, dialogue: '' }));
+    const timeline = prepareDramaFinish({ shots, aspectRatio: '9:16' }, indices);
+    const portrait = { width: 1080, height: 1920, durationSec: 5, hasAudio: true };
+    const wide = { ...portrait, width: 1280, height: 720 };
+    const clips = [portrait, wide, { ...portrait, durationSec: 4.34 },
+      { ...portrait, width: 1120, durationSec: 5.66 }, portrait];
+    assert.throws(() => validateDramaClips(clips, timeline), (error) => {
+      assert.ok(error instanceof DramaClipAspectError);
+      assert.equal(error.expectedAspectRatio, '9:16');
+      assert.deepEqual(error.clipIndices, [3, 6]);
+      assert.deepEqual(error.durationClipIndices, [4, 6]);
+      return true;
+    });
+    assert.throws(() => validateDramaClips(clips.map(c => ({ ...portrait, durationSec: c.durationSec })), timeline),
+      { name: DramaClipDurationError.name, clipIndices: [4, 6] });
+    assert.throws(() => validateDramaClips(indices.map(() => ({ ...portrait, videoDurationSec: 3.5 })), timeline),
+      DramaClipDurationError);
+    validateDramaClips(indices.map(() => ({ ...portrait, width: 1088, durationSec: 5.65 })), timeline);
+  });
+
+  it('checks the requested format, retaining the legacy canvas when none is declared', () => {
+    const wide = { width: 1280, height: 720, durationSec: 2, hasAudio: false };
+    const square = { ...wide, width: 720 };
+    for (const [aspectRatio, clip] of [['16:9', wide], ['1:1', square]] as const) {
+      const timeline = prepareDramaFinish({ shots: [silent], aspectRatio }, [1]);
+      validateDramaClips([clip], timeline);
+      assert.throws(() => validateDramaClips([{ ...clip, height: 1280 }], timeline), DramaClipAspectError);
+    }
+    validateDramaClips([wide], prepareDramaFinish({ shots: [silent] }, [1]));
+    assert.deepEqual(resolveDramaCanvas([wide, square]), { width: 1280, height: 720, targetRatio: undefined });
+    assert.throws(() => resolveDramaCanvas([wide], '0:0'), /Invalid drama ad aspect ratio/);
+  });
+
+  it('rejects landscape inserts before publishing any cut and retains all edges of near-portrait footage', async t => {
+    if (!hasMediaRuntime()) {
+      t.skip('requires the worker-media runtime with FFmpeg, libass, ffprobe and NumPy');
+      return;
+    }
+    const clip = (size: string) => execFileSync('ffmpeg', [
+      '-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=gray:s=${size}:r=24,drawbox=0:0:iw:ih:white:4`,
+      '-t', '1', '-c:v', 'libx264', '-threads', '1', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+    ], { timeout: 15000 });
+    const wide = clip('320x180');
+    const near = clip('276x480');
+    const portrait = clip('180x320');
     const objects = new Map<string, Buffer>();
     const stitcher = createFfmpegWorkflowAppStitcher({
       async putObject(key, body) {
@@ -103,28 +164,31 @@ describe('drama ad post-production', () => {
         objects.set(key, body);
       },
     });
-    for (const sources of [[wide, portrait], [wide], [wide, wide]]) {
+    const stitch = (sources: Buffer[]) => {
       const clips = sources.map((buffer, i) => ({ index: i + 1, buffer }));
       const shots = clips.map(({ index }) => ({ index, durationSec: 1, dialogue: 'Full frame' }));
-      const result = await stitcher.stitchDramaAd({
+      return stitcher.stitchDramaAd({
         workspaceId: 'w', runId: 'portrait', srt: '', clips, finish: { shots, aspectRatio: '9:16' },
       });
-      const [w, h] = sources.includes(portrait) ? [270, 480] : [180, 320];
-      for (const key of [result.roughCut!.storageKey, result.cleanStorageKey, result.finalStorageKey]) {
-        const input = objects.get(key)!;
-        const size = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
-          'stream=width,height', '-of', 'csv=p=0', 'pipe:0'], { input, timeout: 15000 });
-        assert.equal(size.toString().trim(), `${w},${h}`);
-        const frame = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-ss', '0.5',
+    };
+    for (const sources of [[wide], [wide, wide], [portrait, wide, portrait]]) {
+      await assert.rejects(stitch(sources), DramaClipAspectError);
+      assert.equal(objects.size, 0);
+    }
+    const result = await stitch([near, portrait]);
+    const [w, h] = [270, 480];
+    for (const key of [result.roughCut!.storageKey, result.cleanStorageKey, result.finalStorageKey]) {
+      const input = objects.get(key)!;
+      const size = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+        'stream=width,height', '-of', 'csv=p=0', 'pipe:0'], { input, timeout: 15000 });
+      assert.equal(size.toString().trim(), `${w},${h}`);
+      for (const second of ['0.5', '1.5']) {
+        const frame = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-ss', second,
           '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'], { input, timeout: 15000 });
         const center = w * h / 2;
-        assert.ok(frame[center + 6] > 220 && frame[center + w - 7] > 220);
+        assert.ok(frame[center + 1] > 220 && frame[center + w - 2] > 220, 'left and right edges remain visible');
+        assert.ok(frame[w + w / 2] > 220 && frame[w * h - 2 * w + w / 2] > 220, 'top and bottom edges remain visible');
         assert.ok(frame[center + w / 2] > 110);
-        const background = frame[20 * w + w / 2];
-        assert.ok(background > 30 && background < 110);
-        if (key === result.finalStorageKey) {
-          assert.ok(frame.subarray(w * h * .68).some(px => px > 190), 'captions remain clear below the subject');
-        }
       }
     }
   });

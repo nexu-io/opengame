@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import type { Model } from '../../shared/gateway.ts';
+import { DramaClipAspectError } from '../../src/services/workflow-app-stitcher.ts';
+import { authoredDramaPlan } from '../../src/services/workflow-app-drama-template.ts';
 import { retryDramaSplits } from '../../shared/drama-ad-video.ts';
 import { failedClipKeys, type WorkflowAppRunRecord } from '../../shared/workflow-apps.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
@@ -30,11 +32,11 @@ const item = { ...script, productReference };
 function setup(failFirstBatch = false) {
   const store = createMemoryWorkflowAppsStore();
   const settings = {
-    actor: auth, models: [image, video], available: true,
+    invalidFootage: false, actor: auth, models: [image, video], available: true,
     metadata: { modality: 'image', mimeType: 'image/jpeg', sizeBytes: 1024 },
   };
   const paidPlans: boolean[] = [];
-  const jobs: Array<{ modality: unknown; references: unknown; output: typeof productReference }> = [];
+  const jobs: Array<{ modality: unknown; prompt: string; references: unknown; output: typeof productReference }> = [];
   const runner = new WorkflowAppRunner({
     store,
     async listModels() { return settings.models; },
@@ -54,7 +56,7 @@ function setup(failFirstBatch = false) {
     mediaJobs: {
       async submitGeneration(_actor, input) {
         const output = { assetId: randomUUID(), versionId: randomUUID() };
-        jobs.push({ modality: input.modality, references: input.references, output });
+        jobs.push({ modality: input.modality, prompt: String(input.prompt), references: input.references, output });
         if (failFirstBatch && input.modality === 'video' && jobs.length <= 6 && jobs.length !== 4) {
           return { job: { id: randomUUID(), state: 'failed', error: 'test outage' } };
         }
@@ -66,6 +68,7 @@ function setup(failFirstBatch = false) {
     readAssetBytes: async () => Buffer.from('clip'),
     stitcher: {
       async stitchDramaAd() {
+        if (settings.invalidFootage) throw new DramaClipAspectError([2], '9:16');
         return { cleanStorageKey: 'clean.mp4', cleanBytes: 4, finalStorageKey: 'final.mp4', finalBytes: 4, usedFfmpeg: true };
       },
     },
@@ -336,5 +339,114 @@ describe('Same-origin product photo staging', () => {
     assert.equal(res.status, 503);
     assert.deepEqual(aborted, [uploadId]);
     assert.ok(!(await res.text()).includes(key));
+  });
+});
+
+// Independent source fixture from commerce-dialogue/example.txt.
+const originalSample = `
+女孩：哎你干啥！我刚买的！
+
+外星人：给你升级一下地球补给。春小胖山药片。
+
+女孩：你一个外星人还懂山药片？
+
+外星人：我研究过。你们地球人吃到这个表情都一样。
+
+外星人：确认了眼睛变大。嘴角上扬。手开始抓第一片。
+
+女孩：山药片裹得是真厚。
+外星人：咸里带一点回甜。
+
+外星人：整根山药切出来的，每一片都裹得实在。山药是实的，片是脆的。一口下去先酥后香，越嚼越香真上头。
+
+画外女孩：这山药片是脆的，压下去咔嚓响。掰开才知道里头是实的。山药给足，芝麻提味。酥香、清甜，越嚼越香。
+
+女孩：越嚼越香是真的。行了，知道你懂了，多少钱？
+外星人：39块9。
+
+外星人：五种口味，一袋380克。五种口味三斤多。89块9全给你。
+
+女孩：你干嘛？
+外星人：带回母星继续研究。
+`.trim();
+
+describe('Original commerce-dialogue template in the Studio runner', () => {
+  it('reuses the approved plan for an exact match alone, never the paid footage or the source-specific edit list', async () => {
+    const { post, runner, read, jobs, paidPlans } = setup();
+    const source = originalSample.replace(/\n+/g, '\n');
+    const sample = (await authoredDramaPlan(source))!;
+    assert.equal(sample.templateId, 'commerce-dialogue/yam-v1');
+    assert.equal(await authoredDramaPlan(source, '换一个场景'), undefined);
+    assert.equal(await authoredDramaPlan(source.replace('39块9', '38块9')), undefined);
+    assert.equal(await authoredDramaPlan('总时长：52秒\n' + source), undefined);
+    // Golden SHA of the ZIP director's cast and six complete compile_video prompts.
+    const prompts = [sample.turnaroundPrompt, ...sample.beats.map(b => b.visualPrompt)];
+    assert.equal(createHash('sha256').update(JSON.stringify(prompts)).digest('hex'),
+      '6a9f126abbc5790a648a41c575df4a7ed064039008a5a6a714c5d642737f40cb');
+    assert.deepEqual(sample.beats.map(b => b.durationSec), [9, 9, 8, 9, 10, 10]);
+    assert.deepEqual(sample.beats[0].lines?.map(l => l.startSec), [0.06, 2.12, 6.05]);
+    assert.equal(sample.beats.flatMap(b => b.lines!).map(l => l.text).join(''),
+      source.split('\n').map(turn => turn.split('：')[1]).join(''));
+    const response = await post('', { mode: 'auto', items: [{ ...item, script: source }] });
+    assert.equal(response.status, 201);
+    const { runs } = await response.json() as { runs: WorkflowAppRunRecord[] };
+    for (let i = 0; i < 5; i++) await runner.tickOnce();
+    const run = (await read(runs[0].runId))!;
+    assert.equal(run.status, 'succeeded', run.errorMessage ?? undefined);
+    assert.deepEqual(paidPlans, []);
+    assert.equal(jobs.length, 7);
+    assert.equal(jobs[0].modality, 'image');
+    assert.match(jobs[0].prompt, /橙色发夹/);
+    assert.deepEqual(jobs[0].references, [productReference]);
+    assert.deepEqual(jobs.slice(1).map(job => job.prompt), prompts.slice(1));
+    for (const job of jobs.slice(1)) assert.deepEqual(job.references, [{ ...jobs[0].output, role: 'reference' }]);
+    const [a, b, c, d, e, f] = jobs.slice(1);
+    assert.deepEqual(jobs.slice(1).map(j => (j.references as unknown[]).length), [1, 1, 1, 1, 1, 1]);
+    assert.match(a.prompt, /0–2秒.*牛皮纸零食.*2–6秒.*翠绿/);
+    assert.doesNotMatch(a.prompt, /图2|五色|五个不同颜色/);
+    assert.doesNotMatch(b.prompt, /图2/);
+    assert.match(c.prompt, /从桌上的一整根带皮山药/);
+    assert.match(d.prompt, /胡桃木餐桌/);
+    assert.match(d.prompt, /5.65秒 画外女孩/);
+    assert.match(e.prompt, /0.08秒 画外女孩/);
+    assert.match(f.prompt, /蓝、红、黄、棕、绿/);
+  });
+
+  it('retains the six original scenes and never submits split clips on a 4/5s model', async () => {
+    const { post, runner, read, settings, jobs } = setup();
+    settings.models = [image, { ...video, nativeOptions: { durations: [4, 5], ratios: ['9:16'] } }];
+    const response = await post('', { mode: 'auto', items: [{ ...item, script: originalSample }] });
+    const { runs } = await response.json() as { runs: WorkflowAppRunRecord[] };
+    for (let i = 0; i < 5; i++) await runner.tickOnce();
+    const run = (await read(runs[0].runId))!;
+    assert.equal(run.status, 'failed');
+    assert.equal(jobs.length, 0);
+    assert.deepEqual(run.state.shots?.map(s => s.durationSec), [9, 9, 8, 9, 10, 10]);
+    assert.equal(retryDramaSplits(run, settings.models[1]), undefined);
+  });
+
+  it('reopens only invalid footage, retains its original receipt and never charges a replacement automatically', async () => {
+    const { post, runner, read, settings, jobs } = setup();
+    settings.invalidFootage = true;
+    const response = await post('', { mode: 'auto', items: [item] });
+    const { runs } = await response.json() as { runs: WorkflowAppRunRecord[] };
+    const id = runs[0].runId;
+    for (let i = 0; i < 5; i++) await runner.tickOnce();
+    const failed = (await read(id))!;
+    assert.equal(failed.currentStep, 'shots');
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.state.shots![1].stage, 'invalid_output');
+    assert.match(failed.errorMessage ?? '', /Clip 02.*9:16/);
+    assert.ok(failed.state.shots![1].mediaJobId);
+    assert.equal(failed.state.shots![0].status, 'succeeded');
+    assert.equal(jobs.length, 3);
+    settings.invalidFootage = false;
+    assert.equal((await post('/' + id + '/shots/2/reroll', { videoModel: video.id })).status, 200);
+    await runner.tickOnce();
+    await runner.tickOnce();
+    const final = (await read(id))!;
+    assert.equal(final.status, 'succeeded', final.errorMessage ?? undefined);
+    assert.deepEqual(final.state.shots![0], failed.state.shots![0]);
+    assert.equal(jobs.length, 4);
   });
 });

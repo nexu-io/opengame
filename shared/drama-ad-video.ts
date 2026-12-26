@@ -1,8 +1,9 @@
 import { modelReferenceLimit, type Model } from './gateway.ts';
-import { generationOptions } from './generation-options.ts';
+import { generationOptions, usesInputImageRatio } from './generation-options.ts';
 import type { WorkflowAppRunRecord } from './workflow-apps.ts';
 
 export function supportsDramaReference(model: Model): boolean {
+  if (model.maxInputImages === 0 || model.nativeOptions?.max_input_images === 0) return false;
   const roles = model.nativeOptions?.image_roles;
   if (Array.isArray(roles) && roles.length) {
     return roles.some(role => role === 'reference' || role === 'reference_image');
@@ -11,7 +12,29 @@ export function supportsDramaReference(model: Model): boolean {
   return modelReferenceLimit(model) > 1;
 }
 
-/** The sheet is guided by the photo. The film requires both as independent references. */
+function dramaVideoField(model: Model, key: 'ratio' | 'resolution') {
+  return generationOptions(model, true)?.fields.find(field => field.key === key)
+    ?? model.generationOptions?.fields.find(field => field.key === key);
+}
+
+/** The cast sheet is landscape. Check AMR's actual reference role before promising a fixed video canvas. */
+export function supportsDramaFrame(model: Model, aspectRatio = '9:16'): boolean {
+  if (model.modality !== 'video' || !supportsDramaReference(model)) return false;
+  if (usesInputImageRatio(model, [{ role: 'reference' }])) return false;
+  const ratios = dramaVideoField(model, 'ratio')?.choices;
+  return !ratios?.length || ratios.some(r => r.value === aspectRatio);
+}
+
+/** Use the template's 1080p option only when the catalogue explicitly offers it. */
+export function dramaVideoResolution(model: Model | undefined, aspectRatio = '9:16'): string | undefined {
+  if (model?.modality !== 'video') return undefined;
+  const option = dramaVideoField(model, 'resolution')?.choices?.find(({ value, requires }) =>
+    typeof value === 'string' && /^1080p$/i.test(value) &&
+    (!requires || Object.entries(requires).every(([key, required]) => key === 'ratio' && required === aspectRatio)));
+  return typeof option?.value === 'string' ? option.value : undefined;
+}
+
+/** The sheet accepts the photo. Legacy video plans also attach it alongside the sheet. */
 export function supportsDramaProductReference(
   model: Model | undefined,
   photo?: { readonly mimeType: string; readonly sizeBytes: number },
@@ -32,6 +55,7 @@ export type DramaRetrySplit = { index: number; firstSec: number };
 
 /** Only offer a paid split if every failed clip can keep its exact duration with the selected model. */
 export function retryDramaSplits(run: WorkflowAppRunRecord, model: Model | undefined): DramaRetrySplit[] | undefined {
+  if (run.state.plan?.templateId) return undefined;
   const shots = run.state.shots ?? [];
   if (!model || model.modality !== 'video' || run.status !== 'failed' || run.currentStep !== 'shots' ||
       !run.state.plan?.sourceTimeline || incompatibleDramaClip(model, []) !== undefined ||
@@ -58,9 +82,7 @@ export function incompatibleDramaClip(
   aspectRatio = '9:16',
 ): number | undefined {
   if (!model) return undefined;
-  const fields = generationOptions(model, true)?.fields;
-  const ratios = fields?.find(field => field.key === 'ratio')?.choices;
-  if (!supportsDramaReference(model) || (ratios?.length && !ratios.some(r => r.value === aspectRatio))) return 0;
+  if (!supportsDramaFrame(model, aspectRatio)) return 0;
   for (const sec of new Set(shots.map(shot => shot.durationSec))) {
     if (snapVideoDurationToModel(sec, model, true).effectiveSec !== sec) return sec;
   }

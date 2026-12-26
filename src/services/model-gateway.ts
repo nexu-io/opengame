@@ -54,6 +54,7 @@ export interface GatewayUploadedInput {
 
 export interface GatewaySubmitInput {
   readonly requireSignupGrant?: boolean;
+  readonly preserveVideoParameters?: true;
   readonly jobId: string;
   readonly modality: Modality;
   readonly mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';

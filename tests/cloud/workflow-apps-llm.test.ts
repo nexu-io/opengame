@@ -1,3 +1,4 @@
+import { commerceSchedule } from '../../shared/drama-ad-template.ts';
 import { incompatibleDramaClip } from '../../shared/drama-ad-video.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
@@ -300,6 +301,52 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.equal(freeform.srt.trim(), '');
   });
 
+  it('routes the production director through Pilot with its own system prompt, no media tools and a scoped grant', async () => {
+    const script = '(1) 7s\n店长：这是刚送来的新茶。\n(2) 5s\n店长（画外）：看茶叶慢慢展开。';
+    let grants = 0;
+    const llm = createPilotWorkflowAppLlmPort({
+      config: { PILOT_URLS: 'http://pilot.test', AMR_API_INTERNAL_URL: 'http://amr.test',
+        OPENDESIGN_API_URL: 'https://amr.example.test', OPENGAME_INTERNAL_API_TOKEN: 'fake' },
+      amrPilotAuth: {
+        async resolveIdentity() { throw new Error('unexpected'); },
+        async issuePilotGrant() { grants++; return makeFakePilotGrant(); },
+        async revokePilotGrant() { grants--; },
+      },
+      fetchImpl: async (url, init) => {
+        const href = String(url);
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        if (href.endsWith('/v1/models')) return Response.json({ models: [
+          { provider: 'default', id: DRAMA_AD_CONFIG.llmModel }, { provider: 'amr', id: 'deepseek-v4-flash' },
+        ] });
+        if (href.endsWith('/v1/sessions')) {
+          assert.equal(body.modelId, 'deepseek-v4-flash');
+          assert.match(body.instructions, /你为专业信息流广告团队做前期导演/);
+          assert.doesNotMatch(body.instructions, /Required JSON schema/);
+          return Response.json({ sessionId: 'session' });
+        }
+        if (href.endsWith('/inputs')) {
+          assert.equal(body.mediaPolicy.mode, 'forbid');
+          assert.equal(JSON.parse(body.text).source, script);
+          return Response.json({ commandId: 'cmd' });
+        }
+        if (href.includes('/inputs?')) return Response.json({ state: 'completed' });
+        if (!href.includes('/history?')) throw new Error('unexpected route');
+        return Response.json({ items: [{ type: 'assistant', text: JSON.stringify({
+          title: '茶', cast: '店长三视图', continuity: '店长在茶桌后面。',
+          shots: [{ name: '递茶', camera: '0秒 店长递茶。' }, { name: '近景', camera: '0秒 桌上茶叶展开。' }],
+        }) }] });
+      },
+    });
+    assert.ok(llm?.commerceDirector);
+    const plan = await llm.planDramaAd({ script, title: 'Tea', actor: makeAuth(), requestId: 'tea',
+      config: DRAMA_AD_CONFIG, commerce: commerceSchedule(script) });
+    assert.equal(grants, 0);
+    assert.equal(plan.modelUsed, 'amr/deepseek-v4-flash');
+    assert.equal(plan.templateId, 'commerce-dialogue/locked');
+    assert.match(plan.beats[1].visualPrompt, /画外店长/);
+    assert.deepEqual(plan.beats.map(beat => beat.durationSec), [7, 5]);
+  });
+
   it('uses the same effective timing and exact captions in the fixture and fallback planners', async () => {
     const input = {
       title: 'Fixed', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
@@ -466,7 +513,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
         expectedRatio: '9:16',
       },
       {
-        label: 'seedance 2.5 flash usesInputImageRatio=true omits ratio to avoid preflight 400',
+        label: 'seedance 2.5 flash inherits the sheet ratio and is rejected before generating the sheet',
         videoModel: {
           id: 'opendesign:doubao-seedance-2-5-flash-261115',
           provider: 'opendesign',
@@ -486,7 +533,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
         expectedRatio: undefined,
       },
       {
-        label: 'single-frame model (maxInputImages=1) uses first_frame and omits ratio',
+        label: 'single-frame models cannot turn a landscape sheet into a fixed portrait reference',
         videoModel: {
           id: 'opendesign:single-frame-video',
           provider: 'opendesign',
@@ -563,7 +610,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
       });
 
       const appDef = (await store.getApp('drama-ad', auth.workspaceId))!;
-      await store.createRuns(
+      const [created] = await store.createRuns(
         { workspaceId: auth.workspaceId, userId: auth.userId },
         [
           {
@@ -584,6 +631,13 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
 
       assert.equal(await runner.tickOnce(), true); // Stage 1A: plan
       assert.equal(await runner.tickOnce(), true); // Stage 1B: turnaround
+      if (scenario.expectedRatio === undefined) {
+        const blocked = await store.getRun(auth, 'drama-ad', created.runId);
+        assert.equal(blocked?.status, 'failed', scenario.label);
+        assert.match(blocked?.errorMessage ?? '', /aspect ratio/);
+        assert.deepEqual(submitted, [], scenario.label);
+        continue;
+      }
       assert.equal(await runner.tickOnce(), true); // Stage 2A: shots
 
       const imageSub = submitted.find((s) => s.modality === 'image');

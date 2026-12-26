@@ -4,6 +4,7 @@ import path from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commerceSampleScript } from '../../../shared/drama-ad-template';
 import {
   BUILTIN_WORKFLOW_APPS,
   DRAMA_AD_MODEL_PRESETS,
@@ -298,7 +299,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(items[1]).toMatchObject({ script: '旅客：再见。', timingMode: 'smart' });
   });
 
-  it('estimates untimed Chinese dialogue at ad pace with room for speaker changes and pauses', async () => {
+  it('estimates eligible untimed Chinese dialogue with the template minimum of five scenes and 45 seconds', async () => {
     await renderWorkbench();
     const intake = container.querySelector('section[aria-label="Script Intake"]')!;
     const dialogue = [31, 31, 38, 37, 18, 17].map((length, i) =>
@@ -306,7 +307,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     );
     await enterDialogue(intake.querySelector('textarea')!, dialogue.join('\n'));
     const summary = intake.querySelector('.od-wa-editor-foot')!;
-    expect(summary.textContent).toContain('≈ Clips: 4 · 33s');
+    expect(summary.textContent).toContain('≈ Clips: 5 · 45s');
     expect(summary.textContent).not.toContain('Use original timing');
   });
 
@@ -626,6 +627,8 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
         { ...base, id: 'opendesign:magi-2', modelId: 'magi-2', label: 'Magi 2', nativeOptions: { durations: [4, 5] } },
         { ...base, id: 'opendesign:doubao-seedance-2-6-261215', modelId: 'doubao-seedance-2-6-261215', label: 'Seedance 2.6', nativeOptions: { durations: [4, 5, 6, 7, 8, 9, 10] } },
         { ...base, id: 'opendesign:frame', modelId: 'frame', label: 'Frame only', nativeOptions: { image_roles: ['first_frame'] } },
+        { ...base, id: 'opendesign:single', modelId: 'single', label: 'One reference', maxInputImages: 1, nativeOptions: { image_roles: ['reference'] } },
+        { ...base, id: 'opendesign:flash', modelId: 'doubao-seedance-2-5-flash-261115', label: 'Adaptive Flash', nativeOptions: { ratios: ['9:16', 'adaptive'], image_roles: ['reference'] } },
       ] });
     }
   }
@@ -696,13 +699,36 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => finish(productAsset()));
     expect(container.querySelector('[aria-label="Preview product photo"] img')?.getAttribute('src')).toContain('/product/versions/v2/file');
     expect(submit.disabled).toBe(false);
-    await selectVideo('Frame only');
+    await selectVideo('One reference');
     expect(submit.disabled).toBe(true);
     expect(container.textContent).toContain('Choose a video model that accepts both the cast and product photos.');
     await selectVideo('Seedance 2.6');
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove product photo"]')!.click());
     expect(container.querySelector('[aria-label="Preview product photo"]')).toBeNull();
     expect(submit.disabled).toBe(false);
+  });
+
+  it('accepts one video reference for the template cast sheet while keeping the photo for turnaround generation', async () => {
+    vi.spyOn(assetClient, 'uploadLibraryAsset').mockResolvedValue(productAsset());
+    const { requests } = await renderWorkbench([], (url) => videoCatalog(url, true));
+    const editor = container.querySelector('textarea')!;
+    await enterDialogue(editor, commerceSampleScript);
+    await chooseFile(new File(['image'], 'product.png', { type: 'image/png' }));
+    await selectVideo('One reference');
+    const submit = button('Generate turnarounds & queue');
+    expect(container.textContent).toContain('≈ Clips: 6 · 55s');
+    expect(submit.disabled).toBe(false);
+    await enterDialogue(editor, 'Shopkeeper: Hello there.');
+    expect(submit.disabled).toBe(true);
+    expect(container.textContent).toContain('Choose a video model that accepts both the cast and product photos.');
+    await enterDialogue(editor, '（1）8秒\n店主：早上好，开门了。');
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    const { items } = JSON.parse(String(request?.[1]?.body));
+    expect(items[0]).toMatchObject({
+      productReference: { assetId: 'product', versionId: 'v1' }, videoModel: 'single', timingMode: 'original',
+    });
   });
 
   it('requires a compatible image model for a selected script with a product photo', async () => {
@@ -744,14 +770,42 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => intake.querySelector<HTMLElement>('[aria-label="Select script Script 1"]')!.click());
     expect(intake.querySelector('[role="alert"]')).toBeNull();
     expect(submit.disabled).toBe(false);
-    await selectVideo('Frame only');
-    expect(intake.querySelector('[role="alert"]')?.textContent).toContain('Frame only cannot use a turnaround for portrait video.');
-    expect(submit.disabled).toBe(true);
-    await selectVideo('Seedance 2.6');
+    const pickers = intake.querySelectorAll<HTMLButtonElement>('button[aria-label="Generation model"]');
+    await act(async () => pickers[pickers.length - 1].click());
+    const list = document.querySelector('[role="listbox"][aria-label="Generation model"]')!;
+    expect(list.textContent).not.toContain('Frame only');
+    expect(list.textContent).not.toContain('Adaptive Flash');
+    await act(async () => button('Seedance 2.6', list).click());
     expect(submit.disabled).toBe(false);
     await act(async () => submit.click());
     const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
     expect(JSON.parse(String(request?.[1]?.body)).videoModel).toBe('doubao-seedance-2-6-261215');
+  });
+
+  it('keeps adaptive presets out of the price list while the live catalogue is unavailable', async () => {
+    await renderWorkbench();
+    await act(async () => button('Compare pricing').click());
+    const dialog = document.querySelector('[aria-label="Compare pricing"]')!;
+    expect(dialog.textContent).toContain('Magi 2');
+    expect(dialog.textContent).toContain('Seedance 2.6');
+    expect(dialog.textContent).not.toContain('Seedance 2.5 Flash');
+  });
+
+  it('blocks paid submission when the whole catalogue follows the landscape input', async () => {
+    const { requests } = await renderWorkbench([], (url) => {
+      if (!url.includes('/models/catalog') && !/\/models(?:\?|$)/.test(url)) return videoCatalog(url);
+      return Response.json({ mode: 'opendesign', models: [
+        { id: 'opendesign:flash', provider: 'opendesign', modelId: 'doubao-seedance-2-5-flash-261115',
+          label: 'Adaptive Flash', modality: 'video', source: 'live', mode: 'text-to-video',
+          nativeOptions: { ratios: ['9:16', 'adaptive'], image_roles: ['reference'] } },
+      ] });
+    });
+    await enterDialogue(container.querySelector('textarea')!, '店主：开门了。');
+    const submit = button('Generate turnarounds & queue');
+    expect(container.textContent).toContain('Adaptive Flash cannot use a turnaround for portrait video.');
+    expect(submit.disabled).toBe(true);
+    await act(async () => submit.click());
+    expect(requests.mock.calls.some(([url, init]) => url === dramaRunsPath && init?.method === 'POST')).toBe(false);
   });
 
   function interruptedVideo(status: 'failed' | 'pending'): WorkflowAppRunRecord {
@@ -789,6 +843,37 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
     expect(posts.map(([url]) => url)).toEqual([path]);
     expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ retryAllFailed: true, videoModel: 'doubao-seedance-2-6-261215' });
+  });
+
+  it('keeps authored scenes intact and never offers a paid split or recovery for an invalid render', async () => {
+    const base = interruptedVideo('failed');
+    const run: WorkflowAppRunRecord = {
+      ...base,
+      input: {
+        ...base.input, videoModel: 'doubao-seedance-2-6-261215', productReference: { assetId: 'product', versionId: 'v1' },
+      },
+      state: {
+        ...base.state,
+        plan: { ...base.state.plan, templateId: 'commerce-dialogue/yam-v1' },
+        shots: [base.state.shots[0], { ...base.state.shots[1], durationSec: 9, stage: 'invalid_output' }],
+      },
+    };
+    const { requests } = await renderWorkbench([run], videoCatalog);
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    await selectVideo('Magi 2');
+    const panel = stage()!;
+    expect(panel.textContent).not.toContain('Split and retry');
+    expect(panel.textContent).not.toContain('Check and recover original jobs');
+    expect(panel.textContent).toContain('Magi 2 cannot render 9s clips.');
+    const retry = button('Retry failed with Magi 2 (1)', panel);
+    expect(retry.disabled).toBe(true);
+    await act(async () => retry.click());
+    expect(requests.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    await selectVideo('Seedance 2.6');
+    expect(button('Retry all failed (1)', panel).disabled).toBe(false);
+    await selectVideo('One reference');
+    expect(button('Retry failed with One reference (1)', panel).disabled).toBe(false);
   });
 
   it('quotes and retries split clips in one guarded batch without changing the original shot index', async () => {
@@ -1211,8 +1296,8 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
             mode: 'opendesign',
             models: [
               { id: 'opendesign:magi-2', provider: 'opendesign', modelId: 'magi-2', label: 'Magi 2 Live', modality: 'video', source: 'live', mode: 'text-to-video', recommendedCapabilities: ['high_quality'] },
-              { id: 'opendesign:flash', provider: 'opendesign', modelId: 'doubao-seedance-2-5-flash-261115', label: 'Seedance 2.5 Flash', modality: 'video', source: 'live', mode: 'text-to-video' },
-              { id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7 Live', modality: 'video', source: 'live', mode: 'text-to-video', description: 'Balanced cinematic motion' },
+              { id: 'opendesign:flash', provider: 'opendesign', modelId: 'doubao-seedance-2-5-flash-261115', label: 'Seedance 2.5 Flash', modality: 'video', source: 'live', mode: 'text-to-video', nativeOptions: { first_frame_requires_adaptive_ratio: false } },
+              { id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7 Live', modality: 'video', source: 'live', mode: 'text-to-video', description: 'Balanced cinematic motion', nativeOptions: { first_frame_requires_adaptive_ratio: false } },
             ],
           });
         }
