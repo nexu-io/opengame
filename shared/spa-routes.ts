@@ -1,3 +1,4 @@
+import { mergedMotionTemplates } from './merged-studio-path.ts';
 import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { MODEL_HUB_LOCALES, legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
@@ -101,20 +102,21 @@ function decodeSegment(segment: string): string {
 
 const gameHome = '/studios/game';
 
-export function openTemplateTarget(search: string) {
+export function openTemplateTarget(search: string, merged = false) {
   const query = new URLSearchParams(search);
   const type = query.get('type');
   const slug = query.get('slug')?.trim();
   if (!slug || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(slug)) return null;
   if (type !== 'motion' && type !== 'game') return null;
   const motion = type === 'motion';
+  const gallery = merged ? mergedMotionTemplates : '/motion';
   const params = new URLSearchParams({ [motion ? 'template' : 'game']: slug });
   const hostChrome = query.get('hostChrome');
   if (hostChrome !== null) params.set('hostChrome', hostChrome);
   copyPresentationParams(params, query);
   return {
     slug,
-    href: `${motion ? '/motion' : gameHome}?${params}`,
+    href: `${motion ? gallery : gameHome}?${params}`,
     detail: motion ? `/templates/${slug}` : `/games/${slug}/card`,
   };
 }

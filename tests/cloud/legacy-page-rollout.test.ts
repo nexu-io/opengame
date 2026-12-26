@@ -135,6 +135,8 @@ it('redirects to corresponding trusted pages once, retaining the exact query and
     ['/', '/'], ['/?page=game&game=demo', '/?page=game&game=demo'], ['/agent', '/agent/'], ['/agent/', '/agent/'],
     ['/super-agent', '/agent/'], ['/super-agent/chat', '/agent/chat'], ['/studios/game?game=x&tag=a&tag=b', '/game/?game=x&tag=a&tag=b'],
     ['/game', '/game/'], ['/studios/game/play/x', '/game/play/x'], ['/studios/game/editor/x', '/game/editor/x'],
+    ['/studios/tv/projects/p/canvas/c', '/tv/projects/p/canvas/c'],
+    ['/agent?ref=a%20b&mode=motion', '/motion/?ref=a%20b'],
     ['/motion', '/motion/'], ['/studios/motion', '/motion/'], ['/mcp-setup', '/mcp/'], ['/assets', '/assets'],
     ['/editor/a%20b', '/editor/a%20b'], ['/settings/subscription', '/settings/subscription'],
     ['/zh/models/nano-banana-3', '/zh/models/nano-banana-3'], ['/open?type=game&slug=demo', '/open?type=game&slug=demo'],

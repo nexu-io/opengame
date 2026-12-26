@@ -192,7 +192,8 @@ describe('merged-host sign-in routes', () => {
         assert.equal(login.status, 302);
         const destination = new URL(login.headers.get('location')!).searchParams.get('return');
         assert.equal(destination, expected);
-        assert.equal(publicPageFor(config, headers ? merged() : plain)(destination), headers ? '/studio' + expected : expected);
+        const publicPath = expected === '/agent?mode=motion' ? '/studio/motion/' : '/studio' + expected;
+        assert.equal(publicPageFor(config, headers ? merged() : plain)(destination), headers ? publicPath : expected);
       }
     }
   });

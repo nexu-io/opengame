@@ -5,7 +5,7 @@ import {
   workspaceHistoryIndex,
   workspaceSettingsSource,
 } from './workspaceHistory';
-import { studioHref } from './publicBase';
+import { studioHref, studioPathname } from './publicBase';
 
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 const presentationKeys = ['embed', 'sidebar', 'conversation', 'hostChrome'];
@@ -19,6 +19,10 @@ function preserveTrackingContext(target: URL, current: URL): void {
   target.searchParams.set('tracking_context', currentTracking);
 }
 
+export function isWorkspaceLinkPath(pathname: string): boolean {
+  return isSpaRoutePath(studioPathname(pathname));
+}
+
 export function resolveWorkspaceLink(href: string, currentHref: string): URL | null {
   let target: URL;
   let current: URL;
@@ -29,7 +33,7 @@ export function resolveWorkspaceLink(href: string, currentHref: string): URL | n
   if (!/^https?:$/.test(target.protocol) || target.username || target.password || href.startsWith('#')) return null;
   const sameLocalServer = loopbackHosts.has(target.hostname) && loopbackHosts.has(current.hostname)
     && target.port === current.port && target.protocol === current.protocol;
-  if ((target.origin !== current.origin && !sameLocalServer) || !isSpaRoutePath(target.pathname)) return null;
+  if ((target.origin !== current.origin && !sameLocalServer) || !isWorkspaceLinkPath(target.pathname)) return null;
   const result = new URL(target.pathname + target.search + target.hash, current.origin);
   // Agent handoff URLs may request an embedded view; navigation keeps the current app shell.
   for (const key of presentationKeys) {

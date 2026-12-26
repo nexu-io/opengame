@@ -69,7 +69,7 @@ export function publicUrl(input: string, base: PublicBase | null = readPublicBas
   if (within(pathname, base.pagePrefix)) return base.pagePrefix + mergedStudioPath(input.slice(base.pagePrefix.length));
   if ([base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix => within(pathname, prefix))) return input;
   const canonical = mergedStudioPath(input);
-  if (canonical !== input || isStudioHome(pathname) || pathname === '/mcp/') return base.pagePrefix + canonical;
+  if (canonical !== input || isStudioHome(pathname) || internalStudioPath(pathname) !== pathname) return base.pagePrefix + canonical;
   if (isAuthPath(pathname) || isSiteApiPath(pathname)) return apiPath(input, base);
   if (isAssetPath(pathname)) return assetPath(input, base);
   // Only Studio routes move under the page prefix; the merged host serves its own pages at the root.

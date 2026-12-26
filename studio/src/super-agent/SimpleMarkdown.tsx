@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
-import { isSpaRoutePath } from '../../../shared/spa-routes';
+import { isWorkspaceLinkPath } from '../utils/workspaceLink';
 import { useI18n } from '../i18n/I18n';
 import { PreviewLink } from './PreviewLink';
 import { RiArrowDownSLine, RiCheckLine, RiCheckboxBlankLine, RiCheckboxCircleLine, RiFileCopyLine, RiFileTextLine, RiMarkdownLine } from 'open-design-ui/icons';
@@ -202,7 +202,7 @@ export function parseBlocks(source: string): Block[] {
 function isInternalAppHref(raw: string): boolean {
   const trimmed = raw.trim();
   return trimmed.startsWith('/api/') || trimmed.startsWith('/motion-api/') || trimmed.startsWith('/cloud-api/')
-    || (trimmed.startsWith('/') && !trimmed.startsWith('//') && isSpaRoutePath(trimmed.split(/[?#]/)[0]));
+    || (trimmed.startsWith('/') && !trimmed.startsWith('//') && isWorkspaceLinkPath(trimmed.split(/[?#]/)[0]));
 }
 
 function safeHref(raw: string): string | null {

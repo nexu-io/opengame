@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { SimpleMarkdown } from '../super-agent/SimpleMarkdown';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { registerWorkspaceHistoryBridge } from './workspaceHistory';
@@ -19,6 +20,33 @@ it('recognizes application routes and preserves destination parameters without e
     '/motion-api/games/demo/play/index.html', '/api/assets/a/versions/v/file', '/unknown', '#section',
     'javascript:alert(1)', 'http://user:secret@localhost:5173/settings/providers']) {
     expect(resolveWorkspaceLink(href, current)).toBeNull();
+  }
+});
+
+it('opens merged TV and Motion chat links in Studio and leaves API URLs alone', async () => {
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+    origin: location.origin, pagePrefix: '/studio', apiPrefix: '/studio', authPrefix: '/studio', assetPrefix: '/studio',
+  }));
+  resetPublicBaseCache();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const navigate = vi.fn();
+  const onPreview = vi.fn();
+  const release = registerWorkspaceHistoryBridge({ navigate, getLocationState: () => null, getIndex: () => 3 });
+  try {
+    const links = '[TV](/studio/tv/projects/p/canvas/c#shot) [Motion](/studio/motion/) [Gallery](/studio/motion/templates/)';
+    await act(async () => root.render(<SimpleMarkdown content={links} onOpenWebUrl={onPreview} />));
+    const anchors = host.querySelectorAll('a');
+    expect(anchors).toHaveLength(3);
+    for (const anchor of anchors) await act(async () => anchor.click());
+    expect(navigate.mock.calls.map(([href]) => href)).toEqual(['/studios/tv/projects/p/canvas/c#shot', '/motion/', '/motion/templates/']);
+    expect(onPreview).not.toHaveBeenCalled();
+    expect(resolveWorkspaceLink('/studio/api/assets/a', location.href)).toBeNull();
+  } finally {
+    release();
+    await act(async () => root.unmount());
+    document.head.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
   }
 });
 

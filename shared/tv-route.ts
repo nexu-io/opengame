@@ -1,3 +1,6 @@
+import { mergedStudioPath } from './merged-studio-path.ts';
+import { readPublicBase, toPublic } from './public-base.ts';
+
 export const TV_INTERACTIVE_STORY_ID_RE = /^[a-zA-Z0-9_-]{3,80}$/;
 export type TvInteractiveMode = 'edit' | 'split' | 'play';
 const TV_INTERACTIVE_MODES: ReadonlySet<string> = new Set(['edit', 'split', 'play']);
@@ -47,8 +50,8 @@ export function tvHostPath(raw?: string | null) {
   return '/studios/tv' + (path === '/' ? '' : path);
 }
 
-export function tvPublicHref(href: string, mount: string, host: string) {
+export function tvPublicHref(href: string, mount: string, base = readPublicBase()) {
   if (href !== mount && !href.startsWith(mount + '/') && !href.startsWith(mount + '?')) return href;
-  const { path } = tvRoute(href.slice(mount.length));
-  return host + (path === '/' ? '' : path);
+  const hostPath = tvHostPath(href.slice(mount.length));
+  return base ? toPublic(mergedStudioPath(hostPath), base) : hostPath;
 }

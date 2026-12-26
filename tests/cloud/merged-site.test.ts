@@ -242,6 +242,8 @@ describe('merged-site response translation', () => {
 
   it('maps redirect targets by route kind and leaves foreign ones', () => {
     for (const [location, expected] of [
+      ['/studios/tv/projects/p/canvas/c?mode=edit#shot', '/studio/tv/projects/p/canvas/c?mode=edit#shot'],
+      ['/agent?mode=motion&ref=a#demo', '/studio/motion/?ref=a#demo'],
       ['/agent?mode=game#x', '/studio/agent?mode=game#x'],
       ['/', '/studio/'],
       ['/auth/login?returnTo=%2Fagent', '/studio/_api/game/auth/login?returnTo=%2Fagent'],

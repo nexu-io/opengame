@@ -25,6 +25,7 @@ import { connectReplayStore, installGameBoundary } from '../auth/game-test/bound
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { createRoutePreloadManifestLoader, renderRoutePreloadHints, routePreloadKeyForPath } from './route-preloads.ts';
 import { mountOpentvStaticApp } from '../opentv/static-app.ts';
+import { isMotionHome } from '../../shared/merged-studio-path.ts';
 import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
 import { installMergedSite, mergedSiteBridgeRequest, studioDocumentOrigin } from './merged-site-middleware.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
@@ -6455,12 +6456,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
         ? `<link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="/api/projects/${projectId}?view=editor" fetchpriority="high"><link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="${projectSourceReadUrl(projectId, 'index.html')}">`
         : '';
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
+      const preloadPath = isMotionHome(pathname) && resolveMergedSiteBase(config, c.req.raw) ? '/agent' : pathname;
       const routePreloadHints = renderRoutePreloadHints(
-        routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
+        routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(preloadPath, requestUrl.searchParams),
         renderedHtml,
         {
           acceptLanguage: c.req.header('accept-language'),
-          pathname: notFoundRoute ? undefined : pathname,
+          pathname: notFoundRoute ? undefined : preloadPath,
           query: notFoundRoute ? undefined : requestUrl.searchParams,
         },
       );

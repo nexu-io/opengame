@@ -100,5 +100,5 @@ export function legacyPageTarget(config: MergedSiteConfig, request: Request, inc
   const canonical = source === '/agent' ? '/agent/' : mergedStudioPath(source);
   if (source.startsWith('/studios/') && canonical === source) return null;
   if (!eligiblePage(internalStudioPath(canonical), search)) return null;
-  return studioOrigin + '/studio' + canonical + search;
+  return studioOrigin + '/studio' + mergedStudioPath(canonical + search);
 }

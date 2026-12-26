@@ -23,7 +23,7 @@ function getAppRouter() {
     // Link, NavLink and useHref share this formatter. Leave history and navigate inside the frame.
     if (basename && isStudioEmbed()) {
       const createHref = appRouter.createHref;
-      appRouter.createHref = to => tvPublicHref(createHref(to), basename, toPublic('/studios/tv'));
+      appRouter.createHref = to => tvPublicHref(createHref(to), basename);
     }
   }
   return appRouter;

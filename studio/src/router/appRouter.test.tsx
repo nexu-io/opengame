@@ -12,6 +12,7 @@ import {
   isPricingRedirectPath,
   type AppRouteHandle,
 } from './createAppRouter';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { RESERVED_BACKEND_PREFIXES } from '../../../shared/spa-routes';
 import { resolveLegacyQueryRedirect } from './LegacyQueryRedirect';
 import { initialLandingPage } from './initialExplore';
@@ -137,6 +138,31 @@ describe('createAppRouter semantic route handles', () => {
       }
     },
   );
+
+  it.each([
+    ['/studios/tv?ref=a#intro', '/tv/?ref=a#intro', 'tv'],
+    ['/studios/tv/projects/p/canvas/c?x=1&x=2#shot', '/tv/projects/p/canvas/c?x=1&x=2#shot', 'tv'],
+    ['/agent?ref=a%20b&mode=motion#demo', '/motion/?ref=a%20b#demo', 'agent'],
+    ['/motion/', '/motion/', 'agent'],
+    ['/motion/templates/', '/motion/templates/', 'motion'],
+  ])('canonicalizes merged %s before matching the first route', (source, expected, id) => {
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+      origin: location.origin, pagePrefix: '/studio', apiPrefix: '/studio', authPrefix: '/studio', assetPrefix: '/studio',
+    }));
+    resetPublicBaseCache();
+    history.replaceState({ idx: 3 }, '', '/studio' + source);
+    const router = createAppRouter(null);
+    try {
+      expect(location.pathname + location.search + location.hash).toBe('/studio' + expected);
+      expect(history.state.idx).toBe(3);
+      expect(router.state.matches.at(-1)?.route.handle.id).toBe(id);
+      if (id === 'agent') expect(initialLandingPage({ pathname: '/motion/', search: '', hash: '' })).toBe('agent');
+    } finally {
+      router.dispose();
+      document.head.querySelector('meta[name="od-public-base"]')?.remove();
+      resetPublicBaseCache();
+    }
+  });
 
   it('recognizes pricing and localized studio redirect paths so WorkspaceFrame does not rewrite them to /404', () => {
     expect(isPricingRedirectPath('/pricing')).toBe(true);

@@ -277,6 +277,7 @@ const windowsShimFiles = new Set([
   'shared/lifecycle.ts',
   'shared/local-agents.ts',
   'shared/localized-model-hub.ts',
+  'shared/merged-studio-path.ts',
   'shared/pilot-errors.ts',
   'shared/registries/types.ts',
   'shared/runtime-env.ts',

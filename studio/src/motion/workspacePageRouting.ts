@@ -1,4 +1,5 @@
 import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { isMotionHome, mergedMotionHome, mergedMotionTemplates } from '../../../shared/merged-studio-path';
 import { tvRoute } from '../../../shared/tv-route';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
@@ -24,14 +25,25 @@ import { isLocalizedModelHubSlug, localizedModelHubPath, localizedModelHubRedire
 import { readLocale } from '../i18n/localePreference';
 import { resolveModelHubRoute } from './modelHubRoutes';
 import { findMediaShowcaseHubTarget, type MediaShowcaseHubId } from './mediaHubTargets';
-import { studioHref, studioPathname } from '../utils/publicBase';
+import { studioHref, studioPathname, studioRouterBasename } from '../utils/publicBase';
 
 const scenarioRunUuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+// The merged Motion landing owns the agent mode. Root deployments still use /motion for the gallery.
+function workspaceRouteSearch(pathname: string, search: string) {
+  if (isMotionHome(pathname) && studioRouterBasename()) {
+    const query = new URLSearchParams(search);
+    query.set('page', 'agent');
+    query.set('mode', 'motion');
+    return '?' + query;
+  }
+  return pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
+}
 
 /** Legacy image URLs parsed for compatibility and rewritten to `/create/:scene`. */
 export function isLegacyWorkspaceHref(search: string, page: WorkspacePage, pathname = '') {
   pathname = studioPathname(pathname);
-  const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
+  const effectiveSearch = workspaceRouteSearch(pathname, search);
   const query = new URLSearchParams(effectiveSearch);
   const pageName = query.get('page');
   return Boolean(page.studio?.landing)
@@ -44,7 +56,7 @@ export function isLegacyWorkspaceHref(search: string, page: WorkspacePage, pathn
  */
 export function isUnsettledModelHubHref(search: string, hash = '', pathname = '') {
   pathname = studioPathname(pathname);
-  const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
+  const effectiveSearch = workspaceRouteSearch(pathname, search);
   const query = new URLSearchParams(effectiveSearch);
   if (workspacePageName(query, hash) !== 'model-hub') return false;
   const hub = query.get('hub');
@@ -78,7 +90,7 @@ export function changesWorkspaceDestination(patch: Partial<WorkspacePage>): bool
 }
 
 export function unresolvedCreateSceneId(search: string, hash = '', pathname = ''): string | null {
-  const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
+  const effectiveSearch = workspaceRouteSearch(pathname, search);
   const query = new URLSearchParams(effectiveSearch);
   if (workspacePageName(query, hash) !== 'create') return null;
   const sceneId = query.get('scene');
@@ -133,7 +145,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
       template: null,
     };
   }
-  const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
+  const effectiveSearch = workspaceRouteSearch(pathname, search);
   const query = new URLSearchParams(effectiveSearch), section = query.get('section');
   const requestedPage = workspacePageName(query, hash);
   // Map deep links before choosing a lazy page, including TV scene and canvas paths.
@@ -245,6 +257,10 @@ export type WorkspacePagePatch = Partial<WorkspacePage> & {
   entryFrom?: ProviderSetupEntry | null;
 };
 
+export const motionStudioEntry = {
+  superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', settings: null, templates: false,
+} as const satisfies WorkspacePagePatch;
+
 export function workspacePageHref(
   href: string,
   patch: WorkspacePagePatch,
@@ -265,7 +281,7 @@ export function workspacePageHref(
   const retainedProject = rawRetainedProject && isValidProjectId(rawRetainedProject) ? rawRetainedProject : null;
   const isSpaRoute = originalPathname !== '/' && isSpaRoutePath(originalPathname);
   const currentSearchPage = new URLSearchParams(
-    isSpaRoute ? spaPathnameToSearch(originalPathname, url.search) : url.search,
+    isSpaRoute ? workspaceRouteSearch(originalPathname, url.search) : url.search,
   ).get('page');
   if (isSpaRoute) url.pathname = '/';
   if (current.templates || page.templates) url.searchParams.delete('industry');
@@ -420,7 +436,9 @@ export function workspacePageHref(
   } else if (page.explore) {
     url.pathname = '/explore';
   } else if (page.motion) {
-    url.pathname = '/motion';
+    url.pathname = studioRouterBasename() ? mergedMotionTemplates : '/motion';
+  } else if (page.superAgent && !page.superAgentChat && page.superAgentMode === 'motion' && studioRouterBasename()) {
+    url.pathname = mergedMotionHome;
   } else if (page.superAgent) {
     url.pathname = page.superAgentChat ? `/agent/${encodeURIComponent(page.superAgentChat)}` : '/agent';
     if (page.superAgentMode) url.searchParams.set('mode', page.superAgentMode);

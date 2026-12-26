@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, rm } from 'node:fs/promises';
+import { cp, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { serve } from '@hono/node-server';
 import { it } from 'node:test';
@@ -48,6 +48,36 @@ it('dispatches only trusted requests and preserves query and body', async () => 
   assert.equal((await app.request('/studio//api/echo', post)).status, 400);
 });
 
+it('redirects legacy Studio documents once on passthrough and split-prefix gateways', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(root + '/studio/build/route-preloads.json', JSON.stringify({
+    agent: { modules: ['/editor-assets/SuperAgentWorkspace-test.js'] },
+  }));
+  for (const prefix of ['/studio', '']) {
+    const app = createMergedSiteTestApp(root, prefix ? env : { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+    for (const [source, target] of [
+      ['/studios/tv', '/tv/'],
+      ['/studios/tv/projects/p/canvas/c?tag=a%20b&tag=c', '/tv/projects/p/canvas/c?tag=a%20b&tag=c'],
+      ['/agent?mode=motion', '/motion/'],
+      ['/agent/?ref=a%20b&mode=motion&ref=b&embed=1', '/motion/?ref=a%20b&ref=b&embed=1'],
+    ]) {
+      const response = await app.request(prefix + source, { headers });
+      assert.equal(response.status, 302, source);
+      assert.equal(response.headers.get('location'), '/studio' + target);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      const document = await app.request(prefix + target, { headers });
+      assert.equal(document.status, 200, target);
+      if (target === '/motion/') assert.match(await document.text(), /SuperAgentWorkspace-test/);
+    }
+    for (const path of ['/agent?mode=design', '/agent/chat1?mode=motion', '/motion/templates/']) {
+      const response = await app.request(prefix + path, { headers });
+      assert.equal(response.status, 200, path);
+      if (path === '/motion/templates/') assert.doesNotMatch(await response.text(), /SuperAgentWorkspace-test/);
+    }
+  }
+});
+
 it('serves Studio, Motion, assets and OIDC on one prefix and keeps legacy response bytes', async t => {
   const root = await createMergedSiteTestRuntime();
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -64,7 +94,9 @@ it('serves Studio, Motion, assets and OIDC on one prefix and keeps legacy respon
     assert.equal(actual.location, expected.location, req.name);
     t.diagnostic(`legacy ${req.path} ${actual.status} identical body, cookies and location`);
   }
-  for (const path of ['/studio', '/studio/', '/studio/motion', '/studio/short-drama', '/studio/game/', '/studio/editor/p1']) {
+  for (const path of ['/studio', '/studio/', '/studio/motion', '/studio/motion/', '/studio/motion/templates/',
+    '/studio/open?type=motion&slug=demo', '/studio/tv/', '/studio/tv/projects/p/canvas/c', '/studio/short-drama',
+    '/studio/game/', '/studio/design/', '/studio/ads/', '/studio/editor/p1']) {
     const res = await app.request(path, { headers });
     t.diagnostic(`GET ${path} ${res.status}`);
     assert.equal(res.status, 200);

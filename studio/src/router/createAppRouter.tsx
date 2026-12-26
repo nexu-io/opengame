@@ -97,10 +97,12 @@ function LocalizedStudioRedirectRoute({ targetLocale, prefix }: { targetLocale: 
     if (isLocale(targetLocale)) setLocale(targetLocale);
   }, [targetLocale, setLocale]);
   const stripped = pathname.startsWith(`/${prefix}/`) ? pathname.slice(prefix.length + 1) : '/studios/agent';
-  return <Navigate to={`${stripped}${search}${hash}`} replace state={state} />;
+  const target = stripped + search + hash;
+  return <Navigate to={studioRouterBasename() ? mergedStudioPath(target) : target} replace state={state} />;
 }
 
 export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
+  const merged = Boolean(studioRouterBasename());
   const leaf = (path: string, id: WorkspaceRouteId, element: ReactNode = null): RouteObject => ({
     path,
     handle: handleFor(id),
@@ -117,7 +119,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
           ...leaf('open', 'not-found'),
           caseSensitive: true,
           async loader({ request }) {
-            const target = openTemplateTarget(new URL(request.url).search);
+            const target = openTemplateTarget(new URL(request.url).search, merged);
             if (!target) return replace('/404');
             try {
               const { motionApi } = await import('../motion/useWorkspace');
@@ -125,7 +127,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
                 signal: request.signal,
                 suppressAuthRecovery: true,
               });
-              if (detail.id === target.slug) return replace(studioRouterBasename() ? mergedStudioPath(target.href) : target.href);
+              if (detail.id === target.slug) return replace(merged ? mergedStudioPath(target.href) : target.href);
             } catch (error) {
               if (request.signal.aborted) throw error;
             }
@@ -137,7 +139,9 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('agent', 'agent'),
         leaf('agent/:chatId', 'agent'),
         leaf('create/:scene', 'studio'),
-        ...(motionLaneEnabled() && !studioRouterBasename() ? [] : [leaf('motion', 'motion')]),
+        ...(merged
+          ? [leaf('motion', 'agent'), leaf('motion/templates', 'motion')]
+          : motionLaneEnabled() ? [] : [leaf('motion', 'motion')]),
         leaf('short-drama', 'short-drama'),
         leaf('cinema', 'cinema'),
         leaf('cinema/:scene', 'studio'),
@@ -196,10 +200,12 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('account/:section', 'settings'),
         leaf('settings', 'settings'),
         leaf('settings/:section', 'settings'),
-        ...(studioRouterBasename() ? [
+        ...(merged ? [
           leaf('mcp/', 'mcp'),
           leaf('game/:scene', 'studio'),
-          ...specialtyStudios.filter(id => id !== 'game').flatMap(id => [
+          leaf('tv', 'tv'),
+          leaf('tv/*', 'tv'),
+          ...specialtyStudios.filter(id => id !== 'game' && id !== 'tv').flatMap(id => [
             leaf(id, 'skills'),
             leaf(id + '/:scene', 'studio'),
           ]),
@@ -231,9 +237,9 @@ export function createAppRouter(shellElement: ReactNode, options?: AppRouterOpti
   if (!options?.memory && basename) {
     const { pathname, search, hash } = location;
     const relative = pathname.startsWith(basename + '/') ? pathname.slice(basename.length) : pathname;
-    const canonical = basename + mergedStudioPath(relative);
-    if (canonical !== pathname && (pathname.startsWith(basename + '/') || pathname.startsWith('/studios/'))) {
-      history.replaceState(history.state, '', canonical + search + hash);
+    const canonical = basename + mergedStudioPath(relative + search + hash);
+    if (canonical !== pathname + search + hash && (pathname.startsWith(basename + '/') || pathname.startsWith('/studios/'))) {
+      history.replaceState(history.state, '', canonical);
     }
   }
   const routes = createAppRouteObjects(shellElement);

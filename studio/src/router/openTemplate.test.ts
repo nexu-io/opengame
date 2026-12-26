@@ -50,8 +50,11 @@ for (const basename of ['', '/studio']) {
     try {
       await vi.waitFor(() => expect(router.state.initialized).toBe(true), { timeout: 4000 });
       const { pathname, search: query } = router.state.location;
-      const expected = basename ? href!.replace('/studios/game?', '/game/?').replace('/motion?', '/motion/?') : href;
+      const expected = basename ? href!.replace('/studios/game?', '/game/?').replace('/motion?', '/motion/templates/?') : href;
       expect(pathname + query).toBe(basename + expected);
+      if (endpoint && slug !== 'missing' && type === 'motion') {
+        expect(router.state.matches.at(-1)?.route.handle.id).toBe('motion');
+      }
       expect(router.state.historyAction).toBe('REPLACE');
       expect(fetcher).toHaveBeenCalledTimes(endpoint ? 1 : 0);
       if (endpoint) expect(fetcher).toHaveBeenCalledWith(apiUrl(endpoint), expect.anything());

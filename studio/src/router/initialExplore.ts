@@ -1,3 +1,5 @@
+import { isMotionHome } from '../../../shared/merged-studio-path';
+import { studioRouterBasename } from '../utils/publicBase';
 import { workspacePageName } from '../../../shared/workspace-page-name';
 
 /** Resolve only the landing pages safe to preload before the shell mounts. */
@@ -9,6 +11,7 @@ export function initialLandingPage({ pathname, search, hash }: Pick<Location, 'p
     return page === 'explore' || page === 'agent' ? page : null;
   }
   if (query.has('page')) return null;
+  if (isMotionHome(pathname) && studioRouterBasename()) return 'agent';
   if (/^\/explore(?:\/[\w-]+)?\/?$/.test(pathname)) return 'explore';
   if (/^\/agent(?:\/[^/]+)?\/?$/.test(pathname) || /^\/studios\/game\/?$/.test(pathname)) return 'agent';
   return null;

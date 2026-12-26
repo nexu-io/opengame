@@ -21,6 +21,7 @@ import {
   toPublic,
   type PublicBase,
 } from '../../shared/public-base.ts';
+import { isLegacyStudioEntry, mergedStudioPath } from '../../shared/merged-studio-path.ts';
 import { APP_COMMIT, normalizeAppCommit } from '../../shared/build-info.ts';
 
 /**
@@ -223,6 +224,7 @@ export function publicServerPath(path: string, base: PublicBase): string {
   const pathname = path.startsWith('/') ? path.split(/[?#]/, 1)[0] : '';
   if (isAuthPath(pathname) || isSiteApiPath(pathname)) return apiPath(path, base);
   if (isAssetPath(pathname)) return assetPath(path, base);
+  if (isLegacyStudioEntry(pathname)) return toPublic(mergedStudioPath(path), base);
   return toPublic(path, base);
 }
 

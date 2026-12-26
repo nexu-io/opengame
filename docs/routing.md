@@ -27,7 +27,8 @@ Every workspace destination has a canonical semantic pathname. Do not add new `/
 | --- | --- | --- |
 | Super Agent | `/agent` (optional `?mode=game`) | Bare `/` opens Create at `/agent` via `LegacyQueryRedirect`. Retired `?page=api` links still open game mode. |
 | Explore | `/explore` (filters in `?community=...&medium=...`) | Discovery and featured work. Direct links to `/explore/:community` are supported. The Explore inspiration shortcut opens `/explore?entry=workspace` with the workspace sidebar docked. |
-| Motion Studio | `/motion` | Motion Studio landing & template catalog. |
+| Motion Studio | `/studio/motion/` on the merged site | Opens Super Agent in Motion mode. The standalone gallery lives at `/studio/motion/templates/`. Root deployments retain `/agent?mode=motion` and `/motion` respectively. |
+| TV Studio | `/studio/tv/` on the merged site | Maps to `/studios/tv` internally, including project and canvas paths. The `/short-drama` preview remains separate. |
 | Focused media generator | `/create/:scene` (optional `?model=...&skill=...&cinemaTemplate=...`) | Unified image/video landing generator (`text-to-image`, `image-edit`, `text-to-video`, `image-to-video`, etc.). |
 | Cinema Studio | `/cinema` · `/cinema/:scene` | Cinema Studio landing and scene generator. |
 | Design Studio | `/design/:scene` · `/design/projects/:id` | HTML Design Studio scenes (`prototype`, `deck`, `document`, `web-clone`, `projects`) and project editor. Legacy Design image links rewrite to `/create/:scene`. Retired `/create/character` and `/design/character` links open `/create/image-edit`. |

@@ -28,7 +28,7 @@ import { isStudioEmbed } from './utils/studioEmbed';
 import { queueHostFocusRequest } from './utils/remoteCanvasFocus';
 
 const currentPath = window.location.pathname + window.location.search;
-const destination = tvPublicHref(currentPath, toPublic('/opentv-app'), toPublic('/studios/tv'));
+const destination = tvPublicHref(currentPath, toPublic('/opentv-app'));
 if (window.self === window.top && destination !== currentPath) {
   window.location.replace(destination);
 } else {

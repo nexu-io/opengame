@@ -13,7 +13,7 @@ import {
   queueSuperAgentHandoff,
   subscribeSuperAgentHandoff,
 } from "./handoff.ts";
-import { openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
+import { isWorkspaceLinkPath, openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
 import { createGameRoute, gamePage, knownPage, legacyGameRedirect, navigateShell, updateGamePage } from "./routes.ts";
 
 function mounted(t, basePath = "/studios/game") {
@@ -134,6 +134,19 @@ test("the gateway prefix only affects artifact recognition", () => {
   }
   const unrelated = new URL("https://studio.example/api/games/g/play");
   assert.equal(gameArtifactPath(unrelated.pathname), unrelated.pathname);
+});
+
+test("Game chat recognizes Studio paths and delegates cross-product links to the shell", async (t) => {
+  const { route, chrome, navigate } = mounted(t, "/studio/game");
+  for (const href of ["/studios/tv/projects/p/canvas/c?view=edit#shot", "/motion/", "/motion/templates/", "/short-drama"]) {
+    assert.equal(isWorkspaceLinkPath(new URL(href, route.current()).pathname), true, href);
+    await openWorkspaceLink(resolveWorkspaceLink(href, route.current().href));
+    assert.deepEqual(chrome.navigate.mock.calls.at(-1).arguments, [{ to: href }]);
+  }
+  assert.equal(navigate.mock.callCount(), 0);
+  for (const path of [productApiPrefix("game") + "/games", "/motion/clip.mp4", "/unknown"]) {
+    assert.equal(isWorkspaceLinkPath(path), false, path);
+  }
 });
 
 test("chat links preserve the shell presentation and use the product router only for Game", async (t) => {

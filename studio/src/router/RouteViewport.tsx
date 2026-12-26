@@ -39,7 +39,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { WorkspaceBreadcrumb, isSeedanceFromCreate } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import type { ExploreFilters, SettingsSection, WorkspacePage, WorkspacePagePatch } from '../motion/workspacePageRouting';
+import { motionStudioEntry, type ExploreFilters, type SettingsSection, type WorkspacePage, type WorkspacePagePatch } from '../motion/workspacePageRouting';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
@@ -500,7 +500,7 @@ export function RouteViewport({
               editorDisabled={motionEditorDisabled}
               onOpenSkill={openSkill}
               onBackToExplore={fromExplore ? returnToExplore : undefined}
-              onOpenAgent={() => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', templates: false })}
+              onOpenAgent={() => navigatePage(motionStudioEntry)}
             />
           </RouteSurface>
         </div>

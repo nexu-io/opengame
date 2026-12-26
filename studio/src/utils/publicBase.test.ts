@@ -4,7 +4,7 @@ import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '..
 import { installPublicBaseRouting, publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from './publicBase';
 import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { installTrackingContextFetch } from './trackingContextFetch';
-import { workspacePageHref } from '../motion/workspacePageRouting';
+import { readWorkspacePage, workspacePageHref } from '../motion/workspacePageRouting';
 import { navigateWorkspaceHistory } from './workspaceHistory';
 import { renderStudioBuiltUrl } from './builtAssetUrl';
 import { apiUrl } from '../../../shared/api-paths';
@@ -87,7 +87,7 @@ describe('with the public base element', () => {
 
   it('keeps merged landing URLs stable across links, history and workspace reads', () => {
     uninstall = installPublicBaseRouting(host);
-    for (const id of ['game', 'motion', 'cinema', 'design', 'audio', 'sound', '3d', 'marketing', 'explainer', 'ads', 'shorts']) {
+    for (const id of ['game', 'tv', 'motion', 'cinema', 'design', 'audio', 'sound', '3d', 'marketing', 'explainer', 'ads', 'shorts']) {
       const target = '/studio/' + id + '/?src=a%20b&src=c#demo';
       expect(publicUrl('/studios/' + id + '?src=a%20b&src=c#demo')).toBe(target);
       expect(publicUrl(target)).toBe(target);
@@ -98,6 +98,28 @@ describe('with the public base element', () => {
     expect(publicUrl('/mcp-setup?client=cursor')).toBe('/studio/mcp/?client=cursor');
     expect(studioHref('/studio/mcp/?client=cursor')).toBe('/mcp-setup?client=cursor');
     expect(publicUrl('/mcp')).toBe('/studio/_api/site/mcp');
+  });
+
+  it('preserves deep links and fragments and canonicalizes only Motion agent entries', () => {
+    for (const [source, expected] of [
+      ['/studio/studios/tv/projects/p/canvas/c?tag=a%20b&tag=c#shot', '/studio/tv/projects/p/canvas/c?tag=a%20b&tag=c#shot'],
+      ['/tv/projects/p/canvas/c', '/studio/tv/projects/p/canvas/c'],
+      ['/agent?mode=motion#demo', '/studio/motion/#demo'],
+      ['/studio/agent/?tag=a%20b&mode=motion&tag=c#demo', '/studio/motion/?tag=a%20b&tag=c#demo'],
+      ['/agent/chat?mode=motion', '/studio/agent/chat?mode=motion'],
+      ['/agent?mode=game', '/studio/agent?mode=game'],
+      ['/short-drama', '/studio/short-drama'],
+    ]) {
+      expect(publicUrl(source)).toBe(expected);
+      expect(publicUrl(expected)).toBe(expected);
+    }
+    expect(readWorkspacePage('', '', '/studio/tv/projects/p/canvas/c')).toMatchObject({
+      specialty: { id: 'tv' }, tvPath: '/projects/p/canvas/c',
+    });
+    expect(readWorkspacePage('', '', '/studio/short-drama')).toMatchObject({ shortDrama: true, specialty: null });
+    expect(readWorkspacePage('', '', '/studio/game/').specialty?.id).toBe('game');
+    expect(readWorkspacePage('', '', '/studio/ads/').specialty?.id).toBe('ads');
+    expect(readWorkspacePage('', '', '/studio/design/').designScene).toBe('prototype');
   });
 
   it('classifies internal URLs by destination', () => {

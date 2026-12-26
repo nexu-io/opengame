@@ -213,9 +213,8 @@ export function preloadInitialRouteForLocation(pathname: string, search: string,
 export function preloadStudioRoute(target: string): void {
   if (target === 'explore') { preloadWorkspacePage('explore'); return; }
   if (target === 'design') { preloadWorkspacePage('design'); return; }
-  if (target === 'motion') { preloadWorkspacePage('motion'); return; }
   if (target === 'cinema') { preloadWorkspacePage('cinema'); return; }
-  if (target === 'agent' || target === 'game') { preloadWorkspacePage('agent'); return; }
+  if (target === 'agent' || target === 'game' || target === 'motion') { preloadWorkspacePage('agent'); return; }
   if (target === 'workflows') { preloadWorkspacePage('scenarioHub'); preloadWorkspacePage('scenario'); return; }
   if (target === 'apps') { preloadWorkspacePage('workflowApps'); return; }
   if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }

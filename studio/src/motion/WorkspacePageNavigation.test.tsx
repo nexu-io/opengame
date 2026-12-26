@@ -15,6 +15,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { HOME_PLACEHOLDER_PROMPTS } from '../../../shared/home-placeholder-prompts';
 import { preloadAllWorkspaceSurfaces, useWorkspaceChrome } from './WorkspaceFrame';
 import { readWorkspacePage, settingsSections, workspacePageHref } from './workspacePageRouting';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { apiUrl } from '../../../shared/api-paths';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -686,6 +687,38 @@ it('opens the Template library directly from sidebar Motion templates and return
   expect(container.querySelector('[aria-label="Editor draft"]')).toBe(draft);
   expect(draft.value).toBe('Keep this edit');
   expect(location.hash).toContain('t=12');
+});
+
+it('navigates the merged TV and Motion tabs and keeps the standalone gallery separate', async () => {
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+    origin: location.origin, pagePrefix: '/studio', apiPrefix: '/studio', authPrefix: '/studio', assetPrefix: '/studio',
+  }));
+  resetPublicBaseCache();
+  const settings = window.happyDOM.settings;
+  const loadFrames = settings.enableIframePageLoading;
+  settings.enableIframePageLoading = false;
+  try {
+    history.replaceState(null, '', '/studio/agent?src=a%20b&mode=motion&src=c#demo');
+    await mount();
+    expect(location.pathname + location.search + location.hash).toBe('/studio/motion/?src=a%20b&src=c#demo');
+    expect(page()).toMatchObject({ superAgent: true, superAgentMode: 'motion', motion: false });
+    expect(container.querySelector('.om-sa-motion-tabs')).toBeTruthy();
+    await click('Short Drama Studio');
+    expect(location.pathname).toBe('/studio/tv/');
+    expect(page().specialty?.id).toBe('tv');
+    await click('Motion Studio');
+    expect(location.pathname).toBe('/studio/motion/');
+    expect(new URLSearchParams(location.search).has('mode')).toBe(false);
+    expect(page()).toMatchObject({ superAgent: true, superAgentMode: 'motion', motion: false });
+    await act(async () => writeWorkspaceHistory(workspacePageHref(location.href, { motion: true })));
+    expect(location.pathname).toBe('/studio/motion/templates/');
+    expect(page()).toMatchObject({ motion: true, superAgent: false });
+    expect(container.querySelector('h1')?.textContent).toBe('Everyone can make motion videos');
+  } finally {
+    settings.enableIframePageLoading = loadFrames;
+    document.head.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+  }
 });
 
 it('opens Motion Studio directly in Super Agent motion mode and returns to the retained editor', async () => {

@@ -21,20 +21,24 @@ const routes = {
 for (const [name, path] of Object.entries(routes)) {
   test(name + ' exposes a public href and preserves its target under both site prefixes', () => {
     for (const prefix of ['', '/studio']) {
-      const href = tvPublicHref(prefix + mount + path, prefix + mount, prefix + host);
-      assert.equal(href, prefix + host + (path === '/' ? '' : path));
-      assert.equal(tvRoute(href.slice((prefix + host).length)).path, path);
+      const base = prefix ? {
+        origin: 'https://example.test', pagePrefix: prefix, apiPrefix: prefix, authPrefix: prefix, assetPrefix: prefix,
+      } : null;
+      const href = tvPublicHref(prefix + mount + path, prefix + mount, base);
+      const root = prefix ? '/studio/tv' : host;
+      assert.equal(href, root + (path === '/' && !prefix ? '' : path));
+      assert.equal(tvRoute(href.slice(root.length)).path, path);
     }
   });
 }
 
 test('legacy links drop host controls and never interpret a destination as a redirect', () => {
   const controls = 'workspaceId=other&effectiveWriteAccess=writable&cloud=1&embed=studio&pane=1&theme=light&locale=en&returnTo=https://example.test';
-  assert.equal(tvPublicHref(mount + '?' + controls, mount, host), host);
-  assert.equal(tvPublicHref(mount + '/featured?template=t&' + controls, mount, host), host + '/featured?template=t');
-  assert.equal(tvPublicHref(mount + '//example.test', mount, host), host);
+  assert.equal(tvPublicHref(mount + '?' + controls, mount), host);
+  assert.equal(tvPublicHref(mount + '/featured?template=t&' + controls, mount), host + '/featured?template=t');
+  assert.equal(tvPublicHref(mount + '//example.test', mount), host);
   for (const path of ['/projects/p', '/opentv-app2', '/studios/tv', '/api/export', '/share/story']) {
-    assert.equal(tvPublicHref(path, mount, host), path);
+    assert.equal(tvPublicHref(path, mount), path);
   }
 });
 
@@ -46,6 +50,6 @@ test('interactive links validate story and mode before publishing or reporting t
     ['?story=story_01&mode=EDIT&workspaceId=other', '?story=story_01&mode=edit'],
   ]) {
     assert.equal(tvRoute(path + query).path, path + expected);
-    assert.equal(tvPublicHref(mount + path + query, mount, host), host + path + expected);
+    assert.equal(tvPublicHref(mount + path + query, mount), host + path + expected);
   }
 });

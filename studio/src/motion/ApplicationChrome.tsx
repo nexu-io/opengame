@@ -1,3 +1,4 @@
+import { studioPathname } from '../utils/publicBase';
 import { apiPath } from '../../../shared/public-base';
 import { setObservabilityContext } from '@openmotion/observability/browser';
 import { syncMotionTrackingIdentity } from './trackingIdentity';
@@ -76,13 +77,13 @@ import { RiAddLine, RiArrowRightSLine, RiCodeSSlashLine, RiComputerLine, RiDownl
 export function workspaceSwitchExitHref(href: string): string | null {
   try {
     const url = new URL(href, 'http://localhost');
-    const path = url.pathname.replace(/\/+$/, '') || '/';
+    const path = studioPathname(url.pathname).replace(/\/+$/, '') || '/';
     if (/^\/agent\/.+/.test(path)) return '/agent';
     if (/^\/design\/projects\/.+/.test(path)) return '/design';
     if (/^\/editor\/.+/.test(path)) return '/motion';
     if (/^\/assets\/.+/.test(path)) return '/assets';
     if (/^\/scenarios\/[^/]+\/.+/.test(path)) return '/scenarios';
-    if (/^\/studios\/tv\/.+/.test(path)) return '/studios/tv';
+    if (/^\/(?:studios\/)?tv\/.+/.test(path)) return '/studios/tv';
     if (path === '/studios/game' && (url.searchParams.has('game') || url.searchParams.has('project'))) {
       return '/studios/game';
     }

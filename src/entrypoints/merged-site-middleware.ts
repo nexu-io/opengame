@@ -4,7 +4,7 @@
  * sign-in page links move under the public prefixes. While the merged origin is configured, documents that let the
  * application frame them also let the merged host frame them. With the switches off it is not installed at all.
  */
-import { internalStudioPath, mergedStudioPath } from '../../shared/merged-studio-path.ts';
+import { internalStudioPath, isLegacyStudioEntry, mergedStudioPath } from '../../shared/merged-studio-path.ts';
 import { normalizeHostForOrigin, resolveIncomingRequestHost } from '../infra/request-host.ts';
 import type { HttpBindings } from '@hono/node-server';
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
@@ -245,22 +245,27 @@ export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSit
     const url = new URL(request.url);
     const prefix = base.pagePrefix;
     const documentRequest = request.method === 'GET' || request.method === 'HEAD';
-    // Split-prefix gateways already removed the page prefix. Only translate Studio documents.
-    if (!config.APP_MERGED_SITE_PASSTHROUGH) {
+    const passthrough = config.APP_MERGED_SITE_PASSTHROUGH;
+    const prefixed = url.pathname.startsWith(prefix + '/');
+    const relative = passthrough && prefixed ? url.pathname.slice(prefix.length) : url.pathname;
+    // Split-prefix gateways already removed the page prefix. Always redirect to a browser-facing URL.
+    const legacy = (passthrough && relative.startsWith('/studios/')) ||
+      ((!passthrough || prefixed) && isLegacyStudioEntry(relative));
+    if (documentRequest && legacy) {
+      const source = relative + url.search + url.hash;
+      const canonical = mergedStudioPath(source);
+      if (canonical !== source) {
+        return new Response(null, { status: 302, headers: { Location: prefix + canonical, 'Cache-Control': 'no-store' } });
+      }
+    }
+    if (!passthrough) {
       if (!documentRequest) return dispatch(request, ...args);
       const internal = internalStudioPath(url.pathname);
       if (internal === url.pathname) return dispatch(request, ...args);
       url.pathname = internal;
       return dispatch(translatedRequest(request, url, request.headers), ...args);
     }
-    const relative = url.pathname.startsWith(prefix + '/') ? url.pathname.slice(prefix.length) : url.pathname;
-    if (documentRequest && relative.startsWith('/studios/')) {
-      const canonical = mergedStudioPath(relative);
-      if (canonical !== relative) {
-        return new Response(null, { status: 302, headers: { Location: prefix + canonical + url.search, 'Cache-Control': 'no-store' } });
-      }
-    }
-    if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
+    if (url.pathname !== prefix && !prefixed) return new Response(null, { status: 404 });
     const path = url.pathname.slice(prefix.length) || '/';
     if (path.startsWith('//')) return new Response(null, { status: 400 });
     url.pathname = documentRequest ? internalStudioPath(path) : path;

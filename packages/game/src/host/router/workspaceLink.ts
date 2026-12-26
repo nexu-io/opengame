@@ -5,6 +5,9 @@ import { gameRoutePath, navigateShell, relativeGamePath } from "./routes.ts";
 
 const trackingId = /^[0-9a-f-]{36}$/i;
 
+// Game passes canonical app paths to the shell, which owns public URL translation.
+export { isSpaRoutePath as isWorkspaceLinkPath };
+
 export function resolveWorkspaceLink(href: string, currentHref: string): URL | null {
   if (href.startsWith("#") || !URL.canParse(currentHref) || !URL.canParse(href, currentHref)) return null;
   const current = new URL(currentHref);
