@@ -39,6 +39,8 @@
   min-width: 0;
   height: 100%;
   min-height: 0;
+  box-sizing: border-box;
+  padding-block-start: var(--stage-inset, 0px);
   overflow: hidden;
   background: var(--wa-bg);
   color: var(--wa-text);
@@ -63,6 +65,10 @@
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
+}
+
+.om-app-stage-body:has(> :is(.om-stage-top-right-bar, .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true']))) .od-wa-topbar {
+  border-top: 1px solid var(--wa-border);
 }
 
 .od-wa-topbar-left {
