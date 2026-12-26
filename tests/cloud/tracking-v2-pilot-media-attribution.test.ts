@@ -1069,4 +1069,73 @@ test('SHD-1073: classifies AMR/OpenTV infra, balance, entitlement, policy, and w
   assert.deepEqual(classifyMediaGenerationFailure('invalid_amr', 'upstream'), { failureStage: 'upstream', failureCode: 'internal_error', failureCategory: 'infra' });
   assert.deepEqual(classifyMediaGenerationFailure('queue_full', 'upstream'), { failureStage: 'queue', failureCode: 'queue_full', failureCategory: 'infra' });
   assert.deepEqual(classifyMediaGenerationFailure('service_unavailable', 'upstream'), { failureStage: 'upstream', failureCode: 'upstream_error', failureCategory: 'upstream' });
+
+  // Review follow-up regressions: generic provider wrapper yielding to specific leading AMR code,
+  // OpenTV 409 conflict/quote codes, entitlement prose containing "unavailable", and worker upstreamCode parity.
+  const [providerWrappedAmr] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-rev',
+    callId: 'call-provider-wrap',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-pwrap', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+    output: { ok: false, code: 'provider_error', error: 'runtime_authority_unavailable: authority down' },
+    ok: false,
+    durationMs: 45,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(providerWrappedAmr?.failureCode, 'upstream_error');
+  assert.equal(providerWrappedAmr?.failureCategory, 'infra');
+  assert.equal(providerWrappedAmr?.upstreamErrorCode, 'runtime_authority_unavailable');
+
+  for (const conflictCode of ['MEDIA_CONFLICT', 'QUOTE_CONFIRMATION_REQUIRED']) {
+    const [conflictEv] = extractPilotMediaGenerationEvents({
+      chatId: 'chat-1073-rev',
+      callId: `call-${conflictCode}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-${conflictCode}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output: { ok: false, status: 409, code: conflictCode, error: `${conflictCode}: request state conflict` },
+      ok: false,
+      durationMs: 25,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(conflictEv?.failureStage, 'validation', conflictCode);
+    assert.equal(conflictEv?.failureCode, 'invalid_input', conflictCode);
+    assert.equal(conflictEv?.failureCategory, 'product', conflictCode);
+  }
+
+  const [entitlementProseUnavail] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-1073-rev',
+    callId: 'call-entitlement-prose',
+    tool: 'generate_media',
+    args: { kind: 'image', model: 'opendesign:nano-banana-3' },
+    output: 'Entitlement required: this model is unavailable on your current plan',
+    ok: false,
+    durationMs: 20,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.equal(entitlementProseUnavail?.failureCode, 'entitlement_required');
+  assert.equal(entitlementProseUnavail?.failureCategory, 'user');
+
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'insufficient_credits' }),
+    { failureStage: 'upstream', failureCode: 'insufficient_balance', failureCategory: 'user' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'plan_not_entitled' }),
+    { failureStage: 'upstream', failureCode: 'entitlement_required', failureCategory: 'user' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'tier_limit_exceeded' }),
+    { failureStage: 'upstream', failureCode: 'rate_limited', failureCategory: 'user' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'invalid_request' }),
+    { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' },
+  );
+  assert.deepEqual(
+    classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'upstream', false, { upstreamCode: 'MEDIA_CONFLICT' }),
+    { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' },
+  );
 });

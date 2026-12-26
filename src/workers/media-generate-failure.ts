@@ -34,6 +34,7 @@ const WORKER_QUEUE_FULL_CODES = new Set(['QUEUE_FULL', 'MEDIA_QUEUE_FULL', 'QUEU
 
 const WORKER_INVALID_INPUT_CODES = new Set([
   'UNSUPPORTED_MEDIA_TYPE', 'ASSET_TOO_LARGE', 'MEDIA_CLIENT_ERROR',
+  'MEDIA_CONFLICT', 'QUOTE_CONFIRMATION_REQUIRED',
   'REFERENCE_IMAGE_NOT_FOUND', 'CAPABILITY_NOT_FOUND', 'PROMPT_TOO_LONG',
 ]);
 
@@ -52,8 +53,10 @@ export function classifyMediaGenerationFailure(
   failureCategory: V2FailureCategory;
 } {
   const code = normalizeGatewayErrorCode(rawCode ?? '').toUpperCase();
-  const upstreamUpper = (options?.upstreamCode ?? '').toUpperCase();
-  const has = (set: ReadonlySet<string>) => set.has(code) || (upstreamUpper !== '' && set.has(upstreamUpper));
+  const upstreamUpper = options?.upstreamCode ? normalizeGatewayErrorCode(options.upstreamCode).toUpperCase() : '';
+  const codes = upstreamUpper && upstreamUpper !== code ? [code, upstreamUpper] : [code];
+  const has = (set: ReadonlySet<string>) => codes.some((c) => c !== '' && set.has(c));
+  const hasMatch = (predicate: (c: string) => boolean) => codes.some((c) => c !== '' && predicate(c));
   const explicitStage: V2GenerationFailureStage | null =
     stage === 'saving' || stage === 'save'
       ? 'save'
@@ -71,53 +74,56 @@ export function classifyMediaGenerationFailure(
   if (has(WORKER_INFRA_UNAVAILABLE_CODES)) {
     return { failureStage: mappedStage, failureCode: 'upstream_error', failureCategory: 'infra' };
   }
-  if (has(WORKER_INFRA_INTERNAL_CODES) || code.includes('API_KEY')) {
+  if (has(WORKER_INFRA_INTERNAL_CODES) || hasMatch((c) => c.includes('API_KEY'))) {
     return { failureStage: mappedStage, failureCode: 'internal_error', failureCategory: 'infra' };
   }
 
   const policyCode = policyRejectionFailure({
-    codes: [code, rawCode, options?.upstreamCode],
+    codes: [code, rawCode, options?.upstreamCode, upstreamUpper],
     phase: options?.policyPhase,
   });
   if (policyCode) return { failureStage: mappedStage, failureCode: policyCode, failureCategory: 'policy' };
   if (has(WORKER_RISK_POLICY_CODES)) {
     return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
   }
-  if (code === 'UNSUPPORTED_MODALITY' || upstreamUpper === 'UNSUPPORTED_MODALITY') {
+  if (hasMatch((c) => c === 'UNSUPPORTED_MODALITY')) {
     return { failureStage: 'validation', failureCode: 'unsupported_modality', failureCategory: 'product' };
   }
-  if (code.includes('MODEL_NOT_FOUND') || code.includes('INVALID_MODEL') || code.includes('UNKNOWN_MODEL')) {
+  if (hasMatch((c) => c.includes('MODEL_NOT_FOUND') || c.includes('INVALID_MODEL') || c.includes('UNKNOWN_MODEL'))) {
     return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }
   if (
-    code === 'QUOTA_EXCEEDED' ||
-    code === 'INSUFFICIENT_QUOTA' ||
-    upstreamUpper === 'INSUFFICIENT_QUOTA' ||
-    code === 'BILLING_PAST_DUE' ||
-    code === 'SIGNUP_GRANT_EXHAUSTED' ||
-    code === 'SIGNUP_GRANT_EXPIRED' ||
-    code === 'SIGNUP_GRANT_INSUFFICIENT' ||
-    code === 'SIGNUP_GRANT_UNAVAILABLE' ||
-    code.includes('BALANCE') ||
-    code.includes('CREDIT') ||
-    code.includes('INSUFFICIENT_FUNDS') ||
-    code.includes('PAYMENT_REQUIRED')
+    hasMatch((c) =>
+      c === 'QUOTA_EXCEEDED' ||
+      c === 'INSUFFICIENT_QUOTA' ||
+      c === 'BILLING_PAST_DUE' ||
+      c === 'SIGNUP_GRANT_EXHAUSTED' ||
+      c === 'SIGNUP_GRANT_EXPIRED' ||
+      c === 'SIGNUP_GRANT_INSUFFICIENT' ||
+      c === 'SIGNUP_GRANT_UNAVAILABLE' ||
+      c.includes('BALANCE') ||
+      c.includes('CREDIT') ||
+      c.includes('INSUFFICIENT_FUNDS') ||
+      c.includes('PAYMENT_REQUIRED'),
+    )
   ) {
     return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
   }
-  if (code === 'SIGNUP_GRANT_UNSUPPORTED_OPERATION' || code === 'UNAVAILABLE_CLOUD_MODEL' || upstreamUpper === 'UNAVAILABLE_CLOUD_MODEL') {
+  if (hasMatch((c) => c === 'SIGNUP_GRANT_UNSUPPORTED_OPERATION' || c === 'UNAVAILABLE_CLOUD_MODEL')) {
     return { failureStage: 'validation', failureCode: 'entitlement_required', failureCategory: 'user' };
   }
   if (
     has(WORKER_ENTITLEMENT_CODES) ||
-    code.includes('ENTITLEMENT') ||
-    code.includes('NOT_ENTITLED') ||
-    code.includes('TIER_MODEL_NOT_ENTITLED') ||
-    code.includes('TIER_REQUEST_KIND_NOT_ENTITLED') ||
-    code.includes('MODEL_ACCESS_DENIED') ||
-    code.includes('PLAN_REQUIRED') ||
-    code.includes('UPGRADE') ||
-    code.includes('SIGNUP_GRANT')
+    hasMatch((c) =>
+      c.includes('ENTITLEMENT') ||
+      c.includes('NOT_ENTITLED') ||
+      c.includes('TIER_MODEL_NOT_ENTITLED') ||
+      c.includes('TIER_REQUEST_KIND_NOT_ENTITLED') ||
+      c.includes('MODEL_ACCESS_DENIED') ||
+      c.includes('PLAN_REQUIRED') ||
+      c.includes('UPGRADE') ||
+      c.includes('SIGNUP_GRANT'),
+    )
   ) {
     return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
   }
@@ -125,36 +131,38 @@ export function classifyMediaGenerationFailure(
     return { failureStage: 'queue', failureCode: 'queue_full', failureCategory: 'infra' };
   }
   if (
-    code.includes('TIER_LIMIT') ||
-    code.includes('VIDEO_CONCURRENCY_LIMIT') ||
-    code.includes('TENANT_CONCURRENCY') ||
-    code.includes('WORKSPACE_CONCURRENCY') ||
-    code === 'CONCURRENCY_LIMIT' ||
-    code === 'CONCURRENCY_LIMIT_EXCEEDED' ||
-    code === 'TOO_MANY_CONCURRENT_TASKS' ||
-    code === 'MODEL_LIMIT_EXCEEDED' ||
-    upstreamUpper === 'TOO_MANY_CONCURRENT_TASKS' ||
-    upstreamUpper === 'MODEL_LIMIT_EXCEEDED'
+    hasMatch((c) =>
+      c.includes('TIER_LIMIT') ||
+      c.includes('VIDEO_CONCURRENCY_LIMIT') ||
+      c.includes('TENANT_CONCURRENCY') ||
+      c.includes('WORKSPACE_CONCURRENCY') ||
+      c === 'CONCURRENCY_LIMIT' ||
+      c === 'CONCURRENCY_LIMIT_EXCEEDED' ||
+      c === 'TOO_MANY_CONCURRENT_TASKS' ||
+      c === 'MODEL_LIMIT_EXCEEDED',
+    )
   ) {
     return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
   }
   if (
-    code.includes('PROVIDER_CONCURRENCY') ||
-    code.includes('UPSTREAM_RATE_LIMIT') ||
-    code.includes('RATE_LIMIT') ||
-    code.includes('TOO_MANY') ||
-    upstreamUpper === 'HTTP_429'
+    hasMatch((c) =>
+      c.includes('PROVIDER_CONCURRENCY') ||
+      c.includes('UPSTREAM_RATE_LIMIT') ||
+      c.includes('RATE_LIMIT') ||
+      c.includes('TOO_MANY') ||
+      c === 'HTTP_429',
+    )
   ) {
     return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'upstream' };
   }
-  if (code.includes('TIMEOUT') || upstreamUpper.includes('TIMEOUT') || upstreamUpper === 'HTTP_408' || upstreamUpper === 'HTTP_504') {
+  if (hasMatch((c) => c.includes('TIMEOUT') || c === 'HTTP_408' || c === 'HTTP_504')) {
     return {
       failureStage: mappedStage,
       failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
       failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
     };
   }
-  if (code.includes('STORAGE')) {
+  if (hasMatch((c) => c.includes('STORAGE'))) {
     return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
   }
   if (mappedStage === 'download') {
@@ -163,10 +171,10 @@ export function classifyMediaGenerationFailure(
   if (mappedStage === 'save') {
     return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
   }
-  if (code === 'MEDIA_UPSTREAM_INVALID' || upstreamUpper === 'MEDIA_UPSTREAM_INVALID') {
+  if (hasMatch((c) => c === 'MEDIA_UPSTREAM_INVALID')) {
     return { failureStage: 'upstream', failureCode: 'upstream_error', failureCategory: 'upstream' };
   }
-  if (code.includes('INVALID') || has(WORKER_INVALID_INPUT_CODES)) {
+  if (hasMatch((c) => c.includes('INVALID')) || has(WORKER_INVALID_INPUT_CODES)) {
     return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }
   return {

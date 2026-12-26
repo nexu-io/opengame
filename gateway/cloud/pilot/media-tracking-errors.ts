@@ -37,7 +37,12 @@ const PILOT_LOCAL_ONLY_ERROR_CODES = new Set([
 const PILOT_WRAPPER_ERROR_CODES = new Set([
   'capability_run_failed', 'job_read_failed', 'job_write_failed', 'tool_failed', 'error', 'unknown', 'unknown_error',
 ]);
+const GENERIC_UPSTREAM_WRAPPER_CODES = new Set([
+  'remote_task_failed', 'provider_error', 'media_unavailable', 'upstream_error',
+]);
 const PILOT_INTERNAL_ERROR_CODES = new Set([...PILOT_LOCAL_ONLY_ERROR_CODES, ...PILOT_WRAPPER_ERROR_CODES]);
+const ENTITLEMENT_INFRA_UNAVAILABLE_TEXT_RE =
+  /\b(?:service|check|server|backend|upstream|authority|wallet|grants)\s+(?:is\s+)?(?:temporarily\s+)?unavailable\b/i;
 
 const BACKEND_INFRA_UNAVAILABLE_CODES = new Set([
   'runtime_authority_unavailable', 'api_wallet_admission_unavailable', 'benefit_grants_unavailable',
@@ -82,8 +87,8 @@ const RISK_POLICY_CODES = new Set([
 const INVALID_INPUT_CODES = new Set([
   'invalid_request', 'invalid_parameters', 'invalid_input', 'invalid_filename',
   'invalid_argument', 'invalid_arguments', 'invalid_batch', 'invalid_batch_count',
-  'media_request_invalid', 'media_client_error', 'reference_image_not_found',
-  'asset_too_large', 'unsupported_media_type', 'media_model_not_found',
+  'media_request_invalid', 'media_client_error', 'media_conflict', 'quote_confirmation_required',
+  'reference_image_not_found', 'asset_too_large', 'unsupported_media_type', 'media_model_not_found',
   'model_not_found', 'invalid_model', 'unknown_model', 'capability_not_found', 'prompt_too_long',
 ]);
 
@@ -232,7 +237,7 @@ export function extractPilotUpstreamErrorCode(
   if (
     leadingTextCode
     && !PILOT_INTERNAL_ERROR_CODES.has(leadingTextCode)
-    && (!primaryCode || PILOT_WRAPPER_ERROR_CODES.has(primaryCode) || primaryCode === 'remote_task_failed')
+    && (!primaryCode || PILOT_WRAPPER_ERROR_CODES.has(primaryCode) || GENERIC_UPSTREAM_WRAPPER_CODES.has(primaryCode))
   ) {
     return leadingTextCode;
   }
@@ -415,7 +420,7 @@ export function classifyPilotMediaFailure(
   if (
     explicitCategory === 'permission_denied' ||
     hasAnyCode(ENTITLEMENT_FAILURE_CODES) ||
-    (!is5xx && !isTimeoutSignal && !lower.includes('unavailable') && (
+    (!is5xx && !isTimeoutSignal && !ENTITLEMENT_INFRA_UNAVAILABLE_TEXT_RE.test(lower) && (
       lower.includes('permission_denied') ||
       lower.includes('paid_generation_forbidden') ||
       lower.includes('tier_model_not_entitled') ||
