@@ -1153,6 +1153,38 @@ test('OPEND-9271: classifies plain-text guards, runtime_authority_unavailable, e
     assert.equal(ev.failureCode, item.code, `${item.label}: code`);
     assert.equal(ev.failureCategory, item.category, `${item.label}: category`);
   }
+
+  // 8. Parity with PR #1982 billing, entitlement, reference validation, and API-key infra codes
+  const parityCases: Array<{ code: string; stage: string; failureCode: string; category: string }> = [
+    { code: 'insufficient_credits', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'credits_exhausted', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'balance_low', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'insufficient_funds', stage: 'upstream', failureCode: 'insufficient_balance', category: 'user' },
+    { code: 'plan_required', stage: 'upstream', failureCode: 'entitlement_required', category: 'user' },
+    { code: 'upgrade_required', stage: 'upstream', failureCode: 'entitlement_required', category: 'user' },
+    { code: 'reference_too_large', stage: 'validation', failureCode: 'invalid_input', category: 'product' },
+    { code: 'reference_invalid_format', stage: 'validation', failureCode: 'invalid_input', category: 'product' },
+    { code: 'forbidden_api_key', stage: 'upstream', failureCode: 'internal_error', category: 'infra' },
+    { code: 'invalid_api_key', stage: 'upstream', failureCode: 'internal_error', category: 'infra' },
+  ];
+  for (const item of parityCases) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: `chat-9271-parity-${item.code}`,
+      callId: `call-9271-parity-${item.code}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-9271-parity-${item.code}`, capabilityId: 'text-to-image', model: 'opendesign:seedream-5.5' },
+      output: { ok: false, errorCode: item.code, error: `Error ${item.code}` },
+      ok: false,
+      durationMs: 35,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, item.code);
+    assert.equal(ev.outcome, 'failure', item.code);
+    assert.equal(ev.failureStage, item.stage, `${item.code}: stage`);
+    assert.equal(ev.failureCode, item.failureCode, `${item.code}: code`);
+    assert.equal(ev.failureCategory, item.category, `${item.code}: category`);
+  }
 });
 
 test('OPEND-9271: Pilot built-in media tools are strictly disjoint from Pilot MCP tools and poll replays deduplicate to a single Prometheus increment', async () => {
