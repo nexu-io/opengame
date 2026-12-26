@@ -494,17 +494,28 @@ it.each(['popup', 'redirect'])('keeps the Motion prompt after %s sign-in and wai
     const prompt = '让耳机缓缓旋转，柔光扫过金属外壳。';
     const guest = render(prompt, undefined, { mode: 'motion', key: 1 });
     await flush();
+    const launch = () => container!.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab')[1];
+    await act(async () => launch().click());
+    const traceId = expect.stringMatching(/^[a-f0-9-]{36}$/);
+    expect(trackV2ElementClicked).toHaveBeenCalledWith(
+      expect.objectContaining({ element: 'category_select', option_value: 'launch' }),
+      expect.objectContaining({ traceId }),
+    );
     await act(async () => { sendButton()!.click(); });
     expect(guest.onSend).not.toHaveBeenCalled();
     expect(requests[0]).toMatchObject({ mode: 'guest', preferPopup: true });
     if (flow === 'redirect') {
       requests[0].onBeforeAuthRedirect?.();
-      expect(JSON.parse(readStorage('session', DRAFT_KEY)!)).toMatchObject({ text: prompt, modeId: 'motion' });
+      expect(JSON.parse(readStorage('session', DRAFT_KEY)!)).toMatchObject({ text: prompt, modeId: 'motion', motionSelection: { category: 'launch', traceId } });
     }
 
     cloudState.guest = false;
     const signedIn = render(undefined, undefined, { mode: 'motion', key: flow === 'redirect' ? 2 : 1 });
     await flush();
+    expect(launch().getAttribute('aria-pressed')).toBe('true');
+    expect(trackV2ElementClicked).not.toHaveBeenCalledWith(
+      expect.objectContaining({ element: 'motion_submit' }), expect.anything(),
+    );
     expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(prompt);
     expect(readStorage('session', DRAFT_KEY)).toBeNull();
     expect(signedIn.onSend).not.toHaveBeenCalled();
