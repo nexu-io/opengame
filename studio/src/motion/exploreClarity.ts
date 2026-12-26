@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { canShowAuthForm } from '../../../packages/observability/auth-privacy';
+import { prepareClarityTransport } from './clarityTransport';
 import { studioPathname } from '../utils/publicBase';
 import {
   parseClarityProjectId,
@@ -13,7 +15,7 @@ export interface ExploreClarityMeta {
 }
 
 export interface ExploreClarityEnv {
-  readonly window: Window & {
+  readonly window: Window & Pick<typeof window, 'XMLHttpRequest'> & {
     clarity?: ClarityFn;
     __OPENMOTION_DESKTOP__?: unknown;
     doNotTrack?: string | null;
@@ -30,39 +32,45 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const CLARITY_SCRIPT_DATA_ATTR = 'data-openmotion-clarity';
 
 function isVitestOrTestMode(): boolean {
-  try {
-    return Boolean(
-      (import.meta as { env?: { MODE?: string; VITEST?: unknown } }).env?.MODE === 'test' ||
-        (import.meta as { env?: { VITEST?: unknown } }).env?.VITEST,
-    );
-  } catch {
-    return false;
-  }
+  const env = (import.meta as { env?: { MODE?: string; VITEST?: unknown } }).env;
+  return env?.MODE === 'test' || Boolean(env?.VITEST);
 }
 
-function isLoopbackOrNonWebOrigin(win: Window): boolean {
+function canRecord(win: ExploreClarityEnv['window'], nav: ExploreClarityEnv['navigator']): boolean {
   try {
     const { protocol, hostname } = win.location;
-    if (protocol !== 'https:' && protocol !== 'http:') return true;
-    return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+    return (protocol === 'https:' || protocol === 'http:') &&
+      !LOOPBACK_HOSTS.has(hostname.toLowerCase()) &&
+      nav.doNotTrack !== '1' && win.doNotTrack !== '1' && nav.globalPrivacyControl !== true;
   } catch {
-    return true;
+    console.warn('[Clarity] recording eligibility unavailable');
+    return false;
   }
 }
 
-function isPrivacyOptOut(
-  win: ExploreClarityEnv['window'],
-  nav: ExploreClarityEnv['navigator'],
-): boolean {
+function recorderCommand(win: ExploreClarityEnv['window'], action: 'stop' | 'pause'): boolean {
   try {
-    return (
-      nav.doNotTrack === '1' ||
-      win.doNotTrack === '1' ||
-      nav.globalPrivacyControl === true
-    );
+    if (typeof win.clarity === 'function') {
+      win.clarity(action);
+      return true;
+    }
   } catch {
+    console.warn(`[Clarity] ${action} failed`);
     return false;
   }
+  console.warn('[Clarity] recorder unavailable');
+  return false;
+}
+
+function stopRecorder(win: ExploreClarityEnv['window'], guardRestart: boolean): boolean {
+  const current = win.clarity;
+  if (!recorderCommand(win, 'stop')) {
+    // Pause alone does not confirm a stop. Retry before allowing embedded inputs.
+    recorderCommand(win, 'pause');
+    if (!recorderCommand(win, 'stop')) return false;
+  }
+  // The SDK installs a new queue on stop. A pending SPA restart drains it.
+  return !guardRestart || win.clarity === current || recorderCommand(win, 'stop');
 }
 
 function readRuntimeClarityProjectId(doc: Document): string | null {
@@ -72,6 +80,7 @@ function readRuntimeClarityProjectId(doc: Document): string | null {
 
 export interface ExploreClarityController {
   sync(active: boolean, meta?: ExploreClarityMeta): void;
+  stopForSignIn(): boolean;
   dispose(): void;
   getState(): { readonly started: boolean; readonly stopped: boolean; readonly scheduled: boolean };
 }
@@ -93,6 +102,10 @@ export function createExploreClarityController(
   let started = false;
   let stopped = false;
   let hasEnteredExplore = false;
+  let lockUploads: (() => void) | null = null;
+  let sealed: boolean | undefined;
+  let bootstrap: ClarityFn | undefined;
+  let tag: HTMLScriptElement | undefined;
   let cancelPending: (() => void) | null = null;
   let lastTagKey = '';
 
@@ -141,15 +154,22 @@ export function createExploreClarityController(
     meta?: ExploreClarityMeta,
   ) => {
     if (started || stopped) return;
-    started = true;
-
     const win = env.window;
     const doc = env.document;
+    if (canShowAuthForm(doc)) {
+      lockUploads = prepareClarityTransport(win);
+      if (!lockUploads) {
+        stopped = true;
+        return;
+      }
+    }
+    started = true;
 
     if (typeof win.clarity !== 'function') {
       const queueFn: ClarityFn = function (...args: unknown[]) {
         (queueFn.q = queueFn.q || []).push(args);
       };
+      bootstrap = queueFn;
       win.clarity = queueFn;
     }
 
@@ -158,6 +178,7 @@ export function createExploreClarityController(
 
     if (doc.querySelector(`script[${CLARITY_SCRIPT_DATA_ATTR}="1"]`)) return;
     const script = doc.createElement('script');
+    tag = script;
     script.async = true;
     script.setAttribute(CLARITY_SCRIPT_DATA_ATTR, '1');
     if ('fetchPriority' in script) {
@@ -169,18 +190,38 @@ export function createExploreClarityController(
     else if (doc.head) doc.head.appendChild(script);
   };
 
-  const stop = (env: ExploreClarityEnv | null) => {
+  const stop = (env: ExploreClarityEnv | null, forSignIn = false): boolean => {
+    if (sealed !== undefined) return sealed;
     clearPendingSchedule();
-    if (stopped || (!started && !hasEnteredExplore)) return;
+    if (!forSignIn && (stopped || !hasEnteredExplore)) return true;
     stopped = true;
-    if (!started) return;
-    try {
-      if (env && typeof env.window.clarity === 'function') {
-        env.window.clarity('stop');
-      }
-    } catch {
-      // Never throw across route transitions.
+    if (!started) return true;
+    if (!env) return false;
+    const win = env.window;
+    // Preserve the original route behavior on documents without embedded sign-in.
+    if (!lockUploads && !forSignIn) return stopRecorder(win, false);
+    // A late capability change must also protect a previously loaded tag.
+    lockUploads ??= prepareClarityTransport(win);
+    if (bootstrap && win.clarity === bootstrap) {
+      lockUploads?.();
+      // Removing a script cannot cancel execution once the browser has fetched it.
+      // Discard queued calls and any late startup commands from the tag.
+      tag?.remove();
+      Object.defineProperty(bootstrap, 'q', { get: () => [], set: () => {} });
+      sealed = Boolean(lockUploads);
+      return sealed;
     }
+    // Allow the synchronous final flush, then seal every later upload.
+    try {
+      sealed = stopRecorder(win, true) && Boolean(lockUploads);
+    } finally {
+      lockUploads?.();
+    }
+    // Clarity also registers a persistent page-cache restore listener.
+    win.addEventListener('pageshow', event => {
+      if (event.persisted && !stopRecorder(win, true)) sealed = false;
+    });
+    return sealed;
   };
 
   return {
@@ -193,8 +234,7 @@ export function createExploreClarityController(
 
       if (!env || env.isTestMode || stopped) return;
       if ('__OPENMOTION_DESKTOP__' in env.window && env.window.__OPENMOTION_DESKTOP__) return;
-      if (isLoopbackOrNonWebOrigin(env.window)) return;
-      if (isPrivacyOptOut(env.window, env.navigator)) return;
+      if (!canRecord(env.window, env.navigator)) return;
 
       const projectId = parseClarityProjectId(env.getProjectId?.());
       if (!projectId) return;
@@ -255,6 +295,10 @@ export function createExploreClarityController(
       }
     },
 
+    stopForSignIn() {
+      return stop(resolveEnv(), true);
+    },
+
     dispose() {
       stop(resolveEnv());
     },
@@ -276,6 +320,10 @@ function getSharedExploreClarityController(): ExploreClarityController {
     sharedController = createExploreClarityController();
   }
   return sharedController;
+}
+
+export function stopExploreClarityForSignIn(): boolean {
+  return getSharedExploreClarityController().stopForSignIn();
 }
 
 export function useExploreClarity(active: boolean, meta?: ExploreClarityMeta): void {

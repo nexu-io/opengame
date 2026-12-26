@@ -3,13 +3,11 @@ import { campaignPlansAttribution, pricingLinkTargetProps, type CampaignEntrySou
 import { gatewayRequest } from './gatewayClient';
 import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, setMotionSignedIn, type UpgradePlansOpenedDetail } from './trackingContext';
 import { notifyProvidersChanged } from './useProviderDirectory';
-import { clearUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
+import { clearUpgradeIntent, saveUpgradeIntent, type UpgradeIntentAttribution } from './upgradeIntent';
 import { buildCloudSubscriptionUrl } from './accountOffer';
 import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import type { AccountSummary } from '../../../shared/provider-directory';
-import type { EntitlementHookId } from '../../../tracking/events.ts';
-import type { MonetizationModality } from '../../../shared/product-identity';
 import { publicUrl } from '../utils/publicBase';
 
 /**
@@ -17,8 +15,6 @@ import { publicUrl } from '../utils/publicBase';
  * sign-in (locally, or through the cloud handoff); the console plans page opens by itself once that sign-in finishes.
  */
 export type UpgradeDestination = 'amr_plans' | 'landing_pricing' | 'sign_in';
-
-type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string };
 
 const SIGN_IN_POLL_MS = 1500;
 // Longer than the connector keeps a browser authorization open, so the account's own end state stops the wait.
@@ -44,10 +40,19 @@ export function upgradeDestination(): UpgradeDestination {
  * preserve in-flight workspace state, falling back to same-tab handoff only if the popup is blocked.
  */
 async function openCloudPlansHandoff(
-  attribution: PlansAttribution,
+  attribution: UpgradeIntentAttribution,
   options: { navigateSameTab?: boolean } = {},
 ): Promise<UpgradeDestination> {
-  const url = buildCloudSubscriptionUrl(attribution, undefined, { requireAuth: true });
+  const url = buildCloudSubscriptionUrl(
+    attribution,
+    undefined,
+    {
+      requireAuth: true,
+      ...(attribution.billing ? { billing: attribution.billing } : {}),
+      ...(attribution.recommendedPlan ? { recommendedPlan: attribution.recommendedPlan } : {}),
+      ...(attribution.billingCycle ? { billingCycle: attribution.billingCycle } : {}),
+    },
+  );
   if (isDesktopApp()) {
     await openExternalUrl(url);
     return 'amr_plans';
@@ -78,7 +83,7 @@ async function openCloudPlansHandoff(
  * does: the system browser that holds the OpenDesign session, with a one-time account intent when available.
  * `hookId` becomes `od_entry_source`.
  */
-export async function openPlansDialogWith(attribution: PlansAttribution) {
+export async function openPlansDialogWith(attribution: UpgradeIntentAttribution) {
   if (getCachedCloudDisklessMode() || await resolvePendingCloudDisklessMode()) {
     await openCloudPlansHandoff(attribution);
     return;
@@ -109,7 +114,7 @@ function announceAccount() {
 }
 
 /** Waits for the browser sign-in this click started, then opens the plans dialog with the click's attribution. */
-async function openPlansAfterSignIn(run: number, attribution: PlansAttribution, pricingHref: string) {
+async function openPlansAfterSignIn(run: number, attribution: UpgradeIntentAttribution, pricingHref: string) {
   const deadline = Date.now() + SIGN_IN_TIMEOUT_MS;
   let reopened = false;
   while (run === pendingSignIn && Date.now() < deadline) {
@@ -148,7 +153,7 @@ async function openPlansAfterSignIn(run: number, attribution: PlansAttribution, 
  * with the click's attribution and opens the plans dialog once that sign-in finishes. Rejects when neither
  * could start, so the caller falls back to public Pricing.
  */
-async function signInThenOpenPlans(run: number, attribution: PlansAttribution, pricingHref: string): Promise<UpgradeDestination> {
+async function signInThenOpenPlans(run: number, attribution: UpgradeIntentAttribution, pricingHref: string): Promise<UpgradeDestination> {
   // Cloud before the first await, so a known cloud shell opens the handoff inside the click gesture.
   if (getCachedCloudDisklessMode()) return openCloudPlansHandoff(attribution, { navigateSameTab: true });
   // Only a probe still in flight can change the answer, so a local click still starts its account read in this tick.
@@ -193,7 +198,10 @@ export function routeUpgradeClick(
   source: CampaignEntrySource,
   entryId: string,
   options: {
-    context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>;
+    context?: Pick<
+      CampaignPricingContext,
+      'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId' | 'campaignId' | 'hookId' | 'recommendedPlan' | 'billingCycle'
+    >;
     /** The entry's own sign-in state when it knows it (a card shown only to signed-in accounts); otherwise the app's. */
     signedIn?: boolean;
     report?: (destination: UpgradeDestination) => void;

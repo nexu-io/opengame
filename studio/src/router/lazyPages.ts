@@ -20,6 +20,7 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'design/DesignProjectEditor.tsx',
   'scenario/ScenarioHub.tsx',
   'scenario/ScenarioWorkspace.tsx',
+  'apps/WorkflowAppPage.tsx',
   'motion/game/GameStudio.tsx',
   'motion/AssetsPage.tsx',
   'motion/SkillsPage.tsx',
@@ -45,6 +46,7 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'design/DesignProjectEditor.tsx': ['design', 'super-agent'],
   'scenario/ScenarioHub.tsx': ['scenario'],
   'scenario/ScenarioWorkspace.tsx': ['scenario', 'assets'],
+  'apps/WorkflowAppPage.tsx': ['assets', 'super-agent'],
   'motion/game/GameStudio.tsx': ['game', 'super-agent'],
   'motion/AssetsPage.tsx': ['assets', 'game', 'super-agent'],
   'motion/SkillsPage.tsx': ['skills', 'assets'],
@@ -70,6 +72,7 @@ export type LazyPageKey =
   | 'designEditor'
   | 'scenarioHub'
   | 'scenario'
+  | 'workflowApps'
   | 'game'
   | 'assets'
   | 'skills'
@@ -160,6 +163,7 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
     case 'model-overview': return 'modelOverview';
     case 'scenarios': return 'scenarioHub';
     case 'scenario': return 'scenario';
+    case 'apps': return 'workflowApps';
     case 'studio': return 'creative';
     case 'short-drama':
     case 'templates':
@@ -206,6 +210,7 @@ export function preloadStudioRoute(target: string): void {
   if (target === 'cinema') { preloadWorkspacePage('cinema'); return; }
   if (target === 'agent' || target === 'game') { preloadWorkspacePage('agent'); return; }
   if (target === 'workflows') { preloadWorkspacePage('scenarioHub'); preloadWorkspacePage('scenario'); return; }
+  if (target === 'apps') { preloadWorkspacePage('workflowApps'); return; }
   if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }
   if (target === 'assets') { preloadWorkspacePage('assets'); return; }
   if (target === 'brand-kit') { preloadWorkspacePage('brandKit'); return; }
@@ -251,6 +256,10 @@ LAZY_PAGE_I18N_MANIFEST['scenario/ScenarioHub.tsx']);
 export const LazyScenarioWorkspace = lazyPage('scenario', () =>
   import('../scenario/ScenarioWorkspace').then(module => ({ default: module.ScenarioWorkspace })),
 LAZY_PAGE_I18N_MANIFEST['scenario/ScenarioWorkspace.tsx']);
+
+export const LazyWorkflowAppPage = lazyPage('workflowApps', () =>
+  import('../apps/WorkflowAppPage').then(module => ({ default: module.WorkflowAppPage })),
+LAZY_PAGE_I18N_MANIFEST['apps/WorkflowAppPage.tsx']);
 
 export const LazyGameStudio = lazyPage('game', () =>
   import('../motion/game/GameStudio').then(module => ({ default: module.GameStudio })),

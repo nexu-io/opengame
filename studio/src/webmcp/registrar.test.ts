@@ -42,6 +42,27 @@ describe("findToolDefinitionError", () => {
 });
 
 describe("registerStudioTools", () => {
+  it("blocks cached callbacks and pending results while sign-in is open, then resumes", async () => {
+    const registerTool = vi.fn().mockResolvedValue(undefined);
+    const pending = Promise.withResolvers<object>();
+    const execute = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true });
+    await registerStudioTools(fakeModelContext(registerTool), [tool({ execute })], new AbortController().signal);
+    const cached: ModelContextTool = registerTool.mock.calls[0][0];
+    const first = cached.execute({});
+    const dialog = document.createElement("div");
+    dialog.setAttribute("data-studio-auth-private", "");
+    document.body.append(dialog);
+    try {
+      pending.resolve({ ok: true });
+      expect(await first).toMatchObject({ ok: false, kind: "blocked" });
+      expect(await cached.execute({})).toMatchObject({ ok: false, kind: "blocked" });
+      expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      dialog.remove();
+    }
+    expect(await cached.execute({})).toEqual({ ok: true });
+  });
+
   it("registers every tool with the shared abort signal", async () => {
     const registerTool = vi.fn().mockResolvedValue(undefined);
     const controller = new AbortController();

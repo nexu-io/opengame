@@ -47,6 +47,8 @@ describe("PreviewAdapter", () => {
     } as unknown as MessageEvent;
 
     expect(adapter.accepts(valid)).toBe(true);
+    expect(adapter.accepts({ ...valid, source: null } as MessageEvent)).toBe(false);
+    expect(adapter.accepts({ ...valid, data: { ...valid.data, type: null } } as MessageEvent)).toBe(false);
     expect(
       adapter.accepts(
         {

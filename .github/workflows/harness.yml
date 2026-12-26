@@ -24,8 +24,8 @@ concurrency:
 jobs:
   harness-gates:
     if: github.event.pull_request.draft != true
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6.0.2

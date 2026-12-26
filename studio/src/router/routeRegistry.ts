@@ -21,6 +21,7 @@ export type WorkspaceRouteId =
   | 'design'
   | 'scenarios'
   | 'scenario'
+  | 'apps'
   | 'game'
   | 'skills'
   | 'plugins'
@@ -222,6 +223,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     matches: page => Boolean(page.scenario),
   },
   {
+    id: 'apps',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'creative_studio',
+    matches: page => Boolean(page.workflowApps),
+  },
+  {
     id: 'game',
     keepAlive: false,
     standalone: true,
@@ -306,6 +314,7 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
     || page.explore
     || page.scenarioHub
     || Boolean(page.scenario)
+    || Boolean(page.workflowApps)
     || page.assets
     || page.skills
     || page.plugins
@@ -325,23 +334,14 @@ export function resolveRouteArrival(page: WorkspacePage, templatesPage: boolean)
   if (page.superAgent && !page.settings) return 'agent';
   if (page.scenarioHub) return 'workflows';
   if (page.scenario) return 'workflow:' + page.scenario;
+  if (page.workflowApps) return page.workflowAppSlug ? 'app:' + page.workflowAppSlug : 'apps';
   if (page.specialty?.id === 'game' && !page.skills) return 'game';
   if (page.designProject) return 'design:project';
   if (page.designScene === 'projects') return 'design:projects';
   return null;
 }
 
-/** The creative-studio dimensions reported for an arrival key returned by `resolveRouteArrival`. */
-export function routeArrivalTarget(view: string, page: WorkspacePage): { studio?: string; scene?: string; landing?: boolean } {
-  if (view === 'motion' || view === 'design' || view === 'cinema') return { studio: view, landing: true };
-  if (view === 'agent') return { studio: 'super-agent', ...(page.superAgentMode ? { scene: page.superAgentMode } : {}) };
-  if (view === 'workflows') return { studio: 'workflows', landing: true };
-  if (view.startsWith('workflow:')) return { studio: 'workflows', scene: view.slice('workflow:'.length) };
-  if (view === 'game') return { studio: 'game', landing: true };
-  if (view === 'design:projects') return { studio: 'design', scene: 'projects' };
-  if (view === 'design:project') return { studio: 'design', scene: 'project-editor' };
-  return {};
-}
+export { routeArrivalTarget, mapCreativePageToV2Page } from './routeArrivalHelpers';
 
 export interface V2RouteArrivalDescriptor {
   readonly arrivalKey: string;
@@ -351,38 +351,6 @@ export interface V2RouteArrivalDescriptor {
   readonly workType: V2WorkType;
   readonly workId?: string;
   readonly templateId?: string;
-}
-
-/**
- * Maps any legacy `CreativePage` identifier to the closed Tracking v2 `V2Page` enum.
- *
- * @deprecated Prefer `useV2RouteContext()` or `resolveV2PageArrival()` for runtime callers.
- * Retained as a fallback for isolated component tests and legacy call sites.
- */
-export function mapCreativePageToV2Page(creativePage: string | undefined): V2Page {
-  switch (creativePage) {
-    case 'explore':
-    case 'skills':
-    case 'model_overview':
-    case 'model_hub':
-      return 'explore';
-    case 'studio':
-    case 'creative_studio':
-      return 'studio';
-    case 'assets':
-    case 'projects':
-      return 'home';
-    case 'settings':
-    case 'mcp':
-    case 'brand_kit':
-      return 'settings';
-    case 'pricing':
-      return 'pricing';
-    case 'account':
-      return 'account';
-    default:
-      return 'explore';
-  }
 }
 
 function resolveV2GameStudioArrival(
@@ -647,6 +615,15 @@ export function resolveV2PageArrival(
     case 'studio': {
       const rawId = page.studio?.studio.id;
       const modality = page.studio?.scene.modality;
+      if (rawId === 'ads') {
+        return {
+          arrivalKey: 'studio:ads',
+          page: 'studio',
+          scene: 'workflows',
+          studio: 'motion',
+          workType: 'motion',
+        };
+      }
       if (rawId === 'design' || modality === 'image') {
         return {
           arrivalKey: 'studio:image',
@@ -704,7 +681,24 @@ export function resolveV2PageArrival(
         studio: 'motion',
         workType: 'motion',
       };
+    case 'apps':
+      return {
+        arrivalKey: page.workflowAppSlug ? `studio:apps:${page.workflowAppSlug}` : 'studio:apps',
+        page: 'studio',
+        scene: 'workflows',
+        studio: 'motion',
+        workType: 'motion',
+      };
     case 'skills':
+      if (page.specialty?.id === 'ads') {
+        return {
+          arrivalKey: 'studio:ads',
+          page: 'studio',
+          scene: 'workflows',
+          studio: 'motion',
+          workType: 'motion',
+        };
+      }
       return {
         arrivalKey: 'explore:skills',
         page: 'explore',

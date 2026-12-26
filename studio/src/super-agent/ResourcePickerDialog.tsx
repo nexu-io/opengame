@@ -195,7 +195,7 @@ export function resourceDisplaySubtitle({ kind, subtitle, scenario, modality, si
   }
   if (kind === 'folder' || kind === 'chat') return subtitle ? t(subtitle) : undefined;
   if (!subtitle) return undefined;
-  if (kind === 'model' || kind === 'browser-annotation') return subtitle;
+  if (kind === 'model' || kind === 'browser-annotation' || kind === 'motion-template') return subtitle;
   if (kind === 'asset') {
     if (subtitle === 'upload') return t('Local upload');
     if (subtitle === 'generated') return t('AI generated');

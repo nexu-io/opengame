@@ -1,5 +1,6 @@
 import { externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 import { brandKitToolArguments } from './brand-kit-tool.ts';
+import { mediaStudioContextSchemaProperties } from './template-attribution.ts';
 
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
 const requestId = {
@@ -50,6 +51,7 @@ export const capabilityDiscoverTool = {
         refresh: { type: 'boolean' },
         offset: { type: 'integer', minimum: 0 },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
+        ...mediaStudioContextSchemaProperties,
       },
       ['action'],
     ),
@@ -117,6 +119,7 @@ export const jobManageTool = {
         projectId,
         conversationId: uuid,
         limit: { type: 'integer', minimum: 1, maximum: 100 },
+        ...mediaStudioContextSchemaProperties,
       },
       ['action'],
     ),

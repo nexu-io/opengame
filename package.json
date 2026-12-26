@@ -175,6 +175,7 @@
     "mediabunny": "1.45.3",
     "open-design-ui": "0.0.2",
     "open-design-ui-prompt": "npm:open-design-ui@0.3.0",
+    "open-design-ui-studio": "npm:open-design-ui@0.4.1",
     "open-design-ui-tabs": "npm:open-design-ui@0.2.2",
     "oxlint": "1.96.0",
     "playwright": "1.65.2",

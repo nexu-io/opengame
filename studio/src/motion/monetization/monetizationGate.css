@@ -25,6 +25,13 @@
   box-shadow: var(--motion-shadow-lg);
   color: var(--motion-text);
   overflow: hidden;
+  outline: none;
+}
+
+.om-mg-popup:focus,
+.om-mg-popup:focus-visible {
+  outline: none !important;
+  box-shadow: var(--motion-shadow-lg);
 }
 
 :where([data-theme="paper"]) .om-mg-popup {
@@ -113,10 +120,6 @@
 :where([data-theme="paper"]) .om-mg-tag[data-tone="yearend"] {
   background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
   color: var(--motion-yearend-arcade-extrude-1);
-}
-
-.om-mg-popup:focus {
-  outline: none;
 }
 
 .om-mg-close {
@@ -323,6 +326,20 @@
   background: color-mix(in srgb, var(--motion-text) 6%, transparent);
 }
 
+.om-mg-status svg {
+  flex: none;
+}
+
+.om-mg-status[data-tone="notice"] {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+
+.om-mg-status[data-tone="notice"] svg {
+  margin-top: 1px;
+  color: var(--motion-muted);
+}
+
 .om-mg-status[data-tone="success"] {
   background: color-mix(in srgb, var(--motion-success) 14%, transparent);
   color: var(--motion-success);
@@ -420,4 +437,13 @@
 :where([data-theme="paper"]) .om-mg-popup[data-paid="true"] .om-mg-primary:hover {
   background: color-mix(in srgb, var(--motion-creation-home-accent) 84%, var(--motion-strong));
   color: var(--motion-creation-home-accent-ink);
+}
+
+/* Inline post-export upsell bar (elevated panel surface in dark; tinted inset mix in paper) */
+.om-first-export-upsell-bar {
+  background: var(--motion-panel);
+}
+
+:where([data-theme="paper"]) .om-first-export-upsell-bar {
+  background: color-mix(in srgb, var(--motion-inset) 45%, var(--motion-bg));
 }

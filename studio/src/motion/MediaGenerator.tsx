@@ -5,8 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
 import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
-import { applyVideoDisplayedDefaults, assertRetryEpoch, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
-import { peekCachedGateway } from './gatewayCache';
+import { applyVideoDisplayedDefaults, isAbortError, resolveMediaGeneratorVideoControls, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
 import { getPrivateCacheEpoch } from './swrCache';
 import type { MediaRequest } from './MediaGatewayContext';
 import { useMediaPopoverPosition } from './useMediaPopoverPosition';
@@ -16,8 +15,6 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { isStudioSaveErrorAlreadyToasted } from '../utils/studioSaveDiagnostics';
 import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/timelineMediaActionError';
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
-import { FailureCardGateButton } from './monetization/FailureCardGateButton';
-import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -236,36 +233,6 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     finally { if (mountedRef.current) setBusy(false); }
   }
   submitRef.current = submit;
-  async function retryFailedJob(failedJob: GenerationJob) {
-    const accountEpoch = getPrivateCacheEpoch();
-    const hasRef = Boolean(failedJob.reference?.path);
-    const retryParameters = await resolveRetryVideoParameters({
-      model: failedJob.model,
-      modality: failedJob.modality,
-      parameters: failedJob.parameters,
-      references: hasRef ? [{}] : [],
-      hasFirstFrameInput: hasRef,
-      cachedModels: [...(data?.models ?? []), ...(peekCachedGateway()?.models ?? [])],
-      getEpoch: getPrivateCacheEpoch,
-      loadCatalogModels: async () => (await loadGateway()).models,
-    });
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
-    const { job } = await generateAsset({
-      modality: failedJob.modality,
-      model: failedJob.model.id,
-      mode: failedJob.model.mode,
-      prompt: failedJob.prompt,
-      projectId: failedJob.projectId ?? (projectId || undefined),
-      parameters: retryParameters,
-      ...(failedJob.reference?.path ? { referenceAsset: failedJob.reference.path } : {}),
-      ...(failedJob.usage ? { usage: failedJob.usage } : {}),
-      idempotencyKey: `${request.id}-retry-${crypto.randomUUID()}`,
-    });
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
-    if (mountedRef.current) {
-      setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
-    }
-  }
   async function runTimelineAction(action: 'place' | 'replace', job: GenerationJob, asset: string) {
     const target = request.target;
     if (!target || actionPending.current || action === 'replace' && (!target.replace || !request.selection)) return;
@@ -350,34 +317,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
         onSettings();
       }}>{t('Connect a provider to generate this media')}</Button>
     )}
-    {visibleJobs.length > 0 && (
-      <ConcurrencyQueueUpgradeBar
-        jobs={visibleJobs.map(job => ({
-          state: job.state,
-          phase: job.phase,
-          queueReason: job.queueReason,
-          concurrencyLimit: job.concurrencyLimit,
-          provider: job.model.provider,
-        }))}
-        pageName="studio"
-        studioId="motion"
-      />
-    )}
     {visibleJobs.length > 0 && <div className="motion-generation-results" aria-live="polite">{visibleJobs.slice(0, 8).map(job => <article key={job.id}>
       <div className="motion-media-row"><span title={job.prompt}>{job.model.label} <small>{t(job.state === 'queued' && job.queueReason === 'concurrency_limit' ? 'Queued · waiting for slot…' : job.state === 'queued' && job.phase === 'queued_busy' ? 'Service busy · retrying automatically…' : job.state)}</small></span>{['queued', 'running'].includes(job.state) && <Button variant="plain" disabled={cancelling.includes(job.id)} aria-busy={cancelling.includes(job.id)} onClick={() => void cancel(job)}>{t('Cancel')}</Button>}</div>
-      {job.error && (
-        <>
-          <p className="motion-media-error">{t(job.error)}</p>
-          <FailureCardGateButton
-            job={job}
-            pageName="studio"
-            studioId="motion"
-            fallbackModality={mediaKind}
-            className="motion-media-connect"
-            onRetryJob={retryFailedJob}
-          />
-        </>
-      )}
+      {job.error && <p className="motion-media-error">{t(job.error)}</p>}
       {job.assets.map(asset => <div className="motion-generated-asset" key={asset.path}>
         {asset.available !== false && nativeProjectId && asset.mimeType.startsWith('image/') && <img alt={job.prompt} src={`/api/projects/${encodeURIComponent(nativeProjectId)}/preview/${asset.path}`} />}
         <span><strong>{asset.path.split('/').pop()}</strong><small>{t(asset.available === false ? 'File moved or removed · check the media library' : 'Saved to project assets')}</small></span>

@@ -1,0 +1,458 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type { StoragePort } from '../contracts/storage.ts';
+import type { Logger } from '../infra/logger.ts';
+import { buildRenderSubprocessEnv } from '../workers/render-env.ts';
+
+const execFileAsync = promisify(execFile);
+
+function resolveFfmpegBin(): string {
+  return 'ffmpeg';
+}
+
+function resolveFfprobeBin(): string {
+  return 'ffprobe';
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function buildStitchSubprocessEnv(
+  workDir: string,
+  sourceEnv?: NodeJS.ProcessEnv,
+): Record<string, string> {
+  return buildRenderSubprocessEnv({
+    ephemeralHomeDir: path.join(workDir, 'home'),
+    ephemeralTmpDir: path.join(workDir, 'tmp'),
+    ...(sourceEnv ? { sourceEnv } : {}),
+  });
+}
+
+let cachedHasLocalFfmpeg: boolean | null = null;
+export function hasLocalFfmpegBinary(): boolean {
+  if (cachedHasLocalFfmpeg !== null) return cachedHasLocalFfmpeg;
+  try {
+    const env = buildRenderSubprocessEnv({
+      ephemeralHomeDir: os.tmpdir(),
+      ephemeralTmpDir: os.tmpdir(),
+    });
+    execFileSync(resolveFfmpegBin(), ['-version'], { stdio: 'ignore', timeout: 3_000, env });
+    cachedHasLocalFfmpeg = true;
+  } catch {
+    // fail-open: stateless api containers intentionally omit ffmpeg and delegate stitch to worker-media.
+    cachedHasLocalFfmpeg = false;
+  }
+  return cachedHasLocalFfmpeg;
+}
+
+export function isLikelyVideoContainer(buf: Buffer): boolean {
+  if (buf.byteLength < 64) return false;
+  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') return true;
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true;
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'AVI ') {
+    return true;
+  }
+  return false;
+}
+
+export interface ProbedClipMeta {
+  readonly width: number;
+  readonly height: number;
+  readonly durationSec: number;
+  readonly hasAudio: boolean;
+  readonly videoCodec?: string;
+  readonly pixFmt?: string;
+  readonly audioCodec?: string;
+  readonly audioSampleRate?: string;
+  readonly audioChannels?: number;
+}
+
+export function buildFfprobeClipArgs(filePath: string): string[] {
+  return ['-v', 'error', '-protocol_whitelist', 'file', '-print_format', 'json', '-show_streams', '-show_format', filePath];
+}
+
+export function buildFfmpegSingleClipArgs(clipPath: string, cleanPath: string): string[] {
+  return ['-y', '-protocol_whitelist', 'file', '-i', clipPath, '-c', 'copy', '-movflags', '+faststart', cleanPath];
+}
+
+export function buildFfmpegConcatCopyArgs(concatPath: string, cleanPath: string): string[] {
+  return [
+    '-y',
+    '-protocol_whitelist',
+    'file',
+    '-f',
+    'concat',
+    '-safe',
+    '0',
+    '-i',
+    concatPath,
+    '-c',
+    'copy',
+    '-movflags',
+    '+faststart',
+    cleanPath,
+  ];
+}
+
+export function buildFfmpegNormalizeConcatArgs(
+  clipPaths: readonly string[],
+  probed: readonly ProbedClipMeta[],
+  cleanPath: string,
+): string[] {
+  const targetW = probed[0]?.width ?? 720;
+  const targetH = probed[0]?.height ?? 1280;
+  const anyAudio = probed.some((m) => m.hasAudio);
+  const ffmpegArgs: string[] = ['-y'];
+  for (const clipPath of clipPaths) {
+    ffmpegArgs.push('-protocol_whitelist', 'file', '-i', clipPath);
+  }
+
+  const filterParts: string[] = [];
+  const concatRefs: string[] = [];
+  for (let i = 0; i < clipPaths.length; i += 1) {
+    const meta = probed[i];
+    filterParts.push(
+      `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=24,format=yuv420p[v${i}]`,
+    );
+    if (anyAudio) {
+      if (meta.hasAudio) {
+        filterParts.push(`[${i}:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
+      } else {
+        filterParts.push(`anullsrc=r=44100:cl=stereo:d=${meta.durationSec.toFixed(3)}[a${i}]`);
+      }
+      concatRefs.push(`[v${i}][a${i}]`);
+    } else {
+      concatRefs.push(`[v${i}]`);
+    }
+  }
+
+  if (anyAudio) {
+    filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=1[vout][aout]`);
+    ffmpegArgs.push(
+      '-filter_complex',
+      filterParts.join(';'),
+      '-map',
+      '[vout]',
+      '-map',
+      '[aout]',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '20',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-movflags',
+      '+faststart',
+      cleanPath,
+    );
+  } else {
+    filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=0[vout]`);
+    ffmpegArgs.push(
+      '-filter_complex',
+      filterParts.join(';'),
+      '-map',
+      '[vout]',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '20',
+      '-pix_fmt',
+      'yuv420p',
+      '-movflags',
+      '+faststart',
+      cleanPath,
+    );
+  }
+
+  return ffmpegArgs;
+}
+
+export function buildFfmpegSubtitleBurnArgs(cleanPath: string, srtPath: string, finalPath: string): string[] {
+  const escapedSrt = srtPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+  return [
+    '-y',
+    '-protocol_whitelist',
+    'file',
+    '-i',
+    cleanPath,
+    '-vf',
+    `subtitles='${escapedSrt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=42'`,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '20',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'copy',
+    '-movflags',
+    '+faststart',
+    finalPath,
+  ];
+}
+
+async function probeVideoClip(filePath: string, env: Record<string, string>): Promise<ProbedClipMeta | null> {
+  try {
+    const { stdout } = await execFileAsync(resolveFfprobeBin(), buildFfprobeClipArgs(filePath), {
+      timeout: 15_000,
+      maxBuffer: 4 * 1024 * 1024,
+      env,
+    });
+    const parsed = JSON.parse(stdout) as {
+      streams?: Array<{
+        codec_type?: string;
+        codec_name?: string;
+        pix_fmt?: string;
+        width?: number;
+        height?: number;
+        duration?: string;
+        sample_rate?: string;
+        channels?: number;
+      }>;
+      format?: { duration?: string };
+    };
+    const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+    const video = streams.find((s) => s.codec_type === 'video');
+    if (!video) return null;
+    const rawW = Number(video.width ?? 720);
+    const rawH = Number(video.height ?? 1280);
+    const width = Math.max(2, Math.floor((Number.isFinite(rawW) && rawW > 0 ? rawW : 720) / 2) * 2);
+    const height = Math.max(2, Math.floor((Number.isFinite(rawH) && rawH > 0 ? rawH : 1280) / 2) * 2);
+    const rawDur = Number(parsed.format?.duration ?? video.duration ?? 5);
+    const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 5;
+    const audio = streams.find((s) => s.codec_type === 'audio');
+    return {
+      width,
+      height,
+      durationSec,
+      hasAudio: Boolean(audio),
+      videoCodec: video.codec_name,
+      pixFmt: video.pix_fmt,
+      audioCodec: audio?.codec_name,
+      audioSampleRate: audio?.sample_rate,
+      audioChannels: audio?.channels,
+    };
+  } catch {
+    // fail-open: caller decides whether missing probe metadata requires failing or normalized re-encode.
+    return null;
+  }
+}
+
+function canStreamCopyConcat(probed: readonly ProbedClipMeta[]): boolean {
+  if (probed.length < 2) return false;
+  const first = probed[0];
+  if (!first?.videoCodec) return false;
+  return probed.every(
+    (m) =>
+      m.width === first.width &&
+      m.height === first.height &&
+      m.videoCodec === first.videoCodec &&
+      m.pixFmt === first.pixFmt &&
+      m.hasAudio === first.hasAudio &&
+      (!first.hasAudio ||
+        (m.audioCodec === first.audioCodec &&
+          m.audioSampleRate === first.audioSampleRate &&
+          m.audioChannels === first.audioChannels)),
+  );
+}
+
+async function hasCjkFontInstalled(env: Record<string, string>): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync('fc-list', [':lang=zh', 'family'], {
+      timeout: 3_000,
+      maxBuffer: 512 * 1024,
+      env,
+    });
+    return stdout.trim().length > 0;
+  } catch {
+    // fail-open: skip burning CJK subtitles if fontconfig/CJK fonts are unavailable.
+    return false;
+  }
+}
+
+export interface WorkflowAppStitchResult {
+  readonly cleanStorageKey: string;
+  readonly cleanBytes: number;
+  readonly finalStorageKey: string;
+  readonly finalBytes: number;
+  readonly usedFfmpeg: boolean;
+  readonly durationSec?: number;
+}
+
+export interface WorkflowAppStitchPort {
+  stitchDramaAd(input: {
+    workspaceId: string;
+    runId: string;
+    clips: readonly { index: number; buffer: Buffer }[];
+    srt: string;
+  }): Promise<WorkflowAppStitchResult>;
+}
+
+export function createFfmpegWorkflowAppStitcher(
+  storage?: Pick<StoragePort, 'putObject'>,
+  logger?: Logger,
+): WorkflowAppStitchPort {
+  return {
+    async stitchDramaAd({ workspaceId, runId, clips, srt }) {
+      const cleanStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/clean.mp4`;
+      const finalStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/final.mp4`;
+
+      const sortedClips = [...clips].sort((a, b) => a.index - b.index);
+      if (sortedClips.length === 0) {
+        throw new Error('Cannot stitch video: no completed shot clips available');
+      }
+      for (const clip of sortedClips) {
+        if (!clip.buffer || clip.buffer.byteLength === 0) {
+          throw new Error(`Cannot stitch video: clip #${clip.index} is missing or empty`);
+        }
+        if (!isLikelyVideoContainer(clip.buffer)) {
+          throw new Error(`Cannot stitch video: clip #${clip.index} is not a recognized video container`);
+        }
+      }
+
+      const ffmpegBin = resolveFfmpegBin();
+      const tempDir = await mkdtemp(path.join(os.tmpdir(), 'od-wf-stitch-'));
+      let cleanBytesBuf: Buffer;
+      let finalBytesBuf: Buffer;
+      let durationSec: number | undefined;
+
+      try {
+        await Promise.all([
+          mkdir(path.join(tempDir, 'home'), { recursive: true }),
+          mkdir(path.join(tempDir, 'tmp'), { recursive: true }),
+        ]);
+        const subprocessEnv = buildStitchSubprocessEnv(tempDir);
+
+        const clipPaths: string[] = [];
+        for (const clip of sortedClips) {
+          const clipPath = path.join(tempDir, `shot_${pad2(clip.index)}.mp4`);
+          await writeFile(clipPath, clip.buffer);
+          clipPaths.push(clipPath);
+        }
+        const srtPath = path.join(tempDir, 'subtitles.srt');
+        const cleanPath = path.join(tempDir, 'clean.mp4');
+        const finalPath = path.join(tempDir, 'final.mp4');
+        await writeFile(srtPath, srt, 'utf8');
+
+        const probed: ProbedClipMeta[] = [];
+        for (let i = 0; i < clipPaths.length; i += 1) {
+          const meta = await probeVideoClip(clipPaths[i], subprocessEnv);
+          if (!meta) {
+            throw new Error(`Cannot stitch video: failed to probe clip #${sortedClips[i].index}`);
+          }
+          probed.push(meta);
+        }
+
+        if (clipPaths.length === 1) {
+          await execFileAsync(ffmpegBin, buildFfmpegSingleClipArgs(clipPaths[0], cleanPath), {
+            timeout: 120_000,
+            maxBuffer: 16 * 1024 * 1024,
+            env: subprocessEnv,
+          });
+        } else {
+          const expectedTotalSec = probed.reduce((sum, m) => sum + m.durationSec, 0);
+          let streamCopied = false;
+
+          if (canStreamCopyConcat(probed)) {
+            const concatPath = path.join(tempDir, 'concat.txt');
+            const concatLines = clipPaths.map((clipPath) => `file '${clipPath.replace(/'/g, "'\\''")}'`);
+            await writeFile(concatPath, `${concatLines.join('\n')}\n`, 'utf8');
+            try {
+              await execFileAsync(ffmpegBin, buildFfmpegConcatCopyArgs(concatPath, cleanPath), {
+                timeout: 30_000,
+                maxBuffer: 16 * 1024 * 1024,
+                env: subprocessEnv,
+              });
+              const copiedMeta = await probeVideoClip(cleanPath, subprocessEnv);
+              if (copiedMeta && copiedMeta.durationSec >= expectedTotalSec * 0.85) {
+                streamCopied = true;
+              } else {
+                logger?.warn('FFmpeg stream-copy concat duration mismatch; falling back to normalized re-encode', {
+                  runId,
+                  expectedTotalSec,
+                  actualDurationSec: copiedMeta?.durationSec ?? null,
+                });
+              }
+            } catch (copyErr) {
+              logger?.warn('FFmpeg stream-copy concat failed; falling back to normalized re-encode', {
+                runId,
+                error: copyErr instanceof Error ? copyErr.message : String(copyErr),
+              });
+            }
+          }
+
+          if (!streamCopied) {
+            await execFileAsync(ffmpegBin, buildFfmpegNormalizeConcatArgs(clipPaths, probed, cleanPath), {
+              timeout: 180_000,
+              maxBuffer: 16 * 1024 * 1024,
+              env: subprocessEnv,
+            });
+          }
+        }
+
+        cleanBytesBuf = await readFile(cleanPath);
+        const stitchedMeta = await probeVideoClip(cleanPath, subprocessEnv);
+        if (stitchedMeta?.durationSec) {
+          durationSec = Math.round(stitchedMeta.durationSec);
+        }
+
+        const srtHasNonAscii = /[^\x00-\x7f]/.test(srt);
+        const canBurnSubtitles = srt.trim().length > 0 && (!srtHasNonAscii || (await hasCjkFontInstalled(subprocessEnv)));
+        if (canBurnSubtitles) {
+          try {
+            await execFileAsync(ffmpegBin, buildFfmpegSubtitleBurnArgs(cleanPath, srtPath, finalPath), {
+              timeout: 180_000,
+              maxBuffer: 16 * 1024 * 1024,
+              env: subprocessEnv,
+            });
+            finalBytesBuf = await readFile(finalPath);
+          } catch (subErr) {
+            // fail-open: preserve clean stitched video if libass/subtitles filter is unavailable in container.
+            logger?.warn('FFmpeg subtitle burn-in failed; publishing clean stitched video as final output', {
+              runId,
+              error: subErr instanceof Error ? subErr.message : String(subErr),
+            });
+            finalBytesBuf = cleanBytesBuf;
+          }
+        } else {
+          finalBytesBuf = cleanBytesBuf;
+        }
+      } finally {
+        await rm(tempDir, { recursive: true, force: true }).catch((err) => {
+          logger?.warn('Failed to clean temporary workflow stitch directory', {
+            tempDir,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
+
+      if (storage) {
+        await storage.putObject(cleanStorageKey, cleanBytesBuf, 'video/mp4', cleanBytesBuf.byteLength);
+        await storage.putObject(finalStorageKey, finalBytesBuf, 'video/mp4', finalBytesBuf.byteLength);
+      }
+
+      return {
+        cleanStorageKey,
+        cleanBytes: cleanBytesBuf.byteLength,
+        finalStorageKey,
+        finalBytes: finalBytesBuf.byteLength,
+        usedFfmpeg: true,
+        ...(durationSec !== undefined ? { durationSec } : {}),
+      };
+    },
+  };
+}

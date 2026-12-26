@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { Hono } from 'hono';
 import { createDbPool, DEFAULT_PG_STATEMENT_TIMEOUT_MS } from '../../src/db/client.ts';
 import { createMigrationPool } from '../../src/db/migrate.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { registerPrismVisualRoute } from '../../src/routes/prism-visual.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -663,5 +666,30 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
       () => parseConfig({ ...composeProjectedEnv, AUTH_MODE: 'dev' }),
       /INVALID_CONFIG: AUTH_MODE must be oidc in production cloud mode\./,
     );
+  });
+
+  it('fails closed on /prism-visual.json in production cloud mode even when PRISM_CONTENT_ENV is unset or dev', async () => {
+    const prodWithoutPrismEnv = parseConfig(baseProdCloudEnv());
+    const appUnset = new Hono();
+    registerPrismVisualRoute(appUnset, prodWithoutPrismEnv);
+    const resUnset = await appUnset.fetch(new Request('https://opengame.example.test/prism-visual.json'));
+    assert.equal(resUnset.status, 404);
+
+    const prodWithDevContent = parseConfig(baseProdCloudEnv({ PRISM_CONTENT_ENV: 'dev' }));
+    const appMisconfigured = new Hono();
+    registerPrismVisualRoute(appMisconfigured, prodWithDevContent);
+    const resDev = await appMisconfigured.fetch(new Request('https://opengame.example.test/prism-visual.json'));
+    assert.equal(resDev.status, 404);
+
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const prodWithKey = parseConfig(baseProdCloudEnv({ PRISM_VISUAL_PUBLIC_KEY_PEM: pubPem }));
+    const appEncrypted = new Hono();
+    registerPrismVisualRoute(appEncrypted, prodWithKey);
+    const resEnc = await appEncrypted.fetch(new Request('https://opengame.example.test/prism-visual.json'));
+    assert.equal(resEnc.status, 200);
+    const body = (await resEnc.json()) as Record<string, unknown>;
+    assert.equal(body.alg, 'RSA-OAEP-256+A256GCM');
+    assert.equal('routes' in body, false);
   });
 });

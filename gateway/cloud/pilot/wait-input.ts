@@ -3,6 +3,19 @@ import type { PilotClient } from '@powerformer-internal/pilot-sdk';
 import { observePilotRequest } from '../../../src/observability/gateway-metrics.ts';
 
 const PILOT_QUEUE_CHECK_MS = 5_000;
+const UNKNOWN_APPROVAL_PROBE_RETRY_CAP_MS = 30_000;
+const MAX_CONSECUTIVE_UNKNOWN_APPROVAL_PROBES = 3;
+
+const DEFINITIVE_NO_APPROVAL_CODES = new Set([
+  'not_found',
+  'approval_actor_forbidden',
+  'workspace_forbidden',
+  'invalid_request',
+  'invalid_media_policy',
+  'session_expired',
+]);
+
+const DEFINITIVE_NO_APPROVAL_STATUSES = new Set([400, 403, 404, 410]);
 
 /**
  * Max silence (no substantive SSE progress and no pending user approval) while an input is `processing`
@@ -85,6 +98,23 @@ async function probePendingApproval(
     return hasActivePending ? 'pending' : 'none';
   } catch (error) {
     if (waitSignal.aborted) throw error;
+    const rec = error && typeof error === 'object' ? (error as Record<string, unknown>) : null;
+    const code = typeof rec?.code === 'string' ? rec.code.trim().toLowerCase() : '';
+    const status = typeof rec?.status === 'number'
+      ? rec.status
+      : typeof rec?.httpStatus === 'number'
+        ? rec.httpStatus
+        : undefined;
+    if (status === 401 || code === 'authentication' || code === 'unauthorized') {
+      return 'unknown';
+    }
+    if (
+      DEFINITIVE_NO_APPROVAL_CODES.has(code)
+      || (status !== undefined && DEFINITIVE_NO_APPROVAL_STATUSES.has(status))
+      || (code === 'http_error' && rec?.retryable === false)
+    ) {
+      return 'none';
+    }
     return 'unknown';
   }
 }
@@ -133,8 +163,14 @@ export async function waitForPilotInput(input: {
 
   if (hasIdleWatchdog) {
     const checkProcessingIdle = async (): Promise<FinalPilotInput> => {
+      let consecutiveUnknownProbes = 0;
+      let lastKnownActivityAt = input.getLastActivityAt ? input.getLastActivityAt() : Date.now();
       while (!waitSignal.aborted) {
         const lastAt = input.getLastActivityAt ? input.getLastActivityAt() : Date.now();
+        if (lastAt > lastKnownActivityAt) {
+          consecutiveUnknownProbes = 0;
+          lastKnownActivityAt = lastAt;
+        }
         const remaining = lastAt + processingIdleTimeoutMs - Date.now();
         if (remaining > 0) {
           await delay(remaining, undefined, { signal: waitSignal });
@@ -150,18 +186,33 @@ export async function waitForPilotInput(input: {
         if (status.state === 'processing') {
           const approvalState = await probePendingApproval(client, sessionId, requestId, waitSignal);
           waitSignal.throwIfAborted();
-          if (approvalState === 'pending' || approvalState === 'unknown') {
+          if (approvalState === 'pending') {
+            consecutiveUnknownProbes = 0;
             input.markActivity?.();
             continue;
           }
           // Re-check SSE activity after async probes so a turn that emitted progress
           // during the probe is never cancelled as stalled.
           if ((input.getLastActivityAt?.() ?? observedActivityAt) > observedActivityAt) {
+            consecutiveUnknownProbes = 0;
+            continue;
+          }
+          if (approvalState === 'unknown') {
+            consecutiveUnknownProbes += 1;
+            if (consecutiveUnknownProbes >= MAX_CONSECUTIVE_UNKNOWN_APPROVAL_PROBES) {
+              throw new PilotProcessingTimeout();
+            }
+            await delay(
+              Math.min(processingIdleTimeoutMs, UNKNOWN_APPROVAL_PROBE_RETRY_CAP_MS),
+              undefined,
+              { signal: waitSignal },
+            );
             continue;
           }
           throw new PilotProcessingTimeout();
         }
         // Still queued (owned by queueDeadlineMs) or unrecognized: reset activity window and wait.
+        consecutiveUnknownProbes = 0;
         input.markActivity?.();
       }
       return pending;

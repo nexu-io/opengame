@@ -85,6 +85,36 @@ export const notifyRuntimesChanged = () => {
   }
 };
 
+// A page can mount several pickers. One listener pair keeps their refresh window in sync.
+let cloudSubscribers = 0;
+let lastCloudReturn = -Infinity;
+function refreshOnCloudReturn() {
+  if (document.visibilityState !== 'visible') return;
+  const now = performance.now();
+  if (now - lastCloudReturn < RUNTIMES_FRESH_MS) return;
+  lastCloudReturn = now;
+  notifyRuntimesChanged();
+}
+
+export function useCloudPickerReturns(open: boolean) {
+  useEffect(() => {
+    if (open) return observeCloudPickerReturns();
+  }, [open]);
+}
+
+function observeCloudPickerReturns() {
+  if (++cloudSubscribers === 1) {
+    window.addEventListener('focus', refreshOnCloudReturn);
+    document.addEventListener('visibilitychange', refreshOnCloudReturn);
+  }
+  return () => {
+    if (--cloudSubscribers !== 0) return;
+    window.removeEventListener('focus', refreshOnCloudReturn);
+    document.removeEventListener('visibilitychange', refreshOnCloudReturn);
+    lastCloudReturn = -Infinity;
+  };
+}
+
 export const consumePendingRuntimesView = () => {
   const value = pendingRuntimesView;
   pendingRuntimesView = false;
@@ -144,7 +174,7 @@ export function useAgentRuntimes() {
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     setError(false);
-    setLoading(true);
+    setLoading(!hasDataRef.current);
 
     const runFetch = (allowRetry: boolean) => {
       const request = loadAgentRuntimes(cloudGuest);

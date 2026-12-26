@@ -4,6 +4,7 @@ import { transcriptToolArguments, transcriptToolDescription } from './transcript
 import { scenarioToolArguments, scenarioToolDescription } from './scenario-runs.ts';
 import { batchToolArguments, batchToolDescription } from './content-batch.ts';
 import { triggerToolArguments, triggerToolDescription } from './triggers.ts';
+import { mediaStudioContextSchemaProperties } from './template-attribution.ts';
 import { webPublishToolArguments, webPublishToolDescription } from './web-publish.ts';
 
 const id = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
@@ -25,6 +26,7 @@ export const assetLibraryTool = {
     capabilityId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,80}$' }, capabilityOptions: { type: 'object', additionalProperties: true },
     references: { type: 'array', items: generationReference, description: 'Pinned image versions in prompt order. The selected model limits the count: image edits up to its maxInputImages; video models support first_frame, optional last_frame (when maxInputImages >= 2), or reference roles.' }, conversationId: id,
     changes: object({ name: { type: 'string', minLength: 1, maxLength: 200 }, trashed: { type: 'boolean' }, currentVersionId: id }),
+    ...mediaStudioContextSchemaProperties,
   }, ['action']),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
 };

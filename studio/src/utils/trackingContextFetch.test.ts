@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { appendLandingAttribution, captureLandingAttribution, currentTrackingContext } from '../../../tracking/browser-attribution';
+import { apiUrl } from '../../../shared/api-paths';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { installTrackingContextFetch, trackingContextRequestInit } from './trackingContextFetch';
 
@@ -123,7 +124,7 @@ it('adds the same stored context to all same-origin cloud and motion API fetches
   const host = { fetch: fetcher } as unknown as Window;
   const uninstall = installTrackingContextFetch(host);
   try {
-    for (const path of ['template-catalog', 'super-agent/chats', 'games', 'integration/endpoints', 'settings/agents', 'agent-runtimes']) {
+    for (const path of ['catalog?next=/auth/session', 'projects/auth/files', 'template-catalog', 'super-agent/chats', 'games', 'integration/endpoints', 'settings/agents', 'agent-runtimes']) {
       await host.fetch('/cloud-api/' + path, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
       const init = fetcher.mock.calls.at(-1)![1]!;
       expect(new Headers(init.headers).get('x-tracking-context')).toBe(context);
@@ -140,7 +141,7 @@ it('adds the same stored context to all same-origin cloud and motion API fetches
     expect(new Headers(fetcher.mock.calls.at(-1)![1]?.headers).get('content-type')).toBe('application/json');
     expect(new Headers(fetcher.mock.calls.at(-1)![1]?.headers).get('x-tracking-context')).toBe(context);
 
-    for (const target of ['https://other.example/cloud-api/games', '/cloud-api-other/games', '/auth/session']) {
+    for (const target of ['https://other.example/cloud-api/games', '/cloud-api-other/games', '/auth/session', '/cloud-api/auth/session', apiUrl('auth/session')]) {
       const init = { headers: { Accept: 'application/json' } };
       await host.fetch(target, init);
       expect(fetcher.mock.calls.at(-1)![1]).toBe(init);

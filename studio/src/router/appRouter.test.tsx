@@ -79,6 +79,8 @@ describe('createAppRouter semantic route handles', () => {
     ['/studios/3d/text-to-video', 'studio', false, true],
     ['/scenarios', 'scenarios', false, true],
     ['/scenarios/launch-video', 'scenario', false, true],
+    ['/apps', 'apps', false, true],
+    ['/apps/drama-ad', 'apps', false, true],
     ['/game', 'game', false, true],
     ['/skills', 'skills', false, true],
     ['/skills/editorial-poster', 'skills', false, true],

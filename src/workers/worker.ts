@@ -44,6 +44,7 @@ import { setMediaBalanceCircuitRedis } from '../services/media-balance-circuit.t
 import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
+import { startWorkflowAppStitchRunner } from '../services/workflow-app-runtime.ts';
 import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-autobake.ts';
 import { startFeedbackSync } from './feedback-sync.ts';
 import { processBlobGcJob } from './blob-gc.ts';
@@ -424,16 +425,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
       runWorkerJobWithLens(lens, QUEUE_NAMES.blobGc, job, () =>
         runWithBullMqJobDuration(QUEUE_NAMES.blobGc, async () => {
           const name = job.name as BlobGcJobName;
-          const validated = validateBlobGcPayload(name, job.data);
-          return processBlobGcJob(
-            {
-              db,
-              storage,
-              logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
-            },
-            name,
-            validated,
-          );
+          return processBlobGcJob({ db, storage, logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }) }, name, validateBlobGcPayload(name, job.data));
         }),
       ),
     {
@@ -454,6 +446,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   });
 
   await queues.scheduleBlobGcRepeatable(config.BLOB_GC_GRACE_SECONDS);
+  const workflowStitch = startWorkflowAppStitchRunner({ config, db, storage, queues, eventBus, library, libraryQuota, logger, workerId, shutdown });
 
   // Register LIFO drain hooks: close BullMQ workers cleanly before quitting Redis connections.
   shutdown.register('bullmq-media-connections', async () => {
@@ -468,6 +461,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     workerId,
     ingestConcurrency,
     generateConcurrency,
+    ...workflowStitch,
     queues: [QUEUE_NAMES.mediaIngest, QUEUE_NAMES.mediaGenerate, QUEUE_NAMES.blobGc],
     blobGcGraceSeconds: config.BLOB_GC_GRACE_SECONDS,
   });

@@ -8,6 +8,9 @@ const ALLOWED_META_NAMES = new Set([
   'openmotion-preview-origin',
 ]);
 
+const ALLOWED_DATA_SCRIPT_RE =
+  /^<script type="application\/json" id="(?:__OM_SOURCE_PRODUCT__|__OM_IP_COUNTRY__|__OPENMOTION_OBSERVABILITY__)">[^<]+<\/script>$/;
+// Older backends still supply window assignments.
 const ALLOWED_WINDOW_SCRIPT_RE =
   /^<script>window\.(?:__OM_SOURCE_PRODUCT__|__OM_IP_COUNTRY__|__OPENMOTION_OBSERVABILITY__)=[^<]+<\/script>$/i;
 
@@ -65,7 +68,7 @@ export function extractCloudShellTags(remoteHtml: string): string[] {
   const scriptMatches = head.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) ?? [];
   for (const tag of scriptMatches) {
     const compact = tag.trim();
-    if (ALLOWED_WINDOW_SCRIPT_RE.test(compact) && !seen.has(compact)) {
+    if ((ALLOWED_DATA_SCRIPT_RE.test(compact) || ALLOWED_WINDOW_SCRIPT_RE.test(compact)) && !seen.has(compact)) {
       seen.add(compact);
       tags.push(compact);
     }

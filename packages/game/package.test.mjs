@@ -15,7 +15,8 @@ import { assertContract, checkProduct, createFakeHost, formatReport, requestFake
 import { PropertySymbol, Window } from "happy-dom";
 import postcss from "postcss";
 import { createHash } from "node:crypto";
-import { act } from "react";
+import { act, createElement, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
 import manifest from "@opendesignai/game/open-design.json" with { type: "json" };
@@ -997,6 +998,16 @@ test("the cold composer defers workspace controls and no bundle resets the shell
   }
 });
 
+test("Game ships the ODUI model avatar layout and theme tokens", () => {
+  const css = builtStyle("GameWorkspace.css");
+  for (const name of ["inline-grid", "size-6", "place-items-center", "align-middle"]) {
+    assert.ok(css.includes(`.${name}{`), name);
+  }
+  for (const token of ["--r2", "--r3", "--od-raised", "--od-space-4"]) {
+    assert.ok(css.includes(`${token}:`), token);
+  }
+});
+
 test("Game emits shared control durations, reduced motion and the reference theme defaults", () => {
   const css = builtStyle("GameWorkspace.css");
   const sheet = postcss.parse(css);
@@ -1149,5 +1160,217 @@ test("a refused legacy shell navigation renders the existing Game home instead o
     assert.equal(window.location.pathname, basePath + "/explore");
   } finally {
     await act(async () => handle.unmount());
+  }
+});
+
+test("GuestSignInLayer & GuestSignInModal start inside the click gesture, render OpenDesignLoadingMark, honor retry/failed contracts, recover under StrictMode, and close on bfcache pageshow", async t => {
+  await import(entry);
+  const dir = mkdtempSync(join(import.meta.dirname, ".game-guest-signin-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const probe = join(dir, "probe.mjs");
+  const outDir = join(dir, "dist");
+  writeFileSync(probe, `
+    export { GuestSignInLayer, preloadGuestSignInModal } from "../src/GuestSignInLayer.tsx";
+    export { GuestSignInModal } from "../src/GuestSignInModal.tsx";
+    export { bindGameHost } from "../src/host/binding.ts";
+    export { GameHostProvider } from "../src/host/context.tsx";
+    export { gameI18n } from "../src/host/i18n/index.ts";
+    export { showGuestPrompt, readGuestPrompt, subscribeGuestPrompt } from "../src/host/account/guestPrompt.ts";
+  `);
+  await buildFixture(probe, { outDir, write: true });
+  const rootUrl = pathToFileURL(realpathSync(outDir) + "/");
+  const cssImports = stubCssImports(rootUrl);
+  t.after(() => cssImports.deregister());
+  const mod = await import(new URL("App.js", rootUrl).href);
+
+  const window = browser(t);
+  const container = window.document.body.appendChild(window.document.createElement("div"));
+  const lifetime = new AbortController();
+  const fakeHost = {
+    root: container,
+    portalRoot: container,
+    signal: lifetime.signal,
+    tracking: { track() {}, flush() {} },
+    route: { current: () => new URL("http://localhost/studios/game") },
+  };
+  const unbind = mod.bindGameHost(fakeHost);
+  t.after(() => {
+    lifetime.abort();
+    unbind();
+  });
+
+  await mod.preloadGuestSignInModal();
+  const reactRoot = createRoot(container);
+
+  // 1. Synchronous click-gesture start + synchronous .motion-loading with OpenDesignLoadingMark + bfcache pageshow close
+  const loggedWarnings = [];
+  const origError = console.error;
+  console.error = (...args) => { loggedWarnings.push(args.map(String).join(" ")); };
+  try {
+    await act(async () => {
+      reactRoot.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(
+            mod.GameHostProvider,
+            { value: fakeHost },
+            createElement(mod.gameI18n.I18nProvider, { initialLocale: "en" }, createElement(mod.GuestSignInLayer)),
+          ),
+        ),
+      );
+    });
+
+    let startedSync = false;
+    let overlayBeforeNav = false;
+    let cancelled = 0;
+    await act(async () => {
+      mod.showGuestPrompt({
+        hookId: "studio_generate",
+        entryId: "game-entry-1",
+        cancel: () => { cancelled++; },
+        start: async ({ redirecting }) => {
+          startedSync = true;
+          redirecting(async () => {});
+          overlayBeforeNav = Boolean(
+            container.querySelector(".motion-loading[data-full-page] .motion-loading-mark[data-opendesign-loading] img"),
+          );
+          return "redirect";
+        },
+      });
+    });
+
+    assert.equal(startedSync, true, "prompt.start runs synchronously inside showGuestPrompt");
+    assert.equal(overlayBeforeNav, true, ".motion-loading and OpenDesignLoadingMark flush synchronously before navigation");
+    assert.equal(container.querySelector(".motion-loading-label")?.textContent, "Connecting…");
+    assert.deepEqual(loggedWarnings, [], "no flushSync lifecycle warning");
+
+    await act(async () => {
+      window.dispatchEvent(Object.assign(new window.Event("pageshow"), { persisted: true }));
+    });
+    assert.equal(cancelled, 1, "bfcache pageshow cancels prompt");
+    assert.equal(mod.readGuestPrompt(fakeHost), null, "bfcache pageshow closes prompt");
+    assert.equal(container.querySelector(".motion-loading"), null);
+
+    // 2. Retry and failed outcomes keep prompt open & retryable without cancelling
+    const outcomes = ["retry", "failed", "success"];
+    let starts = 0;
+    let retryCancelled = 0;
+    await act(async () => {
+      mod.showGuestPrompt({
+        hookId: "community_signin",
+        entryId: "game-entry-2",
+        cancel: () => { retryCancelled++; },
+        start: async () => {
+          starts++;
+          return outcomes.shift() ?? "success";
+        },
+      });
+    });
+    assert.equal(starts, 1);
+    assert.equal(retryCancelled, 0);
+    assert.ok(mod.readGuestPrompt(fakeHost), "retry keeps prompt mounted");
+    const retryBtn = [...window.document.querySelectorAll('[role="status"] button')]
+      .find(btn => btn.textContent?.includes("Try again"));
+    assert.ok(retryBtn, "retry renders a Try again action");
+
+    await act(async () => { retryBtn.click(); });
+    assert.equal(starts, 2);
+    assert.equal(retryCancelled, 0);
+    assert.ok(mod.readGuestPrompt(fakeHost), "failed keeps prompt mounted with visible error toast");
+    const errorAlert = window.document.querySelector('[role="alert"]');
+    assert.match(errorAlert?.textContent ?? "", /Sign-in failed/);
+    const errorRetryBtn = [...errorAlert.querySelectorAll("button")]
+      .find(btn => btn.textContent?.includes("Try again"));
+    assert.ok(errorRetryBtn, "failed error toast renders a Try again action");
+
+    await act(async () => { errorRetryBtn.click(); });
+    assert.equal(starts, 3);
+    assert.equal(retryCancelled, 0);
+    assert.equal(mod.readGuestPrompt(fakeHost), null, "success closes prompt cleanly");
+
+    // 3. Standalone GuestSignInModal recovers cleanly under React <StrictMode>
+    const attempts = [];
+    let standaloneClosed = 0;
+    let standaloneCancelled = 0;
+    const standalonePrompt = {
+      id: 99,
+      hookId: "community_signin",
+      entryId: "game-entry-strict",
+      cancel: () => { standaloneCancelled++; },
+      start: ({ signal }) => new Promise(resolve => { attempts.push({ signal, resolve }); }),
+    };
+    await act(async () => {
+      reactRoot.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(
+            mod.gameI18n.I18nProvider,
+            { initialLocale: "en" },
+            createElement(mod.GuestSignInModal, { prompt: standalonePrompt, onClose: () => { standaloneClosed++; } }),
+          ),
+        ),
+      );
+    });
+    assert.equal(attempts.length, 2, "StrictMode remount re-initiates after aborting simulated unmount");
+    assert.equal(attempts[0].signal.aborted, true);
+    assert.equal(attempts[1].signal.aborted, false);
+    await act(async () => {
+      attempts[1].resolve("success");
+      await Promise.resolve();
+    });
+    assert.equal(standaloneCancelled, 0);
+    assert.equal(standaloneClosed, 1);
+
+    // 4. Pre-existing guest prompt recovers under React <StrictMode> and avoids flushSync lifecycle warning
+    // when prompt.start() invokes redirecting() synchronously during mount-time useEffect.
+    await act(async () => {
+      reactRoot.render(null);
+    });
+    const keepPromptSlotOpen = mod.subscribeGuestPrompt(fakeHost, () => {});
+    const preMountAttempts = [];
+    let preMountCancelled = 0;
+    try {
+      const shown = mod.showGuestPrompt({
+        hookId: "studio_generate",
+        entryId: "game-entry-premount-strict",
+        cancel: () => { preMountCancelled++; },
+        start: ({ signal, redirecting }) => new Promise(resolve => {
+          preMountAttempts.push({ signal, resolve });
+          redirecting(async () => {});
+        }),
+      });
+      assert.equal(shown, true, "pre-existing guest prompt is stored before GuestSignInLayer mounts");
+    } finally {
+      keepPromptSlotOpen();
+    }
+    await act(async () => {
+      reactRoot.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(
+            mod.GameHostProvider,
+            { value: fakeHost },
+            createElement(mod.gameI18n.I18nProvider, { initialLocale: "en" }, createElement(mod.GuestSignInLayer)),
+          ),
+        ),
+      );
+    });
+    assert.equal(preMountAttempts.length, 2, "StrictMode remount restarts pre-existing prompt cleanly after cleanup resets activeRef");
+    assert.equal(preMountAttempts[0].signal.aborted, true);
+    assert.equal(preMountAttempts[1].signal.aborted, false);
+    assert.ok(container.querySelector(".motion-loading[data-full-page]"), "redirecting overlay renders on mount");
+    assert.deepEqual(loggedWarnings, [], "no flushSync lifecycle warning during mount-time synchronous redirecting");
+    await act(async () => {
+      preMountAttempts[1].resolve("success");
+      await Promise.resolve();
+    });
+    assert.equal(preMountCancelled, 0);
+    assert.equal(mod.readGuestPrompt(fakeHost), null, "pre-existing prompt closes cleanly on success");
+  } finally {
+    console.error = origError;
+    await act(async () => { reactRoot.unmount(); });
   }
 });

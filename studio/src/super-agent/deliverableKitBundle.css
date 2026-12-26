@@ -366,3 +366,57 @@
     opacity: 1;
   }
 }
+
+/* Marketing Studio Phase 1 -> Phase 2 Progressive Expand Card */
+.om-sa-kit-expand {
+  width: 100%;
+  max-width: 580px;
+  margin-top: 10px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--motion-accent) 28%, color-mix(in srgb, var(--motion-strong) 10%, transparent));
+  background: color-mix(in srgb, var(--motion-accent) 6%, var(--motion-bg));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"]))
+  .om-sa-kit-expand {
+  background: color-mix(in srgb, var(--motion-accent) 8%, var(--motion-entitlement-surface-card));
+}
+
+.om-sa-kit-expand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.om-sa-kit-expand-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--motion-strong);
+  line-height: 1.35;
+}
+
+.om-sa-kit-expand-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.om-sa-kit-expand-pills span {
+  font-size: 11px;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: color-mix(in srgb, var(--motion-strong) 68%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
+}

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { apiUrl } from '../../../shared/api-paths';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchesTracePropagationTargets } from '@sentry/core';
 import {
@@ -67,6 +68,37 @@ describe('@openmotion/observability/browser', () => {
     delete (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY];
   });
 
+  it('keeps request paths across span and envelope formats', () => {
+    const { sdk } = createFakeSdk();
+    const on = vi.fn();
+    vi.mocked(sdk.init).mockReturnValueOnce({ on } as unknown as ReturnType<typeof sdk.init>);
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
+    const options = vi.mocked(sdk.init).mock.calls[0][0]!;
+    const beforeSpan = options.beforeSendSpan as unknown as (span: Record<string, unknown>) => unknown;
+    const url = 'https://app.example.test/catalog?code=fixtureQuery#fragment';
+    const attrs = { 'url.full': url, 'url.query': 'code=fixtureQuery', 'url.fragment': 'fragment', 'http.url': url };
+    const raw = { name: 'GET ' + url, description: url, attributes: attrs, links: [{ attributes: attrs }] };
+    const span = beforeSpan(raw);
+    expect(span).toMatchObject({ name: 'GET /catalog', description: '/catalog', attributes: { 'url.full': '/catalog' } });
+    expect(JSON.stringify(span)).not.toMatch(/fixtureQuery|fragment/);
+    expect(raw.attributes['url.full']).toBe(url);
+    const ignored = { attributes: { 'url.full': '/auth/session' } };
+    expect(beforeSpan(ignored)).toBeNull();
+    const envelope = [
+      { trace: { transaction: url } },
+      [
+        [{ type: 'span', item_count: 2 }, { items: [{ ...ignored }, { name: url, attributes: { 'url.query': { value: 'fixtureQuery' } } }] }],
+        [{ type: 'event' }, { request: { url, query_string: 'code=fixtureQuery' }, extra: { url }, contexts: { trace: { data: attrs } } }],
+        [{ type: 'transaction' }, { transaction: url, spans: [{ data: attrs }], breadcrumbs: [{ data: { from: url, to: url } }] }],
+        [{ type: 'metric' }, { items: [{ attributes: { 'url.full': { value: url } } }] }],
+      ],
+    ];
+    on.mock.calls.find(([event]) => event === 'beforeEnvelope')![1](envelope);
+    expect(JSON.stringify(envelope)).not.toMatch(/fixtureQuery|fragment|auth\/session/);
+    expect(JSON.stringify(envelope)).toContain('"item_count":1');
+    expect(JSON.stringify(envelope)).toContain('"value":"/catalog"');
+  });
+
   it.each([false, true])('omits trace headers on storage redirect routes (custom targets: %s)', custom => {
     const { sdk, getOptions } = createFakeSdk();
     const origin = window.location.origin;
@@ -81,6 +113,10 @@ describe('@openmotion/observability/browser', () => {
         (url.origin === origin && matchesTracePropagationTargets(url.pathname, targets));
     }
     for (const path of [
+      ...['email-flow/start', 'email-flow/verify', 'email-flow/complete', 'sign-in/email', 'get-session']
+        .map(path => new URL('api/auth/' + path, origin).pathname),
+      '/auth/session', '/studio/_api/game/auth/session',
+      'https://services.example.test/api/auth/account/resolve', 'https://services.example.test/api/auth/list-sessions',
       '/api/projects/p/preview/assets/soundtrack.m4a?original=1',
       '/api/projects/p/sprite-sheet/0/video.mp4', '/api/projects/p/thumbnail?time=1',
       '/api/projects/p/image-thumbnail/assets/image.webp', '/api/projects/p/renders/file/export.mp4',
@@ -92,6 +128,7 @@ describe('@openmotion/observability/browser', () => {
     for (const path of [
       '/motion-api/projects', '/api/projects/p/waveform/assets/soundtrack.m4a',
       '/api/projects/p/file-source?path=assets/soundtrack.m4a', '/motion-api/preview/open',
+      apiUrl('catalog?next=/auth/session'), apiUrl('projects/auth/files'), apiUrl('catalog#/auth/session'),
       '/api/render/j/progress', '/motion-api/templates/t/clone',
     ]) expect(propagates(path), path).toBe(true);
     expect(propagates('https://services.example.test/health')).toBe(custom);

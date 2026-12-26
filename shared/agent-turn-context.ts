@@ -154,16 +154,46 @@ function renderProject(tag: 'active_project' | 'project', project: TurnContextPr
   return lines.join('\n');
 }
 
+const IMPLICIT_MEDIA_MODEL_OPTION_KEYS = new Set(['imageModelId', 'videoModelId', 'audioModelId', 'modelId']);
+
+function isUnselectedDefaultMediaOption(tag: SuperAgentContextTag): boolean {
+  if ((tag.source ?? 'default') === 'explicit') return false;
+  const key = tag.optionKey;
+  if (!key) return false;
+  return IMPLICIT_MEDIA_MODEL_OPTION_KEYS.has(key)
+    || key.startsWith('imageParams.')
+    || key.startsWith('videoParams.')
+    || key.startsWith('audioParams.');
+}
+
 /** A mode chip's display label may describe its default engine. Only the actual mode ID was selected. */
 export function composerTurnOptions(message?: Pick<SuperAgentMessage, 'mode' | 'contextTags'>): SuperAgentContextTag[] {
-  return (message?.contextTags ?? []).map(tag => {
-    if (tag.kind !== 'mode' || tag.source !== 'explicit') return tag;
-    return message?.mode ? { ...tag, label: message.mode } : { ...tag, source: 'default' };
-  });
+  return (message?.contextTags ?? [])
+    .filter(tag => !isUnselectedDefaultMediaOption(tag))
+    .map(tag => {
+      if (tag.kind !== 'mode' || tag.source !== 'explicit') return tag;
+      return message?.mode ? { ...tag, label: message.mode } : { ...tag, source: 'default' };
+    });
+}
+
+/** Normalizes a model string, returning undefined for empty values or `'default'`. */
+export function explicitTurnModel(model?: string): string | undefined {
+  const trimmed = typeof model === 'string' ? model.trim() : '';
+  return trimmed && trimmed !== 'default' ? trimmed.slice(0, 300) : undefined;
+}
+
+/** Appends rendered composer options to `parts` when at least one option survives filtering. */
+export function appendTurnComposerOptions(
+  parts: string[],
+  message?: Pick<SuperAgentMessage, 'mode' | 'contextTags'>,
+): void {
+  if (!message?.contextTags?.length) return;
+  const rendered = renderComposerOptions(composerTurnOptions(message));
+  if (rendered) parts.push(rendered);
 }
 
 /** GUI selections are facts about this turn. Legacy tags have no record of a deliberate choice. */
-export function renderComposerOptions(tags: readonly SuperAgentContextTag[], maxBytes = TURN_CONTEXT_MAX_BYTES): string {
+function renderComposerOptions(tags: readonly SuperAgentContextTag[], maxBytes = TURN_CONTEXT_MAX_BYTES): string {
   const groups: string[] = [];
   let remaining = maxBytes;
   for (const [source, name] of [['explicit', 'requested_options'], ['default', 'default_options']] as const) {

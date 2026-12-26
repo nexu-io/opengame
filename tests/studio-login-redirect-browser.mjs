@@ -1,5 +1,7 @@
 // Run after build:studio with node --test tests/studio-login-redirect-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
+import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -159,7 +161,7 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
           const redirect = location => { res.writeHead(302, { location }); res.end(); };
           if (pathname === '/agent' || pathname === '/studios/game' || pathname === '/settings/account' || pathname === '/') {
             return send(html.replace('</head>',
-              '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>'), 'text/html');
+              runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>'), 'text/html');
           }
           if (pathname.startsWith('/editor-assets/')) {
             // The real HTTP redirect must be followed by the browser, not a
@@ -234,10 +236,7 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
         let mainNavigations = 0;
         cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) fullNavigations++; });
         page.on('framenavigated', frame => { if (frame === page.mainFrame()) mainNavigations++; });
-        await page.getByRole('button', { name: 'Sign in to send', exact: true }).first().click();
-        await page.getByRole('button', { name: 'Sign in now', exact: true }).waitFor();
-        await assertNotBlank(cdp, routePath + ' outgoing gate');
-        await page.getByRole('button', { name: 'Sign in now', exact: true }).click({ noWaitAfter: true });
+        await page.getByRole('button', { name: 'Sign in to send', exact: true }).first().click({ noWaitAfter: true });
         assert.equal(writes.length, 0);
         await loginStarted.promise;
         await assertDepartingLoading(cdp, routePath + ' departing');

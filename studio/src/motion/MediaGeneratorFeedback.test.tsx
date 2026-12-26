@@ -131,7 +131,7 @@ it('shows distinct busy-queue retry status in EN and ZH while keeping cancellati
   expect(document.querySelector('.motion-generation-results')!.textContent).toContain('服务较忙，正在自动排队重试…');
   expect(button('取消')).toBeTruthy();
 });
-it('shows plan-concurrency queue copy and non-blocking upgrade prompt for upgradeable plans while suppressing the bar on Pro and preserving cancellation in MediaGenerator', async () => {
+it('shows plan-concurrency queue copy without the retired upgrade bar while preserving cancellation in MediaGenerator', async () => {
   const accountModel = { ...model, id: 'account:happywan-lite', provider: 'account' } as Model;
   const concurrencyQueuedJob = {
     ...initialJob,
@@ -144,19 +144,12 @@ it('shows plan-concurrency queue copy and non-blocking upgrade prompt for upgrad
   } as GenerationJob;
   await mount({ job: concurrencyQueuedJob, account: { state: 'signed-in', plan: 'free', billingUnavailable: false } });
   expect(document.querySelector('.motion-generation-results')!.textContent).toContain('Queued · waiting for slot…');
-  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
   expect(button('Cancel')).toBeTruthy();
 
   act(() => root?.unmount());
   document.body.innerHTML = '';
   await mount({ zh: true, job: concurrencyQueuedJob, account: { state: 'signed-in', plan: 'free', billingUnavailable: false } });
-  expect(document.querySelector('.motion-generation-results')!.textContent).toContain('并发排队中，等待空闲槽位…');
-  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).not.toBeNull();
-  expect(button('取消')).toBeTruthy();
-
-  act(() => root?.unmount());
-  document.body.innerHTML = '';
-  await mount({ zh: true, job: concurrencyQueuedJob, account: { state: 'signed-in', plan: 'pro', billingUnavailable: false } });
   expect(document.querySelector('.motion-generation-results')!.textContent).toContain('并发排队中，等待空闲槽位…');
   expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
   expect(button('取消')).toBeTruthy();

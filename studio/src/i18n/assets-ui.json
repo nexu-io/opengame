@@ -144,8 +144,8 @@
     "References stay linked to their versions": "引用始终关联所选版本",
     "Start with a few words. Make it your own.": "从几句话开始，创造你的想象。",
     "Submitting your idea…": "正在提交创意…",
-    "Saved automatically to your library": "结果自动保存到资产库",
-    "Model usage is billed to your configured account.": "模型用量由你配置的账号计费。",
+    "Bring your ideas to life in images and sound": "让灵感有画面，也有声音",
+    "Autosaved to library · Billed to your account": "自动存入资产库，按已配置的账号计费",
     "AN IDEA. A CONVERSATION. A CREATION.": "灵感 · 对话 · 创作",
     "A creative partner,\nfrom the first spark.": "从一个念头，\n到无限可能。",
     "Explore an idea, build on a reference, or create something entirely new.": "聊聊你的想法，延展一份参考，\n或一起创造全新的作品。",
@@ -524,7 +524,10 @@
     "Shoot an AI blockbuster in 3 steps": "三步制作视频大片",
     "Turn reference materials into moving images and bring your ideas to life.": "从参考素材到动态画面，让你的想法动起来。",
     "Scene reference": "场景参考",
-    "Character reference": "人物参考"
+    "Character reference": "人物参考",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "你的 OpenDesign 余额不足，无法完成此次请求。请前往 {url} 充值或升级后重试。",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "你的 OpenDesign 套餐额度已用完。请前往 {url} 充值或升级后重试。",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "你的 OpenDesign 套餐不包含此模型（多模态能力需 Plus 及以上）。请更换模型或前往 {url} 升级套餐。"
   },
   "ja": {
     "Your creative tasks will appear here.": "作成したタスクがここに表示されます。",
@@ -864,8 +867,8 @@
     "References stay linked to their versions": "参照は選択したバージョンに紐づいたまま保持されます",
     "Start with a few words. Make it your own.": "まずは数語から。あなただけの作品に。",
     "Submitting your idea…": "アイデアを送信中…",
-    "Saved automatically to your library": "ライブラリに自動保存されます",
-    "Model usage is billed to your configured account.": "モデルの利用料金は設定済みのアカウントに請求されます。",
+    "Bring your ideas to life in images and sound": "ひらめきを、映像と音に",
+    "Autosaved to library · Billed to your account": "ライブラリに自動保存・設定済みアカウントに課金",
     "AN IDEA. A CONVERSATION. A CREATION.": "ひらめき・対話・創造",
     "A creative partner,\nfrom the first spark.": "最初のひらめきから、\nともに創るパートナー。",
     "Explore an idea, build on a reference, or create something entirely new.": "アイデアを膨らませたり、参照素材を発展させたり、まったく新しい作品を生み出せます。",
@@ -1053,9 +1056,14 @@
     "Exploding gold powder stage": "金粉が舞い散るステージライト",
     "Monolith over misty ocean": "海霧に浮かぶブルータリズムの巨石",
     "Prismatic magenta fencers": "霧の中で対峙するマゼンタのフェンサー",
-    "Suspended silver cameras": "宙に吊るされたシルバーのコンパクトカメラ"
+    "Suspended silver cameras": "宙に吊るされたシルバーのコンパクトカメラ",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "このリクエストを実行するための OpenDesign 残高が不足しています。{url} でチャージまたはアップグレードしてから再試行してください。",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "OpenDesign プランの利用枠を使い切りました。{url} でチャージまたはアップグレードしてから再試行してください。",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "現在の OpenDesign プランにはこのモデルは含まれていません（マルチモーダルには Plus 以上が必要です）。別のモデルを選ぶか、{url} でアップグレードしてください。"
   },
   "ko": {
+    "Bring your ideas to life in images and sound": "영감을 이미지와 소리로 표현해 보세요",
+    "Autosaved to library · Billed to your account": "라이브러리에 자동 저장 · 설정한 계정으로 청구",
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
     "Follows first frame": "첫 프레임에 맞춤",
     "Aspect ratio follows the first frame.": "화면 비율은 첫 프레임을 따릅니다.",
@@ -1247,9 +1255,14 @@
     "Turn reference materials into moving images and bring your ideas to life.": "참고 자료를 움직이는 장면으로 바꾸고 아이디어에 생동감을 더하세요.",
     "Scene reference": "장면 참조",
     "Character reference": "인물 참조",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "모델 제공업체의 처리 용량이 일시적으로 가득 찼습니다. 잠시 후 다시 시도하세요."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "모델 제공업체의 처리 용량이 일시적으로 가득 찼습니다. 잠시 후 다시 시도하세요.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "이 요청을 처리하기에 OpenDesign 잔액이 부족합니다. {url} 에서 충전하거나 업그레이드한 후 다시 시도하세요.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "OpenDesign 플랜 할당량을 모두 사용했습니다. {url} 에서 충전하거나 업그레이드한 후 다시 시도하세요.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "현재 OpenDesign 플랜에는 이 모델이 포함되어 있지 않습니다(멀티모달은 Plus 이상 필요). 다른 모델을 선택하거나 {url} 에서 업그레이드하세요."
   },
   "de": {
+    "Bring your ideas to life in images and sound": "Gib deinen Ideen Bild und Ton",
+    "Autosaved to library · Billed to your account": "Automatisch in der Bibliothek gespeichert · Abrechnung über dein Konto",
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
     "Follows first frame": "Wie das erste Bild",
     "Aspect ratio follows the first frame.": "Das Seitenverhältnis richtet sich nach dem ersten Bild.",
@@ -1441,9 +1454,14 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Verwandle deine Vorlagen in bewegte Bilder und erwecke deine Ideen zum Leben.",
     "Scene reference": "Szenenreferenz",
     "Character reference": "Figurenreferenz",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Der Modellanbieter ist vorübergehend ausgelastet. Bitte warte einen Moment und versuche es erneut."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Der Modellanbieter ist vorübergehend ausgelastet. Bitte warte einen Moment und versuche es erneut.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Dein OpenDesign-Guthaben reicht für diese Anfrage nicht aus. Lade unter {url} auf oder upgrade deinen Tarif und versuche es erneut.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Dein OpenDesign-Tarifkontingent ist aufgebraucht. Lade unter {url} auf oder upgrade deinen Tarif und versuche es erneut.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Dein OpenDesign-Tarif enthält dieses Modell nicht (Multimodal erfordert Plus oder höher). Wähle ein anderes Modell oder upgrade unter {url}."
   },
   "fr": {
+    "Bring your ideas to life in images and sound": "Donnez vie à vos idées en images et en sons",
+    "Autosaved to library · Billed to your account": "Enregistrement auto dans la bibliothèque · Facturation sur votre compte",
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
     "Follows first frame": "Selon la première image",
     "Aspect ratio follows the first frame.": "Le format suit celui de la première image.",
@@ -1635,9 +1653,14 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Transformez vos références en images animées et donnez vie à vos idées.",
     "Scene reference": "Réf. de décor",
     "Character reference": "Réf. de personnage",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Le fournisseur du modèle est temporairement saturé. Patientez un instant, puis réessayez."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Le fournisseur du modèle est temporairement saturé. Patientez un instant, puis réessayez.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Votre solde OpenDesign est insuffisant pour cette requête. Rechargez ou mettez à niveau sur {url}, puis réessayez.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Vous avez épuisé le quota de votre forfait OpenDesign. Rechargez ou mettez à niveau sur {url}, puis réessayez.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Votre forfait OpenDesign n’inclut pas ce modèle (le multimodal nécessite Plus ou supérieur). Choisissez un autre modèle ou mettez à niveau sur {url}."
   },
   "ru": {
+    "Bring your ideas to life in images and sound": "Оживите идеи в образах и звуках",
+    "Autosaved to library · Billed to your account": "Автосохранение в библиотеке · Оплата с вашего аккаунта",
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
     "Follows first frame": "По первому кадру",
     "Aspect ratio follows the first frame.": "Соотношение сторон определяется первым кадром.",
@@ -1829,9 +1852,14 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Превратите референсы в движущиеся кадры и оживите свои идеи.",
     "Scene reference": "Референс сцены",
     "Character reference": "Референс героя",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Провайдер модели временно перегружен. Подождите немного и попробуйте снова."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Провайдер модели временно перегружен. Подождите немного и попробуйте снова.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "На балансе OpenDesign недостаточно средств для этого запроса. Пополните баланс или обновите тариф по ссылке {url}, затем повторите попытку.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Квота вашего тарифа OpenDesign исчерпана. Пополните баланс или обновите тариф по ссылке {url}, затем повторите попытку.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Ваш тариф OpenDesign не включает эту модель (для мультимодальности требуется Plus или выше). Выберите другую модель или обновите тариф на {url}."
   },
   "es": {
+    "Bring your ideas to life in images and sound": "Dale imagen y sonido a tus ideas",
+    "Autosaved to library · Billed to your account": "Guardado automático en la biblioteca · Cargo a tu cuenta",
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
     "Follows first frame": "Según el primer fotograma",
     "Aspect ratio follows the first frame.": "La relación de aspecto sigue al primer fotograma.",
@@ -2023,9 +2051,14 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Convierte tus referencias en imágenes en movimiento y da vida a tus ideas.",
     "Scene reference": "Ref. de escena",
     "Character reference": "Ref. de personaje",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "El proveedor del modelo está temporalmente al límite de su capacidad. Espera un momento e inténtalo de nuevo."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "El proveedor del modelo está temporalmente al límite de su capacidad. Espera un momento e inténtalo de nuevo.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Tu saldo de OpenDesign es insuficiente para esta solicitud. Recarga o mejora tu plan en {url} y vuelve a intentarlo.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Has agotado la cuota de tu plan de OpenDesign. Recarga o mejora tu plan en {url} y vuelve a intentarlo.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Tu plan de OpenDesign no incluye este modelo (la generación multimodal requiere Plus o superior). Elige otro modelo o mejora tu plan en {url}."
   },
   "pt-BR": {
+    "Bring your ideas to life in images and sound": "Dê imagem e som às suas ideias",
+    "Autosaved to library · Billed to your account": "Salvo automaticamente na biblioteca · Cobrança na sua conta",
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
     "Follows first frame": "Conforme o primeiro quadro",
     "Aspect ratio follows the first frame.": "A proporção segue o primeiro quadro.",
@@ -2229,9 +2262,14 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Transforme suas referências em imagens em movimento e dê vida às suas ideias.",
     "Scene reference": "Ref. de cenário",
     "Character reference": "Ref. de personagem",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "O provedor do modelo está temporariamente na capacidade máxima. Aguarde um instante e tente novamente."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "O provedor do modelo está temporariamente na capacidade máxima. Aguarde um instante e tente novamente.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Seu saldo do OpenDesign é insuficiente para esta solicitação. Recarregue ou faça upgrade em {url} e tente novamente.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Você esgotou a cota do seu plano OpenDesign. Recarregue ou faça upgrade em {url} e tente novamente.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Seu plano do OpenDesign não inclui este modelo (multimodal exige Plus ou superior). Escolha outro modelo ou faça upgrade em {url}."
   },
   "it": {
+    "Bring your ideas to life in images and sound": "Dai forma e voce alle tue idee",
+    "Autosaved to library · Billed to your account": "Salvataggio automatico in libreria · Addebito sul tuo account",
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
     "Follows first frame": "Come il primo fotogramma",
     "Aspect ratio follows the first frame.": "Le proporzioni seguono il primo fotogramma.",
@@ -2423,9 +2461,14 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Dai vita alle tue idee trasformando i riferimenti in immagini in movimento.",
     "Scene reference": "Rif. scena",
     "Character reference": "Rif. personaggio",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Il provider del modello è temporaneamente al massimo della capacità. Attendi un momento e riprova."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Il provider del modello è temporaneamente al massimo della capacità. Attendi un momento e riprova.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Il tuo saldo OpenDesign è insufficiente per questa richiesta. Ricarica o aggiorna il piano su {url}, quindi riprova.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "Hai esaurito la quota del tuo piano OpenDesign. Ricarica o aggiorna il piano su {url}, quindi riprova.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Il tuo piano OpenDesign non include questo modello (il multimodale richiede Plus o superiore). Scegli un altro modello o aggiorna su {url}."
   },
   "tr": {
+    "Bring your ideas to life in images and sound": "Fikirlerin görüntü ve sesle canlansın",
+    "Autosaved to library · Billed to your account": "Kitaplığa otomatik kaydedilir · Ücret hesabınıza yansıtılır",
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
     "Follows first frame": "İlk kareye göre",
     "Aspect ratio follows the first frame.": "En boy oranı ilk kareyi izler.",
@@ -2617,6 +2660,9 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Referanslarınızı hareketli görüntülere dönüştürün, fikirlerinize hayat verin.",
     "Scene reference": "Sahne referansı",
     "Character reference": "Karakter referansı",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Model sağlayıcısı geçici olarak kapasite sınırında. Biraz bekleyip tekrar deneyin."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Model sağlayıcısı geçici olarak kapasite sınırında. Biraz bekleyip tekrar deneyin.",
+    "Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.": "Bu istek için OpenDesign bakiyeniz yetersiz. {url} adresinden kredi ekleyin veya planınızı yükseltin, ardından tekrar deneyin.",
+    "You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.": "OpenDesign plan kotanızı doldurdunuz. {url} adresinden kredi ekleyin veya planınızı yükseltin, ardından tekrar deneyin.",
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "OpenDesign planınız bu modeli içermiyor (çok modlu kullanım Plus veya üstünü gerektirir). Başka bir model seçin veya {url} adresinden planınızı yükseltin."
   }
 }

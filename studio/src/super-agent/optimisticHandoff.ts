@@ -86,6 +86,8 @@ export function buildAutoSendTurnPayload(params: {
   turn: SuperAgentTurnInput;
 } {
   const { payload, handoffAttachments, reuse, existingChatId, selection, turnModel, permissionMode } = params;
+  const effectiveSelection = payload.agentSelection ?? selection;
+  const effectiveTurnModel = payload.agentSelection ? payload.agentSelection.model : turnModel;
   const handoffTrack: SuperAgentInteractionTrack =
     reuse || existingChatId || payload.initialArtifact || handoffAttachments.length > 0 || payload.hiddenInstructions?.trim()
       ? 'direct'
@@ -102,14 +104,14 @@ export function buildAutoSendTurnPayload(params: {
     ...(payload.mode ? { mode: payload.mode } : {}),
     ...(existingChatId ? {
       followUpBehavior: 'queue' as const,
-      ...(reuse?.runtimeId === PILOT_RUNTIME_ID && !reuse.threadId
-        ? { model: selection.runtimeId === PILOT_RUNTIME_ID ? turnModel : 'default' }
+      ...((reuse ? reuse.runtimeId === PILOT_RUNTIME_ID && !reuse.threadId : effectiveSelection.runtimeId === PILOT_RUNTIME_ID)
+        ? { model: effectiveSelection.runtimeId === PILOT_RUNTIME_ID ? effectiveTurnModel : 'default' }
         : {}),
     } : {
-      ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-      engine: selection.engine,
-      model: turnModel,
-      reasoning: selection.reasoning,
+      ...(effectiveSelection.runtimeId ? { runtimeId: effectiveSelection.runtimeId } : {}),
+      engine: effectiveSelection.engine,
+      model: effectiveTurnModel,
+      reasoning: effectiveSelection.reasoning,
       permissionMode,
     }),
     attachments: handoffAttachments,

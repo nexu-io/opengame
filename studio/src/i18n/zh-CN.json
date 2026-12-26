@@ -1846,5 +1846,11 @@
   "Upgrade your plan": "升级套餐",
   "View plans": "查看套餐",
   "Save up to 60% on annual plans": "年付套餐享低至 4 折优惠",
-  "Send feedback": "问题反馈"
+  "Send feedback": "问题反馈",
+  "Top up credits to continue MCP generation": "充值额度以继续 MCP 生成",
+  "Upgrade to Plus or above for multimodal MCP": "升级至 Plus 及以上以解锁多模态 MCP",
+  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "你的 OpenDesign 余额或套餐额度在 MCP 媒体请求期间已耗尽。充值或升级套餐后，即可在 Agent 中重试。",
+  "Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.": "当前套餐不包含此多模态模型。升级至 Plus 及以上后，即可在 Agent 中重试。",
+  "Sign in to top up or upgrade": "登录以充值或升级",
+  "Sign in to upgrade": "登录以升级套餐"
 }

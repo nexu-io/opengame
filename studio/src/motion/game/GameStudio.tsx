@@ -34,7 +34,8 @@ import {
   useBlackFridayActive,
 } from '../campaignAttribution';
 import { routeUpgradeClick } from '../upgradeRouting';
-import { setPendingAttribution, useCheckoutReturnRefresh } from '../entitlementAttribution';
+import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution, useCheckoutReturnRefresh } from '../entitlementAttribution';
+import { attributedGameIdFor, gameModalTrackingExtras, gameStudioAttribution, safeGameAttributionId, syncOpenedGameAttribution } from './gameAttribution';
 import {
   detectMonetizationGateFromError,
   openMonetizationGate,
@@ -48,7 +49,7 @@ import {
   reportEntitlementModalView,
 } from '../pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
-import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
+import { normalizeHookId } from '../../../../tracking/v2/contract.ts';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';
@@ -56,10 +57,10 @@ import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
-import { GameMasonry, interleavePortrait } from './GameMasonry';
+import { GameMasonry, orderGameGalleryDefault } from './GameMasonry';
 import { gamesByDate } from './gameCatalogValidation';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
-import { canPromptGameInteractionSignIn, isConfirmedCloudGuest, openGameInteractionSignIn } from './gameAuthPrompt';
+import { canPromptGameInteractionSignIn, isConfirmedCloudGuest, openGameInteractionSignIn, requireGameRemixSignIn } from './gameAuthPrompt';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
 import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, studioFrameUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
@@ -97,6 +98,7 @@ type GameAuthRequest = {
   hookId: EntitlementHookId;
   reauth: boolean;
   gameId?: string;
+  workGameId?: string;
   onSignedIn?: () => void | Promise<unknown>;
 };
 
@@ -712,29 +714,17 @@ export function GameStudio({
     [chrome],
   );
   const requestSignIn = useCallback((request: Omit<GameAuthRequest, 'reauth'> & { reauth?: boolean }) => {
+    const safeGameId = safeGameAttributionId(request.gameId);
+    if (safeGameId) rememberActiveTemplateAttribution({ gameId: safeGameId, hookOrigin: request.hookId });
     if (cloud) {
       openEntitlementModal({
-        mode: 'guest',
-        hookId: request.hookId,
-        returnTo: currentReturnToPath(),
-        preferPopup: true,
-        attribution: { studioId: 'game' },
-        ...(request.onSignedIn
-          ? {
-              onAuthSuccess: async () => {
-                if (studioMountedRef.current) {
-                  await request.onSignedIn?.();
-                }
-              },
-            }
-          : {}),
+        mode: 'guest', hookId: request.hookId, returnTo: currentReturnToPath(), preferPopup: true,
+        attribution: gameStudioAttribution(safeGameId),
+        ...(request.onSignedIn ? { onAuthSuccess: async () => { if (studioMountedRef.current) await request.onSignedIn?.(); } } : {}),
       });
       return;
     }
-    setAuthRequest({
-      ...request,
-      reauth: request.reauth ?? account?.state === 'reauth-required',
-    });
+    setAuthRequest({ ...request, reauth: request.reauth ?? account?.state === 'reauth-required' });
   }, [account?.state, cloud]);
 
   // Handles HTTP 401/402/403 auth & entitlement errors returned by Cloud/gateway proxies on /motion-api/games/*.
@@ -744,30 +734,23 @@ export function GameStudio({
       action: GameAuthAction;
       modality?: 'all' | 'video';
       gameId?: string;
+      workGameId?: string;
       onRetry?: () => void | Promise<unknown>;
     },
   ): boolean => {
+    const safeGameId = safeGameAttributionId(options.gameId);
+    const safeWorkGameId = safeGameAttributionId(options.workGameId);
     if (isAuthRequiredError(error)) {
-      const reauth = isReauthError(error, account);
-      requestSignIn({
-        action: options.action,
-        hookId: 'session_expired_401',
-        reauth,
-        gameId: options.gameId,
-        onSignedIn: options.onRetry,
-      });
+      requestSignIn({ action: options.action, hookId: 'session_expired_401', reauth: isReauthError(error, account), gameId: safeGameId, workGameId: safeWorkGameId, onSignedIn: options.onRetry });
       return true;
     }
     const gate = detectGameMonetizationGate(error, options.modality ?? 'all');
     if (gate) {
       if (cloud) {
-        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate', attribution: { studioId: 'game' } });
+        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate', attribution: gameStudioAttribution(safeGameId) });
         return true;
       }
-      openMonetizationGate({
-        ...gate,
-        ...(options.onRetry ? { onRecovered: options.onRetry } : {}),
-      });
+      openMonetizationGate({ ...gate, ...(safeGameId ? { gameId: safeGameId } : {}), ...(options.onRetry ? { onRecovered: options.onRetry } : {}) });
       return true;
     }
     return false;
@@ -775,6 +758,7 @@ export function GameStudio({
 
   const submit = async () => {
     if (!brief || submitting || deferred) return;
+    clearActiveTemplateAttribution();
     setSubmitting(true);
     const tracked = { brief: { genre, style, setting, orientation, multiplayer: false, playableAd: adBuild, hasPrompt: Boolean(prompt.trim()) } };
     // Choosing options without typing is enough to start: the composed brief becomes the prompt.
@@ -797,7 +781,7 @@ export function GameStudio({
   };
   const remix = async (game: GameCard) => {
     if (remixPending.current || game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
-    if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; }
+    if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; } if (requireGameRemixSignIn(cloud, guestNeedsSignIn, () => requestSignIn({ action: 'remix', hookId: 'template_use', gameId: game.id, onSignedIn: () => remix(game) }))) return;
     // Community games are not copied: a new original game is briefed from their genre, style and description.
     if (game.external && briefCloudAgent(communityRemixPrompt(game), { ...game, multiplayer: false })) return;
     remixPending.current = true;
@@ -815,7 +799,7 @@ export function GameStudio({
     }
     catch (error) {
       reportGameCreate('remix', { error: createError(error) }, { source: game });
-      if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game) })) {
+      if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: attributedGameIdFor(game), workGameId: game.id, onRetry: () => remix(game) })) {
         notifyCreateFailure(error);
       }
     }
@@ -872,6 +856,8 @@ export function GameStudio({
   const opened = rawOpened && isCloudMode && rawOpened === trialCard
     ? applyCloudInteractionPatches([rawOpened], cloudInteractions)[0]!
     : rawOpened;
+  const openedId = opened?.id, openedSource = opened?.source, openedRemixOf = opened?.remixOf;
+  useEffect(() => { syncOpenedGameAttribution(openedId, openedSource, openedRemixOf); }, [openedId, openedSource, openedRemixOf]);
   useEffect(() => {
     if (
       rawOpened?.templatePublicationId &&
@@ -880,7 +866,7 @@ export function GameStudio({
       setTrialCard(rawOpened);
     }
   }, [rawOpened, trialCard]);
-  const fanned = all.filter(game => game.source !== 'mine' && game.status === 'published' && coverUrl(game)).slice(0, 5);
+  const fanned = orderGameGalleryDefault(publishedAll.filter(game => Boolean(coverUrl(game))), locale).slice(0, 5);
   const searchOutcome = useMemo(() => {
     const needle = searchQuery.trim();
     // Explore lists templates and community games only; games made here live in Assets → Games.
@@ -899,7 +885,7 @@ export function GameStudio({
       ? [...result.matches].sort((a, b) => b.plays - a.plays)
       : sort === 'newest'
         ? gamesByDate(result.matches, 'createdAt')
-        : needle ? [...result.matches] : interleavePortrait(result.matches);
+        : needle ? [...result.matches] : orderGameGalleryDefault(result.matches, locale);
     return {
       matches: orderedMatches,
       fallbackKind: result.fallbackKind,
@@ -1158,7 +1144,7 @@ export function GameStudio({
         onOpenMcp={onOpenMcp}
         onOpenAccount={openAccount}
         onManageSubscription={openSubscription}
-        onOpenSignIn={gameId => requestSignIn({ action: 'assets', hookId: 'studio_generate', gameId })}
+        onOpenSignIn={(gameId, workGameId) => requestSignIn({ action: 'assets', hookId: 'studio_generate', gameId, workGameId })}
         onActionError={handleActionError}
         onContinueInSuperAgent={chrome?.openInSuperAgent ? (instruction => { reportGameClick('game_handoff', 'continue_in_agent', opened); continueInSuperAgent(opened, instruction); }) : undefined}
         onEditInSuperAgent={chrome?.openInSuperAgent ? (() => { reportGameClick('game_detail', 'edit_in_agent', opened); editInSuperAgent(opened); }) : undefined}
@@ -1310,13 +1296,14 @@ function GameProject({
   onOpenMcp: () => void;
   onOpenAccount?: () => void;
   onManageSubscription: () => void;
-  onOpenSignIn: (gameId: string) => void;
+  onOpenSignIn: (gameId?: string, workGameId?: string) => void;
   onActionError: (
     error: unknown,
     options: {
       action: GameAuthAction;
       modality?: 'all' | 'video';
       gameId?: string;
+      workGameId?: string;
       onRetry?: () => void | Promise<unknown>;
     },
   ) => boolean;
@@ -1451,9 +1438,6 @@ function GameProject({
   const trailerStep = trailer ? trailerStepLabel(trailer) : null;
   const trailerReady = trailersEnabled && trailer?.status === 'ready' && Boolean(trailer.videoUrl);
   const canTrailer = trailersEnabled && playable && !game.external && !offline;
-  const trailerFailureGate = trailer?.status === 'failed'
-    ? detectGameMonetizationGate({ message: trailer.error }, 'video')
-    : null;
   const status = statusLabel(game);
   useEffect(() => {
     if (!playable) return;
@@ -1519,7 +1503,7 @@ function GameProject({
     }
     catch (error) {
       reportGameAction(regenerate ? 'regenerate_trailer' : 'start_trailer', 'failure', game);
-      if (!onActionError(error, { action: 'trailer', modality: 'video', gameId: game.id, onRetry: () => startTrailer(regenerate) })) {
+      if (!onActionError(error, { action: 'trailer', modality: 'video', gameId: attributedGameIdFor(game), workGameId: game.id, onRetry: () => startTrailer(regenerate) })) {
         notify(t('The trailer could not be started: {reason}', { reason: (error as Error).message }), 'error');
       }
     }
@@ -1652,7 +1636,7 @@ function GameProject({
       // the inline fallback rather than letting onActionError swallow a no-op modal call.
       if (
         !(isCloudMode && status === 401) &&
-        onActionError(error, { action: 'reaction', gameId: game.id, onRetry: () => act(field, action, request, resumeIntent) })
+        onActionError(error, { action: 'reaction', gameId: attributedGameIdFor(game), workGameId: game.id, onRetry: () => act(field, action, request, resumeIntent) })
       ) {
         return;
       }
@@ -1733,21 +1717,10 @@ function GameProject({
           {game.controls && <div><dt>{t('Controls')}</dt><dd>{localized(game, 'controls', locale)}</dd></div>}
         </dl>
         {playable && !game.external && accountNotIncluded && (
-          <StudioFreeGateCard
-            pageName="creative_studio"
-            studioId="game"
-            modality="all"
-            gameId={game.id}
-            testId="game-detail-free-gate"
-            iconSize={18}
-            onManageSubscription={onManageSubscription}
-          />
+          <StudioFreeGateCard pageName="creative_studio" studioId="game" modality="all" gameId={attributedGameIdFor(game)} testId="game-detail-free-gate" iconSize={18} onManageSubscription={onManageSubscription} />
         )}
         {playable && !game.external && guestNeedsSignIn && (
-          <GameGuestGateCard
-            testId="game-detail-signin-gate"
-            onSignIn={() => onOpenSignIn(game.id)}
-          />
+          <GameGuestGateCard testId="game-detail-signin-gate" gameId={attributedGameIdFor(game)} onSignIn={() => onOpenSignIn(attributedGameIdFor(game), safeGameAttributionId(game.id))} />
         )}
         {/* While the Agent works, the panel shows only status and facts; the instruction stays out of the way. */}
       </div>
@@ -1763,43 +1736,9 @@ function GameProject({
               <Button variant="ghost" className="om-button h-auto" onClick={() => void startTrailer(true)}><RemixIcon name="refresh-line" size={15} />{t('Regenerate')}</Button>
             </span></>
           : <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => void startTrailer(false)}><RemixIcon name="film-line" size={16} />{t('Create trailer')}</Button>}
-        {trailer?.status === 'failed' && <>
+        {trailer?.status === 'failed' && (
           <p className="om-game-trailer-error">{t('The trailer could not be made: {reason}', { reason: trailer.error ?? '' })}</p>
-          {trailerFailureGate && (
-            <Button
-              variant="ghost"
-              type="button"
-              className="om-button h-auto"
-              onClick={() => {
-                const entryId = newCampaignEntryId();
-                trackV2ElementClicked(
-                  {
-                    page: 'studio',
-                    area: 'entitlement_gate',
-                    element: 'recharge',
-                    hook_id: 'insufficient_balance_gate',
-                    entry_id: entryId,
-                    work_id: sanitizeV2EntityId(game.id),
-                  },
-                  { studio: 'game', workType: 'game' },
-                );
-                reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
-                  entry_id: entryId,
-                  studio_id: 'game',
-                  modality: 'video',
-                });
-                openMonetizationGate({
-                  ...trailerFailureGate,
-                  entryId,
-                  hookId: 'failure_card_topup',
-                  onRecovered: () => startTrailer(true),
-                });
-              }}
-            >
-              {t('Top up or upgrade')}
-            </Button>
-          )}
-        </>}
+        )}
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
@@ -1998,64 +1937,39 @@ function GameHandoff({ game, notify, onContinueInSuperAgent }: { game: GameCard;
  * Inline conversion card shown to signed-out visitors in Game Studio so high-intent AI asset
  * creation leads cleanly into OpenDesign sign-in and Plus pricing with `opengame-*` attribution.
  */
-function GameGuestGateCard({
-  testId,
-  onSignIn,
-}: {
-  testId: string;
-  onSignIn: () => void;
-}) {
+function GameGuestGateCard({ testId, gameId, onSignIn }: { testId: string; gameId?: string; onSignIn: () => void }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const markCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_free_gate', {
-    studioId: 'game',
-    modality: 'all',
-  });
+  const { safeGameId, v2WorkId, v1GameField, v2WorkField, contextGameField } = gameModalTrackingExtras(gameId);
+  const markCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_free_gate', { studioId: 'game', modality: 'all', ...contextGameField });
   const reportedRef = useRef(false);
 
   useEffect(() => {
     if (reportedRef.current) return;
     reportedRef.current = true;
     trackV2ElementViewed(
-      {
-        page: 'studio',
-        area: 'entitlement_gate',
-        element: 'gate',
-        hook_id: normalizeHookId('studio_generate'),
-        entry_id: entryId,
-      },
+      { page: 'studio', area: 'entitlement_gate', element: 'gate', hook_id: normalizeHookId('studio_generate'), entry_id: entryId, ...(v2WorkId ? { work_id: v2WorkId } : {}) },
       { studio: 'game', workType: 'game' },
     );
     reportEntitlementGateView('creative_studio', 'studio_generate', {
-      studio_id: 'game',
-      modality: 'all',
-      entry_id: entryId,
+      studio_id: 'game', modality: 'all', entry_id: entryId, ...(safeGameId ? { game_id: safeGameId } : {}),
       ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
     });
-  }, [entryId, campaign]);
+  }, [entryId, campaign, safeGameId, v2WorkId]);
 
   // Shared by click and middle click, so both arm the checkout-return refresh and report the click.
   const upgrade = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
     trackV2ElementClicked(
-      {
-        page: 'studio',
-        area: 'entitlement_gate',
-        element: 'upgrade',
-        hook_id: normalizeHookId('studio_free_gate'),
-        entry_id: clickedId,
-      },
+      { page: 'studio', area: 'entitlement_gate', element: 'upgrade', hook_id: normalizeHookId('studio_free_gate'), entry_id: clickedId, ...v2WorkField },
       { studio: 'game', workType: 'game' },
     );
     routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
-      context: { studioId: 'game', modality: 'all' },
+      context: { studioId: 'game', modality: 'all', ...contextGameField },
       report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', 'studio_free_gate', {
-        entry_id: clickedId,
-        studio_id: 'game',
-        modality: 'all',
-        destination,
+        entry_id: clickedId, studio_id: 'game', modality: 'all', destination, ...v1GameField,
         ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
       }),
     });
@@ -2065,44 +1979,25 @@ function GameGuestGateCard({
   return (
     <div className="om-creation-setup" role="status" data-testid={testId}>
       <RemixIcon name="sparkling-line" size={18} />
-      <p className="om-muted">
-        {t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}
-      </p>
+      <p className="om-muted">{t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}</p>
       <div className="om-control-row">
-        <Button
-          type="button"
-          variant="ghost"
-          className="om-button h-auto"
-          data-primary
-          onClick={() => {
-            trackV2ElementClicked(
-              {
-                page: 'studio',
-                area: 'entitlement_gate',
-                element: 'sign_in',
-                hook_id: normalizeHookId('studio_generate'),
-                entry_id: entryId,
-              },
-              { studio: 'game', workType: 'game' },
-            );
-            reportEntitlementGateClick('creative_studio', 'start_sign_in', 'studio_generate', {
-              entry_id: entryId,
-              studio_id: 'game',
-              modality: 'all',
-              ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
-            });
-            onSignIn();
-          }}
-        >
+        <Button type="button" variant="ghost" className="om-button h-auto" data-primary onClick={() => {
+          trackV2ElementClicked(
+            { page: 'studio', area: 'entitlement_gate', element: 'sign_in', hook_id: normalizeHookId('studio_generate'), entry_id: entryId, ...v2WorkField },
+            { studio: 'game', workType: 'game' },
+          );
+          reportEntitlementGateClick('creative_studio', 'start_sign_in', 'studio_generate', {
+            entry_id: entryId, studio_id: 'game', modality: 'all', ...v1GameField,
+            ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
+          });
+          onSignIn();
+        }}>
           <span className="om-opendesign-mark" aria-hidden="true" />
           {t('Sign in with OpenDesign')}
         </Button>
         <a
           className="om-button"
-          href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, {
-            studioId: 'game',
-            modality: 'all',
-          })}
+          href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'game', modality: 'all', ...contextGameField })}
           {...pricingLinkTargetProps()}
           onAuxClick={event => { if (event.button === 1) upgrade(event); }}
           onClick={upgrade}
@@ -2115,8 +2010,6 @@ function GameGuestGateCard({
     </div>
   );
 }
-
-const VALID_GAME_ID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /**
  * In-place OpenDesign sign-in modal triggered automatically when a Game Studio mutation fails with
@@ -2141,30 +2034,23 @@ function GameAuthModal({
   const resumedRef = useRef(false);
   const { state: { account, refresh: refreshAccount }, busy, action: runAccountAction, refreshBilling } = accountSignIn;
   const prevStateRef = useRef<AccountSummary['state'] | undefined>(account?.state);
-  const safeGameId = request.gameId && VALID_GAME_ID_RE.test(request.gameId) ? request.gameId : undefined;
+  const { safeGameId, v2WorkId } = gameModalTrackingExtras(request.gameId, request.workGameId);
   const modalTrackingExtra = {
-    studio_id: 'game' as const,
-    entry_id: entryId,
+    studio_id: 'game' as const, entry_id: entryId,
     ...(safeGameId ? { game_id: safeGameId } : {}),
     ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
   };
 
   const v2HookId = normalizeHookId(request.hookId) ?? 'other_hook';
-  const v2WorkId = sanitizeV2EntityId(safeGameId);
 
   useEffect(() => {
     trackV2ElementViewed(
-      {
-        page: 'studio',
-        area: 'entitlement_gate',
-        element: 'gate',
-        hook_id: v2HookId,
-        entry_id: entryId,
-        ...(v2WorkId ? { work_id: v2WorkId } : {}),
-      },
+      { page: 'studio', area: 'entitlement_gate', element: 'gate', hook_id: v2HookId, entry_id: entryId, ...(v2WorkId ? { work_id: v2WorkId } : {}) },
       { studio: 'game', workType: 'game' },
     );
-    reportEntitlementModalView('creative_studio', request.hookId, modalTrackingExtra);
+    reportEntitlementModalView('creative_studio', request.hookId, {
+      studio_id: 'game', entry_id: entryId, ...(safeGameId ? { game_id: safeGameId } : {}), ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+    });
     void refreshAccount();
   }, [request.hookId, v2HookId, v2WorkId, entryId, safeGameId, campaign, refreshAccount]);
 
@@ -2209,7 +2095,7 @@ function GameAuthModal({
 
   const handleAccountAction = async (kind: 'login' | 'cancel') => {
     if (busy) return;
-    const attribution = { hookId: request.hookId, entryId, studioId: 'game' };
+    const attribution = { hookId: request.hookId, entryId, ...gameStudioAttribution(safeGameId) };
     if (kind === 'login') {
       signInStartedRef.current = true;
       trackV2ElementClicked(

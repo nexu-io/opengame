@@ -7,8 +7,9 @@ const RELOAD_COOLDOWN_MS = 15_000;
 // WebKit cancels pending imports while the old document can still interrupt navigation.
 let handoff: { release: () => void; retry?: () => void; startup?: () => void } | undefined;
 
-export function beginLegacyHandoff(): () => void {
+export function beginLegacyHandoff(onStart?: () => () => void): () => void {
   if (handoff) return handoff.release;
+  const onRelease = onStart?.();
   const onShow = (event: PageTransitionEvent) => {
     if (event.persisted) release();
   };
@@ -18,6 +19,7 @@ export function beginLegacyHandoff(): () => void {
     window.removeEventListener('pageshow', onShow);
     const pending = handoff;
     handoff = undefined;
+    onRelease?.();
     pending.retry?.();
     pending.startup?.();
   };

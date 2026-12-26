@@ -57,6 +57,7 @@ export function createRedisAuthCache(redis: {
   getdel?(key: string): Promise<string | null>;
   eval?(script: string, numkeys: number, ...args: string[]): Promise<unknown>;
 }): AuthKeyValueCache {
+  const evaluate = redis.eval?.bind(redis);
   return {
     async get(key: string) {
       return redis.get(key);
@@ -78,22 +79,14 @@ export function createRedisAuthCache(redis: {
       `, keys.length, ...keys, expected);
       return result === 1;
     },
-    async getdel(key: string) {
-      if (typeof redis.getdel === 'function') {
-        return redis.getdel(key);
-      }
-      if (typeof redis.eval === 'function') {
-        const res = await redis.eval(
-          "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]); end; return v",
-          1,
-          key,
-        );
-        return typeof res === 'string' ? res : null;
-      }
-      const value = await redis.get(key);
-      if (value === null) return null;
-      await redis.del(key);
-      return value;
-    },
+    // A split read and delete cannot enforce single use.
+    getdel: redis.getdel?.bind(redis) ?? (evaluate && (async (key: string) => {
+      const res = await evaluate(
+        "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]); end; return v",
+        1,
+        key,
+      );
+      return typeof res === 'string' ? res : null;
+    })),
   };
 }

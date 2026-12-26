@@ -65,6 +65,33 @@ describe('editing an owned Shelf Remix', () => {
     setCachedCloudDisklessMode(null);
   });
 
+  it.each([false, true])('matches the remix sandbox to the resolved preview origin (isolated=%s)', async isolated => {
+    const template = { ...card.remix!, id: 'custom-template', templatePublicationId: 'fixture-publication' };
+    const meta = document.createElement('meta');
+    meta.name = 'openmotion-preview-origin';
+    meta.content = 'https://preview.example.test';
+    const settings = window.happyDOM.settings;
+    const previous = settings.enableIframePageLoading;
+    settings.enableIframePageLoading = false;
+    if (isolated) document.head.append(meta);
+    try {
+      const origin = isolated ? meta.content : window.location.origin;
+      const url = new URL(card.playUrl.replace(card.id, template.id), origin);
+      vi.mocked(resolveGameFrameUrl).mockResolvedValueOnce(url.href);
+      await act(async () => root.render(<I18nProvider initialLocale="en">
+        <GameRemixFrame gameId={template.id} title="Preview" template={template}
+          selection={defaultSelection(template)} revision="fixture" reloadKey={0} />
+      </I18nProvider>));
+      const frame = container.querySelector<HTMLIFrameElement>('[data-testid="game-skin-frame"]')!;
+      expect(new URL(frame.src).origin).toBe(origin);
+      expect(frame.sandbox.contains('allow-scripts')).toBe(true);
+      expect(frame.sandbox.contains('allow-same-origin')).toBe(isolated);
+    } finally {
+      meta.remove();
+      settings.enableIframePageLoading = previous;
+    }
+  });
+
   it('retries a pending public remix template grant after an account transition', async () => {
     const template = { ...card.remix!, id: 'custom-template', templatePublicationId: 'fixture-publication' };
     let retireFirst!: (reason: unknown) => void;

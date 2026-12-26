@@ -64,7 +64,7 @@ import {
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
-import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
+import { ATTACHMENTS_MOUNT, isPilotModelUnavailableCode, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
 import {
   PILOT_PROCESSING_IDLE_TIMEOUT_MS,
@@ -280,22 +280,19 @@ function isUncertain(error: unknown): boolean {
 }
 
 function failedTurn(error: string, code?: string | null): PilotTurnFailure {
+  if (isPilotModelUnavailableCode(code)) {
+    return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' } }, code);
+  }
   switch (code) {
-    case 'timeout':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
-    case 'interrupted':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'INTERRUPTED' }, code);
-    case 'network':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'NETWORK_ERROR' }, code);
+    case 'timeout': return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
+    case 'interrupted': return withPilotFailureReason({ state: 'failed', error, terminalCode: 'INTERRUPTED' }, code);
+    case 'network': return withPilotFailureReason({ state: 'failed', error, terminalCode: 'NETWORK_ERROR' }, code);
     case 'insufficient_balance':
     case 'quota_exceeded':
       return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } }, code);
-    case 'rate_limited':
-      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.rateLimited }, code);
-    case 'model_not_entitled':
-      return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } }, code);
-    default:
-      return withPilotFailureReason({ state: 'failed', error }, code);
+    case 'rate_limited': return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.rateLimited }, code);
+    case 'model_not_entitled': return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } }, code);
+    default: return withPilotFailureReason({ state: 'failed', error }, code);
   }
 }
 
@@ -315,7 +312,9 @@ function sessionErrorMessage(error: unknown): string {
 }
 
 function rejectionMessage(error: unknown): string {
-  switch (errorCode(error)) {
+  const code = errorCode(error);
+  if (isPilotModelUnavailableCode(code)) return PILOT_MESSAGES.modelUnavailable;
+  switch (code) {
     case 'input_too_large':
     case 'body_too_large':
       return PILOT_MESSAGES.inputTooLarge;
@@ -324,8 +323,6 @@ function rejectionMessage(error: unknown): string {
     case 'rate_limited':
     case 'authorization_unavailable':
       return PILOT_MESSAGES.unavailable;
-    case 'unknown_model':
-      return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled':
       return PILOT_MESSAGES.modelNotEntitled;
     case 'quota_exceeded':
@@ -346,6 +343,7 @@ function rejectionMessage(error: unknown): string {
  * without it the reason counts as retryable, as the protocol says.
  */
 export function pilotFailureMessage(reason: string | null | undefined, retryable?: boolean): string {
+  if (isPilotModelUnavailableCode(reason)) return PILOT_MESSAGES.modelUnavailable;
   switch (reason) {
     case 'rate_limited':
       return PILOT_MESSAGES.rateLimited;
@@ -355,9 +353,6 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
     case 'stream_error':
     case 'worker_retry':
       return PILOT_MESSAGES.temporarilyUnavailable;
-    case 'model_not_found':
-    case 'no_model':
-      return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled':
       return PILOT_MESSAGES.modelNotEntitled;
     case 'auth_failed':

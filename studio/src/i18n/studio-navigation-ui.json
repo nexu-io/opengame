@@ -512,7 +512,8 @@
     "Become a Partner": "成为合伙人",
     "Native 8K game characters with real layer split & clean Alpha": "游戏角色原生 8K 直出，真实拆层、Alpha透明底",
     "{count} games": "{count} 个游戏",
-    "Hide instruction": "收起指令内容"
+    "Hide instruction": "收起指令内容",
+    "Drama Ad Studio": "剧情广告工坊"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -1027,7 +1028,8 @@
     "Become a Partner": "パートナーになる",
     "Native 8K game characters with real layer split & clean Alpha": "ゲームキャラをネイティブ8K直出し、リアルなレイヤー分割と透過Alpha背景",
     "{count} games": "{count} 本のゲーム",
-    "Hide instruction": "手順を隠す"
+    "Hide instruction": "手順を隠す",
+    "Drama Ad Studio": "ドラマ広告スタジオ"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1542,7 +1544,8 @@
     "Become a Partner": "파트너 되기",
     "Native 8K game characters with real layer split & clean Alpha": "게임 캐릭터 네이티브 8K 출력, 실제 레이어 분리·깔끔한 Alpha 투명 배경",
     "{count} games": "게임 {count}개",
-    "Hide instruction": "지침 숨기기"
+    "Hide instruction": "지침 숨기기",
+    "Drama Ad Studio": "드라마 광고 스튜디오"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -2057,7 +2060,8 @@
     "Become a Partner": "Partner werden",
     "Native 8K game characters with real layer split & clean Alpha": "Native 8K-Spielcharaktere mit echter Ebenentrennung & sauberem Alpha-Hintergrund",
     "{count} games": "{count} Spiele",
-    "Hide instruction": "Anweisung ausblenden"
+    "Hide instruction": "Anweisung ausblenden",
+    "Drama Ad Studio": "Drama-Ad-Studio"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2572,7 +2576,8 @@
     "Become a Partner": "Devenir partenaire",
     "Native 8K game characters with real layer split & clean Alpha": "Personnages de jeu en 8K natif, calques réels séparés et fond Alpha propre",
     "{count} games": "{count} jeux",
-    "Hide instruction": "Masquer l’instruction"
+    "Hide instruction": "Masquer l’instruction",
+    "Drama Ad Studio": "Studio Pub Drama"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -3087,7 +3092,8 @@
     "Become a Partner": "Стать партнёром",
     "Native 8K game characters with real layer split & clean Alpha": "Игровые персонажи в нативном 8K, разделение на слои и чистый Alpha-фон",
     "{count} games": "Игр: {count}",
-    "Hide instruction": "Скрыть инструкцию"
+    "Hide instruction": "Скрыть инструкцию",
+    "Drama Ad Studio": "Студия сюжетной рекламы"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3602,7 +3608,8 @@
     "Become a Partner": "Hazte socio",
     "Native 8K game characters with real layer split & clean Alpha": "Personajes de juego en 8K nativo, capas reales y fondo Alpha limpio",
     "{count} games": "{count} juegos",
-    "Hide instruction": "Ocultar instrucción"
+    "Hide instruction": "Ocultar instrucción",
+    "Drama Ad Studio": "Estudio de anuncios"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -4117,7 +4124,8 @@
     "Become a Partner": "Torne-se parceiro",
     "Native 8K game characters with real layer split & clean Alpha": "Personagens de jogo em 8K nativo, camadas reais e fundo Alpha limpo",
     "{count} games": "{count} jogos",
-    "Hide instruction": "Ocultar instrução"
+    "Hide instruction": "Ocultar instrução",
+    "Drama Ad Studio": "Estúdio de anúncios"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4632,7 +4640,8 @@
     "Become a Partner": "Diventa partner",
     "Native 8K game characters with real layer split & clean Alpha": "Personaggi di gioco in 8K nativo, livelli reali separati e sfondo Alpha pulito",
     "{count} games": "{count} giochi",
-    "Hide instruction": "Nascondi istruzione"
+    "Hide instruction": "Nascondi istruzione",
+    "Drama Ad Studio": "Studio annunci drama"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -5147,6 +5156,7 @@
     "Become a Partner": "İş ortağı olun",
     "Native 8K game characters with real layer split & clean Alpha": "Doğal 8K oyun karakterleri, gerçek katman ayrımı ve temiz Alpha şeffaf arka plan",
     "{count} games": "{count} oyun",
-    "Hide instruction": "Talimatı gizle"
+    "Hide instruction": "Talimatı gizle",
+    "Drama Ad Studio": "Drama Reklam Stüdyosu"
   }
 }

@@ -8,7 +8,7 @@ import { studioEvents } from '../../../../tracking/events.ts';
 import { I18nProvider } from '../../i18n/I18n';
 import { campaignPricingUrl } from '../campaignAttribution';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../WorkspaceChromeContext';
-import { resolveFailureCardGate } from './FailureCardGateButton';
+import { resolveFailureCardGate } from './monetizationGateBus';
 import {
   closeMonetizationGate,
   detectMonetizationGateFromError,
@@ -733,45 +733,6 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
   });
 
-  it('renders FailureCardGateButton for failed 402 jobs and wires onRecovered to onRetryJob', async () => {
-    const { FailureCardGateButton } = await import('./FailureCardGateButton');
-    const onRetryJob = vi.fn();
-    const failedJob = {
-      id: 'job-402',
-      state: 'failed' as const,
-      modality: 'image' as const,
-      prompt: 'neon pixel sword',
-      model: { id: 'account:nano-3', provider: 'account' as const, modelId: 'nano-3', label: 'Nano3', modality: 'image' as const, mode: 'text-to-image' as const, source: 'live' as const },
-      parameters: {},
-      requestHash: 'hash-1',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      phase: 'failed',
-      error: '402 Insufficient balance to run this generation',
-      errorCode: 'insufficient_balance',
-      assets: [],
-    };
-
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="en">
-          <FailureCardGateButton job={failedJob} pageName="creative_studio" studioId="design" onRetryJob={onRetryJob} />
-        </I18nProvider>,
-      );
-    });
-
-    const btn = container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]');
-    expect(btn).not.toBeNull();
-    expect(btn!.textContent).toBe('Top up credits');
-    await act(async () => { btn!.click(); });
-
-    const snap = getMonetizationGateSnapshot();
-    expect(snap).toMatchObject({ kind: 'balance', studioId: 'design', modality: 'image', hookId: 'failure_card_topup' });
-    expect(snap?.onRecovered).toBeTypeOf('function');
-    await snap?.onRecovered?.();
-    expect(onRetryJob).toHaveBeenCalledExactlyOnceWith(failedJob);
-  });
-
   it('converges GateActionCard top_up card into a quiet recovered state after onResume succeeds', async () => {
     const { GateActionCard, resetGateActionRecovered } = await import('../../super-agent/ExecutionTimeline');
     resetGateActionRecovered();
@@ -950,6 +911,124 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       closeMonetizationGate();
       resetTrackingV2ForTests();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves specific caller hookId and 5th/6th placement segments in MonetizationGateModal without overwriting', async () => {
+    const hubEntryId = '66666666-1111-4222-8333-444444444444';
+    const failEntryId = '77777777-1111-4222-8333-444444444444';
+    try {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+      });
+
+      // 1. Model Hub hero plan gate preserves hookId='model_hub_upgrade' and hub_fable-5-2__hero.
+      await act(async () => {
+        openMonetizationGate({
+          kind: 'plan',
+          reason: 'plan_not_included',
+          pageName: 'model_hub',
+          studioId: 'model_hub',
+          modality: 'video',
+          hookId: 'model_hub_upgrade',
+          entryId: hubEntryId,
+          hubId: 'fable-5-2',
+          subGate: 'hero',
+        });
+      });
+      const hubCta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      hubCta.addEventListener('click', event => event.preventDefault());
+      const hubUrl = new URL(hubCta.href);
+      expect(hubUrl.searchParams.get('od_entry_source')).toBe('model_hub_upgrade');
+      expect(hubUrl.searchParams.get('od_placement_id')).toBe('gui__studio__model_hub__video__hub_fable-5-2__hero');
+      const hubView = tracked().find(item => item.event === 'surface_view');
+      expect(hubView?.properties).toMatchObject({
+        hook_id: 'model_hub_upgrade',
+        entry_id: hubEntryId,
+        hub_id: 'fable-5-2',
+      });
+
+      // 2. Failure-card topup gate preserves hookId='failure_card_topup' and tpl_gold-miner__failure_topup.
+      vi.mocked(trackMotion).mockClear();
+      await act(async () => {
+        openBalanceGate({
+          reason: 'insufficient_balance',
+          pageName: 'creative_studio',
+          studioId: 'game',
+          modality: 'all',
+          hookId: 'failure_card_topup',
+          entryId: failEntryId,
+          gameId: 'gold-miner',
+          subGate: 'failure_topup',
+        });
+      });
+      const failCta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      failCta.addEventListener('click', event => event.preventDefault());
+      const failUrl = new URL(failCta.href);
+      expect(failUrl.searchParams.get('od_entry_source')).toBe('failure_card_topup');
+      expect(failUrl.searchParams.get('od_placement_id')).toBe('gui__studio__game__all__tpl_gold-miner__failure_topup');
+      expect(failUrl.searchParams.get('game_id')).toBe('gold-miner');
+      await act(async () => { failCta.click(); });
+      const failClick = tracked().find(item => item.event === 'ui_click' && item.properties.element === 'open_pricing');
+      expect(failClick?.properties).toMatchObject({
+        hook_id: 'failure_card_topup',
+        entry_id: failEntryId,
+        game_id: 'gold-miner',
+      });
+    } finally {
+      clearActiveTemplateAttribution();
+      closeMonetizationGate();
+    }
+  });
+
+  it('forwards recommendedPlan and billingCycle into local settings/account/subscription POST from a paid-tier gate', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { setMotionSignedIn } = await import('../trackingContext');
+    const mockGateway = vi.mocked(gatewayRequest);
+    const prevImpl = mockGateway.getMockImplementation();
+    mockGateway.mockImplementation(async (route: string) => {
+      if (route === 'settings/account/subscription') return { url: 'https://open-design.ai/dashboard?billing=plan', opened: true };
+      return { state: 'signed-in', plan: 'free', balance: '0.00' };
+    });
+    setMotionSignedIn(true);
+    try {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+      });
+      await act(async () => {
+        openMonetizationGate({
+          kind: 'plan',
+          reason: 'plan_not_included',
+          requiredPlan: 'pro',
+          billingCycle: 'yearly',
+          pageName: 'creative_studio',
+          studioId: 'motion',
+          modality: 'video',
+          hookId: 'studio_res_gate',
+          entryId: '33333333-4444-4555-8666-777777777777',
+        });
+      });
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      await act(async () => {
+        cta.click();
+        await Promise.resolve();
+      });
+      expect(mockGateway).toHaveBeenCalledWith(
+        'settings/account/subscription',
+        'POST',
+        expect.objectContaining({
+          hookId: 'studio_res_gate',
+          entryId: '33333333-4444-4555-8666-777777777777',
+          studioId: 'motion',
+          modality: 'video',
+          recommendedPlan: 'pro',
+          billingCycle: 'yearly',
+        }),
+      );
+    } finally {
+      if (prevImpl) mockGateway.mockImplementation(prevImpl);
+      setMotionSignedIn(undefined);
+      closeMonetizationGate();
     }
   });
 });

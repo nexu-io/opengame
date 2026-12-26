@@ -64,6 +64,8 @@ export type ComposerSendMeta = {
   keepDraftAttachments?: boolean;
   /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
   engine?: SuperAgentEngine;
+  /** Explicit cloud model override for switch and retry. */
+  model?: string;
   interactionTrack?: SuperAgentInteractionTrack;
   supportsChoiceCard?: boolean;
   choiceCardResponse?: SuperAgentChoiceCardResponse;

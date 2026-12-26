@@ -20,18 +20,36 @@ const WOFF2_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 const STYLESHEET_LINK = 'link[rel~="stylesheet"][href]:not([disabled])';
 const GOOGLE_IMPORT = /@import\s+(?:url\(\s*)?['"]?(https:\/\/fonts\.googleapis\.com\/css2?\?[^'"\s)]+)['"]?\s*\)?\s*(?:screen|all)?\s*;/gi;
 
+// Count distinct code points without allocating a string iterator result per source character.
+// Only the threshold matters, so stop as soon as a full stylesheet is required.
+function needsFullStylesheet(html: string, document: Document): boolean {
+  const seen = new Set<number>();
+  let bytes = 0;
+  function scan(text: string): boolean {
+    for (let i = 0; i < text.length; i++) {
+      const code = text.codePointAt(i)!;
+      if (code > 0xffff) i++;
+      if (seen.has(code)) continue;
+      seen.add(code);
+      bytes += encodeURIComponent(String.fromCodePoint(code)).length;
+      if (bytes > 1700) return true;
+    }
+    return false;
+  }
+  if (scan(html) || scan(document.body?.textContent ?? '')) return true;
+  for (const code of seen) {
+    const char = String.fromCodePoint(code);
+    if (scan(char.toUpperCase() + char.toLowerCase())) return true;
+  }
+  return false;
+}
+
 function stylesheetUrls(html: string) {
   const document = parseHTMLContent(html);
-  // Hyperframes requests a small text= subset until the encoded alphabet exceeds 1,700 bytes.
-  const chars = new Set(html);
-  for (const char of document.body?.textContent ?? '') chars.add(char);
-  for (const char of chars) {
-    for (const variant of char.toUpperCase() + char.toLowerCase()) chars.add(variant);
-  }
   const urls = new Set<string>();
   const names = new Map<string, Set<string>>();
   const missing: string[] = [];
-  if (encodeURIComponent([...chars].join('')).length <= 1700) return { urls, missing, document, names };
+  if (!needsFullStylesheet(html, document)) return { urls, missing, document, names };
 
   const authored = new Map<string, Set<string>>();
   function record(href: string) {

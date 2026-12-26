@@ -1,3 +1,4 @@
+import { presenterScript } from './presenterScript';
 import { DesignDeployPopover } from './DesignDeployPopover';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -21,11 +22,13 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { trackDesignEditorElementClick, useDesignPreviewLoadTracking } from './useDesignPreviewLoadTracking';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
-import { DesignApiError, designClient, makeRequestId } from './designClient';
+import { designClient, DesignApiError, makeRequestId } from './designClient';
+import { annotationBounds, escapeHtml, escapeInlineJson, formatBytes, formatTime } from './designEditorHelpers';
 import { buildDesignCodeSelectionAttachment, buildDesignSelectionAttachment, designCommentToAttachment, readDomCodeSelection, readTextareaCodeSelection, type DesignCodeSelection } from './designSuperAgentBridge';
 import { useDesignPreviewDocument } from './useDesignPreviewDocument';
 import { looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
@@ -105,36 +108,12 @@ function PositionedStroke({
   );
 }
 
-function formatTime(ms: number) {
-  try { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
-}
-
-function formatBytes(bytes: number) {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-function annotationBounds(annotation: ReviewAnnotation) {
-  const pts = annotation.marks.flatMap(m => m.points);
-  if (!pts.length) return { minX: 0.05, minY: 0.05, maxX: 0.2, maxY: 0.2 };
-  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
-  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-}
-
-function escapeHtml(value: string) {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function escapeInlineJson(value: unknown) {
-  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-}
-
 /** Build isolated Presenter popup HTML with sandboxed deck iframe and escaped title/notes. */
 export function buildPresenterPopupHtml(title: string, rawUrl: string, speakerNotes: string[], total: number, bridgeToken?: string): string {
   const safeTotal = Math.max(1, Math.floor(total));
   const safeTitle = escapeHtml(title);
   const safeUrl = escapeHtml(publicUrl(rawUrl));
-  const safeNotesJson = escapeInlineJson(speakerNotes);
-  const safeBridgeToken = escapeInlineJson(bridgeToken ?? null);
+  const data = escapeInlineJson({ notes: speakerNotes, total: safeTotal, token: bridgeToken ?? null });
   return `<!doctype html><html><head><title>${safeTitle} — Presenter</title>
 <link rel="stylesheet" href="${escapeHtml(publicUrl('/design-system/ui.css'))}" />
 <style>body{margin:0;background:var(--motion-bg);color:var(--motion-text);font-family:var(--motion-font-sans);display:grid;grid-template-columns:2fr 1fr;height:100vh}
@@ -143,17 +122,10 @@ iframe{width:100%;height:100%;border:0;background:var(--motion-canvas)}aside{dis
 .notes{flex:1;overflow:auto;line-height:1.6;color:var(--motion-muted);white-space:pre-wrap;font-size:15px}</style></head>
 <body data-motion-ui><iframe id="deck" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" src="${safeUrl}"></iframe>
 <aside><div class="row"><strong id="counter">1 / ${safeTotal}</strong><span id="timer" style="margin-left:auto;font-variant-numeric:tabular-nums">00:00</span></div>
-<div class="row"><button onclick="go(cur-1)">Prev</button><button onclick="go(cur+1)">Next</button><button onclick="reset()">Reset timer</button></div>
+<div class="row"><button id="prev">Prev</button><button id="next">Next</button><button id="reset">Reset timer</button></div>
 <div class="notes" id="notes"></div></aside>
-<script id="om-presenter-notes" type="application/json">${safeNotesJson}</script>
-<script>const notes=JSON.parse(document.getElementById('om-presenter-notes').textContent||'[]');let cur=0,sec=0;const f=document.getElementById('deck');const token=${safeBridgeToken};
-function configureDeck(){if(token)f.contentWindow.postMessage({type:'om:design-deck-mode',token,enabled:true,singlePage:true},'*');}
-f.addEventListener('load',configureDeck);
-window.addEventListener('message',e=>{if(e.source===f.contentWindow&&e.data?.type==='om:design-deck-ready'&&e.data.token===token)configureDeck();});
-function render(){document.getElementById('counter').textContent=(cur+1)+' / ${safeTotal}';document.getElementById('notes').textContent=notes[cur]||'No speaker notes for this slide.';}
-function go(i){cur=Math.max(0,Math.min(${safeTotal - 1},i));f.contentWindow.postMessage({type:'od:slide',action:'go',index:cur},'*');render();}
-function reset(){sec=0;}setInterval(()=>{sec++;document.getElementById('timer').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');},1000);
-window.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key===' ')go(cur+1);if(e.key==='ArrowLeft')go(cur-1);});render();</script></body></html>`;
+<script id="om-presenter" type="application/json">${data}</script>
+<script>${presenterScript}</script></body></html>`;
 }
 
 /** Convert pointer client coordinates into the overlay's unscaled local layout coordinate space. */
@@ -894,6 +866,9 @@ export function DesignProjectEditor({
       const filename = await designClient.downloadExport(project.id, { format, versionId: exportVersionId, filePath });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
     } catch (err) {
+      if (handleMonetizationGateError(err, { pageName: 'creative_studio', studioId: 'design', modality: 'image' })) {
+        return;
+      }
       showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
     } finally {
       setExporting(null);

@@ -1,8 +1,8 @@
-import { Button } from 'open-design-ui/button';
+import { RiArrowDownSLine, RiCheckLine, RiFileCopyLine } from 'open-design-ui-studio/icons';
+import { Button } from 'open-design-ui-studio/button';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { IntegrationHost } from '../../../shared/integration';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 
 const instructions = {
   codex: 'Run the command in your local terminal, then reload the Agent connection.',
@@ -58,13 +58,12 @@ export function McpManualConfiguration({ host, value, onCopy, children, streamab
         <h2 className="om-mcp-manual-title">{t(instruction)}</h2>
         <Button
           type="button"
-          variant="plain"
-          className="om-mcp-manual-copy"
+          variant="primary" data-tone="brand"
           aria-label={t('Copy configuration')}
           disabled={!value}
           onClick={() => void copyConfiguration()}
         >
-          <RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={16} />
+          {copied ? <RiCheckLine size={16} /> : <RiFileCopyLine size={16} />}
           {t(copied ? 'Copied' : 'Copy')}
         </Button>
       </div>
@@ -81,7 +80,7 @@ export function McpManualConfiguration({ host, value, onCopy, children, streamab
           onClick={() => setExpanded(current => !current)}
         >
           {t(expanded ? 'Hide full configuration' : 'View full configuration')}
-          <RemixIcon name="arrow-down-s-line" size={16} />
+          <RiArrowDownSLine size={16} />
         </Button>
         <div className="om-mcp-manual-resources">{children}</div>
       </div>

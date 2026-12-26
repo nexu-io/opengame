@@ -56,7 +56,12 @@ test('enforced Studio CSP loads a Draco-compressed GLB with the bundled preview 
       if (path === '/') {
         const origin = `http://127.0.0.1:${server.address().port}`;
         res.writeHead(200, { ...buildStudioDocumentSecurityHeaders({ appOrigin: origin, enforce: true }), 'content-type': 'text/html' });
-        res.end(`<!doctype html><script type="module">
+        res.end('<!doctype html><script type="module" src="/renderer-test.js"></script><body></body>');
+        return;
+      }
+      if (path === '/renderer-test.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript' });
+        res.end(`
           import { createModelViewer } from '/editor-assets/${renderer}';
           window.violations = [];
           document.addEventListener('securitypolicyviolation', event => window.violations.push(event.effectiveDirective));
@@ -66,7 +71,7 @@ test('enforced Studio CSP loads a Draco-compressed GLB with the bundled preview 
           viewer.addEventListener('error', event => window.previewResult = String(event.detail?.sourceError ?? event.detail?.type ?? 'error'));
           document.body.append(viewer);
           viewer.src = URL.createObjectURL(await (await fetch('/triangle.glb')).blob());
-        </script><body></body>`);
+        `);
         return;
       }
       if (path === '/triangle.glb') {

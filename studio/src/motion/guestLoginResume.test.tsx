@@ -267,6 +267,60 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(readAuthPendingDraft()).toBeNull();
 });
 
+it.each(['email mismatch', 'blocked provider'])('handles a pending favorite on a signed-in return after %s', async reason => {
+  const popup = await import('../utils/hostedPopup');
+  const api = vi.spyOn(popup, 'hostedPopupApi', 'get').mockReturnValue('https://accounts.example.test');
+  const { EmbeddedLoginModal } = await import('./EmbeddedLoginModal');
+  history.replaceState(null, '', '/agent');
+  setCloudAuthHint('guest');
+  vi.stubGlobal('turnstile', {
+    render: (_: unknown, options: { callback(value: string): void }) => { options.callback('fixture'); return 'widget'; },
+    remove: vi.fn(),
+  });
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith('/providers')) return Response.json({ providers: ['email', 'github'], turnstile: { enabled: true, siteKey: 'test' } });
+    if (url.includes('/email-flow/start')) return Response.json({ kind: 'password' });
+    if (url.includes('/sign-in/email')) return Response.json({});
+    if (url.endsWith('/account/resolve')) return Response.json({ current: { appUserId: 'user-1', sessionId: 'other', email: 'qa@example.com' } });
+    throw new Error('Unexpected request');
+  }));
+  const callback = vi.fn();
+  const modal = document.body.appendChild(document.createElement('div'));
+  const dialog = createRoot(modal);
+  try {
+    await act(async () => dialog.render(<EmbeddedLoginModal open mode="guest" hookId="community_signin" onClose={() => {}}
+      pendingRedirectDraft={{ action: 'game_favorite', gameId: 'fixture-game', favoriteValue: true, gameSource: 'community' }}
+      onAuthSuccess={callback} />));
+    if (reason === 'blocked provider') {
+      await act(async () => modal.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!.click());
+    } else {
+      for (const type of ['email', 'password']) {
+        await act(async () => {
+          const field = modal.querySelector<HTMLInputElement>('input[type=' + type + ']')!;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, type === 'email' ? 'first@example.test' : 'fixture');
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => modal.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+      }
+    }
+    await settle(() => assign.mock.calls.length > 0);
+    expect(assign).toHaveBeenCalledOnce();
+    expect(callback).not.toHaveBeenCalled();
+  } finally {
+    act(() => dialog.unmount());
+    modal.remove();
+    api.mockRestore();
+  }
+  const armed = Boolean(readAuthPendingDraft()?.autoResume);
+  setCloudAuthHint('authenticated');
+  const { calls } = stubSignedInApi();
+  await mountApp();
+  await settle();
+  const writes = calls.filter(call => call.method === 'POST' && call.path.endsWith('/games/fixture-game/favorite'));
+  expect([armed, writes.length]).toEqual(reason === 'blocked provider' ? [true, 1] : [false, 0]);
+});
+
 it('restores a legacy Home auto-resume draft without sending or navigating', async () => {
   // Exercise the standard Home brief outside the year-end models-first layout.
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -312,16 +366,13 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   expect(writes).toEqual([]);
 });
 
-/** Clicks the guest entry, confirms the login prompt and returns the `returnTo` the server would redirect back to. */
+/** Clicks the guest entry, which starts full-page sign-in directly, and returns the `returnTo` the server would redirect back to. */
 async function signInFrom(click: () => HTMLButtonElement | undefined) {
   const entry = click();
   expect(entry).toBeDefined();
   expect(entry!.disabled).toBe(false);
   await act(async () => entry!.click());
-  await settle();
-  const signIn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Sign in now'));
-  expect(signIn).toBeDefined();
-  await act(async () => signIn!.click());
+  await settle(() => assign.mock.calls.length > 0);
   expect(assign).toHaveBeenCalledTimes(1);
   const loginUrl = new URL(String(assign.mock.calls[0]![0]), location.origin);
   expect(loginUrl.pathname).toBe('/auth/login');
@@ -566,11 +617,10 @@ it('treats dismissing the guest sign-in prompt as cancel, so a later sign-in cre
   await act(async () => entry!.click());
   await settle();
   expect(readAuthPendingDraft()).toMatchObject({ action: 'use_template', autoResume: true });
-  const close = document.querySelector<HTMLButtonElement>('.om-epm-close');
+  const close = document.querySelector<HTMLButtonElement>('.motion-loading button');
   expect(close).not.toBeNull();
   await act(async () => close!.click());
   await settle();
-  expect(assign).not.toHaveBeenCalled();
   expect(readAuthPendingDraft()).toBeNull();
 
   // Later the user signs in from the top bar and lands on the same page.

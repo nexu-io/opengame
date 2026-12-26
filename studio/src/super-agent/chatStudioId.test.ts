@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
-import { resolvePickerStudioId } from './chatStudioId';
+import {
+  resolveMonetizationStudioId,
+  resolvePickerStudioId,
+  toV2MonetizationStudio,
+} from './chatStudioId';
 
 it.each([
   ['super_agent', null, 'chat'],
@@ -25,4 +29,19 @@ it('uses the explicit route before restored workspace intent', () => {
   const chat = { projectKind: 'workspace', intent: 'document' } as const;
   expect(resolvePickerStudioId(null, chat)).toBe('design');
   expect(resolvePickerStudioId('media', chat)).toBe('motion');
+});
+
+it('attributes Ads / Marketing scenarios (including real ScenarioIds and categories) to ads while mapping cleanly to V2 motion studio', () => {
+  expect(resolveMonetizationStudioId(null, { isAds: true })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'black-friday' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'ai-influencer' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'motion-full-chain' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'design-full-chain' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'gemini-4-neon' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioCategory: 'campaign' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'product-ads-video' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'marketing-launch' })).toBe('ads');
+  expect(resolveMonetizationStudioId({ intent: 'game' })).toBe('game');
+  expect(toV2MonetizationStudio('ads')).toBe('motion');
+  expect(toV2MonetizationStudio('design')).toBe('design');
 });

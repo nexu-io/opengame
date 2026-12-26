@@ -748,18 +748,24 @@ button.om-app-brand {
   overflow: hidden;
 }
 
-/* The page owns the full canvas. Only its controls reserve header space. */
+/* Top-right controls float over the stage; each page reserves only its own inner clearance. */
 .om-app-stage-body:has(> .om-stage-top-right-bar) {
   --stage-inset: 48px;
 }
 .om-app-stage-body:has(> .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true'])) {
   --stage-inset: 44px;
 }
+.om-app-stage-body:has(> .om-app-floating-window-controls) > .om-stage-top-right-bar {
+  top: var(--om-desktop-titlebar-height, 36px);
+}
 .om-application .om-app-stage .om-app-stage-body > .motion-workspace {
   box-sizing: border-box;
-  margin-block-start: calc(-1 * var(--stage-inset, 0px));
-  padding-block-start: var(--stage-inset, 0px);
+  margin-block-start: 0;
+  padding-block-start: 0;
   background-color: var(--workspace-canvas, var(--motion-bg));
+}
+.om-app-stage-body > .motion-workspace:has(> .motion-workspace-content:not([hidden]) .motion-project-editor) {
+  padding-block-start: var(--stage-inset, 0px);
 }
 /* Audio, assets and settings share the gallery surface, including the area behind the controls. */
 .motion-workspace:has(
@@ -772,53 +778,66 @@ button.om-app-brand {
 .om-app-stage-body:has(.om-mcp-page:not([data-in-settings])) {
   --workspace-canvas: var(--motion-mcp-page-bg, var(--motion-bg));
 }
-.om-app-stage-body > .motion-workspace:has(
-  .om-super-agent-host:not([hidden]) .om-sa-home,
-  .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode],
-  .om-assets-host:not([hidden]) .om-assets-page:is([data-image-dock="true"], [data-create-video-layout])
-) {
-  padding-block-start: 0;
+/* Reserve inner top clearance inside non-hero scrollers and utility surfaces so controls never collide. */
+.om-app-stage-body :is(
+  .om-explore:not(.om-ads-framer-hub, .om-cinema-home, .om-design-template-page),
+  .om-game-scroll,
+  .om-mcp-page:not([data-in-settings])
+):not([hidden], [hidden] *) {
+  box-sizing: border-box;
+  padding-block-start: var(--stage-inset, 0px);
+  scroll-padding-block-start: var(--stage-inset, 0px);
 }
-.om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode]:not(:has(.om-sa-home)),
-.om-assets-host:not([hidden]) .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]) .om-assets-library {
+.om-app-stage-body .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode]:not(:has(.om-sa-home)):not(:has(.om-sa-mode-showcase)),
+.om-app-stage-body .om-assets-host:not([hidden]) .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]) .om-assets-library,
+.om-app-stage-body .om-assets-host:not(.om-creative-workspace):not([hidden]) .om-assets-page:not([data-image-dock="true"]):not([data-create-video-layout]),
+.om-app-stage-body .om-creative-workspace:not(:has(.om-assets-page:is([data-image-dock="true"], [data-create-video-layout]))),
+.om-app-stage-body .om-settings-center .om-settings-main,
+.om-app-stage-body :is(.om-design-shell:not([data-embedded]), .om-gallery-surface[data-workspace-gallery], .om-skills-page),
+.om-app-stage-body .om-scenario-host > :is(.om-scenario-workspace, .om-ads-workspace) {
   box-sizing: border-box;
   padding-block-start: var(--stage-inset, 0px);
 }
-
+@container app-stage (min-width: 781px) {
+  .om-app-stage-body:has(> .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true'])) .om-settings-center .om-settings-navigation {
+    padding-block-start: calc(var(--stage-inset, 0px) + var(--motion-space-12));
+  }
+}
+@container app-stage (max-width: 780px) {
+  .om-app-stage-body .om-settings-center .om-settings-navigation {
+    padding-block-start: calc(var(--stage-inset, 0px) + var(--motion-space-6));
+  }
+  .om-app-stage-body .om-settings-center .om-settings-main {
+    padding-block-start: 0;
+  }
+}
+.om-app-stage-body .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode] .om-sa-messages:has(.om-sa-mode-showcase) {
+  padding-block-start: calc(var(--stage-inset, 0px) + var(--sa-messages-pad-y));
+}
 .om-super-agent-host:not([hidden]) .om-sa-messages:has(.om-sa-home) {
   padding-block-start: var(--stage-inset, 0px);
-  scroll-timeline: --stage-scroll;
 }
 
-/* Let page content travel behind the controls while preserving its initial inset. */
+/* Blend the full-width top header seamlessly into the first screen (transparent at scroll 0),
+   then reveal the full-width frosted-glass header mask as page content scrolls beneath it. */
 @supports (timeline-scope: --stage-scroll) and (animation-timeline: scroll()) {
   .om-app-stage-body {
     --stage-filter: blur(18px) saturate(105%);
     timeline-scope: --stage-scroll;
   }
-  .om-app-stage-body > .motion-workspace:has(
-    :is(.om-explore, .om-game-scroll, .om-mcp-page:not([data-in-settings])):not([hidden], [hidden] *)
-  ) {
-    padding-block-start: 0;
-  }
-  .om-app-stage-body :is(.om-explore, .om-game-scroll, .om-mcp-page:not([data-in-settings])):not([hidden], [hidden] *) {
-    box-sizing: border-box;
-    padding-block-start: var(--stage-inset, 0px);
-    scroll-padding-block-start: var(--stage-inset, 0px);
+  .om-app-stage-body :is(
+    .om-explore,
+    .om-game-scroll,
+    .om-mcp-page:not([data-in-settings])
+  ):not([hidden], [hidden] *),
+  .om-super-agent-host:not([hidden]) .om-sa-messages:has(.om-sa-home),
+  .om-app-stage-body:has(> :is(.om-stage-top-right-bar, .om-app-collapsed-bar:not([data-under-top-nav]))) .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode] .om-sa-messages:has(.om-sa-mode-showcase) {
     scroll-timeline: --stage-scroll;
   }
   .om-app-stage-body > :is(.om-stage-top-right-bar, .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true'])) {
     animation: stage-header-glass linear both;
     animation-timeline: --stage-scroll;
     animation-range: 0px 32px;
-  }
-  /* Keep the landing inset inside the scroller, away from the chat and its composer. */
-  .om-app-stage-body:has(> :is(.om-stage-top-right-bar, .om-app-collapsed-bar:not([data-under-top-nav]))) .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode]:has(.om-sa-mode-showcase) {
-    padding-block-start: 0;
-  }
-  .om-app-stage-body:has(> :is(.om-stage-top-right-bar, .om-app-collapsed-bar:not([data-under-top-nav]))) .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode] .om-sa-messages:has(.om-sa-mode-showcase) {
-    padding-block-start: calc(var(--stage-inset) + var(--sa-messages-pad-y));
-    scroll-timeline: --stage-scroll;
   }
   /* The pinned filters paint the shared glass so the header never blurs their text. */
   .om-app-stage-body:has([data-stage-filters][data-stage-pinned]:not([hidden] *)) > :is(.om-stage-top-right-bar, .om-app-collapsed-bar:not([data-under-top-nav])) {
@@ -903,7 +922,7 @@ button.om-app-brand {
   }
 }
 
-/* Manus-style borderless persistent top header blending with the page surface */
+/* Manus-style borderless persistent top header floating over the page surface */
 .om-app-collapsed-bar {
   position: relative;
   z-index: 30;
@@ -917,6 +936,17 @@ button.om-app-brand {
   padding: 0 var(--motion-space-14);
   border-bottom: 0;
   background: transparent;
+}
+
+.om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true']) {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  pointer-events: none;
+}
+
+.om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true']) > * {
+  pointer-events: auto;
 }
 
 .om-app-collapsed-bar[data-variant='overlay'] {

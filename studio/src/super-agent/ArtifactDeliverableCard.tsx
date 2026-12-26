@@ -18,7 +18,7 @@ import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
-import { isMediaArtifact } from './assetPresentation';
+import { isMediaArtifact, mediaDownloadExtension } from './assetPresentation';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
@@ -299,13 +299,6 @@ function resolveMediaDownloadUrl(artifact: SuperAgentArtifact, cloud = false): s
     return artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
   }
   return undefined;
-}
-
-function mediaDownloadExtension(kind: SuperAgentArtifact['kind']): string {
-  if (kind === 'motion-export' || kind === 'asset-video') return 'mp4';
-  if (kind === 'asset-audio') return 'mp3';
-  if (kind === 'asset-3d') return 'glb';
-  return 'png';
 }
 
 export function safeFilenameSlug(title: string, fallback: string): string {

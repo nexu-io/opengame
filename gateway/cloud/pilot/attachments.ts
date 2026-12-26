@@ -25,6 +25,7 @@ import { isUuid } from '../../../shared/project-validation.ts';
 import type { ScenarioRun } from '../../../shared/scenario-runs.ts';
 import { findScenario, type ScenarioDefinition } from '../../../shared/scenarios.ts';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import { isWorkflowChannelPack, type WorkflowChannelPack } from '../../../shared/workflow-channel.ts';
 import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -325,12 +326,14 @@ type Resolved =
       run: ScenarioRun;
       designStudioEnabled: boolean;
       locale?: string;
+      workflowChannel?: WorkflowChannelPack;
       poolFiles: ResolvedWorkflowPoolFile[];
     }
   | {
       kind: 'workflow-template';
       scenario: ScenarioDefinition;
       designStudioEnabled: boolean;
+      workflowChannel?: WorkflowChannelPack;
     };
 
 /** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
@@ -343,6 +346,10 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       if (sawWorkflow || !attachment.id) {
         throw unsupported();
       }
+      if (attachment.workflowChannel !== undefined && !isWorkflowChannelPack(attachment.workflowChannel)) {
+        throw unsupported();
+      }
+      const workflowChannel = attachment.workflowChannel;
       sawWorkflow = true;
       if (attachment.runId === undefined) {
         const scenario = findScenario(attachment.id);
@@ -351,6 +358,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
           kind: 'workflow-template',
           scenario,
           designStudioEnabled: sources.designStudioEnabled ?? Boolean(sources.hasDesign),
+          ...(workflowChannel ? { workflowChannel } : {}),
         });
         continue;
       }
@@ -396,6 +404,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
         run: bound.run,
         designStudioEnabled: bound.designStudioEnabled,
         ...(bound.locale ? { locale: bound.locale } : {}),
+        ...(workflowChannel ? { workflowChannel } : {}),
         poolFiles,
       });
       continue;
@@ -641,6 +650,7 @@ export async function preparePilotAttachments(
           run: workflowItem.run,
           designStudioEnabled: workflowItem.designStudioEnabled,
           locale: workflowItem.locale,
+          ...(workflowItem.workflowChannel ? { workflowChannel: workflowItem.workflowChannel } : {}),
           poolAssetPaths,
           ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
         }));
@@ -648,6 +658,7 @@ export async function preparePilotAttachments(
         blocks.push(buildPilotWorkflowTemplateContext({
           scenario: workflowTemplateItem.scenario,
           designStudioEnabled: workflowTemplateItem.designStudioEnabled,
+          ...(workflowTemplateItem.workflowChannel ? { workflowChannel: workflowTemplateItem.workflowChannel } : {}),
           ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
         }));
       }

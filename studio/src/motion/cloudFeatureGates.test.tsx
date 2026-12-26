@@ -223,21 +223,61 @@ describe('Cloud Phase 1 feature gates', () => {
     ['/agent', 390, true],
     ['/agent/review-chat', 375, true],
     ['/agent/review-chat', 767, true],
+    ['/agent?mode=game', 390, true],
+    ['/agent?mode=motion', 390, true],
+    ['/agent?mode=game', 768, false],
     ['/agent', 768, false],
     ['/agent/review-chat', 1440, false],
+    ['/studios/game', 390, true],
+    ['/studio/game/', 390, true],
+    ['/studio/game/', 768, false],
     ['/explore', 390, false],
-    ['/agent?mode=motion', 390, false],
-  ] as const)('places Help beside navigation only on narrow Agent home and chat pages (%s, %d px)', async (path, width, inDrawer) => {
+  ] as const)('places Help beside navigation on narrow Studio/Agent pages (%s, %d px)', async (path, width, inDrawer) => {
     vi.stubGlobal('innerWidth', width);
-    await mountApp(path);
-    const floating = document.querySelector('[data-testid="floating-help-widget"]');
-    if (!inDrawer) {
-      expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
-      return;
+    const meta = document.createElement('meta');
+    if (path.startsWith('/studio/')) {
+      meta.name = 'od-public-base';
+      meta.content = '/studio';
+      Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/abc123' });
+      document.head.append(meta);
     }
-    expect(floating).toBeNull();
+    resetPublicBaseCache();
+    setCloudFeatureOverridesForTest({ gameStudio: true });
+    try {
+      await mountApp(path);
+      const floating = document.querySelector('[data-testid="floating-help-widget"]');
+      if (!inDrawer) {
+        expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
+        return;
+      }
+      expect(floating).toBeNull();
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
+      expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
+    } finally {
+      meta.remove();
+      resetPublicBaseCache();
+    }
+  });
+
+  it.each([[1440, 900], [1280, 800], [390, 844]])('keeps Help in navigation without covering workflow actions at %d × %d', async (width, height) => {
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('innerHeight', height);
+    await mountApp('/apps/drama-ad');
+    expect(container.textContent).toContain('Generate turnarounds & queue');
+    expect(document.querySelector('[data-testid="floating-help-widget"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('.od-wa-queue-toggle')!.click());
+    expect(container.textContent).toContain('Export for editors');
+    if (width !== 390) {
+      expect(container.querySelector('.om-app-sidebar-foot')?.textContent).toContain('Help');
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Collapse sidebar"]')!.click());
+      expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(true);
+    }
+    expect(document.querySelector('[data-testid="floating-help-widget"], .om-app-floating-login-bonus')).toBeNull();
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
-    expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
+    const sidebar = width === 390 ? '.om-app-sidebar-drawer' : '.om-app-sidebar-slot:not([inert])';
+    const help = [...document.querySelectorAll<HTMLButtonElement>(sidebar + ' .om-app-sidebar-foot button')].find(button => button.textContent?.trim() === 'Help');
+    await act(async () => help!.click());
+    expect(document.querySelector('[role="menu"][aria-label="Help"]')?.textContent).toContain('Help Center');
   });
 
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {

@@ -33,6 +33,7 @@ import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
 import { Collapsible } from '@base-ui/react/collapsible';
 import * as tracking from './pageTracking';
+import { rememberActiveTemplateAttribution } from './entitlementAttribution';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { useSkillLayoutMotion } from './useSkillLayoutMotion';
@@ -186,7 +187,10 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
   const detailView = useRef<string | undefined>(undefined), searchId = useRef<string | undefined>(undefined);
   useEffect(() => {
     detailView.current = selected ? tracking.newTrackingId() : undefined;
-    if (selected && detailView.current) tracking.reportSkillDetailShown(selected, detailView.current);
+    if (selected && detailView.current) {
+      rememberActiveTemplateAttribution({ skillId: selected.id, hookOrigin: 'skill_detail' });
+      tracking.reportSkillDetailShown(selected, detailView.current);
+    }
   }, [selected?.id]);
   useEffect(() => { if (selected) briefInput.current?.focus({ preventScroll: true }); }, [selected?.id]);
   // Any change to the query, category or interface language (which changes what matches) ends the previous search; a card opened before the new one settles carries no search id.
@@ -206,7 +210,12 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
   const prompt = selected ? localizedSkillPrompt(selected, parameters, locale, installUrl, t, cloudMcp) : '';
   const shortcut = selected ? skillShortcut({ ...selected, title: displayName(selected), example: t(selected.example) }, parameters, locale, installUrl, cloudMcp) : '';
   const latest = useRef({ instruction: prompt, command: shortcut }); latest.current = { instruction: prompt, command: shortcut };
-  const open = (skill: MotionSkill, position: number) => { if (!selected) captureLayout(); tracking.reportSkillCardOpened(skill, position, searchId.current); onSkillChange(skill.id); };
+  const open = (skill: MotionSkill, position: number) => {
+    if (!selected) captureLayout();
+    rememberActiveTemplateAttribution({ skillId: skill.id, hookOrigin: 'skill_open' });
+    tracking.reportSkillCardOpened(skill, position, searchId.current);
+    onSkillChange(skill.id);
+  };
   const [copiedHandoff, setCopiedHandoff] = useState(false);
   const cloudWeb = useCloudWebMode();
   // A failed copy keeps its exact text for manual copying only until the brief changes; then show the live text again.

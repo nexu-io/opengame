@@ -1098,9 +1098,9 @@ async function captureIsolatedOrigin(
           if (event.origin !== expectedOrigin || event.source !== iframe.contentWindow) return;
           const data = event.data;
           if (!data || data.source !== "openmotion-preview-bridge" || data.token !== token) return;
-          if (data.type === "preview-build-busy") {
+          if (data.type === "preview-build-busy" || data.type === "preview-too-large") {
             cleanup();
-            reject(new Error("Isolated preview builder is busy"));
+            reject(new Error(data.type === "preview-too-large" ? data.message : "Isolated preview builder is busy"));
             return;
           }
           if (data.type === "timeline-state" && typeof data.duration === "number" && data.duration > 0) {

@@ -47,6 +47,15 @@ describe("studio theme", () => {
     expect(css).toContain("background-color: var(--color-accent)");
   });
 
+  it("retains ODUI control colors after resetting the stock palette", async () => {
+    const css = await build("studio.css", ["bg-disabled", "text-foreground-disabled", "bg-card", "border-border-selected", "border-outline-border"]);
+    for (const role of ["disabled", "foreground-disabled", "card", "border-selected", "outline-border"]) {
+      expect(rootVariables(css).get("--color-" + role)).toBe("var(--od-" + role + ")");
+    }
+    expect(css).toContain(".bg-disabled {");
+    expect(css).toContain(".border-outline-border {");
+  });
+
   it("resolves an alpha modifier on a plain hex token through color-mix", async () => {
     const css = await build("studio.css", ["bg-accent/30"]);
 

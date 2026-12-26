@@ -2,6 +2,7 @@ import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import type { ObservedRemoteMediaTask, SuperAgentLiveMediaRemoteEndpoint } from '../../shared/live-media-types.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
+import { mcpAccountRecoveryUrl } from '../../shared/product-identity.ts';
 import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
@@ -160,6 +161,9 @@ export interface PlatformModelGateway {
 // Normalized Gateway Error Taxonomy (Aligned with OpenDesign Media API)
 // ---------------------------------------------------------------------------
 
+export const MCP_BALANCE_LOW_UPGRADE_URL = mcpAccountRecoveryUrl('mcp_balance_low');
+export const MCP_PLAN_UPGRADE_URL = mcpAccountRecoveryUrl('mcp_plan_upgrade');
+
 export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   unauthorized:
     'OpenDesign platform credentials were rejected. Contact your workspace administrator.',
@@ -167,17 +171,17 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   forbidden_api_key:
     'The OpenDesign platform API key is suspended or forbidden. Contact support@open-design.ai.',
   tier_model_not_entitled:
-    'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   tier_request_kind_not_entitled:
-    'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   model_access_denied:
-    'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   model_unavailable:
     'This model is no longer available on OpenDesign. Refresh models or choose another model.',
   insufficient_balance:
-    'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
+    `Your OpenDesign balance is too low for this request. Top up or upgrade at ${MCP_BALANCE_LOW_UPGRADE_URL}, then try again.`,
   quota_exceeded:
-    'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.',
+    `You have used up your OpenDesign plan quota. Top up or upgrade at ${MCP_BALANCE_LOW_UPGRADE_URL}, then try again.`,
   billing_past_due:
     'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.',
   signup_grant_exhausted: 'No active signup gift remains.',
@@ -222,6 +226,8 @@ export class GatewayError extends Error {
   readonly outcomeUnknown: boolean;
   /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
   readonly upstreamCode?: string;
+  /** Structured allowlisted parameter names rejected by AMR (from `issues[].path` / `error.param`). */
+  readonly invalidParams?: readonly string[];
   /** Explicit upstream cooldown delay in milliseconds parsed from `Retry-After` or reset metadata. */
   readonly retryAfterMs?: number;
 
@@ -233,6 +239,7 @@ export class GatewayError extends Error {
       retryable?: boolean;
       outcomeUnknown?: boolean;
       upstreamCode?: string;
+      invalidParams?: readonly string[];
       retryAfterMs?: number;
     } = {},
   ) {
@@ -243,6 +250,7 @@ export class GatewayError extends Error {
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
     this.upstreamCode = options.upstreamCode;
+    this.invalidParams = options.invalidParams;
     this.retryAfterMs = options.retryAfterMs;
   }
 }

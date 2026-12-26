@@ -1,4 +1,3 @@
-import '../../../packages/design-system/studio/mcp.css';
 import './assets.css';
 import { CategoryStrip } from './CategoryStrip';
 import { MediaTabsHost } from './MediaTabsHost';

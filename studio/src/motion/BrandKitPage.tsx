@@ -1,3 +1,8 @@
+import { Button as LibraryButton } from 'open-design-ui-studio/button';
+import { IconButton as LibraryIconButton } from 'open-design-ui-studio/icon-button';
+import { Input } from 'open-design-ui-studio/input';
+import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiSearchLine } from 'open-design-ui-studio/icons';
+import { Tooltip as LibraryTooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
 import { brandCard } from "./brandKitClient";
@@ -8,7 +13,6 @@ import { brandKitContributionUrl } from "./templateContribution";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18n";
 import { RemixIcon } from "../icons/RemixIcons";
-import { Tooltip } from "../components/ui/Tooltip";
 import { Skeleton } from "../components/ui/Skeleton";
 import { OpenDesignLoadingMark } from "../components/ui/OpenDesignLoadingMark";
 import { ProgressBar } from "../../../packages/design-system/react/ProgressBar";
@@ -358,45 +362,43 @@ export function BrandKitPage({
     <StudioToastViewport {...toast} />
     {selectedId !== "new" && <>
       {integratedLibrary ? (
-        <div className="om-brand-library-chrome">
+        <div className="om-brand-library-chrome" data-odui-surface="assets">
           <header className="om-assets-heading om-brand-library-heading">
             <div>
-              <h1 className="om-title">{t('Workspace assets')}</h1>
-              <p className="om-muted">{t('One library for every creation.')}</p>
+              <h1 className="text-[length:var(--od-text-title)] font-semibold text-(--od-strong)">{t('Workspace assets')}</h1>
+              <p className="text-(--od-muted)">{t('One library for every creation.')}</p>
             </div>
             <div className="om-asset-actions">
-              <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}>
-                <RemixIcon name="add-line" size={16} />{t('New Brand Kit')}
-              </Button>
-              <IconButton variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RemixIcon name="close-line" size={20} />} />
+              <LibraryButton variant="primary" type="button" data-primary onClick={openCreate}>
+                <RiAddLine size={16} />{t('New Brand Kit')}
+              </LibraryButton>
+              <LibraryIconButton variant="ghost" type="button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RiCloseLine size={20} />} />
             </div>
           </header>
           <div className="om-asset-gallery-toolbar om-brand-library-toolbar">
             <div className="om-asset-gallery-browse">
               <nav className="om-asset-tabs" aria-label={t('Asset types')}>
                 {libraryNavTabs.map(tab => (
-                  <Button variant="plain" key={tab.id} className="om-nav-item" onClick={() => onOpenLibraryTab?.(tab.id)}>
+                  <LibraryButton variant="ghost" size="sm" key={tab.id} onClick={() => onOpenLibraryTab?.(tab.id)}>
                     {t(tab.label)}
-                  </Button>
+                  </LibraryButton>
                 ))}
-                <Button variant="plain" className="om-nav-item" aria-current="page">
+                <LibraryButton variant="secondary" size="sm" aria-current="page">
                   {t('Brand Kit')}
-                </Button>
+                </LibraryButton>
               </nav>
-              <span className="om-divider om-asset-toolbar-divider" aria-hidden="true" />
-              <nav className="om-gallery-collection-tabs om-brand-collection-switch" aria-label={t('Brand Kit')}>
-                <Button variant="plain" className="om-nav-item" data-compact aria-current={collection === 'official' ? 'page' : undefined} onClick={() => switchCollection('official')}>
+              <span className="bg-(--od-border-subtle) om-asset-toolbar-divider" aria-hidden="true" />
+              <nav className="om-brand-collection-switch" aria-label={t('Brand Kit')}>
+                <LibraryButton variant={collection === 'official' ? 'secondary' : 'ghost'} size="sm" aria-current={collection === 'official' ? 'page' : undefined} onClick={() => switchCollection('official')}>
                   {t('Official collection')}
-                </Button>
-                <Button variant="plain" className="om-nav-item" data-compact aria-current={collection === 'mine' ? 'page' : undefined} onClick={() => switchCollection('mine')}>
+                </LibraryButton>
+                <LibraryButton variant={collection === 'mine' ? 'secondary' : 'ghost'} size="sm" aria-current={collection === 'mine' ? 'page' : undefined} onClick={() => switchCollection('mine')}>
                   {t('My brand kits')}
-                </Button>
+                </LibraryButton>
               </nav>
             </div>
             <div className="om-asset-gallery-tools">
-              <label className="om-field om-asset-search">
-                <RemixIcon name="search-line" size={16} />
-                <input
+              <Input className="om-asset-search" prefix={<RiSearchLine size={16} />}
                   type="search"
                   aria-label={t('Search brand kits')}
                   placeholder={t('Search brand kits')}
@@ -404,16 +406,16 @@ export function BrandKitPage({
                   onChange={event => setQuery(event.target.value)}
                   maxLength={200}
                 />
-              </label>
-              <Tooltip label={t('Trash')}>
-                <IconButton
+              <LibraryTooltip>
+                <TooltipTrigger render={<LibraryIconButton
                   size="lg"
                   variant="ghost"
                   aria-label={t('Trash')}
-                  icon={<RemixIcon name="delete-bin-line" size={16} />}
+                  icon={<RiDeleteBinLine size={16} />}
                   onClick={() => onOpenLibraryTab?.('trash')}
-                />
-              </Tooltip>
+                />} />
+                <TooltipContent positionerClassName="z-200">{t('Trash')}</TooltipContent>
+              </LibraryTooltip>
             </div>
           </div>
         </div>

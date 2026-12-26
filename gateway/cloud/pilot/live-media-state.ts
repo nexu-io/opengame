@@ -135,6 +135,7 @@ function isSameLiveMediaJob(a: SuperAgentLiveMediaJob, b: SuperAgentLiveMediaJob
     && a.modality === b.modality
     && a.title === b.title
     && a.capabilityId === b.capabilityId
+    && a.provider === b.provider
     && a.state === b.state
     && a.stage === b.stage
     && a.queueReason === b.queueReason
@@ -182,6 +183,7 @@ function buildJobRecord(fields: SuperAgentLiveMediaJob): SuperAgentLiveMediaJob 
     modality: fields.modality,
     title: fields.title,
     ...(fields.capabilityId ? { capabilityId: fields.capabilityId } : {}),
+    ...(fields.provider ? { provider: fields.provider } : {}),
     state: fields.state,
     ...(fields.stage ? { stage: fields.stage } : {}),
     ...(fields.state === 'queued' && fields.queueReason ? { queueReason: fields.queueReason } : {}),
@@ -268,6 +270,7 @@ export function mergeLiveMediaJob(
       modality: patch.modality ?? 'image',
       title: patch.title?.trim() || 'Media asset',
       capabilityId: patch.capabilityId,
+      provider: patch.provider,
       state: finalState,
       stage: finalStage,
       queueReason: finalState === 'queued' ? explicitQueueReason : undefined,
@@ -316,6 +319,10 @@ export function mergeLiveMediaJob(
     patch.capabilityId && (authoritative || !existing.capabilityId)
       ? patch.capabilityId
       : existing.capabilityId;
+  const nextProvider =
+    patch.provider && (authoritative || !existing.provider)
+      ? patch.provider
+      : existing.provider;
   const nextConcurrencyLimit = patch.concurrencyLimit ?? existing.concurrencyLimit;
   const nextArtifactId = authoritative && patch.artifactId ? patch.artifactId : existing.artifactId;
   const nextAssetId = authoritative && patch.assetId ? patch.assetId : existing.assetId;
@@ -558,6 +565,7 @@ export function mergeLiveMediaJob(
     modality: nextModality,
     title: nextTitle,
     capabilityId: nextCapabilityId,
+    provider: nextProvider,
     state: nextState,
     stage: nextStage,
     queueReason: nextState === 'queued' ? nextQueueReason : undefined,

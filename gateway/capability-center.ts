@@ -82,6 +82,7 @@ import {
   spatialKindForCapability,
 } from './media-telemetry.ts';
 import { balanceLowTopupForJob, busyQueueGuidanceForJob, codexCircuitRejectionFields, codexRecoveryHandoffForJob, mediaUse, type McpChannel } from './media-use.ts';
+import { pickMediaAttributionFields, pickMediaContextArgs, resolveMediaStudioContext } from './media-studio-context.ts';
 import { canAutoRouteCodex } from './connections.ts';
 import {
   discoverOpenDesign3d,
@@ -842,6 +843,7 @@ export async function capabilityDiscover(
       store,
       {
         action: 'inspect',
+        ...pickMediaContextArgs(args),
         ...(inspectModality ? { modality: inspectModality } : {}),
         ...(spatialAvailable !== undefined ? { spatialAvailable } : {}),
       },
@@ -1103,6 +1105,7 @@ export async function capabilityDiscover(
       store,
       {
         action: 'inspect',
+        ...pickMediaContextArgs(args),
         ...(inspectModality ? { modality: inspectModality } : {}),
         ...(spatialAvailable !== undefined ? { spatialAvailable } : {}),
       },
@@ -1254,6 +1257,7 @@ export async function capabilityDiscover(
           store,
           {
             action: 'inspect',
+            ...pickMediaContextArgs(args),
             modality: describeModality,
             ...(describeModality === '3d' ? { spatialAvailable: false } : {}),
           },
@@ -2785,15 +2789,8 @@ export async function jobManage(
     if (args.action === 'resume') return { job: await gateway.resume(job.id, args.requestId) };
     if (args.action === 'retry_save') return { job: await gateway.retrySave(job.id) };
     if (args.action === 'cancel') return { job: await gateway.cancel(job.id, { source: 'mcp' }) };
-    const handoffOptions = {
-      channel,
-      mcpChannel,
-      studioId: (job.projectId ? 'motion' : 'assets') as 'motion' | 'assets',
-      directory: (store.workspaceStore ?? store).directory,
-      tracking,
-      host,
-      emitUpgradeLinkResult,
-    };
+    const studioCtx = resolveMediaStudioContext(store, args, { ...(job.projectId ? { projectId: job.projectId } : {}), defaultStudioId: job.projectId ? 'motion' : 'assets' });
+    const handoffOptions = { channel, mcpChannel, studioId: studioCtx.studioId, ...pickMediaAttributionFields(studioCtx), directory: (store.workspaceStore ?? store).directory, tracking, host, emitUpgradeLinkResult };
     const busyFields = busyQueueGuidanceForJob(job, Date.now(), gateway.effectiveNextAttemptAt(job));
     const topupFields = await balanceLowTopupForJob(gateway, job, handoffOptions);
     if (Object.keys(topupFields).length > 0) return { job, ...busyFields, ...topupFields };
