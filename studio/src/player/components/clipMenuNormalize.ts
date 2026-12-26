@@ -4,7 +4,7 @@ import { authoredSrcPath, resolveMediaPreviewUrl } from "./thumbnailUtils";
 import type { TimelineElement } from "../store/timelineElement";
 import { parseAutomation, VOLUME_TARGET } from "@hyperframes/core/audio-automation";
 import type { TimelineEditOutcome } from "../../hooks/timelineEditPermission";
-import { studioApiFetch } from "../../utils/studioApiFetch";
+import { studioApiFetch, studioProjectUrl } from "../../utils/studioApiFetch";
 
 export interface NormalizePlan {
   targetLufs: number;
@@ -72,10 +72,40 @@ function isNormalizePlan(value: unknown): value is NormalizePlan {
   ) && [null, "gain-ceiling", "true-peak"].includes(Reflect.get(value, "limitedBy"));
 }
 
+function waitForPlan(projectId: string, jobId: string, signal: AbortSignal): Promise<NormalizePlan> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const url = studioProjectUrl(`/api/media-jobs/${encodeURIComponent(jobId)}/progress`, projectId);
+    const events = new EventSource(url);
+    const finish = (plan?: NormalizePlan) => {
+      events.removeEventListener("progress", progress);
+      events.close();
+      signal.removeEventListener("abort", abort);
+      if (plan) resolve(plan);
+      else reject(new Error("Could not measure this clip"));
+    };
+    const abort = () => finish();
+    signal.addEventListener("abort", abort, { once: true });
+    // EventSource reconnects automatically and the route sends the latest job snapshot.
+    events.onerror = () => { if (events.readyState === EventSource.CLOSED) finish(); };
+    function progress(event: Event) {
+      try {
+        const { state, result } = JSON.parse((event as MessageEvent).data);
+        if (state === "completed") finish(isNormalizePlan(result) ? result : undefined);
+        else if (state === "failed" || state === "cancelled") finish();
+      } catch {
+        finish();
+      }
+    }
+    events.addEventListener("progress", progress);
+  });
+}
+
 export async function requestNormalizePlan(
   projectId: string,
   el: TimelineElement,
   fetchImpl: typeof studioApiFetch = studioApiFetch,
+  cloudSignal?: AbortSignal,
 ): Promise<NormalizePlan> {
   const origin = window.location.origin;
   const relative = resolvePreviewRelative(
@@ -87,9 +117,14 @@ export async function requestNormalizePlan(
   const res = await fetchImpl(buildProjectApiPath(projectId, "/loudness/normalize"), {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(normalizeRequestBody(el, relative)),
+    signal: cloudSignal,
+    body: JSON.stringify(cloudSignal ? { sourcePath: relative } : normalizeRequestBody(el, relative)),
   });
   const body: unknown = await res.json().catch(() => null);
+  if (cloudSignal && res.status === 202 && body && typeof body === "object") {
+    const jobId = Reflect.get(body, "jobId");
+    if (typeof jobId === "string" && jobId) return waitForPlan(projectId, jobId, cloudSignal);
+  }
   const plan = typeof body === "object" && body !== null ? Reflect.get(body, "plan") : null;
   if (res.ok && isNormalizePlan(plan)) return plan;
   const error = typeof body === "object" && body !== null ? Reflect.get(body, "error") : null;

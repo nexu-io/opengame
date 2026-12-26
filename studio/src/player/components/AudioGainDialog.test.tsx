@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setCachedCloudDisklessMode } from "../../utils/cloudRuntime";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { audioGainToDb } from "@hyperframes/core/audio-gain";
@@ -73,9 +74,59 @@ beforeEach(() => {
   usePlayerStore.getState().beginTimelineSession("p1");
   vi.clearAllMocks();
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { setCachedCloudDisklessMode(null); vi.unstubAllGlobals(); });
 
 describe("AudioGainDialog", () => {
+  it.each(["completed", "failed", "cancel", "edit", "selection"] as const)(
+    "handles cloud loudness measurement (%s)", async (outcome) => {
+      setCachedCloudDisklessMode(true);
+      const streams: EventTarget[] = [];
+      const close = vi.fn();
+      vi.stubGlobal("EventSource", class extends EventTarget {
+        static CLOSED = 2;
+        readyState = 0;
+        close = close;
+        constructor(public url: string) { super(); streams.push(this); }
+      });
+      const post = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ jobId: "job" + streams.length }, { status: 202 }));
+      vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+        url.includes("/peaks/") ? Response.json({ bins: [1], binSeconds: 1 }) : post(url, init));
+      const a = clip("a", { volume: 0.5 }), b = clip("b");
+      const root = harness.mount(document.createElement("div"));
+      const render = (elements: TimelineElement[]) =>
+        root.render(<AudioGainDialog elements={elements} onClose={() => root.render(null)} />);
+      act(() => render([a, b]));
+      choose("Normalize loudness");
+      const button = ok()!;
+      await act(async () => { button.click(); button.click(); });
+      expect(button.disabled).toBe(true);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(String(post.mock.calls[0]?.[1].body))).toEqual({ sourcePath: "a.wav" });
+      expect(streams[0]).toMatchObject({ url: "/api/media-jobs/job0/progress?projectId=p1" });
+      const complete = (stream: EventTarget, state: string) => stream.dispatchEvent(
+        new MessageEvent("progress", { data: JSON.stringify({ state, result: {
+          targetLufs: -16, projectedLufs: -16, volume: 2, changeDb: 6, limitedBy: null,
+        } }) }));
+      await act(async () => {
+        streams[0]!.dispatchEvent(new Event("error"));
+        complete(streams[0]!, "completed");
+      });
+      expect(setMany).not.toHaveBeenCalled();
+      if (outcome === "cancel") act(() => button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      if (outcome === "edit") act(() => render([{ ...a, volume: 1 }, b]));
+      if (outcome === "selection") act(() => usePlayerStore.setState({ selectedElementId: "other" }));
+      await act(async () => { complete(streams[1]!, outcome === "failed" ? "failed" : "completed"); });
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(setQuiet).not.toHaveBeenCalled();
+      if (outcome === "completed") {
+        expect(setMany).toHaveBeenCalledOnce();
+        expect(setMany).toHaveBeenCalledWith([{ element: a, value: "2" }, { element: b, value: "2" }],
+          "data-volume", "Normalize loudness");
+      } else expect(setMany).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows the selection's peak amplitude at the clips' current gain", async () => {
     stubPeaks({ pk1: [0.25, 0.5] });
     open([clip("pk1", { volume: 2 })]);
