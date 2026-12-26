@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, expect, it, vi } from 'vitest';
-import { claimLandingHomeHandoff, readLandingHomeHandoff, rememberLandingUploads } from './landingHomeHandoff';
+import { claimLandingHomeHandoff, readLandingHomeHandoff } from './landingHomeHandoff';
 
 const workspace = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const otherWorkspace = 'aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff';
@@ -76,20 +76,6 @@ it('leaves an inconclusive guest bind retryable and blocks a definite incomplete
   expect(await claimLandingHomeHandoff('draft', 'tab', null, true, true)).toEqual({ status: 'bound' });
   expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'unverified-guest' });
   expect(await readLandingHomeHandoff('draft')).toMatchObject({ prompt: 'original' });
-});
-
-it('resumes partial uploads only on the original claim and ignores stale writes', async () => {
-  await seed('authenticated', workspace);
-  const owner = { appUserId: 'first', workspaceId: workspace };
-  const claim = await claimLandingHomeHandoff('draft', 'tab', owner);
-  if (claim.status !== 'claimed') throw Error('Expected the original claim');
-  const uploads = [null, { id: 'file', kind: 'file' as const, title: 'second' }];
-  await rememberLandingUploads(claim.record, 'tab', owner, uploads);
-  await rememberLandingUploads(claim.record, 'other', owner, []);
-  await rememberLandingUploads({ ...claim.record, createdAt: 1 }, 'tab', owner, []);
-  await rememberLandingUploads(claim.record, 'tab', { ...owner, workspaceId: otherWorkspace }, []);
-  expect(await claimLandingHomeHandoff('draft', 'other', owner)).toEqual({ status: 'claimed-by-other' });
-  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ status: 'claimed', uploads, canAutoSend: false });
 });
 
 it('binds the owner without taking an exclusive lock when a tab key cannot persist', async () => {

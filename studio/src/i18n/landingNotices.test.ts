@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { languages, translate } from './messages';
 
 const notices = [
-  'Text added. Please add the attachments again here.',
+  'Please add the attachments again here.',
   'Your prompt could not be transferred. Resubmit it from the homepage.',
   'Your content was kept. The homepage prompt was not added. You can resubmit it from the homepage.',
   'Your prompt was not saved. Copy it before leaving this page.',
@@ -10,7 +10,6 @@ const notices = [
   'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.',
   'Switch back to the original account and workspace to retrieve your prompt.',
   'This prompt expired. Return to the homepage and try again.',
-  'Please add the attachments again here.',
 ];
 const catalogs = import.meta.glob<Record<string, string>>('./super-agent-ui/*.json', { eager: true, import: 'default' });
 
@@ -26,7 +25,7 @@ it.each(languages)('renders landing notices in $locale', ({ locale }) => {
     expect(message).toBe(catalogs[`./super-agent-ui/${locale}.json`][key]);
   }
   if (locale === 'zh-CN') {
-    expect(translate(locale, notices[0])).toBe('文字已填入。请在这里重新添加附件。');
+    expect(translate(locale, notices[0])).toBe('附件请在这里重新添加。');
     expect(translate(locale, notices[1])).toBe('提示词没能带过来，请回首页重新提交。');
   }
 });

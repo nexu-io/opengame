@@ -8,7 +8,7 @@ import { buildHandoffDraftSeed, type LandingEntry } from './optimisticHandoff';
 import { flush, LandingHarness, type HandoffHarnessControls } from './landingHandoff.testHarness';
 
 const mocks = vi.hoisted(() => ({
-  href: '', account: vi.fn(), hold: vi.fn(), read: vi.fn(), claim: vi.fn(), remove: vi.fn(), upload: vi.fn(),
+  href: '', account: vi.fn(), hold: vi.fn(), read: vi.fn(), claim: vi.fn(), remove: vi.fn(),
 }));
 vi.mock('../gameHostBoundary/chrome', () => ({
   currentGameUrl: () => new URL(mocks.href),
@@ -17,7 +17,6 @@ vi.mock('../gameHostBoundary/chrome', () => ({
 vi.mock('../motion/superAgentHandoff', () => ({ holdSuperAgentHandoff: mocks.hold }));
 vi.mock('../motion/AccountSettings', () => ({ readHostedAccountSummary: mocks.account }));
 vi.mock('../utils/cloudRuntime', () => ({ getCachedCloudDisklessMode: () => true }));
-vi.mock('./superAgentClient', () => ({ uploadSuperAgentFile: mocks.upload }));
 vi.mock('./landingHomeHandoff', async importOriginal => ({
   ...await importOriginal<typeof import('./landingHomeHandoff')>(),
   readLandingHomeHandoff: mocks.read, claimLandingHomeHandoff: mocks.claim, deleteLandingHomeHandoff: mocks.remove,
@@ -37,11 +36,10 @@ function setup(autoSend = false) {
   const workspace = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   mocks.href = 'https://example.test/agent?home_handoff=' + id;
   const record = { id, ownerKind: 'authenticated', ownerAccountId: 'app-A', ownerWorkspaceId: workspace,
-    prompt: 'original', createdAt: Date.now(), files: [new File(['a'], 'a.txt')], media: { ratio: '16:9' }, rolloutAutoSend: true };
+    prompt: 'original', createdAt: Date.now(), media: { ratio: '16:9' }, rolloutAutoSend: true };
   mocks.read.mockResolvedValue(record);
   mocks.claim.mockResolvedValue({ status: 'claimed', record, canAutoSend: autoSend });
   mocks.account.mockResolvedValue({ state: 'signed-in', appUserId: 'app-A', userId: 'A', activeWorkspace: { id: workspace } });
-  mocks.upload.mockResolvedValue({ kind: 'file', id: 'file', title: 'a.txt' });
   const root = createRoot(document.createElement('div'));
   const controls = {} as HandoffHarnessControls;
   const notice = vi.fn();
@@ -60,8 +58,7 @@ it.each(['original', 'edited', 'new text', 'new attachment', 'quota', 'auto'])(
       const entry = await mount(1);
       const first = buildHandoffDraftSeed(1, entry);
       const text = mode === 'original' || mode === 'auto' ? entry.prompt : 'edited';
-      const files = entry.attachments!;
-      expect(files).toHaveLength(1);
+      const files = mode === 'auto' ? [] : [{ kind: 'file' as const, id: 'manual', title: 'a.txt' }];
       if (mode === 'quota') {
         vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
         expect(first.prepareLanding?.(text, files)).toBe(false);
@@ -77,7 +74,7 @@ it.each(['original', 'edited', 'new text', 'new attachment', 'quota', 'auto'])(
       expect(restored.hiddenInstructions).toBe(entry.hiddenInstructions);
       const retry = buildHandoffDraftSeed(2, restored);
       const nextText = mode === 'new text' ? 'changed again' : text;
-      const nextFiles = mode === 'new attachment' ? [] : restored.attachments!;
+      const nextFiles = mode === 'new attachment' ? [] : restored.attachments ?? [];
       const next = retry.prepareLanding?.(nextText, nextFiles);
       expect(typeof next).toBe('string');
       expect(next === request).toBe(!mode.startsWith('new'));
@@ -93,7 +90,7 @@ it('does not restore or resubmit a successfully sent manual draft after a fresh 
   try {
     const entry = await mount(1);
     const seed = buildHandoffDraftSeed(1, entry);
-    const request = seed.prepareLanding?.(entry.prompt, entry.attachments!);
+    const request = seed.prepareLanding?.(entry.prompt, entry.attachments ?? []);
     expect(request).toBe(entry.requestId);
     expect(JSON.parse(storage.getItem('om:studio:landing-draft:v1')!).submitted.id).toBe(request);
     await controls.onSent!(request as string);
@@ -181,7 +178,7 @@ it('ignores unrelated completions and consumes only the active landing draft on 
     await controls.onSent!('og-first:' + crypto.randomUUID());
     expect(storage.getItem('om:studio:landing-draft:v1')).not.toBeNull();
     expect(seed.consumeLanding!()).toBe(true);
-    expect(seed.prepareLanding!(entry.prompt, entry.attachments!)).toBe(false);
+    expect(seed.prepareLanding!(entry.prompt, entry.attachments ?? [])).toBe(false);
     expect(storage.getItem('om:studio:landing-draft:v1')).toBeNull();
     mocks.href = 'https://example.test/agent';
     mocks.hold.mockClear();
@@ -190,48 +187,15 @@ it('ignores unrelated completions and consumes only the active landing draft on 
   } finally { await close(); }
 });
 
-it('blocks a manual turn until the homepage upload succeeds on reload', async () => {
-  const { mount, storage, notice, close } = setup();
+it('releases the source on template Send after a failed draft save', async () => {
+  const { mount, storage, close } = setup();
   try {
-    mocks.upload.mockRejectedValueOnce(new Error('offline'));
-    const entry = await mount(1);
-    const seed = buildHandoffDraftSeed(1, entry);
-    expect(seed.landing!.accept(false)).toBe(true);
-    expect(entry.autoSend).toBe(false);
-    notice.mockClear();
-    expect.soft(seed.prepareLanding!(entry.prompt, [])).toBe(false);
-    expect.soft(notice).toHaveBeenCalledExactlyOnceWith('Your prompt could not be transferred. Resubmit it from the homepage.');
-    const saved = JSON.parse(storage.getItem('om:studio:landing-draft:v1')!);
-    expect.soft(saved.submitted).toBeUndefined();
-    expect(saved.pendingUploads).toBe(true);
-    expect(mocks.remove).not.toHaveBeenCalled();
-    const restored = await mount(2);
-    const retry = buildHandoffDraftSeed(2, restored);
-    expect(restored.attachments).toEqual([{ kind: 'file', id: 'file', title: 'a.txt' }]);
-    expect(retry.prepareLanding!(restored.prompt, restored.attachments!)).toBe(entry.requestId);
-  } finally { await close(); }
-});
-
-it.each(['upload', 'storage'])('handles a retained homepage source after %s failure on template Send', async failure => {
-  const { mount, storage, notice, close } = setup();
-  try {
-    if (failure === 'upload') mocks.upload.mockRejectedValueOnce(new Error('offline'));
-    else vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
-    const entry = await mount(1);
-    const seed = buildHandoffDraftSeed(1, entry);
+    vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    const seed = buildHandoffDraftSeed(1, await mount(1));
     expect(seed.landing!.accept(false)).toBe(true);
     expect(mocks.remove).not.toHaveBeenCalled();
-    expect(seed.consumeLanding!()).toBe(failure === 'storage');
-    if (failure === 'storage') {
-      expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('homepage');
-      expect(mocks.href).not.toContain('home_handoff');
-    } else {
-      expect(notice).toHaveBeenCalledWith('Your prompt could not be transferred. Resubmit it from the homepage.');
-      expect(mocks.remove).not.toHaveBeenCalled();
-      expect(mocks.href).toContain('home_handoff=homepage');
-      const retry = await mount(2);
-      expect(retry.attachments).toEqual([{ kind: 'file', id: 'file', title: 'a.txt' }]);
-      expect(retry.prompt).toBe('original');
-    }
+    expect(seed.consumeLanding!()).toBe(true);
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('homepage');
+    expect(mocks.href).not.toContain('home_handoff');
   } finally { await close(); }
 });

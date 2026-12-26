@@ -12,7 +12,7 @@ import type { LandingEditor } from './useLandingDraft';
 const space = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const another = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
 const prompt = 'Original account text';
-async function signIn(scenario: string, options: { source?: string; destination: string; files: boolean; manifest?: unknown[]; autoSend?: boolean }) {
+async function signIn(scenario: string, options: { source?: string; destination: string; files: boolean }) {
   const { IDBFactory } = await import('fake-indexeddb');
   const actual = await vi.importActual<typeof import('./landingHomeHandoff')>('./landingHomeHandoff');
   vi.stubGlobal('Blob', NodeBlob);
@@ -23,7 +23,7 @@ async function signIn(scenario: string, options: { source?: string; destination:
   const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal('fetch', send);
   const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(),
-    variant: 'new', reason: 'full', revision: '1', autoSend: options.autoSend ?? false };
+    variant: 'new', reason: 'full', revision: '1', autoSend: false };
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const open = indexedDB.open('opendesign.home-studio-handoff.v1', 1);
     open.onupgradeneeded = () => open.result.createObjectStore('drafts', { keyPath: 'id' });
@@ -32,7 +32,7 @@ async function signIn(scenario: string, options: { source?: string; destination:
   });
   const original = { id, ownerKind: 'authenticated', ownerAccountId: 'A', rollout, prompt, createdAt: Date.now(),
     ...(options.source === undefined ? {} : { ownerWorkspaceId: options.source }),
-    files: options.manifest ?? (options.files ? [{ name: 'a.txt', type: 'text/plain', blob: new NodeBlob(['private']) }] : []) };
+    files: options.files ? [{ name: 'a.txt', type: 'text/plain', blob: new NodeBlob(['private']) }] : [] };
   db.transaction('drafts', 'readwrite').objectStore('drafts').put(original);
   const readRaw = () => new Promise<Record<string, unknown>>((resolve, reject) => {
     const request = db.transaction('drafts').objectStore('drafts').get(id);
@@ -65,7 +65,6 @@ async function signIn(scenario: string, options: { source?: string; destination:
     expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
     expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
     const saved = await readRaw();
-    if (options.manifest?.[0] === valid) expect((saved.files as { blob: Blob }[])[0].blob).toBeInstanceOf(Blob);
     expect(saved).toMatchObject({ id, ownerAccountId: 'A', prompt });
     if (options.source === undefined) expect(saved).not.toHaveProperty('ownerWorkspaceId');
     else expect(saved.ownerWorkspaceId).toBe(options.source);
@@ -82,7 +81,6 @@ async function signIn(scenario: string, options: { source?: string; destination:
       await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
       expect(mocks.claimLandingHomeHandoff).not.toHaveBeenCalled();
     }
-    if (scenario === 'unreadable file') vi.stubGlobal('File', class { constructor() { throw new Error('unreadable'); } });
     const userId = scenario.endsWith('user') ? 'B' : 'A';
     read.mockResolvedValue({ state: 'signed-in', appUserId: userId, userId,
       activeWorkspace: { id: options.destination } });
@@ -107,14 +105,10 @@ async function signIn(scenario: string, options: { source?: string; destination:
       mocks.currentHref = href;
       await render(6, false, 3);
       await vi.waitFor(() => expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(3));
-      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
-      expect((await readRaw()).files).toEqual(saved.files);
+      expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledExactlyOnceWith(id);
+      expect(await readRaw()).toBeUndefined();
       expect(notice).toHaveBeenCalledTimes(1);
       expect(send).toHaveBeenCalledTimes(1);
-    }
-    if (options.manifest) {
-      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
-      expect((await readRaw()).files).toEqual(saved.files);
     }
     return { entry, notice, outcome };
   } finally {
@@ -143,7 +137,7 @@ it('prefills only text when silent sign-in opens another workspace without a hom
   expect.soft(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
   expect.soft(entry.attachments ?? []).toEqual([]);
   expect.soft(notice).toHaveBeenCalledTimes(1);
-  expect.soft(translate('zh-CN', notice.mock.calls[0]?.[0] ?? '')).toBe('文字已填入。请在这里重新添加附件。');
+  expect.soft(translate('zh-CN', notice.mock.calls[0]?.[0] ?? '')).toBe('附件请在这里重新添加。');
   expect(entry.autoSend).toBe(false);
   expect(outcome).toMatchObject({ result: 'partial', reason_code: 'attachments_skipped' });
 });
@@ -161,21 +155,5 @@ it('skips files from a malformed homepage workspace', async () => {
   expect(entry).toMatchObject({ prompt, autoSend: false });
   expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
   expect(notice).toHaveBeenCalledTimes(1);
-  expect(outcome).toMatchObject({ result: 'partial', reason_code: 'attachments_skipped' });
-});
-
-const valid = { name: 'a.txt', blob: new NodeBlob(['private']) };
-it.each([
-  { scenario: 'missing blob', manifest: [{ name: 'a.txt' }], autoSend: true },
-  { scenario: 'missing filename', manifest: [{ blob: valid.blob }], autoSend: true },
-  { scenario: 'partial recovery', manifest: [valid, { name: 'b.txt' }], autoSend: true },
-  { scenario: 'unreadable file', manifest: [valid], autoSend: true },
-  { scenario: 'disabled auto-send', manifest: [valid], autoSend: false },
-])('keeps the source and requests reattachment without uploading on $scenario', async ({ scenario, manifest, autoSend }) => {
-  const { entry, notice, outcome } = (await signIn(scenario, { source: space, destination: space, files: true, manifest, autoSend }))!;
-  expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
-  expect(entry).toMatchObject({ prompt, autoSend: false });
-  expect(entry.attachments ?? []).toEqual([]);
-  expect(notice).toHaveBeenCalledExactlyOnceWith('Text added. Please add the attachments again here.');
   expect(outcome).toMatchObject({ result: 'partial', reason_code: 'attachments_skipped' });
 });

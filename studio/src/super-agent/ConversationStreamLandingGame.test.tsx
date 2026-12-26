@@ -51,7 +51,7 @@ it('explains each blocked Send and detaches a cleared homepage draft even when s
   try {
     await act(async () => hook.render(<Hook />));
     const entry: LandingEntry = { prompt: 'Homepage text', requestId: 'landing', autoSend: false, hiddenInstructions: 'Old instructions' };
-    expect(draft.remember(owner, entry, false, [], [])).toBe(false);
+    expect(draft.remember(owner, entry, false)).toBe(false);
     const first = renderForSubmit({ ...landingOptions, onSendResult: true,
       draftSeed: buildHandoffDraftSeed(1, entry), onLandingEditor: draft.onEditor });
     await flush();
@@ -115,7 +115,7 @@ it('blocks a recovered upload beyond the attachment limit without clearing or pr
   expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Keep my draft');
 });
 
-it.each(['success', 'copy failure', 'retry copy', 'turn failure', 'retry', 'cancel', 'replace', 'reselect', 'edit', 'pending upload'])(
+it.each(['success', 'copy failure', 'retry copy', 'turn failure', 'retry', 'cancel', 'replace', 'reselect', 'edit'])(
   'hands a landing draft to the built-in template flow on Send: %s', async scenario => {
     const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
     const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
@@ -161,20 +161,12 @@ it.each(['success', 'copy failure', 'retry copy', 'turn failure', 'retry', 'canc
       const entry: LandingEntry = {
         prompt: 'Use a winter track.', attachments: [file], requestId: 'landing', newChat: true, autoSend: false,
       };
-      const uploads = scenario === 'pending upload' ? [file, null] : [file];
-      expect(draft.remember(owner, entry, false, uploads, [])).toBe(true);
+      expect(draft.remember(owner, entry, false)).toBe(true);
       const first = renderForSubmit({
         ...landingOptions, onSendResult: scenario === 'success', draftSeed: buildHandoffDraftSeed(1, entry),
         onLandingEditor: draft.onEditor, attachments: [file],
       });
       await flush();
-      if (scenario === 'pending upload') {
-        await clickSend();
-        expect(first.sends).toHaveLength(0);
-        expect(notice).toHaveBeenCalledExactlyOnceWith('Your prompt could not be transferred. Resubmit it from the homepage.');
-        expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain(entry.prompt);
-        notice.mockClear();
-      }
       await pickHomeCard('Apex Drift 3D game');
       const chip = () => container!.querySelector('.om-sa-game-remix-chip');
       const editor = () => container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
@@ -182,15 +174,6 @@ it.each(['success', 'copy failure', 'retry copy', 'turn failure', 'retry', 'canc
       expect(text).toContain('Use a winter track.');
       expect(storage.getItem(key)).not.toBeNull();
       await clickSend();
-      if (scenario === 'pending upload') {
-        expect(notice).toHaveBeenCalledWith('Your prompt could not be transferred. Resubmit it from the homepage.');
-        expect(requests).toHaveLength(0);
-        expect(first.sends).toHaveLength(0);
-        expect(JSON.parse(storage.getItem(key)!)).toMatchObject({ pendingUploads: true, payload: { attachments: [file] } });
-        expect(chip()).toBeTruthy();
-        expect(editor().textContent).toBe(text);
-        return;
-      }
       expect(storedAtCopy).toEqual([null]);
       expect(requests[0]).toMatch(/^og-first:/);
       if (['copy failure', 'retry copy'].includes(scenario)) expect(first.sends).toHaveLength(0);

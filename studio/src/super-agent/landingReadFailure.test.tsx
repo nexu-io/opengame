@@ -34,7 +34,7 @@ it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'swi
     safeSessionStorage()?.clear();
     mocks.url = 'https://example.test/agent?home_handoff=draft';
     const record = { id: 'draft', ownerKind: 'authenticated', ownerAccountId: 'first', createdAt: Date.now(),
-      prompt: 'original', files: [new File(['data'], 'file.txt')], media: {}, rolloutAutoSend: false };
+      prompt: 'original', media: {}, rolloutAutoSend: false };
     const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
       reason: 'included', revision: '1', autoSend: false };
     let taken = false;
@@ -97,7 +97,7 @@ it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'swi
 );
 
 it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'account switch',
-  'slow failures', 'late success', 'late draft', 'slow success', 'slow catalog', 'slow upload'])(
+  'slow failures', 'late success', 'late draft', 'slow success', 'slow catalog'])(
   'bounds landing retries across account epochs on %s', async scenario => {
     vi.useFakeTimers();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -108,7 +108,7 @@ it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'accou
     const ownerWorkspaceId = crypto.randomUUID();
     const owner = { state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: ownerWorkspaceId } };
     const record = { id: 'draft', ownerKind: 'authenticated', ownerAccountId: 'first', ownerWorkspaceId,
-      createdAt: Date.now(), prompt: 'original', files: [], media: {}, rolloutAutoSend: true };
+      createdAt: Date.now(), prompt: 'original', media: {}, rolloutAutoSend: true };
     const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
       reason: 'included', revision: '1', autoSend: true };
     let finishCheck: (() => void) | undefined;
@@ -131,13 +131,9 @@ it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'accou
       if (scenario === 'late success') mocks.account.mockRejectedValueOnce(new Error('503'));
       mocks.account.mockImplementationOnce(async () => { await wait(3000); return owner; }).mockResolvedValue(owner);
     }
-    if (scenario === 'slow catalog' || scenario === 'slow upload') {
+    if (scenario === 'slow catalog') {
       mocks.account.mockRejectedValueOnce(new Error('503')).mockResolvedValue(owner);
-      if (scenario === 'slow catalog') Object.assign(record, { model: 'unavailable' });
-      else {
-        Object.assign(record, { files: [new File(['data'], 'file.txt')] });
-        mocks.upload.mockImplementation(async () => { await wait(3000); return { id: 'file', kind: 'file', title: 'file.txt' }; });
-      }
+      Object.assign(record, { model: 'unavailable' });
     }
     const notice = vi.fn();
     const controls = {} as HandoffHarnessControls;

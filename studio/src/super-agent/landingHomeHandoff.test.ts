@@ -18,8 +18,8 @@ describe('landingHomeHandoff', () => {
   it('landing regression: keeps a chat model out of free-text instructions', () => {
     const payload = buildLandingHomeHandoffPayload({
       id: 'chat', ownerKind: 'authenticated', ownerAccountId: 'a', rolloutAutoSend: false,
-      mode: 'game', model: 'gpt-6.3-astra', prompt: 'Cyberpunk', media: {}, files: [],
-    }, []);
+      mode: 'game', model: 'gpt-6.3-astra', prompt: 'Cyberpunk', media: {},
+    });
     expect(payload.hiddenInstructions).toBeUndefined();
     expect(payload.contextTags).toBeUndefined();
   });
@@ -27,8 +27,8 @@ describe('landingHomeHandoff', () => {
   it('landing regression: replaces an edited image ratio', () => {
     const payload = buildLandingHomeHandoffPayload({
       id: 'image', ownerKind: 'authenticated', ownerAccountId: 'a', rolloutAutoSend: false,
-      mode: 'image', prompt: 'Coffee', media: { ratio: '16:9' }, files: [],
-    }, []);
+      mode: 'image', prompt: 'Coffee', media: { ratio: '16:9' },
+    });
     const ratio = { kind: 'param', label: '1:1', source: 'explicit', optionKey: 'imageParams.aspect_ratio' } as const;
     expect(mergeSeededOptionTags(payload.contextTags, [ratio], new Set([ratio.optionKey]), false)).toEqual([ratio]);
     expect(payload.hiddenInstructions ?? '').not.toContain('16:9');
@@ -62,7 +62,7 @@ describe('landingHomeHandoff', () => {
     expect(peekLandingHomeHandoffId('')).toBeNull();
   });
 
-  it('builds an autoSend SuperAgentHandoffPayload carrying model, media parameters, and uploaded attachments', () => {
+  it('builds an autoSend SuperAgentHandoffPayload carrying model, media parameters and no attachments', () => {
     const payload = buildLandingHomeHandoffPayload(
       {
         id: 'handoff-uuid-1',
@@ -74,15 +74,7 @@ describe('landingHomeHandoff', () => {
         mode: 'media',
         model: 'seedance-2-5',
         media: { ratio: '16:9', duration: '10s', resolution: '1080p' },
-        files: [],
       },
-      [
-        {
-          id: 'upload-1',
-          kind: 'file',
-          title: 'gift-card.png',
-        },
-      ],
       { autoSend: true },
     );
 
@@ -91,8 +83,7 @@ describe('landingHomeHandoff', () => {
     expect(payload.requestId).toBe('handoff-uuid-1');
     expect(payload.prompt).toBe('给我生成一个圣诞节礼物卡片');
     expect(payload.mode).toBe('media');
-    expect(payload.attachments).toHaveLength(1);
-    expect(payload.attachments?.[0]?.title).toBe('gift-card.png');
+    expect(payload.attachments).toBeUndefined();
     expect(payload.contextTags?.map(tag => `${tag.optionKey}:${tag.label}`)).toEqual([
       'videoModelId:doubao-seedance-2-5-260628',
       'videoParams.ratio:16:9',
@@ -160,14 +151,13 @@ describe('landingHomeHandoff', () => {
       rolloutAutoSend: true,
       prompt: '测试开关',
       media: {},
-      files: [],
     };
     // Omitting options.autoSend defaults to false
-    expect(buildLandingHomeHandoffPayload(base, []).autoSend).toBe(false);
+    expect(buildLandingHomeHandoffPayload(base).autoSend).toBe(false);
     // Even if options.autoSend=true, rolloutAutoSend=false forces autoSend=false
-    expect(buildLandingHomeHandoffPayload({ ...base, rolloutAutoSend: false }, [], { autoSend: true }).autoSend).toBe(false);
+    expect(buildLandingHomeHandoffPayload({ ...base, rolloutAutoSend: false }, { autoSend: true }).autoSend).toBe(false);
     // Only both true allows autoSend=true
-    expect(buildLandingHomeHandoffPayload(base, [], { autoSend: true }).autoSend).toBe(true);
+    expect(buildLandingHomeHandoffPayload(base, { autoSend: true }).autoSend).toBe(true);
   });
 
   it('matches media models against the media catalog, blocks window.open opener clones, and preserves newer draft pointers on stale delete', () => {
@@ -220,8 +210,8 @@ it.each([
 ])('replaces the landing duration for %s using the composer key %s (%s)', (model, field, duration, label) => {
   const payload = buildLandingHomeHandoffPayload({
     id: 'sound', ownerKind: 'authenticated', ownerAccountId: 'a', rolloutAutoSend: false,
-    mode: 'audio', model, prompt: 'test', media: { duration }, files: [],
-  }, []);
+    mode: 'audio', model, prompt: 'test', media: { duration },
+  });
   const optionKey = `audioParams.${field}`;
   expect(payload.contextTags).toContainEqual({ kind: 'param', label, source: 'explicit', optionKey });
   const tag = { kind: 'param', label: '10s', source: 'explicit', optionKey } as const;

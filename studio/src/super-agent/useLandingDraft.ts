@@ -6,7 +6,7 @@ import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
-import { peekLandingHomeHandoffId, readLandingHomeHandoff, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
+import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
 
 export function pageOwnerChanged(owner: HostedAccountIdentity) {
   const page = getPrivateSwrIdentity();
@@ -26,14 +26,10 @@ type StoredDraft = {
   owner: HostedAccountIdentity;
   payload: SuperAgentHandoffPayload;
   revision: string | null;
-  uploadedSlots?: number[];
-  pendingUploads?: boolean;
   submitted?: { id: string; prompt: string; files: string };
 };
 
-export function reattachFiles(prompt: string) {
-  return prompt.trim() ? 'Text added. Please add the attachments again here.' : 'Please add the attachments again here.';
-}
+export const reattachFiles = 'Please add the attachments again here.';
 export const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 
 type DraftOptions = {
@@ -60,7 +56,8 @@ function readDraft(): StoredDraft | null {
     const { owner, payload, revision } = saved;
     if (owner?.appUserId && owner.workspaceId && revision === logoutRevision() &&
       typeof payload?.prompt === 'string' && payload.requestId && payload.autoSend === false &&
-      (!payload.attachments || Array.isArray(payload.attachments))) return saved;
+      (!payload.attachments || Array.isArray(payload.attachments)) &&
+      (payload.prompt.trim() || payload.attachments?.length)) return saved;
     storage?.removeItem(key);
   } catch {
     // fail-open: unreadable drafts cannot populate the composer.
@@ -114,39 +111,21 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
   const [recovery, setRecovery] = useState(0);
   const recoverPending = useCallback((id: string) => {
     const saved = !window.opener && readDraft();
-    // A reload can follow upload expiry. A still-mounted queued submission must expire normally.
-    if (!saved || saved.payload.requestId !== id || (current.current && !saved.pendingUploads)) return false;
+    // A still-mounted queued submission must expire normally.
+    if (!saved || saved.payload.requestId !== id || current.current) return false;
     // Reuse the normal account-checked restore after the expired link has been removed.
     setRecovery(value => value + 1);
     return true;
   }, []);
 
   useEffect(() => () => { current.current = null; }, []);
-  const checkUploads = useCallback(async (draft: StoredDraft, blocked = false) => {
-    const id = draft.payload.requestId;
-    if (!draft.pendingUploads || !id) return;
-    let found = false;
-    const source = await readLandingHomeHandoff(id, () => { found = true; }).catch(() => 'unavailable');
-    if (current.current !== draft || !draft.pendingUploads || latest.current.cloudGuest || pageOwnerChanged(draft.owner)) return;
-    if (!blocked && source === 'unavailable') latest.current.onNotice?.(transferFailed);
-    // A present but unreadable record is not proof of absence.
-    if (source !== 'expired' && (source !== null || found)) return;
-    const saved = readDraft();
-    if (saved && (saved.payload.requestId !== id || !sameHostedAccountIdentity(saved.owner, draft.owner))) return;
-    // Preserve both the editor snapshot and the ID of any unconfirmed submission.
-    draft.pendingUploads = false;
-    persist(draft);
-    latest.current.onNotice?.(reattachFiles(draft.payload.prompt));
-  }, [persist]);
-
   const submissionSource = useCallback((draft: StoredDraft) => {
-    if (draft !== current.current || !draft.payload.requestId || draft.pendingUploads) {
+    if (draft !== current.current || !draft.payload.requestId) {
       latest.current.onNotice?.(transferFailed);
-      if (draft === current.current) void checkUploads(draft, true);
       return false;
     }
     return draft.payload.requestId;
-  }, [checkUploads]);
+  }, []);
 
   const actions = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => ({
     consumeLanding() {
@@ -182,8 +161,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       newChat: true, [silentLandingRestore]: true, [landingRequest]: actions(saved) };
     holdSuperAgentHandoff(entry);
     latest.current.applyPendingHandoff();
-    void checkUploads(saved);
-  }, [actions, checkUploads]);
+  }, [actions]);
 
   const keepExisting = useCallback((id: string, owner: HostedAccountIdentity | null, queued: boolean) => {
     const snapshot = editor.current;
@@ -221,23 +199,14 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
 
   const remember = useCallback((
     owner: HostedAccountIdentity, payload: LandingEntry, temporary: boolean,
-    uploads: (LandingEditor['attachments'][number] | null)[], previousSlots: number[], uploadSlotsMismatch = false,
   ) => {
     failed.current = false;
-    // A retained source supplies pending files. The verified tab's editor owns subsequent text edits.
     const saved = !window.opener && readDraft();
-    const uploadedSlots = uploads.flatMap((file, index) => file ? [index] : []);
     let submitted: StoredDraft['submitted'];
     if (saved && saved.payload.requestId === payload.requestId && sameHostedAccountIdentity(saved.owner, owner)) {
       submitted = saved.submitted;
       payload.prompt = saved.payload.prompt;
-      // Only newly completed slots may extend the edited list, even across repeated partial retries.
-      const completed = new Set(saved.uploadedSlots ?? previousSlots);
-      const attachments = [...(saved.payload.attachments ?? [])];
-      uploads.forEach((file, index) => {
-        if (file && !completed.has(index) && !attachments.some(item => item.id === file.id)) attachments.push(file);
-      });
-      payload.attachments = attachments;
+      payload.attachments = saved.payload.attachments;
       payload.autoSend = false;
     }
     let revision;
@@ -249,8 +218,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       submitted = { id: payload.requestId, prompt: payload.prompt, files: JSON.stringify(payload.attachments ?? []) };
     }
     const draft = {
-      owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, uploadedSlots, submitted,
-      pendingUploads: uploadSlotsMismatch || uploadedSlots.length < uploads.length,
+      owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, submitted,
     };
     payload[landingRequest] = actions(draft);
     current.current = draft;
@@ -261,10 +229,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     editor.current = state;
     const draft = current.current;
     if (!draft || state.busy || !state.requestId || draft.payload.requestId !== state.requestId) return;
-    // A retained upload source still has the original text and files. Save even an empty edit until it retires.
-    if (!state.prompt && !state.attachments.length && !draft.pendingUploads) {
-      // An attachment-only handoff may start empty. Only a transition to empty clears it.
-      if (!draft.payload.prompt && !draft.payload.attachments?.length) return true;
+    if (!state.prompt && !state.attachments.length) {
       clear(state.requestId);
       state.detach?.();
       latest.current.consumeSource?.(state.requestId);

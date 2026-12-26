@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { LocalAgent } from '../../../shared/local-agents';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { currentGameUrl, replaceGameUrl } from '../gameHostBoundary/chrome';
 import { readHostedAccountSummary } from '../motion/AccountSettings';
 import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
@@ -20,7 +19,6 @@ import {
   isGuestHandoffAuthorizedInCurrentTab,
   peekLandingHomeHandoffId,
   readLandingHomeHandoff,
-  rememberLandingUploads,
   sameHostedAccountIdentity,
   type HostedAccountIdentity,
 } from './landingHomeHandoff';
@@ -29,7 +27,6 @@ import { landingTerminal } from './landingTerminal';
 import { landingCommit, type LandingEntry } from './optimisticHandoff';
 import { pageOwnerChanged, reattachFiles, transferFailed, useLandingDraft } from './useLandingDraft';
 import { startGuestRead } from './landingGuestRetry';
-import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
 const submissionCheck = Symbol('landing owner check');
@@ -67,24 +64,13 @@ interface PendingModelDispatch {
   handoffId: string;
   targetModel?: string;
   initialSelection: AgentSelection;
-  uploads: Awaited<ReturnType<typeof uploadHandoffFiles>>['uploads'];
-  previousSlots: number[];
-  uploadSlotsMismatch?: boolean;
-  keepFiles: boolean;
-  attachmentsSkipped?: boolean;
+  hasAttachments?: boolean;
   temporary: boolean;
   createdAt?: number;
   epoch: number;
   owner: HostedAccountIdentity | null;
   payload: GuardedPayload;
   urlHref: string;
-}
-
-async function uploadHandoffFiles(files: File[], previous?: (SuperAgentResourceAttachment | null)[]) {
-  const results = await Promise.allSettled(files.map((file, index) => previous?.[index] ?? uploadSuperAgentFile(file)));
-  const uploads = results.map(result => result.status === 'fulfilled' ? result.value : null);
-  const attachments = uploads.filter((file): file is SuperAgentResourceAttachment => Boolean(file));
-  return { attachments, uploads, failedCount: files.length - attachments.length };
 }
 
 async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'signed-out' | 'incomplete' | null> {
@@ -191,7 +177,6 @@ function useStudioLandingHomeHandoff({
     owner: HostedAccountIdentity | null;
     claimed?: boolean;
     guestIdentityUncertain?: boolean;
-    uploads?: Awaited<ReturnType<typeof uploadHandoffFiles>>;
   } | null>(null);
   const skipPointer = useRef(false);
   const mounted = useRef(false);
@@ -273,7 +258,7 @@ function useStudioLandingHomeHandoff({
       replaceGameUrl(withoutSuperAgentPromptLink(urlHref));
       void deleteLandingHomeHandoff(handoffId);
     };
-    // The upload path just verified the account. A deferred model or queue needs a fresh check.
+    // The claim path just verified the account. A deferred model or queue needs a fresh check.
     const verify = async (refresh: boolean) => {
       const epoch = latestRef.current.cloudAccountEpoch;
       const current = owner && refresh ? await readHostedAccountIdentity() : owner;
@@ -301,16 +286,26 @@ function useStudioLandingHomeHandoff({
       }
       return epoch === queued.epoch ? 'ready' : 'prefill';
     };
-    const result = await verify(Boolean(queued.targetModel || queued.keepFiles));
+    const result = await verify(Boolean(queued.targetModel));
     if (result === 'wait') return false;
     if (result === 'stop' || result === 'left') return true;
+    const notifyAttachments = () => {
+      event.report('attachments_skipped');
+      if (!event.consumed()) latestRef.current.onNotice?.(reattachFiles);
+    };
+    if (queued.hasAttachments && !payload.prompt.trim()) {
+      if (guestRead.current?.id === handoffId) guestRead.current.release();
+      notifyAttachments();
+      retire();
+      return true;
+    }
     if (conflict(handoffId, urlHref, owner)) return true;
     if (result === 'prefill') payload.autoSend = false;
-    if (owner && !remember(owner, payload, queued.temporary, queued.uploads, queued.previousSlots, queued.uploadSlotsMismatch)) {
+    const saveFailed = owner && !remember(owner, payload, queued.temporary);
+    if (saveFailed) {
       payload.autoSend = false;
-      queued.keepFiles = true;
       event.report('save_failed');
-    } else if ((queued.keepFiles && !queued.attachmentsSkipped) || !owner) event.report('unknown');
+    } else if (!owner) event.report('unknown');
     let submitted = false;
     let acceptedModel: string | undefined;
     const acceptModel = () => {
@@ -343,11 +338,9 @@ function useStudioLandingHomeHandoff({
       acceptModel();
       event.expectEditor();
       if (guestRead.current?.id === handoffId) guestRead.current.release();
-      if (queued.attachmentsSkipped) {
-        event.report('attachments_skipped');
-        if (!event.consumed()) latestRef.current.onNotice?.(reattachFiles(payload.prompt));
-      } else if (!queued.keepFiles) event.consumed();
-      if (!queued.keepFiles) retire();
+      if (queued.hasAttachments) notifyAttachments();
+      else if (!saveFailed) event.consumed();
+      if (!saveFailed) retire();
       return true;
     };
     if (owner && payload.autoSend) {
@@ -370,7 +363,7 @@ function useStudioLandingHomeHandoff({
         return false;
       }, { sending: event.sending, model: () => acceptedModel });
     } else {
-      if (queued.keepFiles) pendingManual.current = handoffId;
+      if (saveFailed) pendingManual.current = handoffId;
       completed.current = handoffId;
     }
     holdSuperAgentHandoff(payload);
@@ -553,7 +546,7 @@ function useStudioLandingHomeHandoff({
 
           // Bind before waiting for the catalog, without taking the submission lock.
           const selected = latestRef.current.agents.find(item => item.id === latestRef.current.selection.engine);
-          const waitingForModel = Boolean(peeked.model && !isKnownLandingMediaModel(peeked.model, peeked.mode) &&
+          const waitingForModel = Boolean(peeked.prompt.trim() && peeked.model && !isKnownLandingMediaModel(peeked.model, peeked.mode) &&
             (!latestRef.current.agentsLoaded || (!tracksCloudAccountEpoch && !Array.isArray(selected?.models))));
           if (waitingForModel && !verifyOwner) return clearReadLimit();
           const bindOnly = incomplete || waitingForModel || accountEpochChanged();
@@ -568,8 +561,8 @@ function useStudioLandingHomeHandoff({
             unavailable = true;
             return;
           }
-          // A retry after upload reuses the files and still owes the final identity read.
-          if (!attempt.uploads || waitingForModel || claimed.status !== 'claimed') clearReadLimit();
+          // A retry after claiming still owes the final identity read.
+          if (!attempt.claimed || waitingForModel || claimed.status !== 'claimed') clearReadLimit();
           if (claimed.status === 'unverified-guest') return explainGuestFailure();
           if (claimed.status === 'mismatch') {
             stopForOwner(homeHandoffId, url.href);
@@ -601,7 +594,7 @@ function useStudioLandingHomeHandoff({
           let matchedModelId: string | null = null;
           if (owner && pageOwnerChanged(owner)) return stopForOwner(homeHandoffId, url.href);
           const liveSelection = latestRef.current.selection;
-          if (record.model) {
+          if (record.prompt.trim() && record.model) {
             const wanted = record.model.trim().toLowerCase();
             const preferred = latestRef.current.agents.find(item => item.id === liveSelection.engine);
             const matched = resolveLandingModel(preferred, wanted);
@@ -612,17 +605,6 @@ function useStudioLandingHomeHandoff({
             }
           }
 
-          // A blocked manifest must also bypass uploads cached by a previous attempt.
-          const uploadsDisabled = !record.rolloutAutoSend && record.files.length > 0;
-          const attachmentsSkipped = record.attachmentsSkipped || uploadsDisabled;
-          const { attachments: uploadedAttachments, failedCount, uploads } = attachmentsSkipped
-            ? { attachments: [], failedCount: 0, uploads: [] }
-            : attempt.uploads ??= await uploadHandoffFiles(record.files, claimed.uploads);
-          if (attachmentsSkipped || failedCount > 0) {
-            canAutoSend = false;
-          }
-          if (!mounted.current || currentGameUrl().href !== url.href) return;
-
           if (expired(record.createdAt)) {
             event.report('expired');
             await deleteLandingHomeHandoff(homeHandoffId);
@@ -631,39 +613,32 @@ function useStudioLandingHomeHandoff({
             return;
           }
 
-          // Keep the handoff bound to the signed-in account and workspace that accepted its files.
+          // Keep the handoff bound to the signed-in account and workspace that claimed it.
           // A confirmed identity change aborts the transfer; an inconclusive read keeps the
           // draft available so a later readiness retry can verify it before dispatching.
           if (owner) {
-            const accountAfterUpload = await readHostedAccountIdentity();
+            const confirmedOwner = await readHostedAccountIdentity();
             if (pastLimit()) return;
-            if (retrying && accountAfterUpload === 'signed-out') return explainGuestFailure();
-            if (accountAfterUpload === 'signed-out' || accountAfterUpload === 'incomplete' || !accountAfterUpload?.workspaceId) {
-              if (accountAfterUpload !== 'signed-out') readFailure = 'account';
+            if (retrying && confirmedOwner === 'signed-out') return explainGuestFailure();
+            if (confirmedOwner === 'signed-out' || confirmedOwner === 'incomplete' || !confirmedOwner?.workspaceId) {
+              if (confirmedOwner !== 'signed-out') readFailure = 'account';
               else clearReadLimit();
               unavailable = true;
               return;
             }
-            if (retrying && !check?.matches(accountAfterUpload)) return explainGuestFailure();
-            if (!sameHostedAccountIdentity(owner, accountAfterUpload) || pageOwnerChanged(owner)) {
+            if (retrying && !check?.matches(confirmedOwner)) return explainGuestFailure();
+            if (!sameHostedAccountIdentity(owner, confirmedOwner) || pageOwnerChanged(owner)) {
               stopForOwner(homeHandoffId, url.href);
               return;
             }
           }
 
           clearReadLimit();
-          if (tabId && owner && failedCount && uploadedAttachments.length) {
-            await rememberLandingUploads(record, tabId, owner, uploads);
-          }
-          const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments, { autoSend: canAutoSend });
-          const queued = { handoffId: homeHandoffId, owner, payload, urlHref: url.href,
-            uploads, attachmentsSkipped, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
-            createdAt: record.createdAt, temporary: !tabId, epoch: attemptAccountEpoch,
-            uploadSlotsMismatch: record.uploadSlotsMismatch,
-            keepFiles: failedCount > 0 || attachmentsSkipped };
-
+          const hasAttachments = peeked.hasAttachments || record.hasAttachments;
+          const payload = buildLandingHomeHandoffPayload(record, { autoSend: canAutoSend && !hasAttachments });
           unavailable = !await dispatch({
-            ...queued, initialSelection: selection,
+            handoffId: homeHandoffId, owner, payload, urlHref: url.href, hasAttachments,
+            createdAt: record.createdAt, temporary: !tabId, epoch: attemptAccountEpoch, initialSelection: selection,
             targetModel: matchedModelId && matchedModelId !== selection.model ? matchedModelId : undefined,
           });
         } catch {

@@ -2,7 +2,7 @@ import { isSfxModel } from '../../../shared/audio-kind';
 import { landingRollout } from '../../../shared/landing-flow';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { openDesignModels } from '../../../shared/opendesign-models';
-import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentContextTag } from '../../../shared/super-agent';
 import { safeSessionStorage } from '../utils/safeStorage';
 
 const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
@@ -59,13 +59,6 @@ const MEDIA_PARAM_LABELS: ReadonlyArray<readonly [string, string]> = [
 
 type LandingHandoffOwnerKind = 'authenticated' | 'guest' | 'unknown';
 
-interface StoredHandoffFile {
-  name: string;
-  type?: string;
-  lastModified?: number;
-  blob: Blob;
-}
-
 export type HostedAccountIdentity = { appUserId: string; workspaceId: string; userId?: string };
 
 export function sameHostedAccountIdentity(a: HostedAccountIdentity | null, b: HostedAccountIdentity | null) {
@@ -79,10 +72,11 @@ export function conflictsWithLandingOwner(bound: HostedAccountIdentity, current:
     Boolean(bound.workspaceId && current.workspaceId && bound.workspaceId !== current.workspaceId);
 }
 
-type LandingUploads = (SuperAgentResourceAttachment | null)[];
-
 interface LandingHomeHandoffRecord {
-  processingUploads?: LandingUploads;
+  processingUploads?: unknown[];
+  hasAttachments?: boolean;
+  fileCount?: number;
+  attachmentCount?: number;
   processingOwner?: HostedAccountIdentity;
   guestIdentityUncertain?: boolean;
   manualOnly?: boolean;
@@ -99,7 +93,7 @@ interface LandingHomeHandoffRecord {
   mode?: SuperAgentHandoffPayload['mode'];
   model?: string;
   media?: Record<string, string>;
-  files?: StoredHandoffFile[];
+  files?: unknown[];
 }
 
 export interface ConsumedLandingHomeHandoff {
@@ -108,15 +102,13 @@ export interface ConsumedLandingHomeHandoff {
   ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
   ownerWorkspaceId?: string;
-  attachmentsSkipped?: boolean;
-  uploadSlotsMismatch?: boolean;
+  hasAttachments?: boolean;
   rolloutAutoSend: boolean;
   prompt: string;
   studio?: string;
   mode?: SuperAgentHandoffPayload['mode'];
   model?: string;
   media: Record<string, string>;
-  files: File[];
 }
 
 type HandoffAccountMatch = 'match' | 'mismatch' | 'pending';
@@ -129,7 +121,7 @@ type ClaimLandingHomeHandoffResult =
   | { status: 'mismatch' }
   | { status: 'bound' }
   | { status: 'claimed-by-other' }
-  | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean; uploads?: LandingUploads };
+  | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean };
 
 function closeDbQuietly(db: IDBDatabase): void {
   try {
@@ -302,25 +294,10 @@ function normalizeMedia(raw: unknown): Record<string, string> {
   return result;
 }
 
-function reviveFiles(stored: unknown): File[] | null {
-  if (stored === undefined) return [];
-  if (!Array.isArray(stored)) return null;
-  const files: File[] = [];
-  for (const entry of stored) {
-    if (!entry || typeof entry !== 'object') return null;
-    const rec = entry as Partial<StoredHandoffFile>;
-    if (!(rec.blob instanceof Blob) || typeof rec.name !== 'string' || !rec.name.trim()) return null;
-    try {
-      files.push(new File([rec.blob], rec.name, {
-        type: typeof rec.type === 'string' ? rec.type : rec.blob.type,
-        lastModified: typeof rec.lastModified === 'number' ? rec.lastModified : Date.now(),
-      }));
-    } catch {
-      console.warn('[landingHomeHandoff] Could not restore an attachment.');
-      return null;
-    }
-  }
-  return files;
+// IndexedDB returns the whole record. Inspect presence only, never individual files or blobs.
+function hasAttachments(record: LandingHomeHandoffRecord) {
+  return record.hasAttachments === true || Number(record.fileCount) > 0 || Number(record.attachmentCount) > 0 ||
+    [record.files, record.processingUploads].some(list => list != null && (!Array.isArray(list) || list.length > 0));
 }
 
 function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
@@ -337,12 +314,8 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
   const prompt = typeof record.prompt === 'string' ? record.prompt : '';
   const ownerWorkspaceId = typeof record.ownerWorkspaceId === 'string' && WORKSPACE_UUID.test(record.ownerWorkspaceId)
     ? record.ownerWorkspaceId : undefined;
-  const files = reviveFiles(record.files);
-  // Processing slots survive partial uploads, including when the source manifest is truncated.
-  const uploadSlotsMismatch = Array.isArray(record.processingUploads) &&
-    record.processingUploads.length !== files?.length;
-  if (!prompt.trim() && files?.length === 0 && !uploadSlotsMismatch) return null;
-  const attachmentsSkipped = uploadSlotsMismatch || files === null || (!ownerWorkspaceId && files.length > 0);
+  const attached = hasAttachments(record);
+  if (!prompt.trim() && !attached) return null;
   const mode = typeof record.mode === 'string' && VALID_MODES.has(record.mode as NonNullable<SuperAgentHandoffPayload['mode']>)
     ? record.mode as NonNullable<SuperAgentHandoffPayload['mode']>
     : undefined;
@@ -355,16 +328,13 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
       ? record.ownerAccountId.trim()
       : null,
     ownerWorkspaceId,
-    // Never expose homepage files to the uploader without the source workspace.
-    attachmentsSkipped,
-    uploadSlotsMismatch,
+    hasAttachments: attached,
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
     ...(mode ? { mode } : {}),
     ...(canonicalModel ? { model: canonicalModel } : {}),
     media: normalizeMedia(record.media),
-    files: attachmentsSkipped ? [] : files,
   };
 }
 
@@ -414,7 +384,7 @@ export function landingOwnerAccess(record: ConsumedLandingHomeHandoff, owner: Ho
  * - Only the first claim by a matching authenticated owner may allow automatic submission.
  * - A second tab opening the same link sees `processingTabId !== tabId` and gets
  *   `claimed-by-other` so only one tab ever sends.
- * - The same tab refreshing mid-upload sees `processingTabId === tabId` and gets
+ * - The same tab refreshing after a claim sees `processingTabId === tabId` and gets
  *   `canAutoSend: false` (prefill only, no duplicate send).
  */
 export async function claimLandingHomeHandoff(
@@ -498,8 +468,7 @@ export async function claimLandingHomeHandoff(
             }
             put({ ...raw, processingOwner: owner });
           }
-          const uploads = parsed.ownerWorkspaceId && owner && raw.processingOwner && Array.isArray(raw.processingUploads) ? raw.processingUploads : undefined;
-          outcome = { status: 'claimed', record: parsed, canAutoSend: false, uploads };
+          outcome = { status: 'claimed', record: parsed, canAutoSend: false };
           return;
         }
         put({
@@ -508,7 +477,7 @@ export async function claimLandingHomeHandoff(
           // A tab without persistent credentials can bind the owner but cannot own an exclusive lock.
           ...(tabId ? { processingTabId: tabId, processingAt: Date.now() } : { manualOnly: true }),
         });
-        const canAutoSend = access === 'auto' && Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain;
+        const canAutoSend = !parsed.hasAttachments && access === 'auto' && Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain;
         outcome = { status: 'claimed', record: parsed, canAutoSend };
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };
@@ -517,29 +486,6 @@ export async function claimLandingHomeHandoff(
       closeDbQuietly(db);
       resolve({ status: 'unavailable' });
     }
-  });
-}
-
-// Keep file positions stable even when uploads finish out of order or filenames repeat.
-export async function rememberLandingUploads(
-  record: ConsumedLandingHomeHandoff, tabId: string, owner: HostedAccountIdentity, uploads: LandingUploads,
-): Promise<void> {
-  const db = await openHandoffDb();
-  if (!db) return;
-  await new Promise<void>(resolve => {
-    const finish = () => { closeDbQuietly(db); resolve(); };
-    try {
-      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
-      tx.oncomplete = tx.onabort = tx.onerror = finish;
-      const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
-      const read = store.get(record.id);
-      read.onsuccess = () => {
-        const raw = read.result as LandingHomeHandoffRecord | undefined;
-        if (raw?.processingTabId !== tabId || raw.createdAt !== record.createdAt ||
-          !sameHostedAccountIdentity(raw.processingOwner ?? null, owner)) return;
-        store.put({ ...raw, processingUploads: uploads });
-      };
-    } catch { finish(); }
   });
 }
 
@@ -566,7 +512,6 @@ export async function deleteLandingHomeHandoff(id: string): Promise<void> {
 
 export function buildLandingHomeHandoffPayload(
   handoff: ConsumedLandingHomeHandoff,
-  attachments: SuperAgentResourceAttachment[],
   options?: { autoSend?: boolean },
 ): SuperAgentHandoffPayload {
   const contextTags: SuperAgentContextTag[] = [];
@@ -606,18 +551,18 @@ export function buildLandingHomeHandoffPayload(
     instructionLines.push(`${label}: ${value}`);
   }
 
-  const hiddenInstructions = options?.autoSend && handoff.rolloutAutoSend && instructionLines.length > 0
+  const autoSend = !handoff.hasAttachments && options?.autoSend === true && handoff.rolloutAutoSend === true;
+  const hiddenInstructions = autoSend && instructionLines.length > 0
     ? `[Landing Home Composer Parameters]\n${instructionLines.join('\n')}`
     : undefined;
 
   return {
     prompt: handoff.prompt,
     ...(handoff.mode ? { mode: handoff.mode } : {}),
-    ...(attachments.length > 0 ? { attachments } : {}),
     ...(contextTags.length > 0 ? { contextTags } : {}),
     ...(hiddenInstructions ? { hiddenInstructions } : {}),
     newChat: true,
-    autoSend: options?.autoSend === true && handoff.rolloutAutoSend === true,
+    autoSend,
     requestId: handoff.id,
   };
 }

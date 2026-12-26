@@ -4,110 +4,98 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { IDBFactory } from 'fake-indexeddb';
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { flush, type HandoffHarnessControls } from './landingHandoff.testHarness';
 import { buildHandoffDraftSeed, type LandingEntry } from './optimisticHandoff';
 import { landingSubmissionGuard } from './useLandingHomeHandoff';
 
 const workspace = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const file = (name: string) => ({ name, blob: new NodeBlob([name]) });
+const slots = [{ id: 'prior', kind: 'file' }, null];
 
-it.each(['empty manifest', 'short manifest', 'unlocked slots', 'missing workspace', 'files only',
-  'unrecognized metadata', 'transient preview failure'])('checks the claimed attachment manifest on %s', async scenario => {
+it.each([
+  { name: 'complete files', source: { files: [file('a'), file('b')] } },
+  { name: 'missing blob', source: { files: [{ name: 'a' }] } },
+  { name: 'missing filename', source: { files: [{ blob: new NodeBlob(['a']) }] } },
+  { name: 'broken second file', source: { files: [file('a'), { name: 'b' }], processingUploads: slots } },
+  { name: 'reordered files', source: { files: [file('b'), file('a')], processingUploads: slots } },
+  { name: 'truncated list', source: { files: [], processingUploads: slots } },
+  { name: 'presence flag', source: { hasAttachments: true } },
+  { name: 'file count', source: { files: [], fileCount: 2 } },
+  { name: 'attachment count', source: { attachmentCount: 1 } },
+  { name: 'missing workspace', source: { files: [file('a')], ownerWorkspaceId: undefined } },
+  { name: 'files only', source: { prompt: '', files: [file('a'), { name: 'b' }] } },
+  { name: 'files only without auto-send', source: { prompt: '', files: [file('a')] } },
+])('skips homepage attachments for $name', async ({ name, source }) => {
   const actual = await vi.importActual<typeof import('./landingHomeHandoff')>('./landingHomeHandoff');
-  vi.stubGlobal('Blob', NodeBlob);
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
-  let attempts = 0;
-  if (scenario === 'transient preview failure') {
-    vi.stubGlobal('File', class extends File {
-      constructor(parts: BlobPart[], name: string, options?: FilePropertyBag) {
-        if (name === 'b' && ++attempts === 1) throw new Error('Preview unavailable');
-        super(parts, name, options);
-      }
-    });
-  }
+  const construct = vi.fn();
+  vi.stubGlobal('File', construct);
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const open = indexedDB.open('opendesign.home-studio-handoff.v1', 1);
     open.onupgradeneeded = () => open.result.createObjectStore('drafts', { keyPath: 'id' });
     open.onerror = () => reject(open.error);
     open.onsuccess = () => resolve(open.result);
   });
-  const id = crypto.randomUUID();
-  const prompt = scenario === 'files only' ? '' : 'Original text';
-  const files = scenario === 'unrecognized metadata' || scenario === 'unlocked slots' ? []
-    : [file('a'), scenario === 'files only' ? { name: 'b' } : file('b')];
-  const original = {
-    id, prompt, createdAt: Date.now(), files, ownerKind: 'authenticated', ownerAccountId: 'A',
-    ownerWorkspaceId: scenario === 'missing workspace' ? undefined : workspace,
-    ...(scenario === 'unrecognized metadata' && { fileCount: 2, attachmentCount: 2, hasAttachments: true }),
-    ...(scenario === 'unlocked slots' && { processingUploads: [{ id: 'prior', kind: 'file' }, null],
-      processingOwner: { appUserId: 'A', workspaceId: workspace, userId: 'A' } }),
-    rollout: { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
-      reason: 'full', revision: '1', autoSend: scenario !== 'missing workspace' },
+  const seed = (data: object) => {
+    const id = crypto.randomUUID();
+    db.transaction('drafts', 'readwrite').objectStore('drafts').put({
+      id, prompt: 'Original text', createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'A',
+      ownerWorkspaceId: workspace, rollout: { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(),
+        variant: 'new', reason: 'full', revision: '1', autoSend: !name.endsWith('without auto-send') }, ...data,
+    });
+    mocks.currentHref = 'https://example.test/agent?home_handoff=' + id;
+    return id;
   };
-  const store = () => db.transaction('drafts', 'readwrite').objectStore('drafts');
-  const read = () => new Promise<typeof original>((resolve, reject) => {
-    const request = store().get(id);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  store().put(original);
-  mocks.currentHref = 'https://example.test/agent?home_handoff=' + id;
   for (const key of ['claimLandingHomeHandoff', 'readLandingHomeHandoff', 'deleteLandingHomeHandoff'] as const) {
     mocks[key].mockReset().mockImplementation(actual[key]);
   }
   mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'A', userId: 'A', activeWorkspace: { id: workspace } });
-  const truncated = scenario === 'empty manifest' || scenario === 'short manifest';
-  const upload = mocks.uploadSuperAgentFile.mockReset().mockImplementation(async (item: File) => {
-    if (truncated && item.name === 'b') throw new Error('Upload failed');
-    return { id: item.name, title: item.name, kind: 'file' };
-  });
   const controls = {} as HandoffHarnessControls;
   const mount = async (key: number) => {
     await act(async () => root.render(<HandoffHarness key={key} controls={controls} applyPendingHandoff={vi.fn()} />));
-    await vi.waitFor(() => expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(key));
     await flush();
-    return mocks.holdSuperAgentHandoff.mock.lastCall![0] as LandingEntry;
   };
   try {
-    let entry = await mount(1);
-    if (scenario === 'unrecognized metadata' || scenario === 'transient preview failure') {
-      // Only contract fields and the final, complete claim determine upload eligibility.
-      expect(entry.autoSend).toBe(true);
-      expect(await landingSubmissionGuard(entry)?.()).toBe(true);
-      expect(upload).toHaveBeenCalledTimes(scenario === 'unrecognized metadata' ? 0 : 2);
-      if (scenario === 'transient preview failure') expect(attempts).toBeGreaterThan(1);
+    const id = seed(source);
+    await mount(1);
+    await vi.waitFor(() => expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledExactlyOnceWith(id));
+    expect(await actual.readLandingHomeHandoff(id)).toBeNull();
+    expect(construct).not.toHaveBeenCalled();
+    expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Please add the attachments again here.');
+    const held = mocks.holdSuperAgentHandoff;
+    if (name.startsWith('files only')) {
+      expect(held).not.toHaveBeenCalled();
+      expect(safeSessionStorage()!.getItem('om:studio:landing-draft:v1')).toBeNull();
+      // Older sessions could retain an empty handoff after skipping every file.
+      safeSessionStorage()!.setItem('om:studio:landing-draft:v1', JSON.stringify({
+        owner: { appUserId: 'A', userId: 'A', workspaceId: workspace }, revision: null,
+        payload: { prompt: '', attachments: [], requestId: id, autoSend: false },
+      }));
+      seed({ prompt: 'Fresh text', files: [], processingUploads: [], fileCount: 0, hasAttachments: false });
+      await mount(2);
+      await vi.waitFor(() => expect(held).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        prompt: 'Fresh text', autoSend: !name.endsWith('without auto-send'),
+      })));
+      expect(mocks.notice).toHaveBeenCalledTimes(1);
       return;
     }
-    if (truncated) {
-      const prior = await read();
-      expect(prior.processingUploads).toEqual([expect.objectContaining({ id: 'a' }), null]);
-      expect(upload).toHaveBeenCalledTimes(2);
-      upload.mockClear();
-      store().put({ ...prior, files: files.slice(0, scenario === 'empty manifest' ? 0 : 1) });
-      entry = await mount(2);
-    }
-    expect(entry).toMatchObject({ prompt, autoSend: false });
+    const entry = held.mock.lastCall![0] as LandingEntry;
+    expect(entry).toMatchObject({ prompt: 'Original text', autoSend: false });
     expect(landingSubmissionGuard(entry)).toBeUndefined();
-    expect(upload).not.toHaveBeenCalled();
-    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith(prompt
-      ? 'Text added. Please add the attachments again here.' : 'Please add the attachments again here.');
-    const attachments = entry.attachments ?? [];
-    controls.onEdit?.({ requestId: id, prompt, attachments, busy: false, occupied: Boolean(prompt || attachments.length) });
-    const seed = buildHandoffDraftSeed(2, entry);
-    if (truncated || scenario === 'unlocked slots') {
-      expect(seed.prepareLanding?.(prompt, attachments)).toBe(false);
-      expect((await read()).processingUploads).toHaveLength(2);
-    } else {
-      expect(attachments).toEqual([]);
-      expect((await read()).files).toEqual(files);
-      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
-      const extra = [{ kind: 'file' as const, id: 'manual', title: 'new' }];
-      controls.onEdit?.({ requestId: id, prompt, attachments: extra, busy: false, occupied: true });
-      expect(seed.prepareLanding?.(prompt, extra)).toBe(id);
-      await controls.onSent?.(id);
-      expect(await read()).toBeUndefined();
-    }
+    expect(entry.attachments).toBeUndefined();
+    await mount(2);
+    await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(2));
+    const restored = held.mock.lastCall![0] as LandingEntry;
+    expect(restored.autoSend).toBe(false);
+    expect(mocks.notice).toHaveBeenCalledTimes(1);
+    const attachments = [{ kind: 'file' as const, id: 'manual', title: 'Studio file' }];
+    controls.onEdit?.({ requestId: id, prompt: restored.prompt, attachments, busy: false, occupied: true });
+    expect(buildHandoffDraftSeed(2, restored).prepareLanding?.(restored.prompt, attachments)).toBe(id);
+    await controls.onSent?.(id);
+    expect(safeSessionStorage()!.getItem('om:studio:landing-draft:v1')).toBeNull();
   } finally {
     db.close();
   }
