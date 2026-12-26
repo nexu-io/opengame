@@ -242,7 +242,7 @@ export function wrapCachedCatalogMedia<
   return {
     ...inner,
     async catalog(actor: WorkspaceActor): Promise<CloudCatalogModelEntry[]> {
-      const key = `${actor.workspaceId}:${actor.memberId}`;
+      const key = `${actor.workspaceId}:${actor.memberId}:${actor.role}:${actor.appUserId ?? ''}`;
       const ts = now();
       const hit = cache.get(key);
       if (hit && hit.expiresAt > ts) {
@@ -256,7 +256,10 @@ export function wrapCachedCatalogMedia<
       const task = (async () => {
         try {
           const models = await inner.catalog(actor);
-          if (ttlMs > 0 && models.length > 0) {
+          const hasMediaModels = models.some(
+            (entry) => entry.modality === 'image' || entry.modality === 'video' || entry.modality === 'audio',
+          );
+          if (ttlMs > 0 && hasMediaModels) {
             setBounded(cache, key, { expiresAt: now() + ttlMs, models }, maxEntries);
           }
           return models;

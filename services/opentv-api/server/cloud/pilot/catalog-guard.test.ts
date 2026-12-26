@@ -182,4 +182,51 @@ describe('OPEND-8533: Cloud canvas authoring model catalog guard', () => {
     const failRes = await loader({ workspaceId: 'ws-fail', memberId: 'm-1', role: 'editor' });
     assert.equal(failRes, undefined, 'transient upstream errors must fail open');
   });
+
+  it('SHD-1074: marks empty-modality violations non-retryable without misleading switch guidance and skips caching text-only catalogs', async () => {
+    const textOnlyCatalog = makeCatalog([{ id: 'gemini-3.8-flash', modality: 'text' }]);
+    const res = validateAuthoredNodeModels(
+      [
+        { id: 'img-1', type: 'image', data: { model: 'nano-banana-3', prompt: 'Hero' } },
+        { id: 'vid-1', type: 'video', data: { model: 'happywan', prompt: 'Motion' } },
+      ],
+      { liveCatalog: textOnlyCatalog },
+    );
+    assert.equal(res.ok, false);
+    assert.equal(res.retryable, false);
+    assert.deepEqual(res.unavailableModalities, ['image', 'video']);
+    assert.equal(res.violations.every((v) => v.modalityUnavailable === true), true);
+    assert.match(res.message, /No cloud image models are currently available/);
+    assert.match(res.message, /Do not retry by guessing/i);
+    assert.doesNotMatch(res.message, /Switch to an authorized model/);
+
+    let calls = 0;
+    const loader = createCachedCatalogLoader(async (actor) => {
+      calls += 1;
+      return actor.appUserId === 'app-pro' ? LIVE_CATALOG : textOnlyCatalog;
+    });
+    const freeActor = { workspaceId: 'ws-1', memberId: 'm-1', role: 'owner', appUserId: 'app-free' };
+    await loader(freeActor);
+    await loader(freeActor);
+    assert.equal(calls, 2, 'text-only (media-empty) catalog must not be cached across requests');
+
+    const proActor = { workspaceId: 'ws-1', memberId: 'm-1', role: 'owner', appUserId: 'app-pro' };
+    await loader(proActor);
+    await loader(proActor);
+    assert.equal(calls, 3, 'populated media catalog caches per workspace+member+role+appUserId');
+
+    // Partial-modality workspace (image available, video empty): capability_not_model & modality_mismatch on video still mark modalityUnavailable & retryable=false
+    const imageOnlyCatalog = makeCatalog([{ id: 'opendesign:nano-banana-3', modality: 'image' }]);
+    const partialRes = validateAuthoredNodeModels(
+      [
+        { id: 'vid-cap', type: 'video', data: { model: 'image-to-video', prompt: 'Pan' } },
+        { id: 'vid-mis', type: 'video', data: { model: 'nano-banana-3', prompt: 'Pan' } },
+      ],
+      { liveCatalog: imageOnlyCatalog },
+    );
+    assert.equal(partialRes.ok, false);
+    assert.equal(partialRes.retryable, false);
+    assert.deepEqual(partialRes.unavailableModalities, ['video']);
+    assert.doesNotMatch(partialRes.message, /Use a concrete model ID from GET \/api\/opentv\/models/);
+  });
 });

@@ -112,6 +112,7 @@ const URL_CANDIDATE_KEYS = ['videoUrl', 'referenceUrl', 'sourceUrl', 'url', 'med
 export interface PilotTvActor {
   readonly workspaceId: string;
   readonly memberId: string;
+  readonly appUserId?: string;
   readonly role: string;
   readonly writable: boolean;
   readonly workspaceType?: 'personal' | 'team';
@@ -543,9 +544,11 @@ export function tvActorFromAuth(auth: AuthContext): PilotTvActor {
   const writable =
     hasMinRole(auth, 'editor')
     && (auth.effectiveWriteAccess === undefined || auth.effectiveWriteAccess === 'writable');
+  const appUserId = auth.appUserId?.trim() || undefined;
   return {
     workspaceId: auth.externalWorkspaceId?.trim() || auth.workspaceId,
-    memberId: auth.amrWorkspaceMemberId?.trim() || auth.appUserId?.trim() || auth.userId,
+    memberId: auth.amrWorkspaceMemberId?.trim() || appUserId || auth.userId,
+    ...(appUserId ? { appUserId } : {}),
     // AMR internal pricing/media APIs validate `x-workspace-role` against AMR workspace roles
     // (`owner` | `admin` | `member`), not OpenGame's capped internal role (`editor`).
     role: auth.amrWorkspaceRole?.trim() || auth.role,
@@ -688,7 +691,7 @@ function assertTvRevision(raw: unknown, field = 'expectedRevision'): string {
 }
 
 const TV_CANVAS_AUTHOR_HINT =
-  'Example: { studio: "tv", projectId, canvasId, action: "canvas_author", requestId: "req-1", params: { expectedRevision: "<numeric revision from project_read>", graph: { aspectRatio: "9:16", nodes: [{ id: "n1", type: "text|script|image|video|audio|director|editor|stage3d", data: { label: "Title", prompt: "...", model: "nano-banana-3|happywan (for priced media nodes)" } }], edges: [{ id: "e1", source: "n1", target: "n2" }] } } }';
+  'Example: { studio: "tv", projectId, canvasId, action: "canvas_author", requestId: "req-1", params: { expectedRevision: "<numeric revision from project_read>", graph: { aspectRatio: "9:16", nodes: [{ id: "n1", type: "text|script|image|video|audio|director|editor|stage3d", data: { label: "Title", prompt: "...", model: "<available cloud model ID for priced media nodes>" } }], edges: [{ id: "e1", source: "n1", target: "n2" }] } } }';
 
 const TV_INTERACTIVE_CREATE_HINT =
   'Example: { studio: "tv", projectId, action: "interactive_story", params: { subAction: "create", title: "Story Title", aspectRatio: "9:16", story: { ' +
@@ -2607,9 +2610,66 @@ export interface HttpPilotTvPortOptions {
   readonly timeoutMs?: number;
 }
 
-function mapInternalTvError(status: number, body: unknown): CloudError {
+const TV_ENTITLEMENT_UNAVAILABLE_CODES = new Set([
+  'MEDIA_FORBIDDEN', 'TIER_MODEL_NOT_ENTITLED', 'TIER_REQUEST_KIND_NOT_ENTITLED',
+  'MODEL_ACCESS_DENIED', 'PLAN_NOT_ENTITLED', 'ACCOUNT_NOT_ENTITLED',
+  'PLAN_REQUIRED', 'UPGRADE_REQUIRED', 'ENTITLEMENT_REQUIRED',
+  'SIGNUP_GRANT_REQUIRED', 'SIGNUP_GRANT_RESTRICTED', 'SIGNUP_GRANT_UNSUPPORTED_OPERATION',
+  'MODEL_UNAVAILABLE',
+]);
+
+function hasModelsForAvailableSummaryModality(summary: Args, nodeType: unknown): boolean {
+  const mod = typeof nodeType === 'string' ? nodeType.trim().toLowerCase() : '';
+  if (mod === 'image') return Array.isArray(summary.image) && summary.image.length > 0;
+  if (mod === 'video') return Array.isArray(summary.video) && summary.video.length > 0;
+  if (mod === 'audio') {
+    const audio = isPlainRecord(summary.audio) ? summary.audio : null;
+    if (!audio) return false;
+    return (
+      (Array.isArray(audio.tts) && audio.tts.length > 0)
+      || (Array.isArray(audio.music) && audio.music.length > 0)
+      || (Array.isArray(audio.sfx) && audio.sfx.length > 0)
+    );
+  }
+  return false;
+}
+
+/**
+ * Distinguishes workspace-level model unavailability (no cloud models available for the requested
+ * modality — non-retryable, mapped to `CLOUD_MODEL_UNAVAILABLE`) from fixable agent slug/typo
+ * errors on an entitled workspace (HTTP 400 with available alternatives, kept as `INVALID_ARGUMENT`).
+ */
+function isWorkspaceUnavailableCloudModel(status: number, rec: Args): boolean {
+  if (status === 403 || rec.retryable === false) return true;
+  if (Array.isArray(rec.unavailableModalities) && rec.unavailableModalities.length > 0) return true;
+  if (!Array.isArray(rec.invalidNodes) || rec.invalidNodes.length === 0) return true;
+  if (!isPlainRecord(rec.availableModels)) return false;
+  const available = rec.availableModels;
+  return rec.invalidNodes.every(
+    (entry) =>
+      isPlainRecord(entry)
+      && (entry.modalityUnavailable === true || !hasModelsForAvailableSummaryModality(available, entry.nodeType)),
+  );
+}
+const TV_BALANCE_ERROR_CODES = new Set([
+  'INSUFFICIENT_BALANCE', 'INSUFFICIENT_CREDITS', 'CREDITS_EXHAUSTED', 'BALANCE_LOW',
+  'QUOTA_EXCEEDED', 'BILLING_PAST_DUE', 'SUBSCRIPTION_PAST_DUE', 'PAYMENT_METHOD_REQUIRED',
+  'SIGNUP_GRANT_EXHAUSTED', 'SIGNUP_GRANT_EXPIRED', 'SIGNUP_GRANT_INSUFFICIENT', 'SIGNUP_GRANT_UNAVAILABLE',
+]);
+const TV_RATE_LIMIT_ERROR_CODES = new Set([
+  'MEDIA_RATE_LIMITED', 'RATE_LIMITED', 'RATE_LIMIT_EXCEEDED', 'TIER_LIMIT_EXCEEDED',
+  'CONCURRENCY_LIMIT', 'CONCURRENCY_LIMIT_EXCEEDED', 'VIDEO_CONCURRENCY_LIMIT_EXCEEDED',
+  'PROVIDER_CONCURRENCY_EXCEEDED', 'TOO_MANY_REQUESTS',
+]);
+const TV_SERVICE_UNAVAILABLE_CODES = new Set([
+  'CATALOG_UNAVAILABLE', 'MEDIA_UNAVAILABLE', 'MEDIA_UPSTREAM_INVALID', 'MEDIA_UPSTREAM_AUTH_FAILED',
+  'INVALID_AMR', 'GENERATION_QUEUE_UNAVAILABLE', 'MEDIA_WORKER_UNAVAILABLE', 'PRICING_UNAVAILABLE',
+]);
+
+export function mapInternalTvError(status: number, body: unknown): CloudError {
   const rec = isPlainRecord(body) ? body : {};
   const code = typeof rec.code === 'string' ? rec.code : typeof rec.error === 'string' ? rec.error : 'TV_INTERNAL_ERROR';
+  const codeUpper = code.trim().toUpperCase();
   const rawIssues = Array.isArray(rec.issues)
     ? rec.issues
         .filter((i): i is Record<string, unknown> => isPlainRecord(i))
@@ -2628,15 +2688,30 @@ function mapInternalTvError(status: number, body: unknown): CloudError {
         : typeof rec.currentRevision === 'string'
           ? `${code}: currentRevision is "${rec.currentRevision}"`
           : code;
+
+  const isModelOrEntitlementUnavailable =
+    TV_ENTITLEMENT_UNAVAILABLE_CODES.has(codeUpper)
+    || (codeUpper === 'UNAVAILABLE_CLOUD_MODEL' && isWorkspaceUnavailableCloudModel(status, rec));
+  const isBalanceRefusal = status === 402 || TV_BALANCE_ERROR_CODES.has(codeUpper);
+  const isRateLimited = status === 429 || TV_RATE_LIMIT_ERROR_CODES.has(codeUpper);
+  const isServiceUnavailable = TV_SERVICE_UNAVAILABLE_CODES.has(codeUpper);
   const normalizedCode =
-    status === 404 ? 'NOT_FOUND'
-      : status === 403 ? 'FORBIDDEN'
-        : status === 409 ? 'VERSION_CONFLICT'
-          : status === 400 || status === 422 ? 'INVALID_ARGUMENT'
-            : 'SERVICE_UNAVAILABLE';
+    isModelOrEntitlementUnavailable ? 'CLOUD_MODEL_UNAVAILABLE'
+      : isBalanceRefusal ? 'INSUFFICIENT_BALANCE'
+        : isRateLimited ? 'RATE_LIMITED'
+          : isServiceUnavailable ? 'SERVICE_UNAVAILABLE'
+            : status === 401 ? 'UNAUTHORIZED'
+              : status === 404 ? 'NOT_FOUND'
+                : status === 403 ? 'FORBIDDEN'
+                  : status === 409 ? 'VERSION_CONFLICT'
+                    : status === 400 || status === 422 ? 'INVALID_ARGUMENT'
+                      : 'SERVICE_UNAVAILABLE';
+  const explicitRetryable = typeof rec.retryable === 'boolean' ? rec.retryable : undefined;
+  const retryable = explicitRetryable ?? (isModelOrEntitlementUnavailable || isBalanceRefusal ? false : undefined);
   return new CloudError(normalizedCode, message, {
     status,
     applied: false,
+    ...(retryable !== undefined ? { retryable } : {}),
     details: {
       legacyCode: code,
       ...(rawIssues.length > 0 ? { issues: rec.issues } : {}),
@@ -2645,7 +2720,13 @@ function mapInternalTvError(status: number, body: unknown): CloudError {
       ...(Array.isArray(rec.editorNodeIds) ? { editorNodeIds: rec.editorNodeIds } : {}),
       ...(Array.isArray(rec.readyEditorNodeIds) ? { readyEditorNodeIds: rec.readyEditorNodeIds } : {}),
       ...(Array.isArray(rec.missingNodeIds) ? { missingNodeIds: rec.missingNodeIds } : {}),
+      ...(Array.isArray(rec.unpricedNodeIds) ? { unpricedNodeIds: rec.unpricedNodeIds } : {}),
       ...(Array.isArray(rec.invalidNodeIds) ? { invalidNodeIds: rec.invalidNodeIds } : {}),
+      ...(Array.isArray(rec.invalidNodes) ? { invalidNodes: rec.invalidNodes } : {}),
+      ...(Array.isArray(rec.unavailableModalities) ? { unavailableModalities: rec.unavailableModalities } : {}),
+      ...(isPlainRecord(rec.availableModels) ? { availableModels: rec.availableModels } : {}),
+      ...(typeof rec.nodeId === 'string' ? { nodeId: rec.nodeId } : {}),
+      ...(typeof rec.model === 'string' ? { model: rec.model } : {}),
       ...(Array.isArray(rec.missingAssets) ? { missingAssets: rec.missingAssets } : {}),
       ...(isPlainRecord(rec.missingUpstreamByEditor) ? { missingUpstreamByEditor: rec.missingUpstreamByEditor } : {}),
     },
@@ -2665,6 +2746,7 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
   const timeoutMs = options.timeoutMs ?? 15_000;
 
   function actorHeaders(actor: PilotTvActor) {
+    const appUserId = actor.pilotIdentity?.appUserId ?? actor.appUserId;
     return {
       [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
       'x-od-workspace-id': actor.workspaceId,
@@ -2672,9 +2754,9 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
       'x-od-member-role': actor.role,
       'x-od-workspace-type': actor.workspaceType ?? 'personal',
       'x-od-writable': actor.writable ? '1' : '0',
+      ...(appUserId ? { 'x-od-app-user-id': appUserId } : {}),
       ...(actor.pilotIdentity ? {
         'x-od-auth-user-id': actor.pilotIdentity.authUserId,
-        'x-od-app-user-id': actor.pilotIdentity.appUserId,
         'x-od-pilot-turn-id': actor.pilotIdentity.turnId,
       } : {}),
     };

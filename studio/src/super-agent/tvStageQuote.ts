@@ -881,6 +881,9 @@ export async function confirmTvStageQuote(
       }
       return { ok: true, executedRunId: card.quoteId.slice(0, 64) };
     }
+    if (upperCode === 'UNAVAILABLE_CLOUD_MODEL') {
+      return { ok: false, kind: 'generic', status: response.status, code: rawCode || 'UNAVAILABLE_CLOUD_MODEL', message: detail };
+    }
     if (response.status === 401 || response.status === 403 || upperCode.includes('SESSION')) {
       return { ok: false, kind: 'auth', status: response.status, code: rawCode || undefined, message: detail };
     }
@@ -976,14 +979,17 @@ export async function refreshTvStageQuote(
         || (typeof payload?.detail === 'string' && payload.detail)
         || rawCode
         || `HTTP ${quoteRes.status}`;
+      const upperCode = rawCode.toUpperCase();
       const kind: TvQuoteConfirmErrorKind =
-        quoteRes.status === 401 || quoteRes.status === 403
-          ? 'auth'
-          : quoteRes.status === 402
-            ? 'balance'
-            : quoteRes.status === 409
-              ? 'expired_or_conflict'
-              : 'generic';
+        upperCode === 'UNAVAILABLE_CLOUD_MODEL'
+          ? 'generic'
+          : quoteRes.status === 401 || quoteRes.status === 403
+            ? 'auth'
+            : quoteRes.status === 402
+              ? 'balance'
+              : quoteRes.status === 409
+                ? 'expired_or_conflict'
+                : 'generic';
       return { ok: false, kind, status: quoteRes.status, code: rawCode || undefined, message: detail };
     }
 

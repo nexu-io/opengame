@@ -48,6 +48,20 @@ export class NodePricingDenied extends Denied {
   }
 }
 
+const NON_RETRYABLE_PRICING_ERROR_CODES = new Set([
+  'UNAVAILABLE_CLOUD_MODEL', 'MEDIA_FORBIDDEN', 'TIER_MODEL_NOT_ENTITLED',
+  'TIER_REQUEST_KIND_NOT_ENTITLED', 'MODEL_ACCESS_DENIED', 'PLAN_NOT_ENTITLED',
+  'ACCOUNT_NOT_ENTITLED', 'PLAN_REQUIRED', 'UPGRADE_REQUIRED', 'ENTITLEMENT_REQUIRED',
+  'SIGNUP_GRANT_REQUIRED', 'SIGNUP_GRANT_RESTRICTED', 'SIGNUP_GRANT_UNSUPPORTED_OPERATION',
+  'INSUFFICIENT_BALANCE', 'INSUFFICIENT_CREDITS', 'CREDITS_EXHAUSTED',
+  'QUOTA_EXCEEDED', 'BILLING_PAST_DUE', 'MODEL_UNAVAILABLE',
+]);
+
+function isNonRetryableWorkspacePricingError(error: Denied): boolean {
+  if (error.status === 402 || error.status === 403) return true;
+  return NON_RETRYABLE_PRICING_ERROR_CODES.has(error.message.trim().toUpperCase());
+}
+
 /**
  * Enriches an upstream pricing `Denied` error with the offending node ID and model so users
  * and agents receive an actionable message instead of an opaque `invalid_request`.
@@ -65,16 +79,22 @@ export function enrichNodePricingError(node: QuoteableNode, error: unknown): unk
     });
   }
 
-  const isInvalidModelOrParams =
-    error.status === 400
-    || error.status === 404
-    || error.status === 422
-    || error.message === 'EXACT_PRICE_REQUIRED';
-
   const baseDetail = error.detail?.trim();
-  const detail = isInvalidModelOrParams && model
-    ? `Node "${node.id}" (${nodeType}, model="${model}") cannot be priced in cloud${baseDetail ? `: ${baseDetail}` : ''}. Switch to an available cloud model and retry.`
-    : `${error.message}: Failed to price node "${node.id}" (${nodeType}${model ? `, model="${model}"` : ''})${baseDetail ? ` (${baseDetail})` : ''}.`;
+  const isNonRetryableAvailability = isNonRetryableWorkspacePricingError(error);
+  const isInvalidModelOrParams =
+    !isNonRetryableAvailability
+    && (
+      error.status === 400
+      || error.status === 404
+      || error.status === 422
+      || error.message === 'EXACT_PRICE_REQUIRED'
+    );
+
+  const detail = isNonRetryableAvailability
+    ? `Node "${node.id}" (${nodeType}${model ? `, model="${model}"` : ''}) cannot be priced in this workspace${baseDetail ? `: ${baseDetail}` : ` (${error.message})`}. Do not retry automatically by guessing other model IDs; inform the user to check workspace plan entitlement or credits.`
+    : isInvalidModelOrParams && model
+      ? `Node "${node.id}" (${nodeType}, model="${model}") cannot be priced in cloud${baseDetail ? `: ${baseDetail}` : ''}. Switch to an available cloud model and retry.`
+      : `${error.message}: Failed to price node "${node.id}" (${nodeType}${model ? `, model="${model}"` : ''})${baseDetail ? ` (${baseDetail})` : ''}.`;
 
   return new NodePricingDenied(error.status, error.message, node.id, model, {
     detail,

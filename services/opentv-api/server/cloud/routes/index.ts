@@ -218,7 +218,7 @@ export function cloudApp(
             workspaceId: actor.workspaceId,
             memberId: actor.memberId,
             role: actor.role,
-            appUserId: actor.memberId,
+            appUserId: actor.appUserId ?? '',
             writable: true,
           }),
         )
@@ -254,7 +254,7 @@ export function cloudApp(
                     workspaceId: actor.workspaceId,
                     memberId: actor.memberId,
                     role: actor.role,
-                    appUserId: actor.memberId,
+                    appUserId: actor.appUserId ?? '',
                     writable: true,
                   },
                   {

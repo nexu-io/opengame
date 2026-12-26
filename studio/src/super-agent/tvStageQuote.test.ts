@@ -750,3 +750,33 @@ it('does not call a partly missing selection covered and only uses names from th
   expect(await inspect('15')).toMatchObject({ kind: 'ready', labels: { char_luli: 'Reference' } });
   expect(await inspect('16')).toMatchObject({ kind: 'revision_stale' });
 });
+
+it('classifies 403 UNAVAILABLE_CLOUD_MODEL as a model-unavailable generic error instead of an auth failure', async () => {
+  const card = parseTvStageQuoteFromToolEvent(makeQuoteEvent(), [TV_ARTIFACT])!;
+  const detail = 'UNAVAILABLE_CLOUD_MODEL: No cloud image models are currently available in this workspace.';
+
+  const confirmRes = await confirmTvStageQuote(
+    card,
+    'ws-123',
+    async () => new Response(JSON.stringify({ error: 'UNAVAILABLE_CLOUD_MODEL', message: detail }), { status: 403 }),
+  );
+  expect(confirmRes).toEqual({
+    ok: false,
+    kind: 'generic',
+    status: 403,
+    code: 'UNAVAILABLE_CLOUD_MODEL',
+    message: detail,
+  });
+
+  const refreshFetch = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'canvas-1', revision: '15' }), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'UNAVAILABLE_CLOUD_MODEL', message: detail }), { status: 403 }));
+  const refreshRes = await refreshTvStageQuote(card, 'ws-123', refreshFetch);
+  expect(refreshRes).toEqual({
+    ok: false,
+    kind: 'generic',
+    status: 403,
+    code: 'UNAVAILABLE_CLOUD_MODEL',
+    message: detail,
+  });
+});
