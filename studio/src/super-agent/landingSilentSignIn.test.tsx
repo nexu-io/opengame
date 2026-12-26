@@ -106,7 +106,10 @@ async function signIn(scenario: string, options: { source?: string; destination:
       expect.soft(mocks.holdSuperAgentHandoff.mock.lastCall?.[0].attachments ?? []).toEqual([]);
       mocks.currentHref = href;
       await render(6, false, 3);
-      await vi.waitFor(() => expect(mocks.currentHref).not.toContain('home_handoff'));
+      await vi.waitFor(() => expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(3));
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      expect((await readRaw()).files).toEqual(saved.files);
+      expect(notice).toHaveBeenCalledTimes(1);
       expect(send).toHaveBeenCalledTimes(1);
     }
     if (options.manifest) {

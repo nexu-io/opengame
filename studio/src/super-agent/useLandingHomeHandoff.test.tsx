@@ -405,7 +405,7 @@ describe('useLandingHomeHandoff', () => {
       optionKey: 'videoModelId',
     });
     expect(dispatched.attachments ?? []).toEqual(scenario === 'no source workspace' ? [] : [{ id: 'att-1', kind: 'file', title: 'card.png' }]);
-    if (scenario === 'queued account' || scenario === 'queued workspace') expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    if (scenario === 'no source workspace' || scenario === 'queued account' || scenario === 'queued workspace') expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
     else expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });

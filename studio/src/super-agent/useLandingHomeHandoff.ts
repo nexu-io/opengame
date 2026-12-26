@@ -69,6 +69,7 @@ interface PendingModelDispatch {
   initialSelection: AgentSelection;
   uploads: Awaited<ReturnType<typeof uploadHandoffFiles>>['uploads'];
   previousSlots: number[];
+  uploadSlotsMismatch?: boolean;
   keepFiles: boolean;
   attachmentsSkipped?: boolean;
   temporary: boolean;
@@ -305,7 +306,7 @@ function useStudioLandingHomeHandoff({
     if (result === 'stop' || result === 'left') return true;
     if (conflict(handoffId, urlHref, owner)) return true;
     if (result === 'prefill') payload.autoSend = false;
-    if (owner && !remember(owner, payload, queued.temporary, queued.uploads, queued.previousSlots)) {
+    if (owner && !remember(owner, payload, queued.temporary, queued.uploads, queued.previousSlots, queued.uploadSlotsMismatch)) {
       payload.autoSend = false;
       queued.keepFiles = true;
       event.report('save_failed');
@@ -344,7 +345,7 @@ function useStudioLandingHomeHandoff({
       if (guestRead.current?.id === handoffId) guestRead.current.release();
       if (queued.attachmentsSkipped) {
         event.report('attachments_skipped');
-        if (!event.consumed()) latestRef.current.onNotice?.(reattachFiles);
+        if (!event.consumed()) latestRef.current.onNotice?.(reattachFiles(payload.prompt));
       } else if (!queued.keepFiles) event.consumed();
       if (!queued.keepFiles) retire();
       return true;
@@ -658,7 +659,8 @@ function useStudioLandingHomeHandoff({
           const queued = { handoffId: homeHandoffId, owner, payload, urlHref: url.href,
             uploads, attachmentsSkipped, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
             createdAt: record.createdAt, temporary: !tabId, epoch: attemptAccountEpoch,
-            keepFiles: failedCount > 0 || uploadsDisabled || record.attachmentsIncomplete === true };
+            uploadSlotsMismatch: record.uploadSlotsMismatch,
+            keepFiles: failedCount > 0 || attachmentsSkipped };
 
           unavailable = !await dispatch({
             ...queued, initialSelection: selection,

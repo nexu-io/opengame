@@ -10,6 +10,7 @@ const notices = [
   'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.',
   'Switch back to the original account and workspace to retrieve your prompt.',
   'This prompt expired. Return to the homepage and try again.',
+  'Please add the attachments again here.',
 ];
 const catalogs = import.meta.glob<Record<string, string>>('./super-agent-ui/*.json', { eager: true, import: 'default' });
 

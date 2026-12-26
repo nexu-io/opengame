@@ -109,7 +109,7 @@ export interface ConsumedLandingHomeHandoff {
   ownerAccountId: string | null;
   ownerWorkspaceId?: string;
   attachmentsSkipped?: boolean;
-  attachmentsIncomplete?: boolean;
+  uploadSlotsMismatch?: boolean;
   rolloutAutoSend: boolean;
   prompt: string;
   studio?: string;
@@ -316,6 +316,7 @@ function reviveFiles(stored: unknown): File[] | null {
         lastModified: typeof rec.lastModified === 'number' ? rec.lastModified : Date.now(),
       }));
     } catch {
+      console.warn('[landingHomeHandoff] Could not restore an attachment.');
       return null;
     }
   }
@@ -337,7 +338,11 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
   const ownerWorkspaceId = typeof record.ownerWorkspaceId === 'string' && WORKSPACE_UUID.test(record.ownerWorkspaceId)
     ? record.ownerWorkspaceId : undefined;
   const files = reviveFiles(record.files);
-  if (!prompt.trim() && files?.length === 0) return null;
+  // Processing slots survive partial uploads, including when the source manifest is truncated.
+  const uploadSlotsMismatch = Array.isArray(record.processingUploads) &&
+    record.processingUploads.length !== files?.length;
+  if (!prompt.trim() && files?.length === 0 && !uploadSlotsMismatch) return null;
+  const attachmentsSkipped = uploadSlotsMismatch || files === null || (!ownerWorkspaceId && files.length > 0);
   const mode = typeof record.mode === 'string' && VALID_MODES.has(record.mode as NonNullable<SuperAgentHandoffPayload['mode']>)
     ? record.mode as NonNullable<SuperAgentHandoffPayload['mode']>
     : undefined;
@@ -351,15 +356,15 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
       : null,
     ownerWorkspaceId,
     // Never expose homepage files to the uploader without the source workspace.
-    attachmentsSkipped: files === null || (!ownerWorkspaceId && files.length > 0),
-    attachmentsIncomplete: files === null,
+    attachmentsSkipped,
+    uploadSlotsMismatch,
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
     ...(mode ? { mode } : {}),
     ...(canonicalModel ? { model: canonicalModel } : {}),
     media: normalizeMedia(record.media),
-    files: ownerWorkspaceId && files ? files : [],
+    files: attachmentsSkipped ? [] : files,
   };
 }
 

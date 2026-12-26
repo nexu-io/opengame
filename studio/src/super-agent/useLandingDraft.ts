@@ -31,7 +31,9 @@ type StoredDraft = {
   submitted?: { id: string; prompt: string; files: string };
 };
 
-export const reattachFiles = 'Text added. Please add the attachments again here.';
+export function reattachFiles(prompt: string) {
+  return prompt.trim() ? 'Text added. Please add the attachments again here.' : 'Please add the attachments again here.';
+}
 export const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 
 type DraftOptions = {
@@ -134,7 +136,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     // Preserve both the editor snapshot and the ID of any unconfirmed submission.
     draft.pendingUploads = false;
     persist(draft);
-    latest.current.onNotice?.(reattachFiles);
+    latest.current.onNotice?.(reattachFiles(draft.payload.prompt));
   }, [persist]);
 
   const submissionSource = useCallback((draft: StoredDraft) => {
@@ -219,7 +221,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
 
   const remember = useCallback((
     owner: HostedAccountIdentity, payload: LandingEntry, temporary: boolean,
-    uploads: (LandingEditor['attachments'][number] | null)[], previousSlots: number[],
+    uploads: (LandingEditor['attachments'][number] | null)[], previousSlots: number[], uploadSlotsMismatch = false,
   ) => {
     failed.current = false;
     // A retained source supplies pending files. The verified tab's editor owns subsequent text edits.
@@ -248,7 +250,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     }
     const draft = {
       owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, uploadedSlots, submitted,
-      pendingUploads: uploadedSlots.length < uploads.length,
+      pendingUploads: uploadSlotsMismatch || uploadedSlots.length < uploads.length,
     };
     payload[landingRequest] = actions(draft);
     current.current = draft;
@@ -261,6 +263,8 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     if (!draft || state.busy || !state.requestId || draft.payload.requestId !== state.requestId) return;
     // A retained upload source still has the original text and files. Save even an empty edit until it retires.
     if (!state.prompt && !state.attachments.length && !draft.pendingUploads) {
+      // An attachment-only handoff may start empty. Only a transition to empty clears it.
+      if (!draft.payload.prompt && !draft.payload.attachments?.length) return true;
       clear(state.requestId);
       state.detach?.();
       latest.current.consumeSource?.(state.requestId);
