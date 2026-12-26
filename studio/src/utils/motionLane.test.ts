@@ -2,7 +2,7 @@
 import { installMotionLane } from './motionLaneTestUtils';
 import { LEGACY_API_PREFIX } from '../../../shared/api-paths';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { guardDraft, motionLaneTarget, newMotionTarget } from './motionLane';
+import { guardDraft, redirectAfterLogout, redirectToLogin, motionLaneTarget, newMotionTarget } from './motionLane';
 
 const lane = 'https://game-ogsd.example.test';
 function resolve(path: string, current = '/explore?tab=a#start', origin = lane) {
@@ -58,3 +58,25 @@ it.each(['/assets\u007f', '//evil.example', 'https://evil.example', '/\\evil.exa
     expect(resolve(path, path)).toBe('/motion?returnTo=%2Fexplore');
   },
 );
+
+it('allows login and logout redirects but protects drafts after intercepted login', async () => {
+  document.head.querySelector('meta[data-motion-lane]')?.remove();
+  const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron/46');
+  const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const navigate = vi.fn(canLeave);
+  vi.stubGlobal('location', { assign: navigate, replace: navigate });
+  const release = guardDraft();
+  try {
+    expect(canLeave()).toBe(false);
+    redirectToLogin('/auth/login');
+    expect(navigate).toHaveLastReturnedWith(true);
+    await vi.waitFor(() => expect(canLeave()).toBe(false));
+    redirectAfterLogout();
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveLastReturnedWith(true);
+    expect(canLeave()).toBe(true);
+  } finally {
+    release?.();
+    ua.mockRestore();
+  }
+});

@@ -1,4 +1,4 @@
-import { useUnsentDraft } from '../utils/motionLane';
+import { useAssetInput, type AssetInput } from './assetInput';
 import { FormItem } from 'open-design-ui-studio/form';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
@@ -82,11 +82,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
 export interface AssetDraftSource { remixSource?: RemixSource; hubId?: string; templateId?: string; promptEdited?: boolean; initialPrompt?: string }
-export function assetInput({ prompt, references }: AssetDraft) {
-  return JSON.stringify([prompt, references.map(item => item.reference)]);
-}
-
-export interface AssetDraft { cleanInput?: string; source?: AssetDraftSource; modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect?: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; batchCount?: number; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
+export interface AssetDraft { cleanInput?: AssetInput; source?: AssetDraftSource; modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect?: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; batchCount?: number; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
 export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCardRef, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, promptAppliedToken = 0, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose }: {
   active: boolean; studio?: StudioCreation; composerLayout?: 'sidebar' | 'dock'; dockHeader?: ReactNode; dockCardRef?: RefObject<HTMLDivElement | null>; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void; promptAppliedToken?: number; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
   agentReferences: AssetDraft['references']; setAgentReferences: (references: AssetDraft['references']) => void;
@@ -123,8 +119,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const videoFeatureRule = videoFeature ? videoFeatures[videoFeature] : undefined;
   const activeCapabilityId = feature ?? videoFeature ?? scene?.id;
   const promptId = useId();
-  useUnsentDraft(uploadingReferences || agentReferences.length > 0 ||
-    (Boolean(draft.prompt.trim() || draft.references.length) && draft.cleanInput !== assetInput(draft)));
+  const promptKey = useAssetInput(draft, uploadingReferences);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [promptHighlight, setPromptHighlight] = useState<'a' | 'b'>();
   useEffect(() => {
@@ -527,13 +522,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
       if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
       if (!autoRetry && coveredByGrant) trackFreeGenerateClick(selected.modelId);
+      const markSubmitted = (jobId: string) => setDraft(current => current === draft ? {
+        ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined,
+        cleanInput: { prompt: draft.prompt, references: draft.references, jobId },
+      } : current);
       const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
       if (runCount <= 1) {
         const result = await createJob(requestIds[0]);
         trackNb3GiftJob(result.job.id, jobScope);
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
-          setDraft(current => current === draft ? { ...current, cleanInput: assetInput(draft), model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+          markSubmitted(result.job.id);
           onCreated(result.job);
         }
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
@@ -549,7 +548,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         if (createdJobs.length > 0) {
           for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
           if (mounted.current) {
-            setDraft(current => current === draft ? { ...current, cleanInput: assetInput(draft), model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+            markSubmitted(createdJobs[0].id);
             for (const job of createdJobs) onCreated(job);
             if (primaryFailure) {
               const gate = handleMonetizationGateError(
@@ -756,7 +755,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
     el.scrollTop = scrollTop;
-  }, [draft.prompt, isDock, dockCollapsed]);
+  }, [draft.prompt, isDock, dockCollapsed, promptKey]);
   const promptInput: ComponentProps<'textarea'> = {
     id: promptId,
     maxLength: 20000,
@@ -816,14 +815,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       )}
     </div>
     <div className="om-asset-prompt-field" data-prompt-applied={promptHighlight}>
-      <textarea ref={promptRef} {...promptInput} className="om-media-prompt" />
+      <textarea key={promptKey} ref={promptRef} {...promptInput} className="om-media-prompt" />
     </div>
   </div> : <FormItem className="om-creation-prompt" data-prompt-applied={promptHighlight}>
     <div className="om-creation-row">
       <label className="inline-flex items-center gap-1 text-(--od-muted)" htmlFor={promptId}><RiPenNibLine size={14} />{t(speechPrompt ? 'Speech text' : 'Your idea')}</label>
       <Button type="button" variant="ghost" size="sm" onClick={handlePickRandomMediaStarter}><RiSparklingLine size={14} /><span>{t('Random inspiration')}</span></Button>
     </div>
-    <textarea ref={promptRef} {...promptInput} />
+    <textarea key={promptKey} ref={promptRef} {...promptInput} />
     {showReferences && draft.references.length > 0 && <div className="om-asset-references" title={t('References stay linked to their versions')}>
       {referenceChips(draft.references, references => setDraft({ ...draft, references }))}
     </div>}
@@ -1562,7 +1561,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           <div className="om-dock-prompt-row">
             {showDockReferenceStrip && renderReferenceSection()}
             <label className="sr-only" htmlFor={promptId}>{t('Prompt')}</label>
-            <textarea ref={promptRef} {...promptInput} className="om-media-prompt om-dock-prompt-input" rows={2} />
+            <textarea key={promptKey} ref={promptRef} {...promptInput} className="om-media-prompt om-dock-prompt-input" rows={2} />
             {mentionOpen && draft.references.length > 0 && (
               <div className={cn('om-vertical-popover om-dock-mention-popover', formPopupClass)} role="listbox" aria-label={t('Reference asset')}>
                 <div className="om-vertical-popover-head">

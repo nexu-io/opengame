@@ -1,4 +1,4 @@
-import { useUnsentDraft } from '../utils/motionLane';
+import { useAssetInput } from './assetInput';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -34,7 +34,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { assetInput, type AssetDraft } from './AssetComposer';
+import type { AssetDraft } from './AssetComposer';
 import { assetRequest } from './assetClient';
 import { findPreferredTemplateModel } from './creationModels';
 import { supportsScene } from './creativeStudios';
@@ -149,7 +149,7 @@ export function SoundComposer({
   onError: (message: string) => void;
 }) {
   const { t, locale } = useI18n();
-  useUnsentDraft(Boolean(draft.prompt.trim() || draft.references.length) && draft.cleanInput !== assetInput(draft));
+  const promptKey = useAssetInput(draft);
   const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
   const { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
   const effectiveTab: SoundTabId = capabilityTabId ?? tabId;
@@ -310,7 +310,7 @@ export function SoundComposer({
         references: draft.references.map(item => item.reference),
       });
       if (mounted.current) {
-        setDraft(current => current === draft ? { ...current, cleanInput: assetInput(draft), model: selected.id, parameters: submitParams } : current);
+        setDraft(current => current === draft ? { ...current, cleanInput: { prompt: draft.prompt, references: draft.references, jobId: result.job.id }, model: selected.id, parameters: submitParams } : current);
         onCreated(result.job);
       }
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);
@@ -624,7 +624,7 @@ export function SoundComposer({
             </div>
           </div>
 
-          <textarea
+          <textarea key={promptKey}
             ref={promptRef}
             id={promptId}
             className="om-sound-textarea"

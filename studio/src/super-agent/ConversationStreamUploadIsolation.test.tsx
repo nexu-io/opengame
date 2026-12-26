@@ -112,6 +112,8 @@ afterEach(() => {
 
 describe('ConversationStream upload session isolation (OPEND-6427)', () => {
   it('discards an in-flight upload when switching to a blank new task and keeps the new task uploadable', async () => {
+    vi.stubGlobal('navigator', Object.create(navigator, { userAgent: { value: 'Electron/46' } }));
+    const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     const uploadG1 = deferred<SuperAgentResourceAttachment>();
     const uploadG2 = deferred<SuperAgentResourceAttachment>();
     uploadSuperAgentFile
@@ -189,8 +191,10 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
     expect(uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(attachButton().disabled).toBe(true);
 
+    expect(canLeave()).toBe(false);
     // Switch to a blank new task (G2) while red.png is still uploading.
     await act(async () => { switchToNewTask(); });
+    expect(canLeave()).toBe(true);
     await flush();
     expect(attachButton().disabled).toBe(false);
 
@@ -216,6 +220,7 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
     });
     await flush();
     expect(latestAttachments.map(item => item.title)).toEqual(['blue.png']);
+    expect(canLeave()).toBe(false);
     expect(container!.textContent).toContain('blue.png');
     expect(container!.textContent).not.toContain('red.png');
     expect(attachButton().disabled).toBe(false);

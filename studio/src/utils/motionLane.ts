@@ -54,7 +54,17 @@ export function newMotionTarget(): string | null {
   return motionLaneTarget(new URL('/motion', location.origin), new URL(location.href));
 }
 
-const draftGuards = new Set<() => void>();
+const draftGuards = new Set<symbol>();
+
+function warn(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+// Electron is a UX hint only. The merged desktop site exposes no host bridge.
+export function isElectronRenderer() {
+  return typeof navigator !== 'undefined' && /\bElectron\//.test(navigator.userAgent);
+}
 
 /** A retained composer can still have unsent input while Account settings is open. */
 export function useUnsentDraft(dirty: boolean) {
@@ -62,19 +72,14 @@ export function useUnsentDraft(dirty: boolean) {
 }
 
 export function guardDraft() {
-  // Electron is a UX hint only. The merged desktop site exposes no host bridge.
-  if (!motionLaneEnabled() && !/\bElectron\//.test(navigator.userAgent)) return;
-  const warn = (event: BeforeUnloadEvent) => {
-    event.preventDefault();
-    event.returnValue = true;
-  };
-  const remove = () => {
-    window.removeEventListener('beforeunload', warn);
-    draftGuards.delete(remove);
-  };
+  if (!motionLaneEnabled() && !isElectronRenderer()) return;
+  const editor = Symbol();
+  draftGuards.add(editor);
   window.addEventListener('beforeunload', warn);
-  draftGuards.add(remove);
-  return remove;
+  return () => {
+    draftGuards.delete(editor);
+    if (!draftGuards.size) window.removeEventListener('beforeunload', warn);
+  };
 }
 
 // A local logout owns navigation until its bounded upstream requests settle.
@@ -91,12 +96,20 @@ export async function deferLogoutNavigation<T>(logout: () => Promise<T>): Promis
 }
 
 export function redirectToLogin(url: string): void {
-  for (const remove of draftGuards) remove();
-  window.location.assign(url);
+  // Desktop may intercept the navigation and keep this document alive.
+  window.removeEventListener('beforeunload', warn);
+  try {
+    window.location.assign(url);
+  } finally {
+    setTimeout(() => {
+      if (draftGuards.size) window.addEventListener('beforeunload', warn);
+    }, 0);
+  }
 }
 
 export function redirectAfterLogout(): void {
   if (pendingNavigation) return;
-  for (const remove of draftGuards) remove();
+  draftGuards.clear();
+  window.removeEventListener('beforeunload', warn);
   window.location.replace(publicUrl('/'));
 }

@@ -1,3 +1,4 @@
+import { isElectronRenderer, useUnsentDraft } from '../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
@@ -80,6 +81,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const [projectId, setProjectId] = useState('');
   const [kind, setKind] = useState<Kind>(request.modality === 'audio' ? 'music' : request.modality ?? 'image');
   const [prompt, setPrompt] = useState(request.prompt ?? ''), [selected, setSelected] = useState('');
+  const [submitted, setSubmitted] = useState<{ id: string; prompt: string }>();
+  useUnsentDraft(Boolean(prompt.trim() && prompt !== submitted?.prompt));
   const [ratio, setRatio] = useState('16:9'), [count, setCount] = useState(1);
   const [start, setStart] = useState(request.placement?.start ?? 0), [duration, setDuration] = useState(request.placement?.duration ?? (request.modality === 'video' ? 5 : 3));
   const [ratioTouched, setRatioTouched] = useState(false), [durationTouched, setDurationTouched] = useState(false);
@@ -207,7 +210,10 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
         if (getPrivateCacheEpoch() !== submitEpoch) {
           throw new DOMException('The active workspace changed.', 'AbortError');
         }
-        if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
+        if (mountedRef.current) {
+          setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
+          setSubmitted({ id: job.id, prompt });
+        }
       }
       submission.current = null;
     } catch (e) {
@@ -291,7 +297,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   return <aside ref={popover.ref} className="motion-generator motion-media-surface" style={popover.style} role="dialog" aria-labelledby="media-generator-title" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}>
     <header><strong id="media-generator-title">{t(editing ? 'Edit image' : 'Generate media')}</strong><div className="motion-media-row">{modelProvidersEnabled && <Button variant="plain" onClick={onSettings}>{t('Model settings')}</Button>}<IconButton variant="plain" className="motion-media-close" aria-label={t('Close media generator')} onClick={onClose} icon="×" /></div></header>
     {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); setRatioTouched(false); setDurationTouched(false); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
-    <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
+    <textarea key={isElectronRenderer() ? submitted?.id : undefined} autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
     <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => { setSelected(event.target.value); setRatioTouched(false); setDurationTouched(false); }} aria-label={t('Generation model')}>
       {!model && <option value="">{t('Choose a model')}</option>}{choices.map(m => <option key={m.id} value={m.id}>{m.label} · {m.provider}{available(m) ? '' : ` · ${t('Unavailable')}`}</option>)}
     </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape || Boolean(controls.ratioOverridden)} title={controls.ratioOverridden ? t('Overridden by advanced parameters (JSON)') : supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={controls.ratio} onChange={event => { setRatio(event.target.value); setRatioTouched(true); }}>{controls.ratioOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>}

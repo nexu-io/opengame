@@ -92,6 +92,9 @@ export function readPersistedStudioDrafts<T = Record<string, unknown>>(): Record
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    for (const draft of Object.values(parsed)) {
+      if (draft?.cleanInput === true) draft.cleanInput = { prompt: draft.prompt, references: draft.references };
+    }
     return parsed as Record<string, T>;
   } catch {
     return {};
@@ -134,7 +137,9 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
         prompt: typeof record.prompt === 'string' ? record.prompt : '',
         references: Array.isArray(record.references) ? record.references : [],
       };
-      if (typeof record.cleanInput === 'string') serializable.cleanInput = record.cleanInput;
+      // Keep only a flag. Never persist a second copy of sent or subsequently removed content.
+      const clean = record.cleanInput as { prompt: string; references: unknown } | undefined;
+      if (clean && clean.prompt === record.prompt && clean.references === record.references) serializable.cleanInput = true;
       if (record.capabilityOptions !== undefined) serializable.capabilityOptions = record.capabilityOptions;
       if (record.relight !== undefined) serializable.relight = record.relight;
       if (record.videoChoices !== undefined) serializable.videoChoices = record.videoChoices;

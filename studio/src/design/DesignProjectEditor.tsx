@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { presenterScript } from './presenterScript';
 import { DesignDeployPopover } from './DesignDeployPopover';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -396,6 +397,7 @@ export function DesignProjectEditor({
   // Agent copy popover & fallback
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentNote, setAgentNote] = useState('');
+  useUnsentDraft(Boolean(commentText.trim() || (agentOpen && agentNote.trim()) || (codeEditing && codeDraft !== fileContent)));
   const [manualCopy, setManualCopy] = useState<string | null>(null);
   const [exporting, setExporting] = useState<DesignExportFormat | null>(null);
   const [exportOpen, setExportOpen] = useState(false);

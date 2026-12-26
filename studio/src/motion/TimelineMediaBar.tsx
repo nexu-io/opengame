@@ -1,3 +1,4 @@
+import { useUnsentDraft } from '../utils/motionLane';
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useMvpEditor } from "./StudioHost";
@@ -88,6 +89,7 @@ function ConnectedTimelineMediaBar() {
     || state.canvas.isScrubbing || state.canvas.draggedElement || state.canvas.resizingClip || state.canvas.marqueeRect
     || state.overlays.clipContextMenu || state.overlays.kfContextMenu || state.overlays.gapContextMenu
     || dismissed === identity || (!range && !clip && caret === null);
+  useUnsentDraft(!hidden && !ask && Boolean(prompt.trim()));
   const popover = useMediaPopoverPosition(anchor, 680, !hidden && !ask, true);
   useEffect(() => {
     if (hidden || ask) return;

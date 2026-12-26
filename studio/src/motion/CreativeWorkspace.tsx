@@ -14,7 +14,7 @@ import { WorkspaceResourceActions } from './WorkspaceResourceActions';
 import { BackToExploreButton } from './BackToExploreButton';
 import { AssetsPage } from './AssetsPage';
 import { findCinemaTemplate, type CinemaTemplate } from './cinemaTemplates';
-import { assetInput, type AssetDraft } from './AssetComposer';
+import type { AssetDraft } from './AssetComposer';
 import { useMediaCatalog } from './useMediaCatalog';
 import { guestMediaCatalog } from './guestMediaCatalog';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
@@ -123,7 +123,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
       shotPreferences: { aspect: cinemaTemplate.aspect, duration: cinemaTemplate.duration },
       references: [],
     });
-  if (!storedDraft && baseInitialDraft) baseInitialDraft.cleanInput = assetInput(baseInitialDraft);
+  if (!storedDraft && baseInitialDraft) baseInitialDraft.cleanInput = { prompt: baseInitialDraft.prompt, references: baseInitialDraft.references };
   const initialDraft: AssetDraft | undefined = urlPrefill && destination
     ? applyStudioUrlPrefill(destination.scene.modality, baseInitialDraft, urlPrefill, destination.model)
     : baseInitialDraft;

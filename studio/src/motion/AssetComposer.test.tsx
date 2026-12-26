@@ -11,7 +11,7 @@ import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
-import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts } from './authRecoveryStore';
+import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { subscribeEntitlementModal } from './entitlementModalBus';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
@@ -4107,5 +4107,63 @@ it('reads canonical { page, scene } from V2RouteContext and suppresses sign-in g
   } finally {
     resetTrackingV2ForTests();
     vi.unstubAllGlobals();
+  }
+});
+
+const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+it.each([
+  ['image attachment', 'image', ''],
+  ['video first frame', 'video', ''],
+  ['restored prompt', 'image', 'Unsent orchid'],
+] as const)('protects a desktop %s after remount without a lane marker', async (_, modality, prompt) => {
+  const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Chrome/150 Electron/46');
+  try {
+    const draft: AssetDraft = { modality, prompt, references: prompt ? [] : [{ name: 'a.png', reference: { assetId: 'a', versionId: 'v1' } }] };
+    for (const key of [1, 2]) {
+      await act(async () => root.render(<AssetComposer key={key} {...props} draft={draft} />));
+      expect(canLeave()).toBe(false);
+    }
+    await act(async () => root.render(<AssetComposer {...props} draft={{ modality, prompt: '', references: [] }} />));
+    expect(canLeave()).toBe(true);
+  } finally {
+    ua.mockRestore();
+  }
+});
+
+it('allows ordinary web navigation and releases retained desktop input after successful submission', async () => {
+  function Composer() {
+    const [draft, setDraft] = useState(props.draft);
+    return <AssetComposer {...props} draft={draft} setDraft={setDraft} />;
+  }
+  await act(async () => root.render(<Composer />));
+  expect(canLeave()).toBe(true);
+  const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron/46');
+  try {
+    generate.mockResolvedValue({ job: { id: 'submitted' } });
+    await act(async () => root.render(<Composer key="desktop" />));
+    expect(canLeave()).toBe(false);
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    expect(created).toHaveBeenCalled();
+    expect(container.querySelector('textarea')?.value).toBe(props.draft.prompt);
+    expect(canLeave()).toBe(true);
+  } finally {
+    ua.mockRestore();
+  }
+});
+
+it('preserves a clean example across reload and protects subsequent edits', async () => {
+  const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron/46');
+  const { prompt, references } = props.draft;
+  try {
+    savePersistedStudioDraft('example', { ...props.draft, cleanInput: { prompt, references } });
+    const draft = readPersistedStudioDrafts<AssetDraft>().example;
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} />));
+    expect(canLeave()).toBe(true);
+    await act(async () => root.render(<AssetComposer {...props} draft={{ ...draft, prompt: 'My own version' }} />));
+    expect(canLeave()).toBe(false);
+  } finally {
+    clearPersistedStudioDraft('example');
+    ua.mockRestore();
   }
 });

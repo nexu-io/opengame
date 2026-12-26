@@ -20,7 +20,8 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
   const { t } = useI18n(), { openConnections } = useWorkspaceChrome(), agents = useLocalAgents();
   const codex = agents.data?.agents.find(a => a.id === 'codex');
   const [chat, setChat] = useState<AssetChat>(), [text, setText] = useState(''), [model, setModel] = useState('default'), [sending, setSending] = useState(false), [reasoning, setReasoning] = useState('default');
-  useUnsentDraft(Boolean(text.trim()));
+  const [sentReferences, setSentReferences] = useState<AssetReference[]>([]);
+  useUnsentDraft(Boolean(text.trim() || references.some(ref => !sentReferences.includes(ref))));
   const efforts = codex?.models.find(m => m.id === model)?.reasoning ?? [];
   const listRef = useRef<HTMLDivElement>(null), follow = useRef(true);
   const busy = chat?.state === 'running' || chat?.state === 'waiting';
@@ -61,7 +62,7 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
       if (!mounted.current) return;
       acceptChat(current); if (!chat) onStarted(current.id);
       const result = await gatewayRequest<{ conversation: AssetChat }>(`assets/conversations/${current.id}/turn`, 'POST', { requestId: crypto.randomUUID(), text, references, ...(model !== 'default' ? { model } : {}), ...(efforts.includes(reasoning) ? { reasoning } : {}) });
-      if (mounted.current) { acceptChat(result.conversation); setText(''); follow.current = true; }
+      if (mounted.current) { acceptChat(result.conversation); setSentReferences(references); setText(''); follow.current = true; }
     } catch (error) { if (mounted.current) onError((error as Error).message); } finally { if (mounted.current) setSending(false); }
   };
   const conversationJobs = jobs.filter(job => job.library?.conversationId === chat?.id && chat).slice(0, 4);
