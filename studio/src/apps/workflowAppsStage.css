@@ -85,6 +85,18 @@
   max-width: 420px;
 }
 
+.od-wa-stage-empty .od-wa-recovery-actions {
+  justify-content: center;
+  max-width: 100%;
+}
+
+.od-wa-recovery-actions button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 28px;
+}
+
 .od-wa-stage-phone {
   width: 66px;
   height: 104px;
@@ -430,6 +442,7 @@
 
 .od-wa-shot-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -476,6 +489,7 @@
 
 .od-wa-shot-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;

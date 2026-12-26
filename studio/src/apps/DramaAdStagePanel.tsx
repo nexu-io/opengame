@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
+import { supportsDramaProductReference } from '../../../shared/drama-ad-video';
 import type { Model } from '../../../shared/gateway';
 import {
   canRecoverDuringRender,
@@ -20,7 +21,9 @@ import {
   dramaJobError,
   dramaVideoWarning,
   fmtUsd,
+  dramaRunLabel,
   getRunStatusLabel,
+  isUnconfirmed,
   getRunStepLabel,
   mediaStageLabel,
   runProgressPercent,
@@ -146,11 +149,12 @@ export function DramaAdStagePanel({
   const processingShots = selectedRun?.currentStep === 'shots' &&
     (selectedRun.status === 'running' || selectedRun.status === 'queued');
   const runError = dramaJobError(selectedRun?.errorMessage, t);
-  const errCount = allShots.filter((s) => s.status === 'failed').length;
+  const trouble = allShots.filter(s => s.status === 'failed');
+  const errCount = trouble.length;
   const shotsPct = shotsAggregatePercent(allShots);
   const showShotsBanner = allShots.length > 0 && !awaitingReview &&
     (processingShots || busyCount > 0 || errCount > 0 || selectedRun?.status === 'failed');
-  const firstFailedShot = allShots.find((s) => s.status === 'failed');
+  const firstFailedShot = trouble[0];
   const switchedVideoModel =
     selectedRun && selectedVideoModel && selectedVideoModel.modelId !== selectedRun.input.videoModel
       ? selectedVideoModel
@@ -164,10 +168,13 @@ export function DramaAdStagePanel({
   const canResume = failedVideoStep && firstPending && doneCount + pendingClips.length === allShots.length &&
     selectedRun.state.turnaround?.status === 'succeeded' && selectedRun.state.plan &&
     (selectedRun.mode === 'auto' || selectedRun.state.turnaround.confirmedAt);
-  const canRecover = canHandleFailures && allShots.some(s => s.status !== 'succeeded' && s.mediaJobId);
-  const modelWarning = canHandleFailures && selectedRun.state.plan?.sourceTimeline
-    ? dramaVideoWarning(selectedVideoModel, allShots.filter(s => s.status === 'failed' || pendingClips.includes(s)), t)
-    : undefined;
+  const canRecover = canHandleFailures && allShots.some(s => (s.status === 'failed' || s.status === 'pending') && s.mediaJobId);
+  const missingReferenceSupport = selectedRun?.input.productReference && selectedVideoModel && !supportsDramaProductReference(selectedVideoModel);
+  const modelWarning = missingReferenceSupport
+    ? t('Choose a video model that accepts both the cast and product photos.')
+    : canHandleFailures && selectedRun.state.plan?.sourceTimeline
+      ? dramaVideoWarning(selectedVideoModel, allShots.filter(s => s.status === 'failed' || pendingClips.includes(s)), t)
+      : undefined;
   const retryWarning = modelWarning && `${modelWarning} · ${t('Script Intake')} → ${t('Video model engine')}`;
   const recoverButton = canRecover && (
     <Button
@@ -194,6 +201,37 @@ export function DramaAdStagePanel({
     </Button>
   );
 
+  const retryButton = selectedRun && firstFailedShot && (
+    <Button
+      variant="secondary"
+      size="sm"
+      type="button"
+      icon={<RemixIcon name="refresh-line" size={12} />}
+      disabled={!selectedVideoModel || recoveringClips || retryingClips || Boolean(retryWarning) || !canHandleFailures}
+      onClick={() => onRerollShot(selectedRun, firstFailedShot.index, true)}
+    >
+      {pendingClips.length && selectedVideoModel
+        ? t('Continue with {model} ({count})', { model: selectedVideoModel.label, count: errCount + pendingClips.length })
+        : switchedVideoModel
+        ? t('Retry failed with {model} ({count})', {
+            model: switchedVideoModel.label,
+            count: errCount,
+          })
+        : t('Retry all failed ({count})', { count: errCount })}
+      {` · ${t('Billed again')}`}
+      {rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(rerollPreset, errCount + pendingClips.length)) })}`}
+    </Button>
+  );
+  const waiting = trouble.filter(isUnconfirmed);
+  const onlyUnconfirmed = waiting.length > 0 && waiting.length === trouble.length;
+  const recoverySummary = trouble.length > 0 && selectedRun?.currentStep === 'shots' && (
+    <div className="od-wa-stage-empty-desc" role="status">
+      <strong>{t('Check clips {clips}', { clips: trouble.map(s => String(s.index).padStart(2, '0')).join(', ') })}</strong>
+      <div>{t('Completed clips are kept. Assembly resumes when every clip is ready.')}</div>
+      {waiting.length > 0 && canRecover && <div>{t('Check original jobs first. A new attempt may incur another charge.')}</div>}
+    </div>
+  );
+
   const turnaroundPct = clampPercent(selectedRun?.state.turnaround?.progress);
   const hasRealTurnaroundPct = turnaroundPct !== null && turnaroundPct > 0;
 
@@ -206,7 +244,7 @@ export function DramaAdStagePanel({
             {selectedRun ? selectedRun.title : t('Hero Cinema Stage')}
           </span>
           {selectedRun && (
-            <span className={statusTagClass(selectedRun.status)}>{getRunStatusLabel(selectedRun.status, t)}</span>
+            <span className={statusTagClass(selectedRun.status)}>{dramaRunLabel(selectedRun, t)}</span>
           )}
         </div>
 
@@ -340,10 +378,13 @@ export function DramaAdStagePanel({
                 ) : (
                   <div className="od-wa-stage-empty">
                     <span className={statusTagClass(selectedRun.status)}>
-                      {getRunStatusLabel(selectedRun.status, t)}
+                      {dramaRunLabel(selectedRun, t)}
                     </span>
+                    {recoverySummary}
                     <div className="od-wa-stage-empty-desc">
-                      {(!canRecover && retryWarning) || runError ||
+                      {retryWarning || (recoverySummary
+                        ? t('{done}/{total} clips ready', { done: doneCount, total: allShots.length })
+                        : runError) ||
                           t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
                             step: getRunStepLabel(selectedRun.currentStep, t),
                           })}
@@ -367,9 +408,15 @@ export function DramaAdStagePanel({
                         </div>
                       </div>
                     )}
-                    <div className="od-wa-head-actions">
+                    <div className="od-wa-chip-wrap od-wa-recovery-actions">
                       {recoverButton}
                       {resumeButton}
+                      {retryButton}
+                      {recoverySummary && (
+                        <Button variant="secondary" size="sm" type="button" onClick={() => onStageTabChange('shots')}>
+                          {t('View clips and retry individually')}
+                        </Button>
+                      )}
                       {selectedRun.status === 'failed' && selectedRunAllShotsReady && (
                         <Button
                           variant="primary"
@@ -662,10 +709,12 @@ export function DramaAdStagePanel({
                   <span>
                     {t('{done}/{total} clips ready', { done: doneCount, total: allShots.length })}
                     {busyCount > 0 ? ` · ${t('{count} rendering', { count: busyCount })}` : ''}
-                    {errCount > 0 ? ` · ${t('{count} failed', { count: errCount })}` : ''}
+                    {waiting.length > 0 ? ` · ${t('Awaiting confirmation')} (${waiting.length})` : ''}
+                    {errCount > waiting.length ? ` · ${t('{count} failed', { count: errCount - waiting.length })}` : ''}
                   </span>
                   <span className="od-wa-mono">{`${shotsPct}%`}</span>
                 </div>
+                {recoverySummary}
                 {(selectedRunAllShotsReady && selectedRun.status === 'failed' || canRecover || canResume || firstFailedShot) && (
                   <div className="od-wa-chip-wrap">
                     {selectedRun.status === 'failed' && doneCount === allShots.length && allShots.length > 0 && (
@@ -681,27 +730,7 @@ export function DramaAdStagePanel({
                     )}
                     {recoverButton}
                     {resumeButton}
-                    {errCount > 0 && firstFailedShot && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        type="button"
-                        icon={<RemixIcon name="refresh-line" size={12} />}
-                        disabled={recoveringClips || retryingClips || Boolean(retryWarning) || !canHandleFailures}
-                        onClick={() => onRerollShot(selectedRun, firstFailedShot.index, true)}
-                      >
-                        {pendingClips.length && selectedVideoModel
-                          ? t('Continue with {model} ({count})', { model: selectedVideoModel.label, count: errCount + pendingClips.length })
-                          : switchedVideoModel
-                          ? t('Retry failed with {model} ({count})', {
-                              model: switchedVideoModel.label,
-                              count: errCount,
-                            })
-                          : t('Retry all failed ({count})', { count: errCount })}
-                        {` · ${t('Billed again')}`}
-                        {rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(rerollPreset, errCount + pendingClips.length)) })}`}
-                      </Button>
-                    )}
+                    {retryButton}
                   </div>
                 )}
                 <div className="od-wa-q-bar">
@@ -713,10 +742,10 @@ export function DramaAdStagePanel({
                           ? 'od-wa-q-bar-fill od-wa-q-bar-run'
                           : 'od-wa-q-bar-fill od-wa-q-bar-done'
                     }
-                    style={{ width: `${Math.max(shotsPct, busyCount > 0 ? 12 : errCount > 0 ? 100 : 0)}%` }}
+                    style={{ width: `${shotsPct}%` }}
                   />
                 </div>
-                {(retryWarning || runError) && (selectedRun.status === 'failed' || errCount > 0) && (
+                {(retryWarning || (runError && !onlyUnconfirmed)) && (selectedRun.status === 'failed' || errCount > 0) && (
                   <div className="od-wa-shot-banner-err">
                     <RemixIcon name="error-warning-line" size={14} />
                     <span>{retryWarning || runError}</span>
@@ -729,11 +758,16 @@ export function DramaAdStagePanel({
               {allShots.map((shot) => {
                 const isErr = shot.status === 'failed';
                 const isBusy = shot.status === 'running';
-                const isPendingActive = shot.status === 'pending' && processingShots;
+                const checking = shot.status === 'pending' && shot.stage === 'checking_original';
+                const held = shot.status === 'pending' && shot.stage === 'recovery_only';
+                const isPendingActive = shot.status === 'pending' && processingShots && !held && !checking;
                 const shotPct = clampPercent(shot.progress);
                 const hasRealShotPct = isBusy && shotPct !== null && shotPct > 0;
                 const shotError = dramaJobError(shot.error, t) || (isErr ? runError : null);
-                const shotStatusText = shot.status === 'pending'
+                const shotStatusText = isErr && isUnconfirmed(shot) ? t('Awaiting confirmation')
+                  : checking ? t('Awaiting confirmation')
+                  : held ? t('Not submitted')
+                  : shot.status === 'pending'
                   ? awaitingReview ? t('Review cast') : isPendingActive ? t('Queued') : t('Not started')
                   : shot.status === 'skipped' ? t('Not started') : getRunStatusLabel(shot.status, t);
                 return (
@@ -783,6 +817,7 @@ export function DramaAdStagePanel({
                           ))
                         : shot.dialogue}
                     </div>
+                    {checking && <div className="od-wa-field-dim">{t('Checking the original job without resubmitting')}</div>}
                     {(isBusy || isPendingActive) && (
                       <div className="od-wa-shot-progress">
                         <div className="od-wa-shot-progress-row">
@@ -836,10 +871,12 @@ export function DramaAdStagePanel({
                           type="button"
                           icon={<RemixIcon name="refresh-line" size={12} />}
                           disabled={recoveringClips || retryingClips || selectedRun.status === 'queued' || selectedRun.status === 'running' ||
+                            Boolean(missingReferenceSupport) ||
                             Boolean(selectedRun.state.plan?.sourceTimeline && dramaVideoWarning(selectedVideoModel, [shot], t))}
                           onClick={() => onRerollShot(selectedRun, shot.index)}
                         >
                           {isErr ? `${t('Retry')} · ${t('Billed again')}` : t('Reroll')}
+                          {isErr && rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(rerollPreset.shotUsd) })}`}
                         </Button>
                       )}
                     </div>

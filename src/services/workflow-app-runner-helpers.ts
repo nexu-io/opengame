@@ -471,12 +471,9 @@ export function parseMediaJobPayload(raw: Record<string, unknown>): ParsedMediaJ
         : undefined;
   const progress =
     state === 'completed' ? 100 : state === 'failed' || state === 'cancelled' ? 0 : rawProgress;
-  const stage =
-    state === 'completed'
-      ? 'completed'
-      : state === 'failed' || state === 'cancelled'
-        ? state
-        : rawStage;
+  const outcomeUnknown = state === 'failed' &&
+    (job.errorCode === 'request_state_unknown' || job.errorCode === 'media_execution_unknown');
+  const stage = outcomeUnknown ? 'request_state_unknown' : state === 'queued' || state === 'running' ? rawStage : state;
   let assetId = typeof job.assetId === 'string' && job.assetId ? job.assetId : undefined;
   let versionId = typeof job.versionId === 'string' && job.versionId ? job.versionId : undefined;
   if ((!assetId || !versionId) && Array.isArray(job.libraryAssets) && job.libraryAssets.length > 0) {

@@ -8,7 +8,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import {
   clipSummary,
   dramaJobError,
-  getRunStatusLabel,
+  dramaRunLabel,
   getRunStepLabel,
   runProgressPercent,
   shotsAggregatePercent,
@@ -185,7 +185,7 @@ export function DramaAdQueuePanel({
                   <div className="od-wa-q-main">
                     <div className="od-wa-q-top">
                       <span className="od-wa-q-title">{run.title}</span>
-                      <span className={statusTagClass(run.status)}>{getRunStatusLabel(run.status, t)}</span>
+                      <span className={statusTagClass(run.status)}>{dramaRunLabel(run, t)}</span>
                     </div>
                     <div className="od-wa-q-meta">
                       {[stepProgressText, clipSummary(runShots, t), runVideoModelLabel(run)].filter(Boolean).join(' · ')}

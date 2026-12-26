@@ -603,6 +603,12 @@ export async function advanceDramaAdRun(
     let traces = state.traces;
     const outputs: Record<string, WorkflowAppArtifactRecord> = { ...state.outputs };
 
+    // A missing receipt cannot prove that generation was never charged. Stop only that
+    // clip, keeping its siblings under observation and never automatically submitting it again.
+    const missingReceipt: ParsedMediaJobResult = {
+      jobId: '', state: 'failed',
+      error: 'Clip status cannot be checked without the original job ID. No new request was made.',
+    };
     let newActiveClips = 0;
     for (let i = 0; i < existingShots.length; i += 1) {
       const shot = existingShots[i];
@@ -612,10 +618,9 @@ export async function advanceDramaAdRun(
       }
       const shotVersion = shot.version || 1;
       const requestId = `${run.runId}_vid_${shot.slot}_v${shotVersion}`;
-      if (!shot.mediaJobId && shot.status !== 'pending') throw new Error('Missing active video job ID.');
-      const isNewSubmission = !shot.mediaJobId;
+      const isNewSubmission = !shot.mediaJobId && shot.status === 'pending';
       const reviewOriginal = shot.status === 'pending' && shot.stage === 'checking_original' && Boolean(shot.mediaJobId);
-      let result: ParsedMediaJobResult;
+      let result: ParsedMediaJobResult = missingReceipt;
       let effectiveDurationSec = shot.durationSec;
 
       if (isNewSubmission) {
@@ -647,9 +652,12 @@ export async function advanceDramaAdRun(
             ...(turnaroundRef.length > 0 ? { references: turnaroundRef } : {}),
           }),
         );
-        if (result.state === 'queued' || result.state === 'running') newActiveClips += 1;
-      } else {
-        const originalId = shot.mediaJobId!;
+        if (result.state === 'queued' || result.state === 'running') {
+          newActiveClips += 1;
+          if (!result.jobId) result = missingReceipt;
+        }
+      } else if (shot.mediaJobId) {
+        const originalId = shot.mediaJobId;
         try {
           const raw = await ctx.mediaJobs.getJob(actor, originalId);
           result = parseMediaJobPayload(raw);
@@ -675,7 +683,10 @@ export async function advanceDramaAdRun(
             updatedShots.push({ ...shot, statusReadFailures: failures, stage: 'reconnecting' });
             continue;
           }
-          result = { jobId: originalId, state: 'failed', error: normalizeGatewayErrorMessage('request_state_unknown') };
+          result = {
+            jobId: originalId, state: 'failed', stage: 'request_state_unknown',
+            error: normalizeGatewayErrorMessage('request_state_unknown'),
+          };
         }
       }
 
@@ -720,11 +731,9 @@ export async function advanceDramaAdRun(
               ? 0
               : result.progress ?? shot.progress,
         stage:
-          shotStatus === 'succeeded'
-            ? 'completed'
-            : shotStatus === 'failed'
-              ? 'failed'
-              : result.stage ?? shot.stage,
+          shotStatus === 'failed'
+            ? result.stage === 'request_state_unknown' ? 'request_state_unknown' : 'failed'
+            : result.stage ?? shot.stage,
         error: result.error,
         versions: nextShotVersions,
       };

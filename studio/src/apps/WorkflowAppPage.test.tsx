@@ -810,6 +810,49 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(stage()?.textContent).not.toContain('Check and recover original jobs');
   });
 
+  it('identifies unconfirmed clips in delivery and opens individual recovery without submitting anything', async () => {
+    const base = interruptedVideo('failed');
+    const run: WorkflowAppRunRecord = {
+      ...base,
+      state: { ...base.state, shots: [
+        base.state.shots![0],
+        { ...base.state.shots![1], stage: 'request_state_unknown' },
+      ] },
+    };
+    const { requests } = await renderWorkbench([run], videoCatalog);
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    expect(queue()?.textContent).toContain('Awaiting confirmation');
+    await act(async () => button('Delivery', stage()!).click());
+    expect(stage()?.textContent).toContain('Check clips 02');
+    expect(stage()?.textContent).toContain('1/2 clips ready');
+    expect(stage()?.textContent).toContain('Completed clips are kept');
+    expect(stage()?.textContent).toContain('A new attempt may incur another charge');
+    expect(button('Check and recover original jobs', stage()!).disabled).toBe(false);
+    expect(stage()?.textContent).toContain('Billed again');
+    await act(async () => button('View clips and retry individually', stage()!).click());
+    expect(button('Retry · Billed again', stage()!).textContent).toContain('Est. $');
+    expect(requests.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('distinguishes querying the original job from clips held without a submission', async () => {
+    const base = interruptedVideo('pending');
+    const run: WorkflowAppRunRecord = {
+      ...base, status: 'running', errorMessage: null,
+      state: { ...base.state, shots: [
+        { ...base.state.shots![0], status: 'pending', stage: 'checking_original' },
+        { ...base.state.shots![1], stage: 'recovery_only' },
+      ] },
+    };
+    const { requests } = await renderWorkbench([run], videoCatalog);
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    expect(stage()?.textContent).toContain('Checking the original job without resubmitting');
+    expect(stage()?.textContent).toContain('Not submitted');
+    expect(stage()?.textContent).not.toContain('Queued for submission...');
+    expect(requests.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
   for (const paid of [false, true]) {
     it(`offers early ${paid ? 'explicit retry' : 'original job recovery'} without disturbing a rendering clip`, async () => {
       const base = interruptedVideo('failed');

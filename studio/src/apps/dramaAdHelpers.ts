@@ -13,6 +13,7 @@ import {
   type WorkflowAppRunInput,
   type WorkflowAppRunRecord,
   type WorkflowAppRunMode,
+  type WorkflowAppShotState,
 } from '../../../shared/workflow-apps';
 import { formatGenerationJobError } from '../motion/jobErrors';
 import type { Translate } from '../i18n/manifest';
@@ -270,6 +271,20 @@ export function getRunStatusLabel(status: WorkflowAppRunRecord['status'], t: Tra
     case 'cancelled':
       return t('Cancelled');
   }
+}
+
+export function isUnconfirmed(shot: WorkflowAppShotState) {
+  // Older runs only stored the gateway message. New runs carry a structured stage.
+  return shot.stage === 'request_state_unknown' ||
+    shot.error?.startsWith('OpenDesign could not confirm whether this request ran') === true;
+}
+
+export function dramaRunLabel(run: WorkflowAppRunRecord, t: Translate): string {
+  if (run.status === 'failed' && run.currentStep === 'shots') {
+    const failed = run.state.shots?.filter(s => s.status === 'failed');
+    if (failed?.length && failed.every(isUnconfirmed)) return t('Awaiting confirmation');
+  }
+  return getRunStatusLabel(run.status, t);
 }
 
 export function getRunStepLabel(step: string, t: Translate): string {

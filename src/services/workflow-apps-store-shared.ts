@@ -353,7 +353,13 @@ export function buildRerollShotState(
   let resetCount = 0;
   let lastVersion = 2;
   const updatedShots = shots.map((shot) => {
-    if (!shouldResetShot(shot)) return shot;
+    if (!shouldResetShot(shot)) {
+      // A single-clip retry must not submit siblings left pending by an interrupted batch.
+      // Keep polling existing jobs. Only an explicit batch continuation releases unsubmitted clips.
+      return !retryAllFailed && shot.status === 'pending' && !shot.mediaJobId
+        ? { ...shot, stage: 'recovery_only' }
+        : shot;
+    }
     resetCount += 1;
     // No generation was recorded. Keep the same request ID across transport retries.
     if (retryAllFailed && shot.status === 'pending') return { ...shot, stage: undefined };
