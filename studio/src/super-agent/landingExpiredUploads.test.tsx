@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Blob as NodeBlob } from 'node:buffer';
 import { clickSend, container, flush, renderForSubmit } from './conversationSubmit.testHarness';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { $getRoot, getNearestEditorFromDOMNode } from 'lexical';
@@ -27,7 +28,8 @@ async function seed(id: string) {
       const tx = open.result.transaction('drafts', 'readwrite');
       tx.objectStore('drafts').put({ id, createdAt: Date.now(), ownerKind: 'authenticated',
         ownerAccountId: 'app-A', ownerWorkspaceId: workspace, prompt: id,
-        files: id === 'new' ? [] : ['done.txt', 'failed.txt'].map(name => ({ name, blob: new Blob([name]) })) });
+        rollout: { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new', reason: 'full', revision: '1', autoSend: true },
+        files: id === 'new' ? [] : ['done.txt', 'failed.txt'].map(name => ({ name, blob: new NodeBlob([name]) })) });
       tx.oncomplete = () => { open.result.close(); resolve(); };
       tx.onabort = () => reject(tx.error);
     };
@@ -50,6 +52,7 @@ it.each(['expired link', 'clear and retype', 'homepage resubmit', 'missing', 'un
       return apply.mock.results[0].value as LandingEntry;
     };
     try {
+      vi.stubGlobal('Blob', NodeBlob);
       vi.stubGlobal('indexedDB', new IDBFactory());
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
       setCachedCloudDisklessMode(true);
@@ -137,6 +140,7 @@ it.each(['released', 'unconfirmed', 'account changed', 'workspace changed', 'no 
       await act(async () => root.render(<LandingHarness key={visit} controls={controls} onNotice={notice} applyPendingHandoff={apply} />));
     };
     try {
+      vi.stubGlobal('Blob', NodeBlob);
       vi.stubGlobal('indexedDB', new IDBFactory());
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
       setCachedCloudDisklessMode(true);

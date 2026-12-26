@@ -309,7 +309,7 @@ function useStudioLandingHomeHandoff({
       payload.autoSend = false;
       queued.keepFiles = true;
       event.report('save_failed');
-    } else if (queued.keepFiles || !owner) event.report('unknown');
+    } else if ((queued.keepFiles && !queued.attachmentsSkipped) || !owner) event.report('unknown');
     let submitted = false;
     let acceptedModel: string | undefined;
     const acceptModel = () => {
@@ -611,9 +611,13 @@ function useStudioLandingHomeHandoff({
             }
           }
 
-          // 4. Upload attachments; if any file fails, stop and prefill for manual send.
-          const { attachments: uploadedAttachments, failedCount, uploads } = attempt.uploads ??= await uploadHandoffFiles(record.files, claimed.uploads);
-          if (failedCount > 0) {
+          // A blocked manifest must also bypass uploads cached by a previous attempt.
+          const uploadsDisabled = !record.rolloutAutoSend && record.files.length > 0;
+          const attachmentsSkipped = record.attachmentsSkipped || uploadsDisabled;
+          const { attachments: uploadedAttachments, failedCount, uploads } = attachmentsSkipped
+            ? { attachments: [], failedCount: 0, uploads: [] }
+            : attempt.uploads ??= await uploadHandoffFiles(record.files, claimed.uploads);
+          if (attachmentsSkipped || failedCount > 0) {
             canAutoSend = false;
           }
           if (!mounted.current || currentGameUrl().href !== url.href) return;
@@ -652,8 +656,9 @@ function useStudioLandingHomeHandoff({
           }
           const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments, { autoSend: canAutoSend });
           const queued = { handoffId: homeHandoffId, owner, payload, urlHref: url.href,
-            uploads, attachmentsSkipped: record.attachmentsSkipped, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
-            createdAt: record.createdAt, temporary: !tabId, keepFiles: failedCount > 0, epoch: attemptAccountEpoch };
+            uploads, attachmentsSkipped, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
+            createdAt: record.createdAt, temporary: !tabId, epoch: attemptAccountEpoch,
+            keepFiles: failedCount > 0 || uploadsDisabled || record.attachmentsIncomplete === true };
 
           unavailable = !await dispatch({
             ...queued, initialSelection: selection,

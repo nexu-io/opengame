@@ -37,7 +37,7 @@ function setup(autoSend = false) {
   const workspace = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   mocks.href = 'https://example.test/agent?home_handoff=' + id;
   const record = { id, ownerKind: 'authenticated', ownerAccountId: 'app-A', ownerWorkspaceId: workspace,
-    prompt: 'original', createdAt: Date.now(), files: [new File(['a'], 'a.txt')], media: { ratio: '16:9' }, rolloutAutoSend: autoSend };
+    prompt: 'original', createdAt: Date.now(), files: [new File(['a'], 'a.txt')], media: { ratio: '16:9' }, rolloutAutoSend: true };
   mocks.read.mockResolvedValue(record);
   mocks.claim.mockResolvedValue({ status: 'claimed', record, canAutoSend: autoSend });
   mocks.account.mockResolvedValue({ state: 'signed-in', appUserId: 'app-A', userId: 'A', activeWorkspace: { id: workspace } });

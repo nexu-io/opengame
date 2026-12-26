@@ -73,7 +73,7 @@ describe('useLandingHomeHandoff', () => {
   it('keeps edits and retries only the missing upload when reopening a partial draft', async () => {
     const id = 'h-model-1';
     const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'original',
-      files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {} };
+      files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {}, rolloutAutoSend: true };
     const first = { id: 'a', kind: 'file', title: 'a.txt' };
     const next = { id: 'b', kind: 'file', title: 'b.txt' };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
@@ -106,10 +106,10 @@ describe('useLandingHomeHandoff', () => {
     vi.stubGlobal('fetch', send);
     const id = crypto.randomUUID();
     const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
-      reason: 'included', revision: '00013', autoSend: false };
+      reason: 'included', revision: '00013', autoSend: scenario === 'upload' };
     const record = { id, files: scenario === 'upload' ? [new File(['file'], 'secret.txt')] : [],
       media: {}, ownerKind: scenario === 'guest' ? 'guest' : 'authenticated', ownerAccountId: 'private-account',
-      prompt: 'private-text', createdAt: Date.now(), rolloutAutoSend: false };
+      prompt: 'private-text', createdAt: Date.now(), rolloutAutoSend: rollout.autoSend };
     mocks.currentHref = 'https://example.test/studio/agent?home_handoff=' + id;
     safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
     mocks.readLandingHomeHandoff.mockImplementation(async (_, observe) => {

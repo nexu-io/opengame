@@ -67,7 +67,7 @@ describe('useLandingHomeHandoff', () => {
   it.each(['partialLate', 'partialLateSpace', 'partialUser', 'partialSpace'])('keeps the original files on %s', async scenario => {
     const id = 'h-model-1';
     const record = { id, ownerKind: 'authenticated', ownerAccountId: 'original', createdAt: Date.now(),
-      prompt: 'private', files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {} };
+      prompt: 'private', files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {}, rolloutAutoSend: true };
     const owner = { state: 'signed-in', userId: 'studio-user', appUserId: 'original', activeWorkspace: { id: 'space' } };
     const changed = scenario.endsWith('Space') ? { ...owner, activeWorkspace: { id: 'other' } } : { ...owner, appUserId: 'other' };
     const late = scenario.startsWith('partialLate');
@@ -90,12 +90,12 @@ describe('useLandingHomeHandoff', () => {
     const url = 'https://example.test/agent?home_handoff=';
     mocks.currentHref = url + id;
     const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first',
-      prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {} };
+      prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {}, rolloutAutoSend: true };
     const uploaded = { id: 'done', kind: 'file', title: 'first' };
     const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', send);
     const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(),
-      variant: 'new', reason: 'full', revision: '1', autoSend: false };
+      variant: 'new', reason: 'full', revision: '1', autoSend: true };
     mocks.readLandingHomeHandoff.mockImplementation(async (_, observe) => { observe(rollout); return record; });
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [uploaded, null] });
     mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });

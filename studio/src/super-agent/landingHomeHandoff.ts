@@ -109,6 +109,7 @@ export interface ConsumedLandingHomeHandoff {
   ownerAccountId: string | null;
   ownerWorkspaceId?: string;
   attachmentsSkipped?: boolean;
+  attachmentsIncomplete?: boolean;
   rolloutAutoSend: boolean;
   prompt: string;
   studio?: string;
@@ -301,22 +302,21 @@ function normalizeMedia(raw: unknown): Record<string, string> {
   return result;
 }
 
-function reviveFiles(stored: unknown): File[] {
-  if (!Array.isArray(stored)) return [];
+function reviveFiles(stored: unknown): File[] | null {
+  if (stored === undefined) return [];
+  if (!Array.isArray(stored)) return null;
   const files: File[] = [];
   for (const entry of stored) {
-    if (!entry || typeof entry !== 'object') continue;
+    if (!entry || typeof entry !== 'object') return null;
     const rec = entry as Partial<StoredHandoffFile>;
-    if (!rec.blob || typeof rec.name !== 'string' || !rec.name) continue;
+    if (!(rec.blob instanceof Blob) || typeof rec.name !== 'string' || !rec.name.trim()) return null;
     try {
-      if (typeof File !== 'undefined') {
-        files.push(new File([rec.blob], rec.name, {
-          type: typeof rec.type === 'string' ? rec.type : rec.blob.type,
-          lastModified: typeof rec.lastModified === 'number' ? rec.lastModified : Date.now(),
-        }));
-      }
-    } catch (error) {
-      console.warn('[landingHomeHandoff] skipped unreadable attachment blob', error);
+      files.push(new File([rec.blob], rec.name, {
+        type: typeof rec.type === 'string' ? rec.type : rec.blob.type,
+        lastModified: typeof rec.lastModified === 'number' ? rec.lastModified : Date.now(),
+      }));
+    } catch {
+      return null;
     }
   }
   return files;
@@ -337,7 +337,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
   const ownerWorkspaceId = typeof record.ownerWorkspaceId === 'string' && WORKSPACE_UUID.test(record.ownerWorkspaceId)
     ? record.ownerWorkspaceId : undefined;
   const files = reviveFiles(record.files);
-  if (!prompt.trim() && files.length === 0) return null;
+  if (!prompt.trim() && files?.length === 0) return null;
   const mode = typeof record.mode === 'string' && VALID_MODES.has(record.mode as NonNullable<SuperAgentHandoffPayload['mode']>)
     ? record.mode as NonNullable<SuperAgentHandoffPayload['mode']>
     : undefined;
@@ -351,14 +351,15 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
       : null,
     ownerWorkspaceId,
     // Never expose homepage files to the uploader without the source workspace.
-    attachmentsSkipped: !ownerWorkspaceId && files.length > 0,
+    attachmentsSkipped: files === null || (!ownerWorkspaceId && files.length > 0),
+    attachmentsIncomplete: files === null,
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
     ...(mode ? { mode } : {}),
     ...(canonicalModel ? { model: canonicalModel } : {}),
     media: normalizeMedia(record.media),
-    files: ownerWorkspaceId ? files : [],
+    files: ownerWorkspaceId && files ? files : [],
   };
 }
 
