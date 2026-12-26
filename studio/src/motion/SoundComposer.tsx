@@ -744,13 +744,8 @@ export function SoundComposer({
                 guestLocked={cloudGuestSubmit}
                 onLockedModelClick={() => {
                   const entryId = tracking.newTrackingId();
-                  openModelPickerPricing({
-                    locale,
-                    entryId,
-                    studioId,
-                    modality: 'audio',
-                    account,
-                  });
+                  trackV2ElementClicked({ page: 'studio', scene: 'audio', area: 'entitlement_gate', element: cloudGuestSubmit ? 'sign_in' : 'upgrade', hook_id: 'model_switcher_gate', entry_id: entryId }, v2SoundCtx);
+                  openModelPickerPricing({ locale, entryId, studioId, modality: 'audio', account });
                 }}
                 onChoose={studio.chooseModel}
               />
@@ -766,24 +761,8 @@ export function SoundComposer({
                 onChoose={model => studio.chooseModel(model)}
                 onLockedModelClick={() => {
                   const entryId = tracking.newTrackingId();
-                  trackV2ElementClicked(
-                    {
-                      page: 'studio',
-                      scene: 'audio',
-                      area: 'entitlement_gate',
-                      element: 'upgrade',
-                      hook_id: 'model_switcher_gate',
-                      entry_id: entryId,
-                    },
-                    v2SoundCtx,
-                  );
-                  openModelPickerPricing({
-                    locale,
-                    entryId,
-                    studioId,
-                    modality: 'audio',
-                    account,
-                  });
+                  trackV2ElementClicked({ page: 'studio', scene: 'audio', area: 'entitlement_gate', element: 'upgrade', hook_id: 'model_switcher_gate', entry_id: entryId }, v2SoundCtx);
+                  openModelPickerPricing({ locale, entryId, studioId, modality: 'audio', account });
                 }}
                 onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
                 onConfigureProvider={providerId => providerId === 'account'

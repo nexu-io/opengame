@@ -30,7 +30,8 @@ import {
   resolveLockedResolutionUpgradeTarget,
   useMediaModelTierGate,
 } from '../../motion/ModelPickerMenu';
-import { useBlackFridayActive } from '../../motion/campaignAttribution';
+import { newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
+import { ResolutionBarExposure, trackResolutionBarClick } from '../../motion/resolutionBarTracking';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { handleMediaStepGateError, MediaStepExportUpsell, MediaStepFailureGateButton } from './MediaStepMonetization';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
@@ -154,6 +155,7 @@ export function MediaStep(props: StepProps) {
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [resolutionMenuOpen, setResolutionMenuOpen] = useState(false);
+  const [resBarEntryId, setResBarEntryId] = useState(newCampaignEntryId);
   const campaign = useBlackFridayActive();
   const tierGate = useMediaModelTierGate({
     providers: catalog?.status.providers ?? [],
@@ -862,15 +864,7 @@ export function MediaStep(props: StepProps) {
                               })}
                             </div>
                             <div className="om-sa-resolution-yearend-wrap">
-                              <ModelPickerUpgradeBar
-                                copy={campaign
-                                  ? t('Year-End 60% off · Unlock {res}', { res: upgradeTarget.unlockLabel })
-                                  : t('Upgrade to {plan} to unlock {res}', { plan: upgradeTarget.planLabel, res: upgradeTarget.unlockLabel })}
-                                onClick={() => {
-                                  setResolutionMenuOpen(false);
-                                  tierGate.handleLockedResolutionClick(upgradeTarget.primaryValue, upgradeTarget.unlockLabel);
-                                }}
-                              />
+                              <ModelPickerUpgradeBar copy={campaign ? t('Year-End 60% off · Unlock {res}', { res: upgradeTarget.unlockLabel }) : t('Upgrade to {plan} to unlock {res}', { plan: upgradeTarget.planLabel, res: upgradeTarget.unlockLabel })} exposure={<ResolutionBarExposure entryId={resBarEntryId} studio="motion" viewKey="media_step_resolution_bar" />} onClick={() => { trackResolutionBarClick(resBarEntryId, 'motion'); setResBarEntryId(newCampaignEntryId()); setResolutionMenuOpen(false); tierGate.handleLockedResolutionClick(upgradeTarget.primaryValue, upgradeTarget.unlockLabel); }} />
                             </div>
                           </div>
                         </Popover>
