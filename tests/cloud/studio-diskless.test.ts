@@ -3522,9 +3522,13 @@ it('validates clip windows and forwards them to the loudness worker', async () =
     method: 'POST', body: JSON.stringify({ sourcePath, clip }),
   });
   const clip = { mediaStart: 3, duration: 2, playbackRate: 2, volume: 0.5 };
-  for (const invalid of [{ duration: 0 }, { playbackRate: -1 }, { mediaStart: -1 }, { volume: -1 }])
+  const limit = Math.floor(Number.MAX_SAFE_INTEGER / 1e6);
+  for (const invalid of [
+    { duration: 0 }, { playbackRate: -1 }, { mediaStart: -1 }, { volume: -1 },
+    { duration: Number.MAX_VALUE }, { mediaStart: limit - 3 }, { duration: Number.MIN_VALUE, playbackRate: 0.1 },
+  ])
     assert.equal((await post({ ...clip, ...invalid })).status, 400);
-  for (const input of [undefined, clip]) {
+  for (const input of [undefined, clip, { ...clip, duration: null }, { ...clip, mediaStart: limit - 4 }]) {
     assert.equal((await post(input)).status, 202);
     assert.deepEqual((env.enqueued.at(-1)?.payload as { clip?: unknown }).clip, input);
   }

@@ -78,7 +78,7 @@ beforeEach(() => {
 afterEach(() => { setCachedCloudDisklessMode(null); vi.unstubAllGlobals(); });
 
 describe("AudioGainDialog", () => {
-  it.each(["completed", "failed", "cancel", "edit", "selection", "undo", "project", "closed", "timeout"] as const)(
+  it.each(["completed", "failed", "cancel", "edit", "selection", "undo", "project", "closed", "timeout", "old API", "old worker", "wrong window"] as const)(
     "handles cloud loudness measurement (%s)", async (outcome) => {
       setCachedCloudDisklessMode(true);
       const deadline = new AbortController();
@@ -113,8 +113,12 @@ describe("AudioGainDialog", () => {
         sourcePath: "a.wav", clip: { mediaStart: 3, duration: 2, playbackRate: 2, volume: 0.5 },
       });
       expect(streams[0]).toMatchObject({ url: "/api/media-jobs/a.wav/progress?projectId=p1" });
+      const measured = post.mock.calls.map(([, init]) => JSON.parse(String(init.body)).clip);
+      if (outcome === "old API") measured[1] = undefined;
+      if (outcome === "wrong window") measured[1].mediaStart++;
       const complete = (stream: EventTarget, state: string) => stream.dispatchEvent(
         new MessageEvent("progress", { data: JSON.stringify({ state, result: {
+          clip: outcome === "old worker" ? undefined : measured[streams.indexOf(stream)],
           targetLufs: -16, projectedLufs: -16, volume: 2, changeDb: 6, limitedBy: null,
         } }) }));
       await act(async () => {
@@ -139,6 +143,9 @@ describe("AudioGainDialog", () => {
         expect(setMany).toHaveBeenCalledWith([{ element: a, value: "2" }, { element: b, value: "2" }],
           "data-volume", "Normalize loudness");
       } else expect(setMany).not.toHaveBeenCalled();
+      if (["old API", "old worker", "wrong window"].includes(outcome)) {
+        expect(onNotice).toHaveBeenCalledExactlyOnceWith("Could not measure this clip", "error");
+      }
       if (["failed", "closed", "timeout"].includes(outcome)) expect(ok()?.disabled).toBe(false);
     },
   );

@@ -65,14 +65,18 @@ export function normalizeToastText(plan: NormalizePlan): string {
   return `${result}; target not reached.`;
 }
 
-function isNormalizePlan(value: unknown): value is NormalizePlan {
+type ClipWindow = { mediaStart: number; duration: number | null; playbackRate: number; volume: number };
+
+function isNormalizePlan(value: unknown, expected?: ClipWindow): value is NormalizePlan {
   if (typeof value !== "object" || value === null) return false;
+  const measured = Reflect.get(value, "clip");
+  if (expected && !Object.entries(expected).every(([key, v]) => measured?.[key] === v)) return false;
   return ["targetLufs", "projectedLufs", "volume", "changeDb"].every(
     (key) => typeof Reflect.get(value, key) === "number" && Number.isFinite(Reflect.get(value, key)),
   ) && [null, "gain-ceiling", "true-peak"].includes(Reflect.get(value, "limitedBy"));
 }
 
-function waitForPlan(projectId: string, jobId: string, signal: AbortSignal): Promise<NormalizePlan> {
+function waitForPlan(projectId: string, jobId: string, signal: AbortSignal, clip: ClipWindow, started: number): Promise<NormalizePlan> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const url = studioProjectUrl(`/api/media-jobs/${encodeURIComponent(jobId)}/progress`, projectId);
@@ -89,12 +93,15 @@ function waitForPlan(projectId: string, jobId: string, signal: AbortSignal): Pro
       events.close();
     };
     // Re-read the persisted snapshot even if a missed terminal event leaves a healthy stream.
-    const refresh = setInterval(() => {
+    const reconnect = () => {
       disconnect();
       events = connect();
-    }, 15_000);
+    };
+    const refresh = setInterval(reconnect, 15_000);
+    const lastRead = setTimeout(reconnect, Math.max(0, 117_000 - (performance.now() - started)));
     const finish = (plan?: NormalizePlan) => {
       clearInterval(refresh);
+      clearTimeout(lastRead);
       disconnect();
       signal.removeEventListener("abort", abort);
       if (plan) resolve(plan);
@@ -105,7 +112,7 @@ function waitForPlan(projectId: string, jobId: string, signal: AbortSignal): Pro
     function progress(event: Event) {
       try {
         const { state, result } = JSON.parse((event as MessageEvent).data);
-        if (state === "completed") finish(isNormalizePlan(result) ? result : undefined);
+        if (state === "completed") finish(isNormalizePlan(result, clip) ? result : undefined);
         else if (state === "failed" || state === "cancelled") finish();
       } catch {
         finish();
@@ -129,21 +136,21 @@ export async function requestNormalizePlan(
   if (!relative) throw new Error("Only project media can be normalized");
   const request = normalizeRequestBody(el, relative);
   const { mediaStart, duration, playbackRate, volume } = request;
+  const clip = cloudSignal ? { mediaStart, duration: duration ?? null, playbackRate, volume } : undefined;
+  const started = performance.now();
   const res = await fetchImpl(buildProjectApiPath(projectId, "/loudness/normalize"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     signal: cloudSignal,
-    body: JSON.stringify(cloudSignal
-      ? { sourcePath: relative, clip: { mediaStart, duration: duration ?? null, playbackRate, volume } }
-      : request),
+    body: JSON.stringify(clip ? { sourcePath: relative, clip } : request),
   });
   const body: unknown = await res.json().catch(() => null);
-  if (cloudSignal && res.status === 202 && body && typeof body === "object") {
+  if (cloudSignal && clip && res.status === 202 && body && typeof body === "object") {
     const jobId = Reflect.get(body, "jobId");
-    if (typeof jobId === "string" && jobId) return waitForPlan(projectId, jobId, cloudSignal);
+    if (typeof jobId === "string" && jobId) return waitForPlan(projectId, jobId, cloudSignal, clip, started);
   }
   const plan = typeof body === "object" && body !== null ? Reflect.get(body, "plan") : null;
-  if (res.ok && isNormalizePlan(plan)) return plan;
+  if (res.ok && isNormalizePlan(plan, clip)) return plan;
   const error = typeof body === "object" && body !== null ? Reflect.get(body, "error") : null;
   throw new Error(typeof error === "string" ? error : "Could not measure this clip");
 }

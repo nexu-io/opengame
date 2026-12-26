@@ -112,7 +112,8 @@ it("recovers a missed completion snapshot and reconnects after a real SSE discon
   const server = createServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     if (++connections === 1) return res.end('retry: 20\nevent: progress\ndata: {"state":"running"}\n\n');
-    const result = { targetLufs: -16, projectedLufs: -16, changeDb: 6, volume: 1, limitedBy: null };
+    const measured = { mediaStart: 0, duration: 4, playbackRate: 1, volume: 1 };
+    const result = { clip: measured, targetLufs: -16, projectedLufs: -16, changeDb: 6, volume: 1, limitedBy: null };
     res.write(`event: progress\ndata: ${JSON.stringify({ state: connections === 2 ? "running" : "completed", result })}\n\n`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

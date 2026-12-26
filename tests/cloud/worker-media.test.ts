@@ -518,6 +518,7 @@ describe('worker-media: Offloaded Studio Jobs (#11 §3)', () => {
     });
     const loud = await measure(0), quiet = await measure(2);
     assert.ok(Math.abs(Number(quiet.volume) / Number(loud.volume) - 2) < 0.05);
+    assert.deepEqual(quiet.clip, { mediaStart: 2, duration: 1, playbackRate: 2, volume: 0.5 });
     assert.notEqual(loud.derivedKey, quiet.derivedKey);
     assert.equal(loud.projectedLufs, -16);
     assert.equal(quiet.projectedLufs, -16);
@@ -661,6 +662,7 @@ Summary:
           targetLufs: -16,
         },
       );
+      assert.equal('clip' in loudRes, false);
       assert.equal(loudRes.measuredLufs, -22.4);
       assert.equal(loudRes.derivedKey, derivedAssetKey(WID_A, SHA_A, 'loudness.json'));
       assert.ok(storage.objects.has(String(loudRes.derivedKey)));

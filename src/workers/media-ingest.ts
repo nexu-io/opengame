@@ -2874,6 +2874,7 @@ export async function handleLoudnessNormalizeJob(
       : 'loudness.json';
     const derivedKey = derivedAssetKey(payload.workspaceId, payload.sha256, name);
     const summaryPayload = {
+      ...(payload.clip && { clip: payload.clip }),
       derivedKey,
       targetPath: payload.targetPath,
       measuredLufs: measured.integratedLufs,
