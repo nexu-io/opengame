@@ -24,6 +24,12 @@ import {
   initCloudBrowserObservability,
   setCloudObservabilityContext,
 } from './observability/cloudSentry';
+import { installOpenTvCloudMemoryMonitor } from './observability/cloudMemory';
+import {
+  getTrackingRuntimeStatus,
+  shouldSuppressServerTracking,
+  trackRendererMemorySample,
+} from './tracking/tracert';
 import { isStudioEmbed } from './utils/studioEmbed';
 import { queueHostFocusRequest } from './utils/remoteCanvasFocus';
 
@@ -52,6 +58,17 @@ function startApp() {
       })
     : null;
   installGlobalClientDiagnostics();
+  if (isCloud()) {
+    const stopMemoryMonitor = installOpenTvCloudMemoryMonitor({
+      embedded: studioEmbed,
+      getTrackingStatus: getTrackingRuntimeStatus,
+      shouldSuppressServerTracking,
+      trackSample: (sample) => {
+        trackRendererMemorySample({ ...sample });
+      },
+    });
+    import.meta.hot?.dispose(stopMemoryMonitor);
+  }
   const prefs = localPreferences();
   if (studioEmbed) {
     const hostTheme = initialUrl.searchParams.get('theme');

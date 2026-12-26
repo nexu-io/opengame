@@ -381,6 +381,10 @@ import {
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
+import {
+  initTrackingSignalMetrics,
+  registerTrackingSignalRoutesForPrefix,
+} from '../routes/tracking-signals.ts';
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
@@ -389,16 +393,13 @@ import {
   METRICS_CONTENT_TYPE,
   beginHttpInFlight,
   elapsedSecondsSince,
-  initBrowserStabilitySignals,
   initMotionExportMetrics,
-  isBrowserStabilitySignal,
   isMetricsScrapeAuthorized,
   isSyntheticTraffic,
   normalizeHttpRouteLabel,
   normalizeMotionExportCancelReason,
   normalizeProductLabel,
   observeDependencyOp,
-  recordBrowserStabilitySignal,
   recordHttpRequest,
   renderPrometheusMetrics,
   resolveMcpCallerSource,
@@ -4898,49 +4899,20 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json({ ok: true, accepted: acceptedCount > 0, acceptedCount }, 202);
   });
 
-  initBrowserStabilitySignals(config.APP_PRODUCT, stabilitySurface);
+  initTrackingSignalMetrics(config.APP_PRODUCT, stabilitySurface);
   initMotionExportMetrics(stabilitySurface);
+  const trackingSignalDeps = {
+    appProduct: config.APP_PRODUCT,
+    appPublicOrigin: config.APP_PUBLIC_ORIGIN,
+    trustProxyHops: config.TRUST_PROXY_HOPS,
+    stabilitySurface,
+    isTrackingEnabled: () => cloudTracking.isEnabled(),
+    allowsBrowserOrigin: (origin: string) => cloudTracking.allowsBrowserOrigin(origin),
+    checkTrackingRateLimit,
+  };
 
   for (const prefix of ['/motion-api', '/cloud-api']) {
-    app.post(`${prefix}/tracking/stability-signal`, bodyLimit({
-      maxSize: 256,
-      onError: (c) => c.json({ error: 'Payload too large' }, 413),
-    }), async (c) => {
-      if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? '')) {
-        return c.json({ error: 'Content-Type must be application/json' }, 415);
-      }
-      const origin = c.req.header('origin');
-      const requestOrigin = new URL(c.req.url).origin;
-      const expectedOrigin = config.APP_PUBLIC_ORIGIN ? new URL(config.APP_PUBLIC_ORIGIN).origin : requestOrigin;
-      if (c.req.header('sec-fetch-site') !== 'same-origin' || (origin && origin !== expectedOrigin)) {
-        return c.json({ error: 'Same-origin browser fetch required' }, 403);
-      }
-      if (
-        !cloudTracking.isEnabled() ||
-        c.req.header('dnt') === '1' ||
-        c.req.header('sec-gpc') === '1' ||
-        !cloudTracking.allowsBrowserOrigin(origin ?? c.req.header('host') ?? requestOrigin)
-      ) {
-        return c.body(null, 204);
-      }
-      const ip = resolveTrustedClientIp(c.req.raw.headers, { trustProxyHops: config.TRUST_PROXY_HOPS, fallback: 'local' });
-      if (!(await checkTrackingRateLimit(ip))) return c.json({ error: 'Too many tracking requests' }, 429);
-      // fail-open: malformed JSON returns null for explicit 400 validation below
-      const raw = await c.req.json().catch(() => null);
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return c.json({ error: 'Invalid stability signal' }, 400);
-      }
-      const keys = Object.keys(raw as Record<string, unknown>);
-      const signal = (raw as { signal?: unknown }).signal;
-      if (keys.length !== 1 || keys[0] !== 'signal' || !isBrowserStabilitySignal(signal)) {
-        return c.json({ error: 'Invalid stability signal' }, 400);
-      }
-      const synthetic = (c.req.header('x-od-synthetic') ?? '').trim().toLowerCase();
-      if (synthetic !== '1' && synthetic !== 'true') {
-        recordBrowserStabilitySignal({ signal, product: config.APP_PRODUCT, surface: stabilitySurface });
-      }
-      return c.body(null, 204);
-    });
+    registerTrackingSignalRoutesForPrefix(app, prefix, trackingSignalDeps);
 
     app.post(`${prefix}/tracking/webmcp`, bodyLimit({ maxSize: 2048 }), async (c) => {
       if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? '')) {
