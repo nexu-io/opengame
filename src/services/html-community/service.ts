@@ -777,19 +777,25 @@ export class HtmlCommunityService {
     reason?: string | null; editorialRank?: number | null; providedToken?: string;
   }): Promise<{ submission: HtmlCommunityItem }> {
     this.assertAdminToken(input.providedToken);
-    const existing = await this.store.getSubmission(input.itemId);
-    if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
-    const now = Date.now();
-    const updated: HtmlCommunityItem = {
-      ...existing,
-      moderationStatus: input.decision,
-      moderationReason: input.reason?.trim().slice(0, 500) || null,
-      reviewedAt: now,
-      editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
-      updatedAt: now,
-    };
-    await this.store.upsertSubmission(updated, 'moderator');
-    await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
-    return { submission: updated };
+    // Commit the decision and its audit entry together.
+    return this.store.withUserLock(input.actorId, async store => {
+      const existing = await store.getSubmission(input.itemId);
+      if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+      if (existing.authorId === input.actorId) {
+        throw new HtmlCommunityError(403, 'SELF_REVIEW', 'Another reviewer must review this publication.');
+      }
+      const now = Date.now();
+      const updated: HtmlCommunityItem = {
+        ...existing,
+        moderationStatus: input.decision,
+        moderationReason: input.reason?.trim().slice(0, 500) || null,
+        reviewedAt: now,
+        editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
+        updatedAt: now,
+      };
+      await store.upsertSubmission(updated, 'moderator');
+      await store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
+      return { submission: updated };
+    });
   }
 }

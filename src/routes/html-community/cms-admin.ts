@@ -1,4 +1,6 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import type { AuthEnv } from '../../auth/middleware.ts';
+import { reviewerAccounts } from '../../services/html-community/reviewer-accounts.ts';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import type { HtmlCommunityModerationStatus } from '../../../shared/html-community.ts';
@@ -9,12 +11,10 @@ const moderateBodySchema = z.object({
   decision: z.enum(['approved', 'featured', 'rejected', 'pending', 'taken_down']),
   reason: z.string().trim().max(500).nullish(),
   editorialRank: z.number().int().min(1).max(10_000).nullish(),
-  actorId: z.string().trim().min(1).max(128).optional(),
 });
 
 const takedownBodySchema = z.object({
   reason: z.string().trim().min(1).max(500).optional(),
-  actorId: z.string().trim().min(1).max(128).optional(),
 });
 
 function extractAdminToken(c: Context): string | undefined {
@@ -48,8 +48,20 @@ async function readJsonBody(c: Context, fallback: unknown = null): Promise<unkno
  * Dedicated internal CMS & moderation router (`/internal/cms/html-explore/*`).
  * Completely isolated from public `/motion-api/html-community/*` and external MCP surfaces.
  */
-export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityService }) {
-  const app = new Hono();
+export function createHtmlCommunityCmsRoutes(deps: {
+  service: HtmlCommunityService;
+  authenticate: MiddlewareHandler<AuthEnv>;
+  reviewerAccounts?: string;
+}) {
+  const app = new Hono<AuthEnv>();
+  const reviewers = new Set(reviewerAccounts(deps.reviewerAccounts).map(row => row.userId));
+  const requireReviewer: MiddlewareHandler<AuthEnv> = async (c, next) => {
+    const auth = c.get('auth');
+    if (auth?.authMethod !== 'session_cookie' || !auth.appUserId || !reviewers.has(auth.appUserId)) {
+      return c.json({ error: { code: 'FORBIDDEN' } }, 403);
+    }
+    await next();
+  };
 
   app.use('*', async (c, next) => {
     try {
@@ -80,7 +92,7 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     }
   });
 
-  app.post('/items/:id/moderate', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+  app.post('/items/:id/moderate', deps.authenticate, requireReviewer, bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
     const parsed = moderateBodySchema.safeParse(await readJsonBody(c));
     if (!parsed.success) {
       return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid moderation payload' } }, 400);
@@ -88,7 +100,7 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     try {
       return c.json(
         await deps.service.moderateSubmission({
-          actorId: parsed.data.actorId ?? 'cms-operator',
+          actorId: c.get('auth').appUserId!,
           itemId: c.req.param('id'),
           decision: parsed.data.decision,
           reason: parsed.data.reason ?? null,
@@ -101,7 +113,7 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     }
   });
 
-  app.post('/items/:id/takedown', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+  app.post('/items/:id/takedown', deps.authenticate, requireReviewer, bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
     const parsed = takedownBodySchema.safeParse(await readJsonBody(c, {}));
     if (!parsed.success) {
       return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid takedown payload' } }, 400);
@@ -109,7 +121,7 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     try {
       return c.json(
         await deps.service.moderateSubmission({
-          actorId: parsed.data.actorId ?? 'cms-operator',
+          actorId: c.get('auth').appUserId!,
           itemId: c.req.param('id'),
           decision: 'taken_down',
           reason: parsed.data.reason ?? 'Removed by OpenDesign moderation.',

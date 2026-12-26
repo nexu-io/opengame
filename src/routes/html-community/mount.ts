@@ -38,6 +38,7 @@ type HtmlMountConfig = {
   TRUST_PROXY_HOPS: number;
   APP_PUBLIC_ORIGIN: string;
   HTML_COMMUNITY_ENABLED?: boolean;
+  HTML_COMMUNITY_REVIEWER_ACCOUNTS?: string;
   OPENDESIGN_HTML_MODERATION_TOKEN?: string;
   OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN?: string;
   HTML_COMMUNITY_AUTO_APPROVE?: boolean;
@@ -149,7 +150,9 @@ export function mountHtmlCommunityApiRoutes(
       isolatedPreview: deps.previewHostIsolationEnabled || deps.shareOrigin !== deps.appOrigin,
     }),
   );
-  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({ service: deps.service }));
+  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({
+    service: deps.service, authenticate: deps.authenticate, reviewerAccounts: deps.config.HTML_COMMUNITY_REVIEWER_ACCOUNTS,
+  }));
 
   const serveHtmlSitemap = async () => {
     const items = await deps.service.listPublicSeoItems().catch(() => {
