@@ -4,7 +4,8 @@ import { authoredSrcPath, resolveMediaPreviewUrl } from "./thumbnailUtils";
 import type { TimelineElement } from "../store/timelineElement";
 import { parseAutomation, VOLUME_TARGET } from "@hyperframes/core/audio-automation";
 import type { TimelineEditOutcome } from "../../hooks/timelineEditPermission";
-import { studioApiFetch, studioProjectUrl } from "../../utils/studioApiFetch";
+import { mediaJobProgressUrl } from "../../components/studioMediaJobs";
+import { studioApiFetch } from "../../utils/studioApiFetch";
 
 export interface NormalizePlan {
   targetLufs: number;
@@ -79,7 +80,7 @@ function isNormalizePlan(value: unknown, expected?: ClipWindow): value is Normal
 function waitForPlan(projectId: string, jobId: string, signal: AbortSignal, clip: ClipWindow, started: number): Promise<NormalizePlan> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const url = studioProjectUrl(`/api/media-jobs/${encodeURIComponent(jobId)}/progress`, projectId);
+    const url = mediaJobProgressUrl(jobId, projectId);
     function connect() {
       const source = new EventSource(url);
       source.onerror = () => { if (source.readyState === EventSource.CLOSED) finish(); };
@@ -99,21 +100,26 @@ function waitForPlan(projectId: string, jobId: string, signal: AbortSignal, clip
     };
     const refresh = setInterval(reconnect, 15_000);
     const lastRead = setTimeout(reconnect, Math.max(0, 117_000 - (performance.now() - started)));
-    const finish = (plan?: NormalizePlan) => {
+    const finish = (plan?: NormalizePlan, reason?: unknown) => {
       clearInterval(refresh);
       clearTimeout(lastRead);
       disconnect();
       signal.removeEventListener("abort", abort);
       if (plan) resolve(plan);
-      else reject(new Error("Could not measure this clip"));
+      else {
+        // Never expose arbitrary worker output, which can include file paths or FFmpeg stderr.
+        const safeReasons = new Set(["FFmpeg did not report integrated loudness for this audio stream"]);
+        reject(new Error(typeof reason === "string" && safeReasons.has(reason) ? reason : "Could not measure this clip"));
+      }
     };
     const abort = () => finish();
     signal.addEventListener("abort", abort, { once: true });
     function progress(event: Event) {
       try {
-        const { state, result } = JSON.parse((event as MessageEvent).data);
+        const { state, result, error } = JSON.parse((event as MessageEvent).data);
         if (state === "completed") finish(isNormalizePlan(result, clip) ? result : undefined);
-        else if (state === "failed" || state === "cancelled") finish();
+        else if (state === "failed") finish(undefined, error);
+        else if (state === "cancelled") finish();
       } catch {
         finish();
       }

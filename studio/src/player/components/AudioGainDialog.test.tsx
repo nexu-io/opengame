@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { mediaJobProgressUrl } from "../../components/studioMediaJobs";
 import { whileScriptWrites } from "../previewReloading";
 import { setCachedCloudDisklessMode } from "../../utils/cloudRuntime";
 import { act } from "react";
@@ -78,7 +79,7 @@ beforeEach(() => {
 afterEach(() => { setCachedCloudDisklessMode(null); vi.unstubAllGlobals(); });
 
 describe("AudioGainDialog", () => {
-  it.each(["completed", "failed", "cancel", "edit", "selection", "undo", "project", "closed", "timeout", "old API", "old worker", "wrong window"] as const)(
+  it.each(["completed", "failed", "no reading", "cancel", "edit", "selection", "undo", "project", "closed", "timeout", "old API", "old worker", "wrong window"] as const)(
     "handles cloud loudness measurement (%s)", async (outcome) => {
       setCachedCloudDisklessMode(true);
       const deadline = new AbortController();
@@ -112,12 +113,14 @@ describe("AudioGainDialog", () => {
       expect(JSON.parse(String(post.mock.calls[0]?.[1].body))).toEqual({
         sourcePath: "a.wav", clip: { mediaStart: 3, duration: 2, playbackRate: 2, volume: 0.5 },
       });
-      expect(streams[0]).toMatchObject({ url: "/api/media-jobs/a.wav/progress?projectId=p1" });
+      expect(streams[0]).toMatchObject({ url: mediaJobProgressUrl("a.wav", "p1") });
       const measured = post.mock.calls.map(([, init]) => JSON.parse(String(init.body)).clip);
       if (outcome === "old API") measured[1] = undefined;
       if (outcome === "wrong window") measured[1].mediaStart++;
+      const noReading = "FFmpeg did not report integrated loudness for this audio stream";
+      const error = outcome === "no reading" ? noReading : "FFmpeg failed at /private/file.wav";
       const complete = (stream: EventTarget, state: string) => stream.dispatchEvent(
-        new MessageEvent("progress", { data: JSON.stringify({ state, result: {
+        new MessageEvent("progress", { data: JSON.stringify({ state, error, result: {
           clip: outcome === "old worker" ? undefined : measured[streams.indexOf(stream)],
           targetLufs: -16, projectedLufs: -16, volume: 2, changeDb: 6, limitedBy: null,
         } }) }));
@@ -135,7 +138,7 @@ describe("AudioGainDialog", () => {
       if (outcome === "edit") act(() => render([{ ...a, volume: 1 }, b]));
       if (outcome === "undo") await act(async () => whileScriptWrites(async () => {}));
       if (outcome === "selection") act(() => usePlayerStore.setState({ selectedElementId: "other" }));
-      await act(async () => { complete(streams[1]!, outcome === "failed" ? "failed" : "completed"); });
+      await act(async () => { complete(streams[1]!, ["failed", "no reading"].includes(outcome) ? "failed" : "completed"); });
       expect(close).toHaveBeenCalledTimes(2);
       expect(setQuiet).not.toHaveBeenCalled();
       if (outcome === "completed") {
@@ -143,7 +146,8 @@ describe("AudioGainDialog", () => {
         expect(setMany).toHaveBeenCalledWith([{ element: a, value: "2" }, { element: b, value: "2" }],
           "data-volume", "Normalize loudness");
       } else expect(setMany).not.toHaveBeenCalled();
-      if (["old API", "old worker", "wrong window"].includes(outcome)) {
+      if (outcome === "no reading") expect(onNotice).toHaveBeenCalledExactlyOnceWith(noReading, "error");
+      if (["failed", "old API", "old worker", "wrong window"].includes(outcome)) {
         expect(onNotice).toHaveBeenCalledExactlyOnceWith("Could not measure this clip", "error");
       }
       if (["failed", "closed", "timeout"].includes(outcome)) expect(ok()?.disabled).toBe(false);

@@ -125,13 +125,12 @@ it("recovers a missed completion snapshot and reconnects after a real SSE discon
   const controller = new AbortController();
   try {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const pending = requestNormalizePlan("p1", clip({ src: "a.wav" }),
-      async () => Response.json({ jobId: "j" }, { status: 202 }), controller.signal);
-    void pending.catch(() => {}); // Cleanup can abort the request after a failed connection assertion.
+    const pending = Promise.allSettled([requestNormalizePlan("p1", clip({ src: "a.wav" }),
+      async () => Response.json({ jobId: "j" }, { status: 202 }), controller.signal)]);
     await vi.waitFor(() => expect(connections).toBe(2), { timeout: 3000 });
     vi.advanceTimersByTime(15_000);
     await vi.waitFor(() => expect(connections).toBe(3));
-    expect((await pending).volume).toBe(1);
+    expect(await pending).toMatchObject([{ status: "fulfilled", value: { volume: 1 } }]);
   } finally {
     controller.abort();
     server.closeAllConnections();

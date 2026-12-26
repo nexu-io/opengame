@@ -9,12 +9,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { stripSdrPngColourTags } from '@hyperframes/core/compiler/png-colour-tags';
-import {
-  DEFAULT_TARGET_LUFS,
-  absoluteLoudnessPlan,
-  loudnessMeasureArgs,
-  parseEbur128Summary,
-} from '@hyperframes/studio-server/loudness';
+import { measureLoudnessPlan } from './loudness-plan.ts';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import sharp, { type OverlayOptions } from 'sharp';
 import { resolveBrandAddresses } from '../../gateway/brand-network.ts';
@@ -2849,50 +2844,11 @@ export async function handleLoudnessNormalizeJob(
     const localFile = path.join(workDir, 'audio.bin');
     await streamS3ObjectToFile(deps.storage, sourceKey, localFile, MAX_ASSET_BYTES);
 
-    const args = loudnessMeasureArgs(localFile, payload.clip ?? { mediaStart: 0, duration: null }, 0);
-    const result = await runCmd('ffmpeg', args, workDir, 60_000);
-    if (result.code !== 0) {
-      throw new CloudError('INVALID_ARGUMENT', `FFmpeg loudness measurement failed: ${result.stderr.slice(-500)}`, {
-        status: 400,
-      });
-    }
-
-    const measured = parseEbur128Summary(result.stderr);
-    const targetLufs = payload.targetLufs ?? DEFAULT_TARGET_LUFS;
-    const plan = absoluteLoudnessPlan(
-      {
-        id: payload.targetPath,
-        volume: payload.clip?.volume ?? 1,
-        integratedLufs: measured.integratedLufs,
-        truePeakDbfs: measured.truePeakDbfs,
-      },
-      targetLufs,
-    );
-
-    const name = payload.clip
-      ? `loudness-${createHash('sha256').update(JSON.stringify([payload.clip, targetLufs])).digest('hex')}.json`
-      : 'loudness.json';
-    const derivedKey = derivedAssetKey(payload.workspaceId, payload.sha256, name);
-    const summaryPayload = {
-      ...(payload.clip && { clip: payload.clip }),
-      derivedKey,
-      targetPath: payload.targetPath,
-      measuredLufs: measured.integratedLufs,
-      truePeakDbfs: measured.truePeakDbfs,
-      targetLufs: plan.targetLufs,
-      gainDb: plan.gainDb,
-      changeDb: plan.changeDb,
-      projectedLufs: plan.projectedLufs,
-      projectedTruePeakDbfs: plan.projectedTruePeakDbfs,
-      volume: plan.volume,
-      limitedBy: plan.limitedBy,
-    };
-    const jsonBuf = Buffer.from(JSON.stringify(summaryPayload), 'utf8');
-    await deps.storage.putObject(derivedKey, jsonBuf, 'application/json', jsonBuf.byteLength);
+    const summaryPayload = await measureLoudnessPlan(payload, localFile, workDir, runCmd, deps.storage);
 
     if (!payload.clip && payload.blobScope === 'workspace') {
       await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, {
-        loudnessLufs: measured.integratedLufs,
+        loudnessLufs: summaryPayload.measuredLufs,
       });
     }
 

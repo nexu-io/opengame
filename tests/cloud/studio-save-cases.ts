@@ -4,6 +4,30 @@ import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
 import type { createStudioTestEnv } from './studio-diskless.test.ts';
 
 export function registerStudioSaveCases(createEnv: typeof createStudioTestEnv) {
+  it('validates clip windows and forwards them to the loudness worker', async () => {
+    const env = createEnv();
+    const { projectId } = await env.workspace.createProject(env.auth, { title: 'Audio' });
+    const sourcePath = 'assets/clip.wav';
+    await env.files.commitChanges(env.auth, { projectId, source: 'studio', summary: 'Audio',
+      ops: [{ op: 'upsert_binary', path: sourcePath, data: Buffer.from('audio'), mimeType: 'audio/wav' }] });
+    const post = (clip?: unknown) => env.studioApp.request(buildProjectApiPath(projectId, '/loudness/normalize'), {
+      method: 'POST', body: JSON.stringify({ sourcePath, clip }),
+    });
+    const clip = { mediaStart: 3, duration: 2, playbackRate: 2, volume: 0.5 };
+    const limit = Math.floor(Number.MAX_SAFE_INTEGER / 1e6);
+    for (const invalid of [
+      { duration: 0 }, { playbackRate: -1 }, { mediaStart: -1 }, { volume: -1 },
+      { duration: Number.MAX_VALUE }, { mediaStart: limit - 3 }, { duration: Number.MIN_VALUE, playbackRate: 0.1 },
+    ])
+      assert.equal((await post({ ...clip, ...invalid })).status, 400);
+    for (const input of [undefined, clip, { ...clip, duration: null }, { ...clip, mediaStart: limit - 4 }]) {
+      assert.equal((await post(input)).status, 202);
+      const job = env.enqueued.at(-1);
+      assert.ok(job);
+      assert.deepEqual((job.payload as { clip?: unknown }).clip, input);
+    }
+  });
+
   for (const [scenario, loseReply] of [
     ['ODSM-112 saves exactly one V2 on the first request after idle', false],
     ['ODSM-113 reads back V2 after a lost acknowledgement and replays the same receipt', true],
