@@ -33,6 +33,7 @@ vi.mock('./useIntegrationInfo', () => ({ useIntegrationInfo: () => ({ info: { da
 vi.mock('./reviewCommentsClient', async original => ({ ...await original<typeof import('./reviewCommentsClient')>(), requestComments: (...args: unknown[]) => state.request(...args) }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
+const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => (node.getAttribute('aria-label') || node.textContent?.trim()) === name)!;
 const click = (name: string) => act(async () => button(name).click());
 async function chooseReviewAction(name: string) {
@@ -226,13 +227,17 @@ function readyPreview() {
 }
 
 it('saves annotation geometry against its frozen time even after the playhead moves', async () => {
+  installMotionLane();
   readyPreview(); await chooseReviewAction('Draw a comment');
   expect(document.querySelector('textarea')).toBeNull();
+  expect(canLeave()).toBe(true);
   await act(async () => useReviewMarkupStore.getState().add({ kind: 'rectangle', points: [{ x: 0.2, y: 0.3 }, { x: 0.6, y: 0.7 }] }));
+  expect(canLeave()).toBe(false);
   await type('Align inside this area');
   await act(async () => usePlayerStore.setState({ currentTime: 4 }));
   expect(button('Return to annotated frame')).toBeTruthy();
   await click('Save comment');
+  expect(canLeave()).toBe(true);
   expect(state.comments[0].anchor).toMatchObject({ scope: 'frame', time: 1, annotation: { version: 1, width: 640, height: 360, marks: [{ kind: 'rectangle' }] } });
 });
 
@@ -335,7 +340,6 @@ it('keeps written feedback when switching a whole-video draft to the drawing too
 
 it('guards unsent review text in a Motion lane until save, cancellation or project change', async () => {
   installMotionLane();
-  const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
   await render();
   for (const action of ['Save comment', 'Cancel', 'Switch project']) {
     await chooseReviewAction('Comment here');
