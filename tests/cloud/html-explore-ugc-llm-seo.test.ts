@@ -590,7 +590,7 @@ it('applies text checks and a minimum content threshold to fixed rules', async (
 
 function seoCms(service: HtmlCommunityService, userId = 'reviewer') {
   return createHtmlCommunityCmsRoutes({
-    service, reviewerAccounts: JSON.stringify([{ userId: 'reviewer' }, { userId: 'u-1' }]),
+    service, publicOrigin: 'https://studio.example.test', reviewerAccounts: JSON.stringify([{ userId: 'reviewer' }, { userId: 'u-1' }]),
     authenticate: async (c, next) => {
       c.set('auth', makeAuth({ appUserId: userId }));
       await next();

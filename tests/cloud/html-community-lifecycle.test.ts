@@ -155,3 +155,29 @@ test('a repeated submission of the same files waits for a fresh decision', async
   await h.moderate('approved');
   await h.check('approved', 200);
 });
+
+test('reviewers can moderate through a proxy that forwards plain HTTP', async t => {
+  const h = await setup(t);
+  const audit = t.mock.method(h.store, 'appendModerationLog');
+  const send = (action: 'moderate' | 'takedown', body: object, extra: Record<string, string> = {}) =>
+    h.app.request('http://' + new URL(h.appOrigin).host + '/internal/cms/html-explore/items/' + h.id + '/' + action, {
+      method: 'POST', body: JSON.stringify(body), headers: {
+        'content-type': 'application/json', 'x-html-community-admin-token': h.adminToken,
+        'x-test-user': 'reviewer', origin: h.appOrigin, 'sec-fetch-site': 'same-origin', ...extra,
+      },
+    });
+  const reject = { decision: 'rejected', actorId: 'someone-else' };
+
+  assert.equal((await send('moderate', { decision: 'approved', actorId: 'someone-else' })).status, 200);
+  for (const origin of ['https://other.example.test', h.appOrigin.replace('https:', 'http:'), 'null', '']) {
+    assert.equal((await send('moderate', reject, { origin })).status, 403, origin);
+  }
+  assert.equal((await send('moderate', reject, { 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal((await send('moderate', reject, { 'x-test-user': author.userId })).status, 403);
+  assert.equal((await h.current()).moderationStatus, 'approved');
+  assert.equal(audit.mock.callCount(), 1);
+
+  assert.equal((await send('takedown', { reason: 'Reported', actorId: 'someone-else' })).status, 200);
+  assert.equal((await h.current()).moderationStatus, 'taken_down');
+  assert.deepEqual(audit.mock.calls.map(call => (call.arguments as unknown as [{ actorId: string }])[0].actorId), ['reviewer', 'reviewer']);
+});

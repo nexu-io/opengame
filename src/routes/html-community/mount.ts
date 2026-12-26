@@ -194,7 +194,8 @@ export function mountHtmlCommunityApiRoutes(
       input => applyReviewAction(deps.db, deps.service, input)));
   }
   app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({
-    service: deps.service, authenticate: deps.authenticate, reviewerAccounts: deps.config.HTML_COMMUNITY_REVIEWER_ACCOUNTS,
+    service: deps.service, authenticate: deps.authenticate, publicOrigin: deps.config.APP_PUBLIC_ORIGIN,
+    reviewerAccounts: deps.config.HTML_COMMUNITY_REVIEWER_ACCOUNTS,
     retryCard: deps.service.reviewerPreview ? target => retryReviewCard(deps.db, target) : undefined,
   }));
 

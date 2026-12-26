@@ -138,7 +138,7 @@ export async function pgReview(t: TestContext, autoApproveEnabled = false,
   const run = (send: typeof fake.send) => syncNextReview(db, send, logger);
   const next = () => run(fake.send);
   const callbacks = createFeishuReviewRoutes(reviewConfig, input => applyReviewAction(db, h.service, input));
-  const cms = createHtmlCommunityCmsRoutes({ service: h.service, authenticate: h.authenticate, retryCard: target => retryReviewCard(db, target) });
+  const cms = createHtmlCommunityCmsRoutes({ service: h.service, authenticate: h.authenticate, publicOrigin: h.appOrigin, retryCard: target => retryReviewCard(db, target) });
   const retry = (target: ReviewTarget, token: string = h.adminToken) => cms.request('/items/' + target.submissionId + '/retry-review-card', {
     method: 'POST', headers: { 'x-html-community-admin-token': token }, body: JSON.stringify({ version: target.version }),
   });

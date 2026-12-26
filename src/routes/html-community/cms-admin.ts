@@ -1,5 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { AuthEnv } from '../../auth/middleware.ts';
+import { verifyCsrfOrigin } from '../../auth/session.ts';
 import { reviewerAccounts } from '../../services/html-community/reviewer-accounts.ts';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
@@ -24,14 +25,6 @@ const moderateBodySchema = z.object({
 const takedownBodySchema = z.object({
   reason: z.string().trim().min(1).max(500).optional(),
 });
-
-const requireReviewOrigin: MiddlewareHandler<AuthEnv> = async (c, next) => {
-  const origin = c.req.header('Origin');
-  if (c.req.header('Sec-Fetch-Site') === 'cross-site' || (origin && origin !== new URL(c.req.url).origin)) {
-    return c.json({ error: { code: 'FORBIDDEN' } }, 403);
-  }
-  await next();
-};
 
 function extractAdminToken(c: Context): string | undefined {
   const direct = c.req.header('x-html-community-admin-token')?.trim();
@@ -67,11 +60,20 @@ async function readJsonBody(c: Context, fallback: unknown = null): Promise<unkno
 export function createHtmlCommunityCmsRoutes(deps: {
   service: HtmlCommunityService;
   authenticate: MiddlewareHandler<AuthEnv>;
+  publicOrigin: string;
   reviewerAccounts?: string;
   retryCard?: (target: { submissionId: string; version: string }) => Promise<boolean>;
 }) {
   const app = new Hono<AuthEnv>();
   const reviewers = new Set(reviewerAccounts(deps.reviewerAccounts).map(row => row.userId));
+  // TLS ends at the proxy, so the request URL can be http while the browser sends the public https origin.
+  const requireReviewOrigin: MiddlewareHandler<AuthEnv> = async (c, next) => {
+    if (c.req.header('Sec-Fetch-Site') === 'cross-site' ||
+      (c.req.header('Origin') !== undefined && !verifyCsrfOrigin(c.req.raw, deps.publicOrigin))) {
+      return c.json({ error: { code: 'FORBIDDEN' } }, 403);
+    }
+    await next();
+  };
   const requireReviewer: MiddlewareHandler<AuthEnv> = async (c, next) => {
     const auth = c.get('auth');
     if (auth?.authMethod !== 'session_cookie' || !auth.appUserId || !reviewers.has(auth.appUserId)) {

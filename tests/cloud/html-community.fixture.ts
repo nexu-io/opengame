@@ -99,7 +99,7 @@ export async function createHarness(options?: {
     }),
   );
   app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({
-    service, authenticate, reviewerAccounts: JSON.stringify([{ userId: 'user-free-1' }, { userId: 'reviewer' }]),
+    service, authenticate, publicOrigin: appOrigin, reviewerAccounts: JSON.stringify([{ userId: 'user-free-1' }, { userId: 'reviewer' }]),
   }));
   app.route('/share/html', createHtmlSnapshotHostRoutes({ service, shareOrigin, appOrigin }));
 
