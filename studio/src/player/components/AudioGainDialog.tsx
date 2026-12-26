@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useEffect, useMemo, useState, type ReactNode }
 import { createPortal } from "react-dom";
 import { audioGainToDb } from "@hyperframes/core/audio-gain";
 import type { TimelineElement } from "../store/timelineElement";
+import { previewScriptWritePending, subscribePreviewScriptWrites } from "../previewReloading";
 import { usePlayerStore } from "../store/playerStore";
 import { useTimelineEditContextOptional } from "../../contexts/TimelineEditContext";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
@@ -118,6 +119,7 @@ export function AudioGainDialog({
   const apply = async () => {
     if (!canApply || pending.current) return;
     const controller = mode === "loudness" && getCachedCloudDisklessMode() ? new AbortController() : null;
+    const unsubscribe = controller && subscribePreviewScriptWrites(() => controller.abort());
     if (controller) {
       pending.current = controller;
       setMeasuring(true);
@@ -127,7 +129,13 @@ export function AudioGainDialog({
         if (!projectId) return;
         const cloud = controller ? {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]),
-          onMeasured: () => { pending.current = null; onClose(); },
+          onMeasured: () => {
+            if (previewScriptWritePending()) controller.abort();
+            controller.signal.throwIfAborted();
+            unsubscribe?.();
+            pending.current = null;
+            onClose();
+          },
         } : undefined;
         const message = await normalizeClipsLoudness(projectId, elements, edit, cloud);
         showToast?.(message, "info");
@@ -145,6 +153,7 @@ export function AudioGainDialog({
       showToast?.(error instanceof Error ? error.message : String(error), "error");
     } finally {
       if (controller) {
+        unsubscribe?.();
         controller.abort();
         pending.current = null;
         setMeasuring(false);

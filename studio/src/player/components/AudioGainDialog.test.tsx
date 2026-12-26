@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { whileScriptWrites } from "../previewReloading";
 import { setCachedCloudDisklessMode } from "../../utils/cloudRuntime";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,7 +78,7 @@ beforeEach(() => {
 afterEach(() => { setCachedCloudDisklessMode(null); vi.unstubAllGlobals(); });
 
 describe("AudioGainDialog", () => {
-  it.each(["completed", "failed", "cancel", "edit", "selection"] as const)(
+  it.each(["completed", "failed", "cancel", "edit", "selection", "undo"] as const)(
     "handles cloud loudness measurement (%s)", async (outcome) => {
       setCachedCloudDisklessMode(true);
       const streams: EventTarget[] = [];
@@ -85,11 +86,12 @@ describe("AudioGainDialog", () => {
       vi.stubGlobal("EventSource", class extends EventTarget {
         static CLOSED = 2;
         readyState = 0;
+        set onerror(handler: EventListener) { this.addEventListener("error", handler); }
         close = close;
         constructor(public url: string) { super(); streams.push(this); }
       });
-      const post = vi.fn(async (_url: string, _init: RequestInit) =>
-        Response.json({ jobId: "job" + streams.length }, { status: 202 }));
+      const post = vi.fn(async (_url: string, init: RequestInit) =>
+        Response.json({ jobId: JSON.parse(String(init.body)).sourcePath }, { status: 202 }));
       vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
         url.includes("/peaks/") ? Response.json({ bins: [1], binSeconds: 1 }) : post(url, init));
       const a = clip("a", { volume: 0.5 }), b = clip("b");
@@ -101,9 +103,10 @@ describe("AudioGainDialog", () => {
       const button = ok()!;
       await act(async () => { button.click(); button.click(); });
       expect(button.disabled).toBe(true);
+      expect(button.textContent).toContain("measuring");
       expect(post).toHaveBeenCalledTimes(2);
       expect(JSON.parse(String(post.mock.calls[0]?.[1].body))).toEqual({ sourcePath: "a.wav" });
-      expect(streams[0]).toMatchObject({ url: "/api/media-jobs/job0/progress?projectId=p1" });
+      expect(streams[0]).toMatchObject({ url: "/api/media-jobs/a.wav/progress?projectId=p1" });
       const complete = (stream: EventTarget, state: string) => stream.dispatchEvent(
         new MessageEvent("progress", { data: JSON.stringify({ state, result: {
           targetLufs: -16, projectedLufs: -16, volume: 2, changeDb: 6, limitedBy: null,
@@ -113,8 +116,9 @@ describe("AudioGainDialog", () => {
         complete(streams[0]!, "completed");
       });
       expect(setMany).not.toHaveBeenCalled();
-      if (outcome === "cancel") act(() => button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      if (outcome === "cancel") act(() => { button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
       if (outcome === "edit") act(() => render([{ ...a, volume: 1 }, b]));
+      if (outcome === "undo") await act(async () => whileScriptWrites(async () => {}));
       if (outcome === "selection") act(() => usePlayerStore.setState({ selectedElementId: "other" }));
       await act(async () => { complete(streams[1]!, outcome === "failed" ? "failed" : "completed"); });
       expect(close).toHaveBeenCalledTimes(2);
@@ -124,6 +128,7 @@ describe("AudioGainDialog", () => {
         expect(setMany).toHaveBeenCalledWith([{ element: a, value: "2" }, { element: b, value: "2" }],
           "data-volume", "Normalize loudness");
       } else expect(setMany).not.toHaveBeenCalled();
+      if (outcome === "failed") expect(ok()?.disabled).toBe(false);
     },
   );
 
