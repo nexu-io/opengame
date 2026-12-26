@@ -19,7 +19,7 @@ export { cloudDesignStudioEnabled, isolatedPreviewOrigin, resolveApiCorsAllowedO
 import { createTrailerDispatch, startTrailerCleanup } from '../services/trailer-dispatch.ts';
 import { createTrailerBroker, type ScopedRecording } from '../services/trailer-broker.ts';
 import { pgTrailerJournal } from '../services/trailer-journal.ts';
-import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
+import { TRAILER_ENDPOINT, TRAILER_REQUEST_TIMEOUT_MS } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
@@ -78,7 +78,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HeadBucketCommand } from '@aws-sdk/client-s3';
-import { serve, type HttpBindings, type ServerType } from '@hono/node-server';
+import { listenApi, measureHttp, resolveResponseStatus } from './api-listeners.ts';
+import type { HttpBindings, ServerType } from '@hono/node-server';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -374,8 +375,7 @@ import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
 import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
 import {
-  METRICS_CONTENT_TYPE, beginHttpInFlight, elapsedSecondsSince, isMetricsScrapeAuthorized,
-  normalizeHttpRouteLabel, observeDependencyOp, recordHttpRequest, renderPrometheusMetrics,
+  METRICS_CONTENT_TYPE, isMetricsScrapeAuthorized, observeDependencyOp, renderPrometheusMetrics,
 } from '../observability/metrics.ts';
 import { createPilotSkillBundleRoute } from '../mcp/skill-bundle-route.ts';
 import { startPilotSkillBundleRuntime, type PilotSkillBundleStore } from '../services/pilot-skill-bundle-store.ts';
@@ -387,7 +387,7 @@ import {
   RedisEventBus,
   createRedisClient,
 } from '../infra/redis.ts';
-import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
+import { ShutdownCoordinator, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioDocumentPolicies, hostedPopupMeta, hostedPopupOrigin } from './studio-document-headers.ts';
@@ -2797,8 +2797,17 @@ export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
 // Main Stateless Hono `api` App Factory (Testable Without Opening Sockets)
 // ---------------------------------------------------------------------------
 
+// The main app has no recording handler in split mode. Also keep aliases out of the SPA fallback.
+function isRecordingPath(pathname: string): boolean {
+  // Decode ASCII separators and letters even beside malformed escapes, including escaped percent signs.
+  const decoded = pathname.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const normalized = path.posix.normalize(decoded.replaceAll('\\', '/')).toLowerCase();
+  return normalized === TRAILER_ENDPOINT || normalized.startsWith(TRAILER_ENDPOINT + '/');
+}
+
 export function createApiApp(deps: CreateApiAppDeps): {
   app: Hono<AuthEnv>;
+  recordingApp?: Hono<AuthEnv>;
   services: ApiAppServices;
   cloudTracking: CloudTrackingHandle;
   cloudTrackingHooks: CloudTrackingBridgeHooks;
@@ -3715,6 +3724,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
 
   const app = new Hono<AuthEnv>().use('/auth/*', preventAuthStorage);
+  if (config.TRAILER_BROKER_PORT !== undefined) {
+    app.use('*', async (c, next) => isRecordingPath(c.req.path) ? c.notFound() : next());
+  }
   installMergedSite(app, config);
   installGameBoundary(app, {
     config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
@@ -3750,30 +3762,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json({ code: 'INTERNAL_ERROR', error: 'Internal server error' }, 500);
   });
 
-  const resolveResponseStatus = (c: Context<AuthEnv>): number => {
-    const outgoing = (c.env as Partial<HttpBindings> | undefined)?.outgoing;
-    if (c.res === RESPONSE_ALREADY_SENT && outgoing && typeof outgoing.statusCode === 'number' && outgoing.statusCode > 0) {
-      return outgoing.statusCode;
-    }
-    return c.res?.status ?? 500;
-  };
-
-  app.use('*', async (c, next) => {
-    const endInFlight = beginHttpInFlight();
-    const startNs = process.hrtime.bigint();
-    try {
-      await next();
-    } finally {
-      endInFlight();
-      const status = resolveResponseStatus(c);
-      recordHttpRequest({
-        method: c.req.method,
-        route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
-        status,
-        durationSeconds: elapsedSecondsSince(startNs),
-      });
-    }
-  });
+  app.use('*', measureHttp);
 
   // Structured audit/access log for API, Auth, OAuth & MCP traffic (spec §验收 2).
   app.use('*', async (c, next) => {
@@ -4205,11 +4194,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
   });
 
-  // Workers authenticate with a delivery lease after global tracing and host isolation.
+  // Only one router ever receives the lease-authenticated handler.
+  let recordingApp: Hono<AuthEnv> | undefined;
   if (config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain') {
     const trailerRuntime = deps.trailerRuntime;
     if (!trailerRuntime) throw new Error('Missing trailer runtime');
-    app.post(TRAILER_ENDPOINT + '/:action', c => trailerRuntime.handle(c.req.raw));
+    if (config.TRAILER_BROKER_PORT !== undefined) {
+      recordingApp = new Hono<AuthEnv>();
+      recordingApp.use('*', lens.honoMiddleware());
+      recordingApp.use('*', measureHttp);
+    }
+    (recordingApp ?? app).post(TRAILER_ENDPOINT + '/:action', c => trailerRuntime.handle(c.req.raw));
   }
 
   app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
@@ -5974,6 +5969,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   return {
     app,
+    recordingApp,
     services,
     cloudTracking,
     cloudTrackingHooks: activeCloudBridgeTrackingHooks,
@@ -6017,7 +6013,9 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     });
   resolvedLogger = logger;
 
-  const shutdown = new ShutdownCoordinator({ logger, timeoutMs: 30_000 });
+  const serveRecordings = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain';
+  const uploadGrace = serveRecordings && config.TRAILER_BROKER_PORT !== undefined ? TRAILER_REQUEST_TIMEOUT_MS : 0;
+  const shutdown = new ShutdownCoordinator({ logger, timeoutMs: 30_000 + uploadGrace });
 
   const dbHandle: DbHandle = createDbHandle({
     connectionString: config.DATABASE_URL,
@@ -6105,10 +6103,10 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     fontCacheMaxBytes: fontCache.maxBytes,
   });
   shutdown.register('scratch-disk-monitor', () => scratchDisk.stop());
-  const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
+  const trailerRuntime = serveRecordings
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge, stopWorkflowAppRunner } = createApiApp({
+  const { app, recordingApp, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge, stopWorkflowAppRunner } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
@@ -6155,29 +6153,19 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     }
   }
 
-  const server = await new Promise<ServerType>((resolve, reject) => {
-    let resolved = false;
-    const instance = serve(
-      {
-        fetch: app.fetch,
-        hostname: config.BIND_HOST,
-        port: config.PORT,
-      },
-      () => {
-        resolved = true;
-        resolve(instance);
-      },
-    );
-    instance.once('error', (error) => {
-      if (!resolved) reject(error);
-    });
+  const { server, listeners, close } = await listenApi(
+    config, app.fetch, recordingApp?.fetch, logger, options.httpDrainTimeoutMs,
+  ).catch(async error => {
+    if (recordingApp) await shutdown.shutdown('listen-failed');
+    throw error;
   });
   registerHttpShutdown(
     shutdown,
-    () => closeHttpServerWithDrain(server, { activeDrainTimeoutMs: options.httpDrainTimeoutMs, logger }),
+    close,
     isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore) : undefined,
   );
-  retireDrainingSockets(server, shutdown);
+
+  for (const listener of listeners) retireDrainingSockets(listener, shutdown);
 
   // Periodic cleanup of anonymous DCR OAuth clients that never exchanged a token (spec §6.6).
   if (config.AUTH_MODE === 'oidc' && config.MCP_OAUTH_MODE === 'proxy') {
