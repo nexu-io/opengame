@@ -3,10 +3,14 @@
  * `opendesign_capability_run`, `opendesign_job_read`, and `opendesign_job_write`) into strict
  * OpenDesign Tracking v2 `generation_finished` events.
  *
- * Pilot's built-in media tools call AMR's media backend directly (bypassing OpenGame's
- * `/api/media/generate` job queue), so observing their terminal results here closes the cloud
- * SuperAgent media tracking gap without double-counting OpenGame MCP media tools or re-emitted
- * poll responses.
+ * Ownership boundary (non-overlapping with `opengame-worker-media`, audited in OPEND-9271):
+ * - Pilot's built-in media tools call AMR's media backend directly (`generation_id = pilot:...`)
+ *   and never enqueue OpenGame `/api/media/generate` BullMQ `jobs`.
+ * - Session MCP strictly excludes `PILOT_RESERVED_MEDIA_TOOL_NAMES` and rejects legacy
+ *   `openmotion_*` tools on `pilot_turn` requests (`src/mcp/tool-dispatcher.ts`), so a Pilot turn
+ *   cannot double-emit via both this hook and `worker-media` (`generation_id = jobs.id` UUID).
+ * - Repeated `opendesign_job_read`/`opendesign_job_write` polls emit only terminal states with
+ *   deterministic `(pilot:job:<id>, attemptNo)` keys deduplicated per turn and in `cloud-tracking`.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -30,6 +34,7 @@ import {
   classifyPilotMediaFailure,
   extractPilotUpstreamErrorCode,
   readPilotRecordString as readString,
+  sanitizePilotDiagnosticErrorSummary,
 } from './media-tracking-errors.ts';
 import {
   resolvePilotMediaDurationMs,
@@ -532,7 +537,11 @@ function buildGenerationFinishedEvent(
     : 0;
   const upstreamErrorCode =
     params.outcomeInfo.outcome !== 'success'
-      ? extractPilotUpstreamErrorCode(params.record)
+      ? extractPilotUpstreamErrorCode(params.record, undefined, params.rawErrorText)
+      : undefined;
+  const diagnosticErrorSummary =
+    params.outcomeInfo.outcome === 'failure'
+      ? sanitizePilotDiagnosticErrorSummary(params.rawErrorText)
       : undefined;
 
   return {
@@ -549,6 +558,7 @@ function buildGenerationFinishedEvent(
     ...(params.outcomeInfo.failureCode ? { failureCode: params.outcomeInfo.failureCode } : {}),
     ...(params.outcomeInfo.failureCategory ? { failureCategory: params.outcomeInfo.failureCategory } : {}),
     ...(upstreamErrorCode ? { upstreamErrorCode } : {}),
+    ...(diagnosticErrorSummary ? { diagnosticErrorSummary } : {}),
     durationMs,
     ...(safeWorkId ? { workId: safeWorkId } : {}),
     workType: safeWorkId ? workCtx.workType : 'none',

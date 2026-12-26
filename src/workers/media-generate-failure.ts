@@ -101,7 +101,12 @@ export function classifyMediaGenerationFailure(
   if (code.includes('API_KEY') || code === 'UNAUTHORIZED' || code === 'UNAUTHENTICATED') {
     return { failureStage: mappedStage, failureCode: 'internal_error', failureCategory: 'infra' };
   }
-  if (code === 'DATABASE_UNAVAILABLE' || upstreamUpper === 'DATABASE_UNAVAILABLE') {
+  if (
+    code === 'DATABASE_UNAVAILABLE' ||
+    upstreamUpper === 'DATABASE_UNAVAILABLE' ||
+    code === 'RUNTIME_AUTHORITY_UNAVAILABLE' ||
+    upstreamUpper === 'RUNTIME_AUTHORITY_UNAVAILABLE'
+  ) {
     return { failureStage: mappedStage, failureCode: 'internal_error', failureCategory: 'infra' };
   }
   if (code.includes('TIMEOUT') || upstreamUpper === 'HTTP_408' || upstreamUpper === 'HTTP_504') {

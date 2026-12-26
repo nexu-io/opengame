@@ -1,16 +1,34 @@
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
-import type {
-  CloudBridgeExportFinishedEvent,
-  CloudBridgeGenerationFinishedEvent,
-  CloudTrackingBridgeActor,
+import { sanitizeLogErrorMessage, type Logger } from '../infra/logger.ts';
+import {
+  sanitizeDiagnosticErrorSummary,
+  type CloudBridgeExportFinishedEvent,
+  type CloudBridgeGenerationFinishedEvent,
+  type CloudTrackingBridgeActor,
 } from '../../shared/cloud-tracking-bridge.ts';
 
+function sanitizeMediaFailureLogSummary(raw: string | undefined): string | undefined {
+  const preRedacted = sanitizeDiagnosticErrorSummary(raw, 240);
+  return preRedacted ? sanitizeLogErrorMessage(preRedacted, 240) : undefined;
+}
+
+/**
+ * Forwards Cloud Pilot built-in media terminal events (`pilot:*`) from `opengame-api` into
+ * Tracking v2 + Prometheus (`opengame_media_generation_finished_total`) and emits a structured
+ * `media_generation_finished_failure` log on failures so APE/Loki can drill down without PII.
+ *
+ * Non-overlapping with `opengame-worker-media`, which tracks `/api/media/generate` BullMQ `jobs`
+ * under UUID `generation_id`s.
+ */
 export function forwardCloudBridgeGenerationFinished(
   cloudTracking: CloudTrackingHandle,
   actor: CloudTrackingBridgeActor,
   event: CloudBridgeGenerationFinishedEvent,
+  logger?: Pick<Logger, 'warn' | 'error'>,
 ): void {
-  cloudTracking.trackGenerationFinished(
+  const surface = event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web');
+  const traceId = event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId;
+  const accepted = cloudTracking.trackGenerationFinished(
     {
       accountId: actor.accountId,
       workspaceId: actor.externalWorkspaceId,
@@ -18,8 +36,8 @@ export function forwardCloudBridgeGenerationFinished(
       email: actor.email ?? null,
       studio: event.studio,
       workType: event.workType,
-      surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
-      traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
+      surface,
+      traceId,
       ...(actor.isSynthetic ? { isSynthetic: true } : {}),
     },
     {
@@ -45,6 +63,41 @@ export function forwardCloudBridgeGenerationFinished(
     },
     event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
   );
+
+  if (logger && event.outcome === 'failure' && (accepted || !cloudTracking.isEnabled())) {
+    const errorSummary = sanitizeMediaFailureLogSummary(event.diagnosticErrorSummary);
+    const isHighSeverity =
+      !actor.isSynthetic &&
+      (event.failureCode === 'unknown_error' ||
+        event.failureCode === 'internal_error' ||
+        event.failureCategory === 'infra' ||
+        event.failureCategory === 'upstream');
+    const level = isHighSeverity ? 'error' : 'warn';
+    logger[level]('media_generation_finished_failure', {
+      event: 'media_generation_finished_failure',
+      surface,
+      studio: event.studio,
+      caller: event.caller,
+      billing_route: event.billingRoute,
+      outcome: event.outcome,
+      failure_category: event.failureCategory ?? 'unknown',
+      failure_code: event.failureCode ?? 'unknown_error',
+      failure_stage: event.failureStage ?? 'other',
+      ...(event.upstreamErrorCode ? { upstream_error_code: event.upstreamErrorCode } : {}),
+      model_id: event.modelId,
+      model_provider: event.modelProvider,
+      ...(event.capabilityId ? { capability_id: event.capabilityId } : {}),
+      modality: event.modality,
+      generation_id: event.generationId,
+      attempt_no: event.attemptNo,
+      ...(event.chatId ? { chat_id: event.chatId } : {}),
+      ...(event.turnId ? { turn_id: event.turnId } : {}),
+      trace_id: traceId,
+      duration_ms: event.durationMs,
+      ...(errorSummary ? { error_summary: errorSummary } : {}),
+      ...(actor.isSynthetic ? { is_synthetic: true } : {}),
+    });
+  }
 }
 
 export function forwardCloudBridgeExportFinished(

@@ -9008,4 +9008,167 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
 
     await cloudTracking.shutdown({ timeoutMs: 2000 });
   });
+
+  it('OPEND-9271: emits structured media failure logs on opengame-api with low-sensitivity fields and never leaks diagnosticErrorSummary into PostHog', async () => {
+    resetMetricsForTests();
+    const capture = createPosthogCapture();
+    const logRecords: Array<{ level: string; record: Record<string, unknown> }> = [];
+    const logger = createLogger({
+      level: 'debug',
+      bindings: { service: 'api', role: 'api' },
+      sink: (level, line) => {
+        logRecords.push({ level, record: JSON.parse(line) as Record<string, unknown> });
+      },
+    });
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      APP_PUBLIC_ORIGIN: 'https://app.open-design.ai',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+    });
+    const { cloudTracking, cloudTrackingHooks } = createApiApp({
+      config,
+      db: {} as Database,
+      storage: {} as StoragePort,
+      queues: {} as ApiQueuesPort,
+      eventBus: {} as ApiEventBusPort,
+      authStore: new InMemoryAuthStore(),
+      authCache: new InMemoryAuthCache(),
+      gateway: new MockModelGateway(),
+      logger,
+      disableWelcomeBootstrap: true,
+      trackingEnv: baseTestEnv(),
+      trackingOptions: { posthogFetch: capture.fetchFn },
+    });
+
+    const actor: CloudTrackingBridgeActor = {
+      accountId: 'acct_9271_log',
+      externalWorkspaceId: 'ws_9271_log',
+      workspaceType: 'personal',
+      email: 'user@example.test',
+    };
+
+    // 1. unknown_error failure -> error level with full low-sensitivity context + redacted error_summary
+    await cloudTrackingHooks.onGenerationFinished?.(actor, {
+      generationId: 'pilot:job:gen_unknown_1',
+      attemptNo: 1,
+      modality: 'image',
+      modelId: 'seedream-5.5',
+      modelProvider: 'amr_media',
+      capabilityId: 'text-to-image',
+      billingRoute: 'platform',
+      caller: 'own_agent',
+      outcome: 'failure',
+      failureStage: 'upstream',
+      failureCode: 'unknown_error',
+      failureCategory: 'product',
+      upstreamErrorCode: 'mystery_code',
+      durationMs: 412,
+      workType: 'none',
+      studio: 'super_agent',
+      chatId: 'chat_9271_1',
+      turnId: 'turn_9271_1',
+      traceId: 'trace_9271_1',
+      diagnosticErrorSummary:
+        'Unexpected AMR error Cookie: a=1; od_auth=SECRET_COOKIE Authorization: Basic dXNlcjpwYXNz ' +
+        'https://cdn.example.com/a.png?X-Amz-Signature=sig12345 alice@example.com ' +
+        '{"prompt":"do not log user prompt truncated',
+    });
+
+    // 2. User / validation failure -> warn level
+    await cloudTrackingHooks.onGenerationFinished?.(actor, {
+      generationId: 'pilot:job:gen_user_1',
+      attemptNo: 1,
+      modality: 'audio',
+      modelId: 'elevenlabs-sound-v3',
+      modelProvider: 'amr_media',
+      capabilityId: 'sound-effects',
+      billingRoute: 'platform',
+      caller: 'own_agent',
+      outcome: 'failure',
+      failureStage: 'validation',
+      failureCode: 'invalid_input',
+      failureCategory: 'product',
+      durationMs: 25,
+      workType: 'none',
+      studio: 'super_agent',
+      chatId: 'chat_9271_1',
+      turnId: 'turn_9271_2',
+      traceId: 'trace_9271_2',
+      diagnosticErrorSummary: 'Pass sound effect description in top-level prompt',
+    });
+
+    // 3. Success & cancelled -> must NOT emit failure logs
+    await cloudTrackingHooks.onGenerationFinished?.(actor, {
+      generationId: 'pilot:job:gen_ok_1',
+      attemptNo: 1,
+      modality: 'image',
+      modelId: 'seedream-5.5',
+      modelProvider: 'amr_media',
+      billingRoute: 'platform',
+      caller: 'own_agent',
+      outcome: 'success',
+      durationMs: 1200,
+      workType: 'none',
+      studio: 'super_agent',
+    });
+    await cloudTrackingHooks.onGenerationFinished?.(actor, {
+      generationId: 'pilot:job:gen_cancel_1',
+      attemptNo: 1,
+      modality: 'image',
+      modelId: 'seedream-5.5',
+      modelProvider: 'amr_media',
+      billingRoute: 'platform',
+      caller: 'own_agent',
+      outcome: 'cancelled',
+      durationMs: 180,
+      workType: 'none',
+      studio: 'super_agent',
+    });
+
+    await cloudTracking.flush();
+    await cloudTracking.shutdown({ timeoutMs: 2000 });
+
+    const failureLogs = logRecords.filter(entry => entry.record.msg === 'media_generation_finished_failure');
+    assert.equal(failureLogs.length, 2, 'only outcome=failure events should emit media_generation_finished_failure logs');
+
+    const unknownLog = failureLogs.find(entry => entry.record.generation_id === 'pilot:job:gen_unknown_1');
+    assert.ok(unknownLog);
+    assert.equal(unknownLog.level, 'error');
+    assert.equal(unknownLog.record.outcome, 'failure');
+    assert.equal(unknownLog.record.failure_category, 'product');
+    assert.equal(unknownLog.record.failure_code, 'unknown_error');
+    assert.equal(unknownLog.record.failure_stage, 'upstream');
+    assert.equal(unknownLog.record.upstream_error_code, 'mystery_code');
+    assert.equal(unknownLog.record.model_id, 'seedream-5.5');
+    assert.equal(unknownLog.record.capability_id, 'text-to-image');
+    assert.equal(unknownLog.record.modality, 'image');
+    assert.equal(unknownLog.record.chat_id, 'chat_9271_1');
+    assert.equal(unknownLog.record.turn_id, 'turn_9271_1');
+    assert.equal(unknownLog.record.trace_id, 'trace_9271_1');
+    assert.equal(unknownLog.record.duration_ms, 412);
+    assert.equal(typeof unknownLog.record.error_summary, 'string');
+    assert.doesNotMatch(
+      String(unknownLog.record.error_summary),
+      /SECRET_COOKIE|dXNlcjpwYXNz|sig12345|alice@example\.com|do not log user prompt/,
+    );
+
+    const validationLog = failureLogs.find(entry => entry.record.generation_id === 'pilot:job:gen_user_1');
+    assert.ok(validationLog);
+    assert.equal(validationLog.level, 'warn');
+    assert.equal(validationLog.record.failure_code, 'invalid_input');
+    assert.equal(validationLog.record.failure_stage, 'validation');
+
+    // PostHog generation_finished events must NEVER carry diagnosticErrorSummary or error_summary.
+    const posthogUnknown = capture.events.find(
+      evt => evt.event === 'generation_finished' && evt.properties.generation_id === 'pilot:job:gen_unknown_1',
+    );
+    assert.ok(posthogUnknown);
+    assert.equal('diagnosticErrorSummary' in posthogUnknown.properties, false);
+    assert.equal('error_summary' in posthogUnknown.properties, false);
+  });
 });

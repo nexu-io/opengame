@@ -67,6 +67,11 @@ describe('Pilot L4 prompt rules (OPEND-9191 Items #1 & #5)', () => {
       CAPABILITY_RUN_SCHEMA_RULE,
       /prefer crisp inline SVG\/CSS for UI icons, badges, and decorative chrome/,
     );
+    // (e) OPEND-9271: explicit guidance for reference_images capability selection and sound-effects/music top-level prompt
+    assert.match(CAPABILITY_RUN_SCHEMA_RULE, /reference_images.*image-edit/i);
+    assert.match(CAPABILITY_RUN_SCHEMA_RULE, /text-to-image/i);
+    assert.match(CAPABILITY_RUN_SCHEMA_RULE, /sound-effects.*music.*top-level `prompt`|`sound-effects`.*`music`.*top-level `prompt`/i);
+    assert.match(CAPABILITY_RUN_SCHEMA_RULE, /parameters\.text/i);
   });
 
   it('fixes MOTION_MCP_SCHEMA_RULE to remove bogus adjacency and blanket omit-requestId instructions', () => {
