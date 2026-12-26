@@ -53,6 +53,8 @@ test('whitelisted SPA routes match while backend, missing asset, and source path
     '/studios/game',
     '/scenarios',
     '/scenarios/product-launch',
+    '/apps',
+    '/apps/drama-ad',
     '/game',
     '/skills',
     '/skills/kinetic-type',
@@ -66,6 +68,8 @@ test('whitelisted SPA routes match while backend, missing asset, and source path
     '/brand-kit/mine',
     '/settings',
     '/settings/providers',
+    '/account',
+    '/account/subscription',
     '/mcp-setup',
     '/templates',
     '/editor/project',
@@ -97,6 +101,10 @@ test('whitelisted SPA routes match while backend, missing asset, and source path
     '/explore/chunk.js',
     '/settings/style.css',
     '/unknown-page',
+    '/apps/en',
+    '/apps/zh-CN',
+    '/apps/drama-ad/extra',
+    '/apps/en/models/nano-banana-3',
   ];
   for (const route of rejected) {
     assert.equal(isSpaRoutePath(route), false, `must not match SPA fallback: ${route}`);
@@ -172,7 +180,7 @@ test('unknown and incomplete routes are classified as 404 rather than editor rou
   }
 
   assert.equal(isNotFoundSpaPath('/', '?page=model-hub'), false);
-  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/scenarios', '/studios/game', '/settings/local', '/templates', '/']) {
+  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/scenarios', '/apps', '/apps/drama-ad', '/studios/game', '/settings/local', '/templates', '/']) {
     assert.equal(isNotFoundSpaPath(route), false, `valid route must not be 404: ${route}`);
   }
 });
@@ -198,9 +206,27 @@ test('spaPathnameToSearch maps semantic SPA pathnames to workspace query paramet
   assert.equal(spaPathnameToSearch('/game', '?id=done'), '?page=game&game=done');
   assert.equal(spaPathnameToSearch('/game', '?game=explicit&id=legacy'), '?game=explicit&page=game');
   assert.equal(spaPathnameToSearch('/studios'), '?page=studios');
+  assert.equal(spaPathnameToSearch('/apps'), '?page=apps');
+  assert.equal(spaPathnameToSearch('/apps/drama-ad'), '?page=apps&appSlug=drama-ad');
+  assert.equal(spaPathnameToSearch('/apps/en/models/nano-banana-3'), '');
   assert.equal(spaPathnameToSearch('/templates'), '?templates=1');
   assert.equal(spaPathnameToSearch('/editor/proj-1'), '?page=editor&project=proj-1');
   assert.equal(spaPathnameToSearch('/', '?page=assets'), '?page=assets');
+  assert.equal(isStandaloneSpaPath('/account'), true);
+  assert.equal(isStandaloneSpaPath('/account/subscription'), true);
+  assert.equal(isNotFoundSpaPath('/account'), false);
+  const mcpAccountQuery = new URLSearchParams(
+    spaPathnameToSearch(
+      '/account',
+      '?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402',
+    ),
+  );
+  assert.equal(mcpAccountQuery.get('page'), 'settings');
+  assert.equal(mcpAccountQuery.get('section'), 'account');
+  assert.equal(mcpAccountQuery.get('hook_id'), 'mcp_balance_low');
+  assert.equal(mcpAccountQuery.get('od_origin'), 'opengame');
+  assert.equal(mcpAccountQuery.get('od_placement_id'), 'local_app__mcp__all__media__mcp_402');
+  assert.equal(spaPathnameToSearch('/account/subscription'), '?page=settings&section=subscription');
 });
 
 test('only allowlisted locale and NB3 slug pairs are standalone SPA routes', () => {

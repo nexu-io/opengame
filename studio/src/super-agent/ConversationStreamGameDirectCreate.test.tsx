@@ -253,7 +253,7 @@ it('uses the composer model picker on the Game Studio landing and keeps a way to
   expect(actions[0]).toBe(picker);
   expect(actions[1].classList.contains('om-sa-settings-trigger')).toBe(true);
   expect(container!.querySelector('.om-sa-composer-tools .om-sa-model-trigger')).toBeNull();
-  expect(container!.querySelector('.om-sa-composer-top-bar')).toBeTruthy();
+  expect(container!.querySelector('.om-sa-game-footer-controls')).toBeTruthy();
 
   renderStream();
   await flush();
@@ -298,7 +298,7 @@ it('stages a leaderboard Remix pick as a reference template with an editable pro
   await flush();
 });
 
-it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example on a game %s and sends only the game request', async entry => {
+it('replaces an untouched Motion example on a game leaderboard remix and sends only the game request', async () => {
   renderStream([], false, 'motion');
   await flush();
   await act(async () => container!.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab')[1].click());
@@ -313,20 +313,11 @@ it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example 
   const harness = renderStream();
   await flush();
   expect(body()).toBe(example);
-  if (entry === 'leaderboard') {
-    await openShowcaseTab('leaderboards');
-    await act(async () => { boardAction('market_trends')!.click(); });
-  } else {
-    const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
-      .find(button => button.textContent?.includes('Apex Drift 3D'))!;
-    await act(async () => card.click());
-  }
+  await openShowcaseTab('leaderboards');
+  await act(async () => { boardAction('market_trends')!.click(); });
   await flush();
   const remixPrompt = body();
-  expect(remixPrompt).toMatch(entry === 'leaderboard' ? /^Make a game based on .+\.$/ : /midnight neon highway/);
-  if (entry === 'featured card') {
-    expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toContain('Apex Drift 3D');
-  }
+  expect(remixPrompt).toMatch(/^Make a game based on .+\.$/);
   expect(container!.querySelectorAll('.om-sa-game-remix-chip')).toHaveLength(1);
   expect(harness.sends).toHaveLength(0);
   await act(async () => { container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click(); });
@@ -385,22 +376,17 @@ it('auto-sends a leaderboard Create-original pick exactly once while clearing pr
   await flush();
 });
 
-it('places random inspiration after the Game Studio examples and fills the draft without sending', async () => {
+it('uses an inline Tab-to-fill prompt on Game Studio landing without bottom starter pills and fills the draft without sending', async () => {
   const harness = renderStream();
   await flush();
-  const row = container!.querySelector('.om-sa-prompt-starters')!;
-  const inspiration = row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!;
-  expect(row.lastElementChild).toBe(inspiration);
-  expect(inspiration.previousElementSibling?.classList.contains('om-sa-prompt-starter-card')).toBe(true);
-  expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
-  expect(container!.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
-  const editor = container!.querySelector('.om-sa-composer-editor')!;
-  await act(async () => inspiration.click());
-  const first = editor.textContent;
-  expect(first?.trim()).toBeTruthy();
-  await act(async () => inspiration.click());
+  expect(container!.querySelector('.om-sa-prompt-starters, .om-sa-inspire-btn')).toBeNull();
+  const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  expect(editor.textContent).toBe('');
+  await act(async () => {
+    editor.focus();
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  });
   expect(editor.textContent?.trim()).toBeTruthy();
-  expect(editor.textContent).not.toBe(first);
   expect(harness.sends).toHaveLength(0);
 });
 

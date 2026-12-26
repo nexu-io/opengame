@@ -6,6 +6,9 @@ import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import type { UseMotionGoogleOneTapOptions } from './googleOneTap';
 import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 
+const stopRecording = vi.hoisted(() => vi.fn());
+vi.mock('./exploreClarity', () => ({ stopExploreClarityForSignIn: stopRecording }));
+
 const confirmed = vi.hoisted(() => vi.fn(async () => ({ state: 'signed-in' })));
 vi.mock('./AccountSettings', () => ({
   probeHostedAccountAfterSignIn: confirmed,
@@ -31,6 +34,7 @@ beforeEach(() => {
     return Response.json({ authenticated: true });
   });
   vi.stubGlobal('fetch', fetcher);
+  stopRecording.mockReset().mockReturnValue(true);
   confirmed.mockClear();
   google.mockClear();
 });
@@ -61,6 +65,43 @@ async function fill(name: 'email' | 'password' | 'otp' | 'name', value: string) 
 async function submit() {
   await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
 }
+
+it('stops recording before showing the dialog or loading the first field', async () => {
+  const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+  const fields: number[] = [];
+  stopRecording.mockImplementation(() => fields.push(host.querySelectorAll('input').length));
+  try {
+    await render({ open: false });
+    expect(stopRecording).not.toHaveBeenCalled();
+    await render();
+    expect(fields).toEqual([0]);
+    expect(stopRecording).toHaveBeenCalledBefore(show);
+    expect(stopRecording).toHaveBeenCalledBefore(fetcher);
+    await fill('email', 'fixture@example.test');
+    await submit();
+    await fill('password', 'fixture-password');
+    expect(host.querySelector('.om-auth-account span')?.closest('[data-clarity-mask]')).toBeTruthy();
+    expect(host.querySelector('dialog')?.hasAttribute('data-clarity-mask')).toBe(true);
+  } finally {
+    stopRecording.mockReset();
+    show.mockRestore();
+  }
+});
+
+it('offers hosted sign-in without starting a form if recording could not stop', async () => {
+  stopRecording.mockReturnValue(false);
+  await render();
+  expect(host.querySelector('dialog [role="alert"]')).toBeTruthy();
+  expect(host.querySelector('dialog')?.textContent).toContain('Continue on OpenDesign');
+  expect(host.querySelector('input')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('excludes the dialog itself when padding or backdrop clicks target it directly', async () => {
+  await render();
+  const dialog = host.querySelector('dialog');
+  expect(dialog?.matches('[data-studio-auth-private][data-tracert-ignore][data-tracert-mask]')).toBe(true);
+});
 
 it('confirms the server session, restores the draft, and never invokes a saved send callback', async () => {
   const onCompleted = vi.fn();
@@ -236,6 +277,27 @@ it('keeps the modal open for an invalid code, supports registration and displays
   await fill('password', 'fixture-password');
   await submit();
   expect(onCompleted).toHaveBeenCalledTimes(1);
+});
+
+it.each(['Escape', 'Close'])('closes the native dialog before unmount on %s', async action => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.focus();
+  const onClose = vi.fn(() => {
+    expect(host.querySelector('dialog')?.open).toBe(false);
+    opener.blur();
+  });
+  await render({ onClose });
+  const dialog = host.querySelector('dialog')!;
+  expect(dialog.open).toBe(true);
+  await act(async () => {
+    if (action === 'Escape') dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    else host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(dialog.open).toBe(false);
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
 });
 
 it('cancels an uncommitted attempt on close without confirming a session', async () => {
@@ -458,4 +520,64 @@ it('keeps the static collage and usable form if the showcase decode times out', 
   } finally {
     decode.mockRestore();
   }
+});
+
+async function keyboardFixture(touch = true) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: touch && query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {},
+  }));
+  await render();
+  const dialog = host.querySelector('dialog')!;
+  const field = dialog.querySelector('input')!;
+  const submit = dialog.querySelector('button[type="submit"]')!;
+  Object.defineProperty(dialog, 'scrollHeight', { value: 950, configurable: true });
+  vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 16, 358, 700));
+  vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(new DOMRect(33, 449, 320, 44));
+  vi.spyOn(submit, 'getBoundingClientRect').mockReturnValue(new DOMRect(33, 598, 320, 44));
+  field.focus();
+  function resize(height: number) {
+    viewport.height = height;
+    viewport.dispatchEvent(new Event('resize'));
+  }
+  return { dialog, field, viewport, resize };
+}
+
+it('reveals the obscured field and submit action on a touch viewport shrink only', async () => {
+  const { dialog, field, viewport, resize } = await keyboardFixture();
+  const removed = vi.spyOn(viewport, 'removeEventListener');
+  resize(510); // The action is hidden, but the user can still see the field.
+  expect(dialog.scrollTop).toBe(0);
+  resize(454);
+  expect(dialog.scrollTop).toBe(188);
+  expect(document.activeElement).toBe(field);
+  resize(500);
+  expect(dialog.scrollTop).toBe(188);
+  await render({ open: false });
+  expect(removed).toHaveBeenCalledWith('resize', expect.any(Function));
+});
+
+it('respects the panned viewport and prioritizes the field when both controls cannot fit', async () => {
+  const { dialog, viewport, resize } = await keyboardFixture();
+  viewport.offsetTop = 100;
+  resize(150);
+  expect(dialog.scrollTop).toBe(243);
+});
+
+it('leaves a narrow desktop window alone on resize', async () => {
+  const { dialog, resize } = await keyboardFixture(false);
+  resize(454);
+  expect(dialog.scrollTop).toBe(0);
+});
+
+it('asks the browser to pan when only the visual viewport shrinks and the dialog has no scroll range', async () => {
+  const { dialog, field, resize } = await keyboardFixture();
+  Object.defineProperty(dialog, 'scrollHeight', { value: dialog.clientHeight });
+  const reveal = vi.spyOn(field, 'scrollIntoView');
+  resize(454);
+  expect(reveal).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(field);
 });

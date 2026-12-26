@@ -1,9 +1,9 @@
-import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { RiCheckLine, RiFileCopyLine } from 'open-design-ui-studio/icons';
+import { Button } from 'open-design-ui-studio/button';
+import { IconButton } from 'open-design-ui-studio/icon-button';
 import { useEffect, useRef, useState } from 'react';
-import { Tooltip } from '../components/ui/Tooltip';
+import { Tooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { McpCopyFallback } from './McpCopyFallback';
 import { McpTiltCard } from './McpTiltCard';
 import { formatMcpAgentPrompt, localizedMcpExample, mcpHeroBeats } from './mcpShowcaseData';
@@ -72,8 +72,8 @@ export function McpHeroShowcaseStage({
             return (
               <McpTiltCard key={beat.id}>
                 <Button
-                  variant="plain"
-                  className="om-mcp-stage-step"
+                  variant={isActive ? "secondary" : "ghost"}
+                  className="om-mcp-stage-step text-start"
                   data-active={isActive || undefined}
                   aria-pressed={isActive}
                   onClick={() => selectBeat(index)}
@@ -145,15 +145,13 @@ export function McpHeroShowcaseStage({
               <span className="om-mcp-at-brand">@OpenDesign</span>
               {currentText.prompt}
             </span>
-            <Tooltip label={t(copied ? 'Copied' : 'Copy prompt')}>
-              <IconButton
+            <Tooltip><TooltipTrigger render={<IconButton
                 type="button"
                 className="om-mcp-stage-prompt-copy"
                 aria-label={t('Copy prompt')}
-                icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={16} />}
+                icon={copied ? <RiCheckLine size={16} /> : <RiFileCopyLine size={16} />}
                 onClick={() => void handleCopy()}
-              />
-            </Tooltip>
+              />} /><TooltipContent>{t(copied ? 'Copied' : 'Copy prompt')}</TooltipContent></Tooltip>
           </div>
           {manualCopy && <McpCopyFallback instruction={manualCopy} />}
         </div>

@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
+import { cleanupActiveLiveMediaResources, scheduleLocalQueueGraceTimer, type LiveMediaTurnState } from '../gateway/cloud/pilot/live-media-coordinator.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
@@ -50,6 +51,92 @@ function conversationStreamReader(onChat: (chat: SuperAgentChat) => void) {
       onChat(current);
     }
   };
+}
+
+for (const scenario of ['early callback', 'later acceptance', 'stopped', 'deleted', 'advanced stage']) {
+  test(`local queue grace timer respects the current job deadline and lifecycle: ${scenario}`, t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const key = 'local-job';
+    const active: LiveMediaTurnState = {
+      chat: {},
+      liveMediaJobs: new Map([[key, {
+        id: key, title: 'Local job', modality: 'audio', state: 'running', stage: 'submitting',
+        startedAt: now, updatedAt: now, acceptedAt: now,
+      }]]),
+    };
+    const queued = t.mock.fn();
+    scheduleLocalQueueGraceTimer({
+      active, key, jobId: key, acceptedAt: now, isUuid: false,
+      getJob: async () => assert.fail('Unexpected gateway lookup'),
+      onJob: () => assert.fail('Unexpected gateway update'),
+      onFallbackQueued: queued,
+    });
+
+    const job = active.liveMediaJobs!.get(key)!;
+    if (scenario === 'later acceptance') job.acceptedAt = now + 100;
+    if (scenario === 'stopped') active.stopped = true;
+    if (scenario === 'deleted') active.deleted = true;
+    if (scenario === 'advanced stage') job.stage = 'generating';
+
+    now += 1_499;
+    t.mock.timers.tick(1_500);
+    assert.equal(queued.mock.callCount(), 0);
+    if (scenario === 'early callback' || scenario === 'later acceptance') {
+      assert.equal(active.liveMediaTimers?.size, 1);
+      if (scenario === 'later acceptance') {
+        now += 100;
+        t.mock.timers.tick(100);
+        assert.equal(queued.mock.callCount(), 0);
+      }
+      now += 1;
+      t.mock.timers.tick(1);
+      assert.equal(queued.mock.callCount(), 1);
+    }
+    assert.equal(active.liveMediaTimers?.size, 0);
+  });
+}
+
+for (const scenario of ['clock restored', 'cancelled', 'completed']) {
+  test(`local queue grace bounds retries after a 30-day rollback: ${scenario}`, t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const timers = t.mock.method(globalThis, 'setTimeout');
+    const acceptedAt = 1_700_000_000_000;
+    let now = acceptedAt;
+    t.mock.method(Date, 'now', () => now);
+    const key = 'local-job';
+    const active: LiveMediaTurnState = {
+      chat: {},
+      liveMediaJobs: new Map([[key, {
+        id: key, title: 'Local job', modality: 'audio', state: 'running', stage: 'submitting',
+        startedAt: acceptedAt, updatedAt: acceptedAt, acceptedAt,
+      }]]),
+    };
+    const queued = t.mock.fn();
+    scheduleLocalQueueGraceTimer({
+      active, key, jobId: key, acceptedAt, isUuid: false,
+      getJob: async () => assert.fail('Unexpected gateway lookup'),
+      onJob: () => assert.fail('Unexpected gateway update'),
+      onFallbackQueued: queued,
+    });
+
+    now -= 30 * 86_400_000;
+    t.mock.timers.tick(1_500);
+    t.mock.timers.tick(1_500);
+    assert.deepEqual(timers.mock.calls.map(call => call.arguments[1]), [1_500, 1_500, 1_500]);
+    assert.equal(queued.mock.callCount(), 0);
+    assert.equal(active.liveMediaJobs!.get(key)!.acceptedAt, acceptedAt);
+
+    if (scenario === 'cancelled') cleanupActiveLiveMediaResources(active);
+    if (scenario === 'completed') active.liveMediaJobs!.get(key)!.stage = 'completed';
+    now = acceptedAt + 3_000;
+    t.mock.timers.tick(1_500);
+    t.mock.timers.tick(5_000);
+    assert.equal(queued.mock.callCount(), scenario === 'clock restored' ? 1 : 0);
+    assert.equal(timers.mock.callCount(), 3);
+    assert.equal(active.liveMediaTimers?.size, 0);
+  });
 }
 
 test('OPEND-7941: local ModelGateway turn-scoped sync streams progress without wait_all, isolates unrelated jobs, honors 1500ms queue grace, and fixes superseded sweep', async () => {
@@ -309,16 +396,17 @@ test('OPEND-7941: local ModelGateway turn-scoped sync streams progress without w
       assert.equal(failedMid?.state, 'failed');
       assert.equal(failedMid?.superseded, undefined, 'Pre-existing concurrent sibling must NOT supersede an unrelated failed sibling');
 
-      await pollUntil(
-        async () => {
-          const snap = await service.get(chat.id);
-          return snap.turnActivity?.liveMediaJobs?.find(j => j.id === 'req-queued-slot')?.stage === 'queued';
+      const afterGraceSnap = await pollUntil(
+        () => service.get(chat.id),
+        snap => {
+          const jobs = snap.turnActivity?.liveMediaJobs;
+          const slot = jobs?.find(j => j.id === 'req-queued-slot');
+          return slot?.state === 'queued' && slot.stage === 'queued'
+            && jobs?.find(j => j.id === 'req-non-uuid')?.state === 'queued';
         },
-        Boolean,
         { timeoutMs: 3_000, intervalMs: 50 },
       );
 
-      const afterGraceSnap = await service.get(chat.id);
       const queuedAfterGrace = afterGraceSnap.turnActivity?.liveMediaJobs?.find(j => j.id === 'req-queued-slot');
       assert.equal(queuedAfterGrace?.state, 'queued');
       assert.equal(queuedAfterGrace?.stage, 'queued');

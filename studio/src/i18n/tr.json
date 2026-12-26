@@ -1846,5 +1846,11 @@
   "Join Feishu group": "Feishu grubuna katıl",
   "Join Discord": "Discord’a katıl",
   "Contact Support": "Destek ile iletişime geç",
-  "Send feedback": "Geri bildirim gönder"
+  "Send feedback": "Geri bildirim gönder",
+  "Top up credits to continue MCP generation": "MCP üretimine devam etmek için kredi ekleyin",
+  "Upgrade to Plus or above for multimodal MCP": "Çok modlu MCP için Plus veya üstüne yükseltin",
+  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "MCP medya isteği sırasında OpenDesign bakiyeniz veya plan kotanız tükendi. Kredi ekleyin veya planınızı yükseltin, ardından Agent içinde tekrar deneyin.",
+  "Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.": "Mevcut planınız bu çok modlu modeli içermiyor. Plus veya üstüne yükseltin, ardından Agent içinde tekrar deneyin.",
+  "Sign in to top up or upgrade": "Kredi eklemek veya yükseltmek için giriş yapın",
+  "Sign in to upgrade": "Yükseltmek için giriş yapın"
 }

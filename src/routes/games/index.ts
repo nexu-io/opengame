@@ -1,8 +1,8 @@
 import { Hono, type MiddlewareHandler } from 'hono';
-import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { detectRequestCountry } from '../../../shared/runtime-country.ts';
 import type { AuthEnv } from '../../auth/index.ts';
-import { CloudError, isCloudError } from '../../contracts/errors.ts';
+import { apiErrorResponse } from '../../entrypoints/api-error-response.ts';
+import { CloudError } from '../../contracts/errors.ts';
 import type { GameInteractionService } from '../../services/game-interaction-service.ts';
 import type { GamePlayService } from '../../services/game-play-service.ts';
 import type { GameSearchService } from '../../services/game-search-service.ts';
@@ -54,9 +54,8 @@ const FAIL_CLOSED_AUTH: MiddlewareHandler<AuthEnv> = async () => {
 export function createGamesRouter(deps: GamesRouterDeps): Hono<AuthEnv> {
   const router = new Hono<AuthEnv>();
   router.onError((error, c) => {
-    if (isCloudError(error)) {
-      return c.json(error.toJSON(), error.status as ContentfulStatusCode);
-    }
+    const response = apiErrorResponse(error, c);
+    if (response) return response;
     deps.logger?.error('Unhandled games router error', {
       error,
       method: c.req.method,

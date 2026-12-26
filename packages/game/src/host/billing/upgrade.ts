@@ -38,7 +38,7 @@ export function openEntitlementModal(request: EntitlementModalRequest) {
     };
     const id = entryId ?? crypto.randomUUID();
     const shown = showGuestPrompt({
-      hookId, entryId: id, attribution, draftPreserved: request.draftPreserved,
+      hookId, entryId: id, signInClickTracked: request.signInClickTracked, attribution, draftPreserved: request.draftPreserved,
       cancel: () => onAuthCancel?.(),
       start: options => startGuestRedirect(options, () => login(id, options.signal)),
     });

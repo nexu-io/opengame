@@ -146,15 +146,7 @@ it('shows honest unavailable status and subscription upgrade guidance when the w
   const card = document.querySelector('[data-empty-models="true"]');
   expect(card).not.toBeNull();
   expect(card?.textContent).toContain('No media models available yet');
-  const upgradeLink = card?.querySelector<HTMLAnchorElement>('a');
-  expect(upgradeLink?.textContent).toContain('Upgrade to Plus');
-  const upgradeUrl = new URL(upgradeLink!.href);
-  expect(upgradeUrl.origin).toBe(window.location.origin);
-  expect(upgradeUrl.pathname).toBe('/auth/upgrade-handoff');
-  expect(upgradeUrl.searchParams.get('targetPath')).toBe('/dashboard');
-  expect(upgradeUrl.searchParams.get('requireAuth')).toBe('1');
-  expect(upgradeUrl.searchParams.get('billing')).toBe('plan');
-  expect(upgradeUrl.searchParams.get('od_entry_source')).toBe('openmotion_manage_subscription');
+  expect(card?.querySelector('a')).toBeNull();
   await act(async () => click('Check account & plan'));
   expect(openAccount).toHaveBeenCalledTimes(1);
 });

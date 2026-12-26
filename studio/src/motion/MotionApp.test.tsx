@@ -5,7 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { MotionApp } from './MotionApp';
 import { preloadMotionProjectEditor } from './MotionProjectEditor';
 import { resolveWorkspaceProject } from './resolveWorkspaceRoute';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { I18nProvider, translate } from '../i18n/I18n';
 import { trackMotion } from './tracking';
 import { hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts } from './authRecoveryStore';
@@ -50,8 +51,8 @@ it.each(['/templates', '/?templates=1&embed=1'])('lets a guest open and navigate
 it.each([
   ['/create/text-to-image', 'GPT Image', 'Parameter settings', 'design', 'design'],
   ['/create/text-to-video', 'Seedance', 'Generation settings', null, 'motion'],
-  ['/audio/music', 'ElevenLabs Music V2', 'Duration', null, null],
-  ['/audio/speech', 'ElevenLabs V3', 'Voice', null, null],
+  ['/audio/music', 'ElevenLabs Music V2', 'Duration', 'motion', null],
+  ['/audio/speech', 'ElevenLabs V3', 'Voice', 'motion', null],
 ])('signs in directly from the public generation preview at %s', async (path, model, parameter, studio, workType) => {
   setCachedCloudDisklessMode(true);
   history.replaceState(null, '', path);
@@ -740,5 +741,57 @@ it('preserves auth_unavailable recovery banner and retry UI when /preview/open r
     container.remove();
     history.replaceState(null, '', '/');
     setCachedCloudDisklessMode(null);
+  }
+});
+
+it('shows localized sign-in gate without calling /projects or hanging on loading when a known cloud guest opens /editor/ directly (OPEND-8438)', async () => {
+  safeSessionStorage()?.clear();
+  const fetcher = vi.fn(async () => Response.json({ error: 'Authentication required' }, { status: 401 }));
+  vi.stubGlobal('fetch', fetcher);
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  history.replaceState(null, '', '/editor/');
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+
+    const authGate = container.querySelector('[data-testid="project-auth-required"]');
+    expect(authGate).not.toBeNull();
+    expect(container.querySelector('.motion-editor-cover')).toBeNull();
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('/projects'))).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    history.replaceState(null, '', '/');
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+    safeSessionStorage()?.clear();
+  }
+});
+
+it('treats a bare 401 from /projects without errorCode as auth_required on /editor/ (OPEND-8438)', async () => {
+  safeSessionStorage()?.clear();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Unauthorized' }, { status: 401 })));
+  setCachedCloudDisklessMode(true);
+  history.replaceState(null, '', '/editor/');
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+
+    expect(container.querySelector('[data-testid="project-auth-required"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('无法打开项目');
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    history.replaceState(null, '', '/');
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+    safeSessionStorage()?.clear();
   }
 });

@@ -1297,7 +1297,7 @@ const LEGACY_HOOK_MAP: Readonly<Record<string, V2HookId>> = {
   community_signin: 'onboarding_signin',
   game_remix_signin: 'share_remix',
   settings_subscription: 'workspace_upgrade',
-  mcp_oauth: 'cli_login',
+  mcp_oauth: 'cli_login', mcp_balance_low: 'insufficient_balance_gate', mcp_plan_upgrade: 'plan_tier_gate',
   session_expired_401: 'other_hook',
   silent_sync: 'other_hook',
   game_publish_signin: 'other_hook',
@@ -1339,8 +1339,8 @@ export function normalizeStudio(raw: string | null | undefined): V2Studio {
   const norm = raw.trim().toLowerCase();
   if ((V2_STUDIOS as readonly string[]).includes(norm)) return norm as V2Studio;
   if (norm === 'opengame' || norm === 'games') return 'game';
-  if (norm === 'openmotion' || norm === 'video') return 'motion';
-  if (norm === 'opendesign' || norm === 'open_design') return 'design';
+  if (norm === 'openmotion' || norm === 'video' || norm === 'ads' || norm === 'openads' || norm === 'marketing' || norm === 'sound' || norm === 'audio') return 'motion';
+  if (norm === 'opendesign' || norm === 'open_design' || norm === 'image') return 'design';
   if (norm === 'agent' || norm === 'chat' || norm === 'super-agent' || norm === 'pilot') return 'super_agent';
   return 'none';
 }

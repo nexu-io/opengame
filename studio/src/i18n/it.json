@@ -1882,5 +1882,11 @@
   "Join Feishu group": "Unisciti al gruppo Feishu",
   "Join Discord": "Unisciti a Discord",
   "Contact Support": "Contatta il supporto",
-  "Send feedback": "Invia feedback"
+  "Send feedback": "Invia feedback",
+  "Top up credits to continue MCP generation": "Ricarica crediti per continuare la generazione MCP",
+  "Upgrade to Plus or above for multimodal MCP": "Passa a Plus o superiore per MCP multimodale",
+  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "Il saldo o la quota OpenDesign si sono esauriti durante una richiesta multimediale MCP. Ricarica o aggiorna il piano, quindi riprova nel tuo Agente.",
+  "Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.": "Il tuo piano attuale non include questo modello multimodale. Passa a Plus o superiore, quindi riprova nel tuo Agente.",
+  "Sign in to top up or upgrade": "Accedi per ricaricare o aggiornare",
+  "Sign in to upgrade": "Accedi per aggiornare il piano"
 }

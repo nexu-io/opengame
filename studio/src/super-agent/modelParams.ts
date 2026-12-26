@@ -606,3 +606,19 @@ export function buildMediaHiddenDirective({
 
   return `${prefix}: generate and optimize the ${modality} asset via opendesign_capability_run(${toolArgs.join(', ')})${constraints.length ? ` (${constraints.join('; ')})` : ''}, ${pollInstruction}, inspect the result with opendesign_asset_read(action="read", assetId=..., versionId=...) so you can refine parameters/prompt if needed, and present the completed output in the Artifact Viewer via opendesign_present(target="artifact", assetId=..., versionId=...).`;
 }
+
+export function resolveImageWireParameters(
+  imageScene: string,
+  schemaFields: readonly { standardKey?: string; key: string }[],
+  submittedWire: Record<string, unknown>,
+): { hasNativeBackground: boolean; wireParameters: Record<string, unknown> } {
+  const hasNativeBackground = schemaFields.some(
+    field => field.standardKey === 'background' || field.key === 'background',
+  );
+  const wireParameters = imageScene === 'remove-background'
+    && hasNativeBackground
+    && submittedWire.background === undefined
+    ? { ...submittedWire, background: 'transparent' }
+    : submittedWire;
+  return { hasNativeBackground, wireParameters };
+}

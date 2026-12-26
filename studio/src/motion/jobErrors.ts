@@ -1,4 +1,4 @@
-import type { GenerationJob } from '../../../shared/gateway';
+import { readGenerationJobErrorCode } from '../../../shared/failure-card-gate';
 
 export function formatGenerationJobError(
   error: string | undefined,
@@ -20,14 +20,4 @@ export function formatGenerationJobError(
   return t(error);
 }
 
-export function jobErrorCode(job: Pick<GenerationJob, 'errorCode' | 'result'>): string | undefined {
-  if (typeof job.errorCode === 'string' && job.errorCode.trim()) return job.errorCode.trim().toLowerCase();
-  const err = job.result && typeof job.result === 'object' && !Array.isArray(job.result)
-    ? (job.result as { error?: unknown }).error
-    : undefined;
-  if (err && typeof err === 'object' && !Array.isArray(err)) {
-    const code = (err as { code?: unknown }).code;
-    if (typeof code === 'string' && code.trim()) return code.trim().toLowerCase();
-  }
-  return undefined;
-}
+export const jobErrorCode = readGenerationJobErrorCode;

@@ -247,3 +247,11 @@
   :root[data-motion-ui] :is(dialog, [role="dialog"], [role="alertdialog"]),
   :root[data-motion-ui] dialog::backdrop { transition: none !important; }
 }
+
+/* Reserve native title-bar space and keep child menus above Studio dialogs. */
+[data-slot="modal-backdrop"]:has(~ .om-studio-modal) { z-index: 150; }
+[data-slot="modal-panel"].om-studio-modal {
+  z-index: 151;
+  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--od-space-32));
+}

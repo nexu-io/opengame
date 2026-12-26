@@ -51,6 +51,7 @@ import type { ScenarioId } from '../../../shared/scenarios';
 import { communityGames, coverUrl, genreLabels } from './game/gameCatalogRuntime';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { SiteFooter } from './SiteFooter';
+import { resolveExplorePageSections, resolveExploreVisualAttrs, useExplorePageConfig } from './explorePageClient';
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
 
@@ -678,6 +679,8 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const knownCloudGuest = useIsKnownCloudGuest();
   const isExploreHome = !community && !props.filters.medium;
   const showHotGames = showYearEndHero && gamesEnabled;
+  const { config: exploreConfig } = useExplorePageConfig(locale, isExploreHome);
+  const { prismLoaded, editorialPicks, showEditorialPicks, fableBannerConfig, showFableBanner, seedanceBannerConfig, showSeedanceBanner, leaderboardConfig } = resolveExplorePageSections(exploreConfig, { showHotGames, gamesEnabled });
   const openGame = (gameId?: string, view?: 'templates' | 'news') => {
     if (props.onOpenGameStudio) props.onOpenGameStudio(gameId, view);
     else { const studio = findTechniqueStudio('game'); if (studio) props.onChooseStudio(studio); }
@@ -729,37 +732,29 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   );
   // Keep the scrolled News shelf mounted only when Community was opened from it.
   if (showingCommunity && !newsSource.current) return feed;
-  const landing = <main className="om-explore" hidden={showingCommunity} data-home-landing={isExploreHome || undefined}>
-    {isExploreHome && <SectionErrorBoundary resetKey={locale}><Suspense fallback={<div data-home-landing-placeholder="true" style={{ minHeight: '960px' }} aria-hidden="true" />}><HomeLanding showCampaignHero={showBlackFridayHero} modelsFirst={showHotGames} active={props.active} onExpireCampaign={expireHeroCampaign}
+  const landing = <main className="om-explore" hidden={showingCommunity} data-home-landing={isExploreHome || undefined} {...resolveExploreVisualAttrs(isExploreHome && !showingCommunity, prismLoaded, locale)}>
+    {isExploreHome && <SectionErrorBoundary resetKey={locale}><Suspense fallback={<div data-home-landing-placeholder="true" style={{ minHeight: '960px' }} aria-hidden="true" />}><HomeLanding showCampaignHero={showBlackFridayHero} modelsFirst={showHotGames} exploreConfig={exploreConfig} active={props.active} onExpireCampaign={expireHeroCampaign}
       onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn}
       onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
-      afterModelsSlot={showHotGames ? (
-        <div className="om-discovery-page om-home-editorial-band">
+      afterModelsSlot={showEditorialPicks ? (
+        <div className="om-discovery-page om-home-editorial-band" data-prism-scope="editorialPicks">
           <header className="om-discovery-heading om-discovery-heading-compact">
-            <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
+            <h2 className="om-editorial-picks-heading" data-prism-field="heading">{editorialPicks?.heading || t('Play Hot Games, Remix in 1 Click')}</h2>
           </header>
-          <ExploreBlackFridaySpotlight
-            active={props.active}
-            onOpenBlackFriday={props.onOpenBlackFriday}
-            onNavigate={props.onNavigate}
-            onOpenMotionEditor={props.onOpenMotionEditor}
-            motionEditorDisabled={props.motionEditorDisabled}
-            onModelHub={props.onModelHub}
-            onOpenGame={openGame}
-          />
+          <ExploreBlackFridaySpotlight active={props.active} segments={editorialPicks?.segments} sectionLabel={editorialPicks?.heading} onOpenBlackFriday={props.onOpenBlackFriday} onNavigate={props.onNavigate} onOpenMotionEditor={props.onOpenMotionEditor} motionEditorDisabled={props.motionEditorDisabled} onModelHub={props.onModelHub} onOpenGame={openGame} />
         </div>
       ) : undefined}
       onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense></SectionErrorBoundary>}
     {isExploreHome ? <div className="om-discovery-page om-home-templates" ref={homeTemplatesRoot}>
-      {gamesEnabled && <SectionErrorBoundary resetKey={locale}>
-        <ExploreFableGames onOpenGame={id => openGame(id)} onOpenCollection={props.onModelHub} />
+      {showFableBanner && <SectionErrorBoundary resetKey={locale}>
+        <ExploreFableGames bannerConfig={fableBannerConfig} onOpenGame={id => openGame(id)} onOpenCollection={props.onModelHub} />
       </SectionErrorBoundary>}
       {gamesEnabled && <SectionErrorBoundary resetKey={locale}>
-        <HomeGameShelf active={props.active} onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />
+        <HomeGameShelf active={props.active} leaderboardConfig={leaderboardConfig} onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />
       </SectionErrorBoundary>}
-      <SectionErrorBoundary>
-        <ExploreSeedanceBanner onNavigate={props.onNavigate} onOpenCollection={props.onModelHub} />
-      </SectionErrorBoundary>
+      {showSeedanceBanner && <SectionErrorBoundary>
+        <ExploreSeedanceBanner bannerConfig={seedanceBannerConfig} onNavigate={props.onNavigate} onOpenCollection={props.onModelHub} />
+      </SectionErrorBoundary>}
       <SectionErrorBoundary resetKey={locale}>
         <MotionTemplateShelf root={homeTemplatesRoot} active={props.active} maxItems={8} onOpenSkill={props.onSkill} tracking={{ page: 'explore', area: 'explore_feed' }} />
       </SectionErrorBoundary>

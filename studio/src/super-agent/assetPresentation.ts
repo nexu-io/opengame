@@ -8,6 +8,13 @@ export function isMediaArtifact(kind: SuperAgentArtifact['kind']): kind is typeo
   return kind === 'asset-image' || kind === 'asset-video' || kind === 'asset-audio' || kind === 'asset-3d';
 }
 
+export function mediaDownloadExtension(kind: SuperAgentArtifact['kind']): string {
+  if (kind === 'motion-export' || kind === 'asset-video') return 'mp4';
+  if (kind === 'asset-audio') return 'mp3';
+  if (kind === 'asset-3d') return 'glb';
+  return 'png';
+}
+
 export function presentedAssetIds(chat: SuperAgentChat) {
   const ids = new Set<string>();
   for (const message of chat.messages) {

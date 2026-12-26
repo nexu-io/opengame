@@ -61,6 +61,15 @@ function mountPlayer({ suppressLoadingOverlay = false, trackAssets = false, defe
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
+it("renders the leased preview with its configured origin and sandbox", () => {
+  const player = mountPlayer();
+  try {
+    expect(new URL(player.frame.src).origin).toBe("https://preview.test");
+    expect(new URL(player.frame.src).origin).not.toBe(window.location.origin);
+    expect(player.frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  } finally { player.unmount(); }
+});
+
 it("covers a newly navigated frame even when the loading mark is suppressed", () => {
   const player = mountPlayer({ suppressLoadingOverlay: true });
   try {
@@ -117,6 +126,20 @@ it("retries only authenticated busy documents and stops retrying when ready", ()
     expect(player.ready).toHaveBeenCalledTimes(1);
     expect(player.error).not.toHaveBeenCalled();
     expect(player.retry).toHaveBeenCalledTimes(1);
+  } finally { player.unmount(); }
+});
+
+it("shows authenticated size errors immediately without retrying the same document", () => {
+  const player = mountPlayer();
+  try {
+    const message = "This page exceeds the 192 MiB preview limit.";
+    player.notify("preview-too-large", { message, token: "wrong-grant" });
+    expect(player.error).not.toHaveBeenCalled();
+    player.notify("preview-too-large", { message });
+    expect(player.error).toHaveBeenCalledWith(message);
+    advance(20_000);
+    expect(player.error).toHaveBeenCalledOnce();
+    expect(player.retry).not.toHaveBeenCalled();
   } finally { player.unmount(); }
 });
 

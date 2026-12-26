@@ -11,7 +11,7 @@ export default [
     to: "./trackingV2.ts",
     exports: [
       "getV2ActivePageContext", "isTrackingV2Protocol", "readV2ShareReferral", "trackV2ElementClicked",
-      "trackV2ElementViewed", "trackV2SearchFinished", "trackV2WorkLoadFinished",
+      "trackV2ElementViewed", "trackV2ElementViewedWithEntryId", "trackV2SearchFinished", "trackV2WorkLoadFinished",
     ],
   },
   {

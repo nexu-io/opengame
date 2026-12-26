@@ -28,6 +28,7 @@ test('mounted clients route account operations to the host and isolate late tuni
     export { gatewayRequest } from '../../../studio/src/motion/gatewayClient';
     export { assetRequest } from '../../../studio/src/motion/assetClient';
     export { motionApi } from '../../../studio/src/motion/useWorkspace';
+    export { useAgentRuntimes, useCloudPickerReturns, notifyRuntimesChanged } from '../../../studio/src/motion/useAgentRuntimes';
     export { useMediaCatalog } from '../../../studio/src/motion/useMediaCatalog';
     export { studioApiFetch, studioProjectUrl } from '../../../studio/src/utils/studioApiFetch';
     export { readPreviewBytes } from '../../../studio/src/motion/gameAssetPreview/formats';
@@ -67,13 +68,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   }
   for (const diskless of [true, false]) {
     await t.test(diskless ? 'cloud skips unknown account plan refresh' : 'local consumers share plan discovery', async t => {
-      const window = new Window();
-      const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
-      for (const [key, value] of Object.entries(globals)) {
-        const previous = Object.getOwnPropertyDescriptor(globalThis, key);
-        globalThis[key] = value;
-        t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
-      }
+      const window = testWindow(t);
       const root = createRoot(window.document.body);
       const { host, account } = await mount(t, signedIn());
       const refresh = t.mock.fn(async () => signedIn());
@@ -103,6 +98,97 @@ test('mounted clients route account operations to the host and isolate late tuni
       }
     });
   }
+  await t.test('the mounted Pilot picker refreshes on visible returns only while open', async t => {
+    const window = testWindow(t);
+    let now = performance.now();
+    t.mock.method(performance, 'now', () => now);
+    let visibility = 'hidden';
+    t.mock.getter(window.document, 'visibilityState', () => visibility);
+    const root = createRoot(window.document.body);
+    const { host } = await mount(t, signedIn());
+    const pending = Promise.withResolvers();
+    let reads = 0;
+    const detach = ui.bindGameHost({
+      ...host, root: window.document.body, storage: { generation: () => 0 },
+      api: { async request(path) {
+        assert.match(path, /agent-runtimes$/);
+        if (++reads === 2) return pending.promise;
+        return Response.json({ runtimes: [{ name: 'First' }] });
+      } },
+    });
+    function Picker({ open }) {
+      ui.useCloudPickerReturns(open);
+      const { data, loading } = ui.useAgentRuntimes();
+      return loading ? 'Loading' : data?.runtimes[0].name;
+    }
+    const render = open => act(async () => root.render(createElement(Picker, { open })));
+    const focus = () => act(async () => { window.dispatchEvent(new window.Event('focus')); });
+    try {
+      await render(false);
+      visibility = 'visible';
+      await focus();
+      assert.equal(reads, 1);
+      await render(true);
+      visibility = 'hidden';
+      await focus();
+      assert.equal(reads, 1);
+      visibility = 'visible';
+      await focus();
+      assert.equal(reads, 2);
+      assert.equal(window.document.body.textContent, 'First');
+      await act(async () => { pending.resolve(Response.json({ runtimes: [{ name: 'Updated' }] })); });
+      assert.equal(window.document.body.textContent, 'Updated');
+      await act(async () => { window.document.dispatchEvent(new window.Event('visibilitychange')); });
+      assert.equal(reads, 2);
+      await render(false);
+      now += 5_000;
+      await focus();
+      assert.equal(reads, 2);
+    } finally {
+      await act(async () => root.unmount());
+      detach();
+      await window.happyDOM.close();
+    }
+  });
+  await t.test('manual recovery and multiple subscribers join the same plan confirmation', async t => {
+    const window = testWindow(t);
+    const root = createRoot(window.document.body);
+    const { host, state } = await mount(t, signedIn());
+    const pending = Promise.withResolvers();
+    const signals = [];
+    const detach = ui.bindGameHost({
+      ...host, root: window.document.body, storage: { generation: () => 0 },
+      api: { async request(path, { signal }) {
+        assert.match(path, /agent-runtimes$/);
+        signals.push(signal);
+        if (signals.length === 2) return pending.promise;
+        return Response.json({ runtimes: [{ name: 'Free' }] });
+      } },
+    });
+    let refresh;
+    function Picker() {
+      const directory = ui.useAgentRuntimes();
+      refresh = directory.refresh;
+      return directory.loading ? 'Loading' : directory.data.runtimes[0].name;
+    }
+    try {
+      await act(async () => root.render(createElement('div', null, createElement(Picker), createElement(Picker))));
+      assert.equal(window.document.body.textContent, 'FreeFree');
+      assert.equal(signals.length, 1);
+      await act(async () => { state.update({ available: true, plan: 'plus' }); });
+      await act(async () => { refresh({ force: true }); });
+      await act(async () => { ui.notifyRuntimesChanged(); });
+      assert.equal(signals.length, 2);
+      assert.equal(signals[1].aborted, false);
+      assert.equal(window.document.body.textContent, 'LoadingLoading');
+      await act(async () => { pending.resolve(Response.json({ runtimes: [{ name: 'Plus' }] })); });
+      assert.equal(window.document.body.textContent, 'PlusPlus');
+    } finally {
+      await act(async () => root.unmount());
+      detach();
+      await window.happyDOM.close();
+    }
+  });
   await t.test('signed previews wait for the mounted account configuration without blocking other reads', async () => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -367,4 +453,15 @@ async function verifyChannelExport(t, ui, host) {
     if (before) globalThis.location = before;
     else delete globalThis.location;
   }
+}
+
+function testWindow(t) {
+  const window = new Window();
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    globalThis[key] = value;
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+  }
+  return window;
 }

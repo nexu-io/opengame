@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import sharp from 'sharp';
+import { CloudError } from '../contracts/errors.ts';
 import { createRenderRoot } from './render-scratch.ts';
 import {
   COMPOSITION_FILMSTRIP_VERSION,
@@ -313,7 +314,8 @@ export async function startVirtualTemplatePreviewServer(
       }
     } catch (error) {
       if (!res.writableEnded && !res.destroyed) {
-        res.writeHead(500, { 'Cache-Control': 'no-store' });
+        const status = error instanceof CloudError && error.status === 413 ? 413 : 500;
+        res.writeHead(status, { 'Cache-Control': 'no-store' });
         res.end(error instanceof Error ? error.message : 'Server error');
       }
     }

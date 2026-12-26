@@ -6,11 +6,13 @@ import {
   type DesktopDiagnosticExportResult,
   type DesktopPlatform,
   type DesktopUpdateState,
-} from '../../../shared/platform-host';
+} from '../../../shared/platform-host.ts';
+
+export const DESKTOP_BRIDGE_KEY = '__OPENMOTION_DESKTOP__' as const;
 
 declare global {
   interface Window {
-    __OPENMOTION_DESKTOP__?: DesktopBridgeApi;
+    [DESKTOP_BRIDGE_KEY]?: DesktopBridgeApi;
   }
 }
 
@@ -18,7 +20,7 @@ let latestDesktopChrome: DesktopChromeInsets | null = null;
 
 export function getDesktopBridge(): DesktopBridgeApi | undefined {
   if (typeof window === 'undefined') return undefined;
-  return window.__OPENMOTION_DESKTOP__;
+  return window[DESKTOP_BRIDGE_KEY];
 }
 
 export function isDesktopApp(): boolean {

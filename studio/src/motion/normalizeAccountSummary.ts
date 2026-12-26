@@ -7,6 +7,13 @@ function normalizeBalance(value: string | number | null | undefined): string | n
   return typeof value === 'number' ? String(value) : value;
 }
 
+// Keep incomplete account summaries displayable without binding private data to an email.
+export function privateAccountIdentity(value: CloudAccountSummary) {
+  const id = value.userId;
+  if (value.state !== 'signed-in' || typeof id !== 'string' || !id.trim() || /@|%40/.test(id)) return null;
+  return { userId: id, workspaceId: value.activeWorkspace?.id ?? 'default' };
+}
+
 export function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSummary {
   const consoleUrl = raw.consoleUrl || DEFAULT_CONSOLE_URL;
   if (raw.state) {

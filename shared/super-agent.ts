@@ -1,5 +1,5 @@
 import type { SuperAgentLiveMediaRemoteEndpoint, SuperAgentLiveMediaRemoteFields } from './live-media-types.ts';
-import type { AudioKind } from './audio-kind.ts';
+import type { AudioKind } from './audio-kind.ts'; import type { WorkflowChannelPack } from './workflow-channel.ts';
 export type { SuperAgentLiveMediaRemoteEndpoint };
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
@@ -344,7 +344,7 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 }
 
 export type SuperAgentResourceAttachment = {
-  id: string; runId?: string;
+  id: string; runId?: string; workflowChannel?: WorkflowChannelPack;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
@@ -575,7 +575,7 @@ export type SuperAgentTurnActivity = {
 /** A Pilot turn blocked until the user addresses a billing or model access issue. */
 export type SuperAgentPilotFailure =
   | { code: 'quota_exceeded'; canContinue: false; guidance: 'top_up' }
-  | { code: 'model_not_entitled'; canContinue: false; guidance: 'upgrade' };
+  | { code: 'model_not_entitled'; canContinue: false; guidance: 'upgrade' } | { code: 'model_unavailable'; canContinue: false; guidance: 'choose_model' };
 
 export type SuperAgentActionCardKind =
   | 'sign_in'
@@ -601,8 +601,8 @@ export type SuperAgentActionCard = {
 };
 
 /** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
-export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
+export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied|signup_grant_required|signup_grant_restricted|signup_grant_unsupported_operation/i;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|signup_grant_(?:exhausted|expired|insufficient|unavailable)|\b402\b/i;
 export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
 export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;

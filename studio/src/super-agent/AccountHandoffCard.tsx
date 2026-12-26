@@ -13,7 +13,9 @@ import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useGameBillingAvailable } from '../gameHostBoundary/availability';
 import { notifyUpgradePlansOpened, runUpgradeHandoff, useAccountLifetime } from '../gameHostBoundary/account';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
+import { resolveTemplateAttribution, templateTrackingIds } from '../motion/entitlementAttribution';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { SignupGrantRescueHint } from '../motion/monetization/SignupGrantRescueHint';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandoff';
 
@@ -22,7 +24,7 @@ const autoOpenedEntries = new Set<string>();
 /** Forget which sign-ins already opened the plans dialog when the account is released. */
 export function resetAccountHandoffAutoOpen() { autoOpenedEntries.clear(); }
 
-export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpenSettings, copy }: {
+export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpenSettings, copy, gameId, templateId, hubId }: {
   card: SuperAgentActionCard;
   /** Already-translated wording for the first view, for a card shown outside the chat (e.g. drawing a game hero). */
   copy?: { title?: string; description?: string };
@@ -31,6 +33,9 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
   studioId?: 'game' | 'motion' | 'design' | 'super_agent';
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
+  gameId?: string;
+  templateId?: string;
+  hubId?: string;
 }) {
   const { locale, t } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'chat' });
@@ -40,9 +45,23 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
   useAccountLifetime(resetAccountHandoffAutoOpen);
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
+  const explicitTemplateContext = gameId || templateId || hubId ? { gameId, templateId, hubId } : undefined;
+  const activeTpl = resolveTemplateAttribution(explicitTemplateContext);
+  const templateAttributionExtras = {
+    ...(activeTpl?.gameId ? { gameId: activeTpl.gameId } : {}),
+    ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
+    ...(activeTpl?.hubId ? { hubId: activeTpl.hubId } : {}),
+    ...(activeTpl?.skillId ? { skillId: activeTpl.skillId } : {}),
+  };
+  const v1TemplateTrackingExtras = {
+    ...(activeTpl?.gameId ? { game_id: activeTpl.gameId } : {}),
+    ...(activeTpl?.templateId ? { template_id: activeTpl.templateId } : {}),
+    ...(activeTpl?.hubId ? { hub_id: activeTpl.hubId } : {}),
+  };
+  const v2TemplateIds = templateTrackingIds(activeTpl);
   const {
     state, alreadySignedIn, signedInForPlans, entryId, hookId, beginAttempt, start, retry, cancel, refresh, openPlans,
-  } = useAccountHandoff(card, onResume, handoffKey);
+  } = useAccountHandoff(card, onResume, handoffKey, explicitTemplateContext, resolvedStudio);
   const publish = card.kind === 'web_publish_sign_in';
   const signIn = card.kind === 'sign_in' || publish;
   // Exposure / click tracking matches the commercialization gate cards (#24): same hook ids, page and campaign.
@@ -55,29 +74,52 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
   };
   const v2HookId = normalizeHookId(hookId) ?? 'other_hook';
   const viewed = useRef(false);
+  const activeGameId = activeTpl?.gameId;
+  const activeTemplateId = activeTpl?.templateId;
+  const activeHubId = activeTpl?.hubId;
+  const activeSkillId = activeTpl?.skillId;
+  const v2WorkId = v2TemplateIds.work_id;
+  const v2TemplateId = v2TemplateIds.template_id;
   useEffect(() => {
     if ((!signIn && !billingAvailable) || viewed.current || !entryId) return;
     viewed.current = true;
     // Once per card, with the entry_id its first click reuses.
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: resolvedStudio, entry_id: entryId,
-      ...campaignFields,
+      ...(activeGameId ? { game_id: activeGameId } : {}),
+      ...(activeTemplateId ? { template_id: activeTemplateId } : {}),
+      ...(activeHubId ? { hub_id: activeHubId } : {}),
+      ...(signIn ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
+      ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
     });
-    if (resolvedStudio !== 'game') {
-      reportAgentGateViewV2(hookId, entryId, resolvedStudio);
+    if (v2WorkId || v2TemplateId || resolvedStudio !== 'game') {
+      reportAgentGateViewV2(hookId, entryId, {
+        ...(v2WorkId || v2TemplateId ? { work_id: v2WorkId, template_id: v2TemplateId } : {}),
+        ...(resolvedStudio !== 'game' ? { studio: resolvedStudio } : {}),
+      });
     } else {
       reportAgentGateViewV2(hookId, entryId);
     }
-  }, [entryId, hookId, campaign, publish, card.targetKind, resolvedStudio, signIn, billingAvailable]);
+  }, [entryId, hookId, campaign, publish, card.targetKind, resolvedStudio, signIn, billingAvailable, activeGameId, activeTemplateId, activeHubId, v2WorkId, v2TemplateId]);
   const track = (element: 'start_sign_in' | 'open_pricing', id: string) => {
-    if (resolvedStudio !== 'game') {
-      reportAgentGateClickV2(element, hookId, id, { studio: resolvedStudio });
+    if (v2TemplateIds.work_id || v2TemplateIds.template_id || resolvedStudio !== 'game') {
+      reportAgentGateClickV2(element, hookId, id, {
+        ...(v2TemplateIds.work_id || v2TemplateIds.template_id ? v2TemplateIds : {}),
+        ...(resolvedStudio !== 'game' ? { studio: resolvedStudio } : {}),
+      });
     } else {
       reportAgentGateClickV2(element, hookId, id);
     }
-    reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: resolvedStudio, entry_id: id, ...campaignFields });
+    reportEntitlementGateClick('creative_studio', element, hookId, {
+      studio_id: resolvedStudio,
+      entry_id: id,
+      ...v1TemplateTrackingExtras,
+      ...campaignFields,
+    });
   };
-  const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: resolvedStudio, modality: 'all' }) : undefined;
+  const pricingUrl = entryId
+    ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: resolvedStudio, modality: 'all', ...templateAttributionExtras })
+    : undefined;
   const upgradeLabel = campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus');
   // A pricing anchor (user gesture, so popup blockers allow it) instead of a button for upgrade CTAs.
   let plansAnchor: string | undefined;
@@ -91,17 +133,30 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
       event.currentTarget.href = campaignPricingUrl(locale, 'opengame_agent_upgrade', stored, {
         studioId: resolvedStudio,
         modality: 'all',
+        ...templateAttributionExtras,
         persistAuthContext: true,
       });
       return;
     }
     routeUpgradeClick(event, 'opengame_agent_upgrade', stored, {
-      context: { studioId: resolvedStudio, modality: 'all' },
+      context: { studioId: resolvedStudio, modality: 'all', ...templateAttributionExtras },
       signedIn: true,
       report: destination => {
-        if (resolvedStudio !== 'game') reportAgentGateClickV2('open_pricing', hookId, stored, { studio: resolvedStudio });
-        else reportAgentGateClickV2('open_pricing', hookId, stored);
-        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: resolvedStudio, entry_id: stored, destination, ...campaignFields });
+        if (v2TemplateIds.work_id || v2TemplateIds.template_id || resolvedStudio !== 'game') {
+          reportAgentGateClickV2('open_pricing', hookId, stored, {
+            ...(v2TemplateIds.work_id || v2TemplateIds.template_id ? v2TemplateIds : {}),
+            ...(resolvedStudio !== 'game' ? { studio: resolvedStudio } : {}),
+          });
+        } else {
+          reportAgentGateClickV2('open_pricing', hookId, stored);
+        }
+        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, {
+          studio_id: resolvedStudio,
+          entry_id: stored,
+          destination,
+          ...v1TemplateTrackingExtras,
+          ...campaignFields,
+        });
       },
     });
   };
@@ -112,6 +167,7 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
       const clickPricingUrl = campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, {
         studioId: resolvedStudio,
         modality: 'all',
+        ...templateAttributionExtras,
         persistAuthContext: true,
       });
       event.currentTarget.href = clickPricingUrl;
@@ -120,12 +176,24 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
       return;
     }
     runUpgradeHandoff(() => routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
-      context: { studioId: resolvedStudio, modality: 'all' },
+      context: { studioId: resolvedStudio, modality: 'all', ...templateAttributionExtras },
       signedIn: true,
       report: destination => {
-        if (resolvedStudio !== 'game') reportAgentGateClickV2('open_pricing', hookId, entryId, { studio: resolvedStudio });
-        else reportAgentGateClickV2('open_pricing', hookId, entryId);
-        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: resolvedStudio, entry_id: entryId, destination, ...campaignFields });
+        if (v2TemplateIds.work_id || v2TemplateIds.template_id || resolvedStudio !== 'game') {
+          reportAgentGateClickV2('open_pricing', hookId, entryId, {
+            ...(v2TemplateIds.work_id || v2TemplateIds.template_id ? v2TemplateIds : {}),
+            ...(resolvedStudio !== 'game' ? { studio: resolvedStudio } : {}),
+          });
+        } else {
+          reportAgentGateClickV2('open_pricing', hookId, entryId);
+        }
+        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, {
+          studio_id: resolvedStudio,
+          entry_id: entryId,
+          destination,
+          ...v1TemplateTrackingExtras,
+          ...campaignFields,
+        });
       },
     }), () => openPlans(pricingUrl));
   };
@@ -138,14 +206,21 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
     if (!billingAvailable || state.status !== 'opening_plan' || from !== 'authorizing' || !entryId || !pricingUrl) return;
     if (autoOpenedEntries.has(entryId)) return;
     autoOpenedEntries.add(entryId);
-    const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, { studioId: resolvedStudio, modality: 'all' });
+    const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, {
+      studioId: resolvedStudio,
+      modality: 'all',
+      ...(activeGameId ? { gameId: activeGameId } : {}),
+      ...(activeTemplateId ? { templateId: activeTemplateId } : {}),
+      ...(activeHubId ? { hubId: activeHubId } : {}),
+      ...(activeSkillId ? { skillId: activeSkillId } : {}),
+    });
     // This card owns the upgrade now: an older remembered upgrade must not open a second dialog for the same sign-in.
     clearUpgradeIntent();
     runUpgradeHandoff(() => openPlansDialogWith(attribution), () => openPlans(pricingUrl), () => {
       reportUpgradeResumeOpen(attribution, 'agent_card_sign_in');
       notifyUpgradePlansOpened({ hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId });
     });
-  }, [state.status, entryId, pricingUrl, openPlans, billingAvailable, resolvedStudio]);
+  }, [state.status, entryId, pricingUrl, openPlans, billingAvailable, resolvedStudio, activeGameId, activeTemplateId, activeHubId, activeSkillId]);
   let title = t(publish ? 'Sign in to publish online' : signIn ? 'Sign in with OpenDesign' : 'Upgrade to OpenDesign Plus');
   let description = t(publish
     ? "Sign in with OpenDesign to get a shareable web link. I'll publish again automatically once you're signed in."
@@ -376,6 +451,9 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
                 </span>
                 <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
               </div>
+            )}
+            {state.status !== 'awaiting_upgrade' && state.status !== 'failed' && (
+              <SignupGrantRescueHint studioId={resolvedStudio} />
             )}
           </div>
         )}

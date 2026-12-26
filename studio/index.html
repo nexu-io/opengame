@@ -35,7 +35,7 @@
 <!-- /openmotion:metadata -->
     <!-- openmotion:observability-config -->
     <!-- openmotion:tracking-config -->
-    <script>
+    <script data-studio-boot="theme">
       // Standalone defaults to Dark; embedded (embed=1) defaults to System and follows
       // the host until the user picks a theme. Resolve before paint; main.tsx binds live changes.
       const embedded = new URLSearchParams(location.search).get("embed") === "1";
@@ -54,7 +54,7 @@
       const chromeColor = document.querySelector('meta[name="theme-color"]');
       if (chromeColor) chromeColor.content = chromeColor.dataset[theme];
     </script>
-    <script>
+    <script data-studio-boot="desktop">
       (() => {
         // Apply synchronous desktop chrome insets before first paint so macOS traffic lights
         // and Windows/Linux window controls never overlap the header on boot or reload.

@@ -187,6 +187,10 @@ export const IsolatedPlayer = forwardRef<HTMLIFrameElement, PlayerProps & { orig
           }
           return;
         }
+        if (event.data.type === "preview-too-large") {
+          if (!ready) fail(String(event.data.message || "This page exceeds the preview size limit."));
+          return;
+        }
         if (event.data.type === "preview-build-busy") {
           if (ready || busyForLoad) return;
           busyForLoad = true;

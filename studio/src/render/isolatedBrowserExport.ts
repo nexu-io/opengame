@@ -280,6 +280,10 @@ export async function runIsolatedBrowserExport(
       const onBootMessage = (event: MessageEvent) => {
         if (!adapter?.accepts(event)) return;
         const data = event.data;
+        if (data.type === "preview-too-large") {
+          finish(new Error(data.message || "This page exceeds the preview size limit."));
+          return;
+        }
         if (data.type === "preview-build-busy") {
           finish(new Error("Preview builders are busy. Try again shortly."));
           return;

@@ -13,7 +13,9 @@ import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayT
 import { ExploreBlackFridayHero, resolveExploreHeroCopy } from './ExploreBlackFridayHero';
 import campaignUi from '../i18n/campaign-ui.json';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, YEAR_END_CAMPAIGN_PREVIEW_KEY, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
-import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution, resolveSettingsAttribution } from './entitlementAttribution';
+import { clearActiveTemplateAttribution, readActiveTemplateAttributionContext, rememberActiveTemplateAttribution, resolveSettingsAttribution, syncTemplateAttributionForProject } from './entitlementAttribution';
+import { TEMPLATE_ATTRIBUTION_STORAGE_KEY, TEMPLATE_ATTRIBUTION_TTL_MS } from '../../../shared/template-attribution';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { PricingEntry } from './PricingEntry';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
@@ -614,4 +616,46 @@ it('hides the Year-End top banner for Ultra subscribers', async () => {
   });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
+});
+
+it('persists TemplateAttributionContext in sessionStorage with 24h TTL, preserves specific hookId, and clears immediately on blank project switch', () => {
+  const entryId = '33333333-4444-4555-8666-777777777777';
+  const baseNow = Date.parse('2026-12-19T08:00:00Z');
+  vi.setSystemTime(baseNow);
+  try {
+    // 1. Model hub attribution persists to sessionStorage and encodes 5th + 6th placement segments without clobbering hookId.
+    rememberActiveTemplateAttribution({ hubId: 'fable-5-2', hookOrigin: 'model_hub_upgrade' });
+    const rawStored = safeSessionStorage()?.getItem(TEMPLATE_ATTRIBUTION_STORAGE_KEY);
+    expect(rawStored).toBeTruthy();
+    expect(JSON.parse(rawStored!)).toMatchObject({ hubId: 'fable-5-2', hookOrigin: 'model_hub_upgrade' });
+
+    const hubUrl = new URL(campaignPricingUrl('en', 'opengame_studio_free_gate', entryId, {
+      studioId: 'model_hub',
+      modality: 'video',
+      hookId: 'model_hub_upgrade',
+      subGate: 'hero',
+    }));
+    expect(hubUrl.searchParams.get('od_entry_source')).toBe('model_hub_upgrade');
+    expect(hubUrl.searchParams.get('od_placement_id')).toBe('gui__studio__model_hub__video__hub_fable-5-2__hero');
+    expect(hubUrl.searchParams.get('hub_id')).toBe('fable-5-2');
+
+    // 2. Context expires cleanly after 24h TTL.
+    expect(readActiveTemplateAttributionContext(baseNow + TEMPLATE_ATTRIBUTION_TTL_MS - 1)?.hubId).toBe('fable-5-2');
+    expect(readActiveTemplateAttributionContext(baseNow + TEMPLATE_ATTRIBUTION_TTL_MS + 1)).toBeNull();
+    expect(safeSessionStorage()?.getItem(TEMPLATE_ATTRIBUTION_STORAGE_KEY)).toBeNull();
+
+    // 3. Anti-pollution: switching from a template-derived project to a blank project clears memory and sessionStorage immediately.
+    syncTemplateAttributionForProject({ templateId: 'hf-moment-M1147' });
+    const withTemplate = new URL(campaignPricingUrl('en', 'openmotion_header_pricing', entryId, { studioId: 'motion', modality: 'video' }));
+    expect(withTemplate.searchParams.get('od_placement_id')).toBe('gui__studio__motion__video__tpl_hf-moment-M1147');
+
+    syncTemplateAttributionForProject(null);
+    expect(safeSessionStorage()?.getItem(TEMPLATE_ATTRIBUTION_STORAGE_KEY)).toBeNull();
+    const afterBlank = new URL(campaignPricingUrl('en', 'openmotion_header_pricing', entryId, { studioId: 'motion', modality: 'video' }));
+    expect(afterBlank.searchParams.get('od_placement_id')).toBe('gui__studio__motion__video');
+    expect(afterBlank.searchParams.has('template_id')).toBe(false);
+    expect(afterBlank.searchParams.has('game_id')).toBe(false);
+  } finally {
+    clearActiveTemplateAttribution();
+  }
 });

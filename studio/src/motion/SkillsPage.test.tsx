@@ -11,6 +11,8 @@ import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { isWorkspaceSettingsPage } from '../../../shared/workspace-url';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { campaignPricingUrl } from './campaignAttribution';
+import { clearActiveTemplateAttribution, readActiveTemplateAttribution, syncTemplateAttributionForProject } from './entitlementAttribution';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ locale: 'en', t: (text: string, values?: { count: number }) => text.replace('{count}', String(values?.count)) }) }));
 // Keep integration discovery offline; the page uses its built-in guide fallback.
@@ -23,7 +25,7 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); container.remove(); clearActiveTemplateAttribution(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function Host() {
   const [skill, setSkill] = useState<string | null>(null);
@@ -460,4 +462,30 @@ it('preserves aspect ratio, duration, style, and pinned reference asset when run
   } finally {
     setCachedCloudDisklessMode(null);
   }
+});
+
+it('records active skillId for skl_* placement attribution across card open, skill switch, deep link, and clears on project transition', () => {
+  act(() => root.render(<Host />));
+  expect(readActiveTemplateAttribution()).toBeNull();
+
+  act(() => button('Growth reverse-engineering').click());
+  expect(readActiveTemplateAttribution()).toEqual({ skillId: 'openmotion-growth-teardown' });
+  const growthPricing = new URL(campaignPricingUrl('en', 'opengame_header_pricing', '11111111-2222-4333-8444-555555555555'));
+  expect(growthPricing.searchParams.get('od_placement_id')).toBe('gui__studio__header__all__skl_openmotion-growth-teardown');
+
+  // Switching to another skill replaces the previous skillId.
+  act(() => button('Design style library').click());
+  expect(readActiveTemplateAttribution()).toEqual({ skillId: 'openmotion-design-styles' });
+
+  // Deep-linking directly to a skill detail records it on mount.
+  act(() => root.render(<SkillsPage skillId="anime-js" onSkillChange={vi.fn()} />));
+  expect(readActiveTemplateAttribution()).toEqual({ skillId: 'anime-js' });
+  const deepLinkPricing = new URL(campaignPricingUrl('en', 'opengame_header_pricing', '22222222-3333-4444-8555-666666666666'));
+  expect(deepLinkPricing.searchParams.get('od_placement_id')).toBe('gui__studio__header__all__skl_anime-js');
+
+  // Transitioning to a blank/unrelated project clears the active Skill context.
+  syncTemplateAttributionForProject(null);
+  expect(readActiveTemplateAttribution()).toBeNull();
+  const clearedPricing = new URL(campaignPricingUrl('en', 'opengame_header_pricing', '33333333-4444-4555-8666-777777777777'));
+  expect(clearedPricing.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
 });

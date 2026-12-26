@@ -1,0 +1,11 @@
+.motion-audio-preview-waveform {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: var(--od-space-10) var(--od-space-18);
+  color: var(--od-strong);
+}
+.motion-audio-preview-track { width: 100%; height: 100%; max-height: 120px; }
+.motion-audio-preview-track svg { display: block; width: 100%; height: 100%; }

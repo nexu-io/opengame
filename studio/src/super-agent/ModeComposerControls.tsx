@@ -43,9 +43,11 @@ import {
   preferredImageModelFilters,
   preferredVideoModelFilter,
   resolveEffectiveMediaModel,
+  resolveImageWireParameters,
   resolveSubmittedMediaParameters,
   type ModelFilter,
 } from './modelParams';
+import { useComposerMonetizationGates } from './useComposerMonetizationGates';
 import { ModelParameterPills, ratioPreviewBox, type ModelParamMenuKey } from './ModelParameterPills';
 import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourceShowcase';
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
@@ -582,22 +584,6 @@ export type MediaPromptExtra = {
   hasInputImage?: boolean;
   attachedImageReferences?: { assetId: string; versionId: string }[];
 };
-
-function resolveImageWireParameters(
-  imageScene: ImageDesignScene,
-  schemaFields: readonly { standardKey?: string; key: string }[],
-  submittedWire: Record<string, unknown>,
-): { hasNativeBackground: boolean; wireParameters: Record<string, unknown> } {
-  const hasNativeBackground = schemaFields.some(
-    field => field.standardKey === 'background' || field.key === 'background',
-  );
-  const wireParameters = imageScene === 'remove-background'
-    && hasNativeBackground
-    && submittedWire.background === undefined
-    ? { ...submittedWire, background: 'transparent' }
-    : submittedWire;
-  return { hasNativeBackground, wireParameters };
-}
 
 export function buildDesignHiddenDirective(
   options: ModeComposerOptions,
@@ -1224,8 +1210,7 @@ export function ModeComposerTopBar({
   options,
   attachments,
   disabled,
-  showPlayableAdSwitch = true,
-  designSlot = 'all',
+  showPlayableAdSwitch = true, designSlot = 'all', gameSlot = 'all',
   onChange,
   onCatalogModelsChange,
   onCatalogChange,
@@ -1239,8 +1224,8 @@ export function ModeComposerTopBar({
   disabled?: boolean;
   /** False on the Game Studio landing screen where new briefs use the default portrait mini-game format; shown inside active conversations. */
   showPlayableAdSwitch?: boolean;
-  /** Splits Design Studio controls into top-left inner header pill vs bottom toolbar controls. */
-  designSlot?: 'all' | 'header' | 'footer';
+  /** Splits Design/Game Studio controls into inner header pill vs bottom toolbar controls. */
+  designSlot?: 'all' | 'header' | 'footer'; gameSlot?: 'all' | 'footer';
   onChange: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onCatalogModelsChange?: (models: Model[]) => void;
   onCatalogChange?: (catalog: { models: Model[]; routes: GatewayStatus['routes']; providers?: GatewayStatus['providers'] }) => void;
@@ -1318,6 +1303,8 @@ export function ModeComposerTopBar({
   }, [catalog, onCatalogModelsChange, onCatalogChange]);
 
   const providers = catalog?.status.providers ?? [];
+  const { modelTierFor, interceptModelSelect, resolutionGateProps } =
+    useComposerMonetizationGates({ modeId, providers, models: catalog?.models, openMenu, setOpenMenu });
 
   const getModelsFor = useMemo(() => {
     const all = catalog?.models ?? [];
@@ -1457,7 +1444,8 @@ export function ModeComposerTopBar({
         fallbackLabel={fallbackLabel}
         disabled={disabled}
         imageSettings={imageSettings && { ...imageSettings, advancedCount: imageParameters.activeAdvancedCount }}
-        onSelect={onSelect}
+        modelTier={modelTierFor}
+        onSelect={interceptModelSelect(modality, list, onSelect)}
         onOpenModelSettings={modelProvidersEnabled ? onOpenModelSettings : undefined}
       />
     );
@@ -1680,7 +1668,7 @@ export function ModeComposerTopBar({
             className="om-sa-composer-top-pill"
             aria-label={[styleTitle, ...styleParts].join(' · ')}
             data-active={styleActive || openMenu === styleMenuKey || undefined}
-            data-open={openMenu === styleMenuKey || undefined}
+            data-open={openMenu === styleMenuKey || undefined} data-style-trigger=""
             disabled={disabled}
           >
             <RemixIcon name="brush-line" size={13} />
@@ -2001,6 +1989,7 @@ export function ModeComposerTopBar({
                     hasInputImage={hasInputImage}
                     openMenu={openMenu}
                     disabled={disabled}
+                    {...resolutionGateProps('image', effectiveImageModel)}
                     onOpenMenuChange={next => setOpenMenu(next)}
                     onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
                   />
@@ -2406,6 +2395,7 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
+              {...resolutionGateProps('image', effectiveImageModel)}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
             />
@@ -2934,6 +2924,7 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
+              {...resolutionGateProps('video', effectiveVideoModel)}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ videoParams: nextParams }, field ? [`videoParams.${field}`] : [])}
             />
@@ -3109,6 +3100,7 @@ export function ModeComposerTopBar({
           hasInputImage={hasInputImage}
           openMenu={openMenu}
           disabled={disabled}
+          {...resolutionGateProps('image', effectiveImageModel)}
           onOpenMenuChange={next => setOpenMenu(next)}
           onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
         />
@@ -3306,7 +3298,7 @@ export function ModeComposerTopBar({
   }
 
   if (modeId === 'game') {
-    const gameOrientation = effectiveGameOrientation(options);
+    const isGameFooter = gameSlot === 'footer', gameOrientation = effectiveGameOrientation(options);
     const displayedOrientation = gameOrientation ?? options.gameTemplate?.orientation ?? 'landscape';
     const isPortrait = displayedOrientation === 'portrait';
     const orientationLabel = t(isPortrait ? 'Portrait' : 'Landscape');
@@ -3347,11 +3339,11 @@ export function ModeComposerTopBar({
               type="button"
               className="om-sa-composer-top-pill"
               data-active={Boolean(selectedId) || openMenu === menuKey || undefined}
-              data-open={openMenu === menuKey || undefined}
+              data-open={openMenu === menuKey || undefined} data-ghost-trigger={isGameFooter ? '' : undefined}
               disabled={disabled}
             >
               <span key={selectedId ?? 'any'} className="om-sa-pill-swap">
-                {selectedCover ? (
+                {selectedCover && !isGameFooter ? (
                   <img className="om-sa-game-pill-thumb" data-genre-figure={menuKey === 'game-genre' || undefined} src={selectedCover} alt="" decoding="async" />
                 ) : fallbackIcon(13)}
                 <span className="om-sa-composer-top-pill-label">
@@ -3419,8 +3411,8 @@ export function ModeComposerTopBar({
     };
 
     return (
-      <div className="om-sa-composer-top-bar" role="group" aria-label={t('Game studio options')}>
-        {renderGameArtPicker({
+      <div className={isGameFooter ? 'om-sa-game-footer-controls' : 'om-sa-composer-top-bar'} role="group" aria-label={t('Game studio options')}>
+        {!isGameFooter && renderGameArtPicker({
           menuKey: 'game-genre',
           fallbackIcon: size => <RemixIcon name="stack-line" size={size} />,
           label: t('Genre'),
@@ -3466,7 +3458,7 @@ export function ModeComposerTopBar({
               type="button"
               className="om-sa-composer-top-pill"
               data-active={Boolean(gameOrientation) || openMenu === 'game-orientation' || undefined}
-              data-open={openMenu === 'game-orientation' || undefined}
+              data-open={openMenu === 'game-orientation' || undefined} data-ghost-trigger={isGameFooter ? '' : undefined}
               aria-description={t('Screen layout')}
               aria-haspopup="listbox"
               aria-expanded={openMenu === 'game-orientation'}

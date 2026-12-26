@@ -46,17 +46,6 @@
   box-shadow: none;
 }
 
-/* Dark media workspace fields use a lower emphasis fill over the subtle surface. */
-:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) :is(.om-asset-composer[data-form-surface="subtle"], .om-media-form-popup) {
-  --studio-form-focus: var(--motion-focus);
-}
-
-:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) :is(.om-asset-composer[data-form-surface="subtle"], .om-media-form-popup) :is(
-  [data-form-control="boxed"], [data-form-field], .om-field, .hf-od-field
-):not(:disabled, [aria-disabled="true"], :has(> :disabled)):is(:hover, :focus-within, [aria-expanded="true"], :has(> select:open)) {
-  background-color: var(--studio-form-hover);
-}
-
 :root[data-motion-ui][data-motion-studio] :is([data-form-control="boxed"], [data-form-control="inline"])[aria-invalid="true"] {
   outline: 1px solid var(--motion-danger);
   outline-offset: 1px;
@@ -65,16 +54,6 @@
 :root[data-motion-ui][data-motion-studio] :is(
   [data-form-control="boxed"], [data-form-control="embedded"]
 )::placeholder { color: var(--motion-neutral-n6); opacity: 1; }
-
-[data-motion-studio] .om-asset-composer[data-form-surface="subtle"] .om-media-prompt::placeholder {
-  font-size: var(--motion-text-sm);
-}
-
-/* The prompt uses the darker neutral while its field is idle. */
-:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) .om-asset-composer[data-form-surface="subtle"]
-  [data-form-field]:not(:hover, :focus-within) .om-media-prompt::placeholder {
-  color: var(--motion-neutral-n7);
-}
 
 :root[data-motion-ui][data-motion-studio] :is([data-form-control="boxed"], [data-form-control="embedded"]):disabled {
   color: var(--motion-neutral-n6);
@@ -162,7 +141,7 @@
     scrollbar-color: transparent transparent;
   }
   [data-motion-studio] .om-asset-composer[data-form-surface="subtle"]:hover .om-asset-direct-scroll {
-    scrollbar-color: var(--motion-border-strong) transparent;
+    scrollbar-color: var(--od-border-strong) transparent;
   }
 }
 

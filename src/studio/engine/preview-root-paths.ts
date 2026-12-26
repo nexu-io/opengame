@@ -1,3 +1,10 @@
+import { isNonRelativeUrl } from '@hyperframes/core/compiler';
+
+export function isRelativeUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return Boolean(trimmed) && !isNonRelativeUrl(trimmed) && !trimmed.startsWith('/');
+}
+
 /** Resolve authored root paths against the project without rebasing the generated public API URLs. */
 export function withRootPathsRelative(html: string, baseHref: string, apiPrefix: string): string {
   const normalizedBase = baseHref.endsWith('/') ? baseHref : `${baseHref}/`;

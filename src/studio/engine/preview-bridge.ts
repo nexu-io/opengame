@@ -47,6 +47,12 @@ function scopedScript(configuration: string, body: string): string {
 })();`;
 }
 
+export function previewTooLargeScript(projectId: string, message: string, studioOrigin?: string): string {
+  const settings = JSON.stringify({ projectId, message, studioOrigin }).replace(/</g, '\\u003c');
+  return scopedScript(`var settings=${settings}, projectId=settings.projectId, studioOrigin=settings.studioOrigin;`,
+    "post('preview-too-large',{status:413,message:settings.message});");
+}
+
 export function previewBuildBusyScript(projectId: string, retryAfterSeconds: number, studioOrigin?: string): string {
   const safeProjectId = JSON.stringify(projectId).replace(/</g, '\\u003c');
   const safeStudioOrigin = JSON.stringify(studioOrigin ?? '').replace(/</g, '\\u003c');

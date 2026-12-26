@@ -11,6 +11,7 @@ import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { campaignPricingUrl, campaignRechargeUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { SignupGrantRescueHint } from '../motion/monetization/SignupGrantRescueHint';
 import { reportEntitlementGateClick } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
@@ -22,6 +23,7 @@ export type ResolvedGateStudio = 'game' | 'motion' | 'design' | 'super_agent';
 
 export interface BalanceGateActionCardProps {
   descriptionId: string;
+  modelQuota?: boolean;
   hookId: EntitlementHookId;
   entryId: string;
   resolvedStudio: ResolvedGateStudio;
@@ -38,6 +40,7 @@ export interface BalanceGateActionCardProps {
  */
 export function BalanceGateActionCard({
   descriptionId,
+  modelQuota,
   hookId,
   entryId,
   resolvedStudio,
@@ -69,9 +72,9 @@ export function BalanceGateActionCard({
     : null;
 
   const title = t('Credits required to continue');
-  const description = t(
-    'Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.',
-  );
+  const description = modelQuota
+    ? t('Your cloud model balance or plan quota is used up.')
+    : t('Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.');
 
   const v2HookId = normalizeHookId(hookId) ?? 'insufficient_balance_gate';
   const checkoutPendingHookId = isEntitlementHookId(hookId) ? hookId : 'failure_card_topup';
@@ -329,6 +332,7 @@ export function BalanceGateActionCard({
             )}
           </div>
         )}
+        <SignupGrantRescueHint studioId={resolvedStudio} />
         {showCampaignPromo && (
           <div className="om-sa-action-card-promo">
             <span className="om-sa-action-card-promo-copy">

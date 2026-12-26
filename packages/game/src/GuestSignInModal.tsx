@@ -1,126 +1,221 @@
 import "../../design-system/loading.css";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { EntitlementPromoView, type EntitlementPromoDismissMethod } from "../../../studio/src/motion/EntitlementPromoView";
 import { StudioToastViewport } from "../../../studio/src/components/StudioToastViewport";
+import { OpenDesignLoadingMark } from "../../../studio/src/components/ui/OpenDesignLoadingMark";
 import { useToast } from "../../../studio/src/hooks/useToast";
-import { normalizeHookId } from "../../../tracking/v2/contract.ts";
+import { trackGuestSignInDismiss, trackGuestSignInStart, type ManagedGuestSignIn, type ManagedGuestSignInStatus } from "./GuestSignInLayer";
 import type { ActiveGuestPrompt } from "./host/account/guestPrompt";
-import { promoMedia } from "./host/account/promoMedia";
 import { useI18n } from "./host/i18n";
-import { send } from "./host/tracking/reporting";
-import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed } from "./host/tracking/trackingV2";
 
 const failure = "Sign-in failed. Please try again or choose another sign-in method.";
+const cancelledMessage = "Sign-in was cancelled.";
 
-// The production guest dialog (EntitlementPromoModal). Sign-in runs through the shell.
-export function GuestSignInModal({ prompt, onClose }: { prompt: ActiveGuestPrompt; onClose: () => void }) {
+/**
+ * Retired the full-screen EntitlementPromoView marketing modal:
+ * - When mounted by `GuestSignInLayer`, renders the scoped redirecting overlay and retryable
+ *   feedback toasts for an attempt already started synchronously in the click gesture.
+ * - When mounted standalone (e.g. direct unit tests), initiates sign-in cleanly with React
+ *   `<StrictMode>` recovery, bfcache `pageshow` close, and retryable `retry`/`failed` handling.
+ */
+export function GuestSignInModal({
+  prompt,
+  onClose,
+  managed,
+}: {
+  prompt: ActiveGuestPrompt;
+  onClose: () => void;
+  managed?: ManagedGuestSignIn;
+}) {
   const { t } = useI18n();
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const [redirecting, setRedirecting] = useState(false);
+  const [standaloneStatus, setStandaloneStatus] = useState<ManagedGuestSignInStatus>("pending");
   const mounted = useRef(true);
+  const started = useRef(false);
+  const attemptSeq = useRef(0);
   const attempt = useRef<AbortController | null>(null);
   const cancellation = useRef<(() => Promise<void>) | null>(null);
-  const { hookId, entryId, attribution } = prompt;
-  const fields = {
-    ...(attribution?.gateReason && { gate_reason: attribution.gateReason }),
-    ...(attribution?.modality && { modality: attribution.modality }),
+  const noticeToastId = useRef<number | null>(null);
+  const lastManagedNoticeKey = useRef<string | null>(null);
+
+  const dismissNoticeToast = () => {
+    const id = noticeToastId.current;
+    if (id !== null) {
+      noticeToastId.current = null;
+      toast.dismissToast(id);
+    }
   };
-  const page = getV2ActivePageContext();
-  const v2 = {
-    page: page?.page ?? "studio",
-    ...(page?.scene ? { scene: page.scene } : {}),
-    area: "entitlement_gate",
-    hook_id: normalizeHookId(hookId),
-    entry_id: entryId,
-  } as const;
-  const studio = { studio: attribution?.studioId ?? "game" };
 
-  useEffect(() => {
-    mounted.current = true;
-    send("surface_view", { page_name: "studio", area: "entitlement_modal", element: "modal", hook_id: hookId, entry_id: entryId, ...fields });
-    trackV2ElementViewed({ ...v2, element: "gate" }, { ...studio, viewKey: "entitlement_promo_modal:" + entryId });
-    const restore = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      setRedirecting(false);
-      setBusy(false);
-    };
-    addEventListener("pageshow", restore);
-    return () => {
-      mounted.current = false;
-      attempt.current?.abort();
-      removeEventListener("pageshow", restore);
-    };
-    // Report the exposure once per dialog.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const dismiss = (method: EntitlementPromoDismissMethod = "close_button") => {
-    send("ui_click", { page_name: "studio", area: "entitlement_modal", element: "close_detail", hook_id: hookId, entry_id: entryId, ...fields });
-    trackV2ElementClicked({ ...v2, element: "dismiss", option_value: method }, studio);
-    attempt.current?.abort();
+  const dismissStandalone = () => {
+    attemptSeq.current += 1;
+    const controller = attempt.current;
     attempt.current = null;
+    cancellation.current = null;
+    controller?.abort();
+    dismissNoticeToast();
+    setStandaloneStatus("pending");
     prompt.cancel();
     onClose();
   };
 
-  const signIn = () => {
-    if (busy) return;
-    setBusy(true);
-    send("ui_click", { page_name: "studio", area: "entitlement_modal", element: "sign_in", hook_id: hookId, entry_id: entryId, ...fields });
-    trackV2ElementClicked({ ...v2, element: "sign_in" }, studio);
+  const cancelStandaloneRedirect = async (dismissMethod?: "close_button" | "escape_key") => {
+    if (dismissMethod) trackGuestSignInDismiss(prompt, dismissMethod);
+    attemptSeq.current += 1;
+    const controller = attempt.current;
+    attempt.current = null;
+    controller?.abort();
+    const waitCancel = cancellation.current;
+    cancellation.current = null;
+    await waitCancel?.();
+    dismissNoticeToast();
+    setStandaloneStatus("pending");
+    prompt.cancel();
+    onClose();
+  };
+
+  const showRetryableNotice = (status: "retry" | "failed", key: string, onRetry: () => void) => {
+    dismissNoticeToast();
+    const isFailed = status === "failed";
+    noticeToastId.current = toast.showToast(
+      t(isFailed ? failure : cancelledMessage),
+      isFailed ? "error" : "info",
+      undefined,
+      {
+        label: t("Try again"),
+        key,
+        onClick: onRetry,
+      },
+    );
+  };
+
+  const startStandalone = (fromEffect: boolean, isRetry = false) => {
+    dismissNoticeToast();
+    setStandaloneStatus("pending");
+    trackGuestSignInStart(prompt, isRetry);
     attempt.current?.abort();
     const controller = new AbortController();
     attempt.current = controller;
     cancellation.current = null;
-    const current = () => mounted.current && attempt.current === controller && !controller.signal.aborted;
-    // Call synchronously: a sign-in window needs this click's user gesture.
+    const seq = ++attemptSeq.current;
+    const current = () => mounted.current && attempt.current === controller && attemptSeq.current === seq && !controller.signal.aborted;
+    let inSyncCall = true;
     void prompt.start({
       signal: controller.signal,
       redirecting: cancelled => {
         if (!current()) return;
         cancellation.current = cancelled;
-        flushSync(() => setRedirecting(true));
+        // Avoid calling `flushSync` while inside a React effect; use `flushSync` from user clicks & async callbacks.
+        if (fromEffect && inSyncCall) {
+          setStandaloneStatus("redirecting");
+        } else {
+          flushSync(() => setStandaloneStatus("redirecting"));
+        }
       },
     }).catch(() => "failed" as const).then(outcome => {
       if (!current()) return;
       if (outcome === "redirect") return;
       attempt.current = null;
+      cancellation.current = null;
       if (outcome === "success") {
         onClose();
         return;
       }
-      setRedirecting(false);
-      setBusy(false);
-      if (outcome === "failed") toast.showToast(t(failure), "error");
+      const nextStatus = outcome === "failed" ? "failed" : "retry";
+      setStandaloneStatus(nextStatus);
+      showRetryableNotice(nextStatus, `game-signin-retry-${prompt.id}-${seq}`, () => {
+        if (!mounted.current || attemptSeq.current !== seq) return;
+        startStandalone(false, true);
+      });
     });
+    inSyncCall = false;
+  };
+
+  // Sync retryable/failure feedback when managed by GuestSignInLayer.
+  useEffect(() => {
+    if (!managed) return;
+    if (managed.status === "retry" || managed.status === "failed") {
+      const key = `${prompt.id}:${managed.attemptSeq}:${managed.status}`;
+      if (lastManagedNoticeKey.current === key) return;
+      lastManagedNoticeKey.current = key;
+      showRetryableNotice(managed.status, `game-signin-retry-${key}`, () => managed.retry());
+    } else {
+      lastManagedNoticeKey.current = null;
+      dismissNoticeToast();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [managed?.status, managed?.attemptSeq, prompt.id]);
+
+  // Standalone lifecycle: bfcache pageshow close, Escape dismiss, and StrictMode-safe auto-start.
+  useEffect(() => {
+    if (managed) return;
+    mounted.current = true;
+    const win = typeof window !== "undefined" ? window : undefined;
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      dismissStandalone();
+    };
+    win?.addEventListener("pageshow", restore);
+    if (!started.current) {
+      started.current = true;
+      startStandalone(true);
+    }
+    return () => {
+      mounted.current = false;
+      started.current = false;
+      attemptSeq.current += 1;
+      attempt.current?.abort();
+      attempt.current = null;
+      win?.removeEventListener("pageshow", restore);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [managed]);
+
+  useEffect(() => {
+    if (managed || standaloneStatus === "pending") return;
+    const win = typeof window !== "undefined" ? window : undefined;
+    if (!win) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      if (standaloneStatus === "redirecting") {
+        void cancelStandaloneRedirect("escape_key");
+      } else {
+        trackGuestSignInDismiss(prompt, "escape_key");
+        dismissStandalone();
+      }
+    };
+    win.addEventListener("keydown", onKeyDown);
+    return () => win.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [managed, standaloneStatus]);
+
+  const status = managed ? managed.status : standaloneStatus;
+
+  const handleDismissToast = (toastId: number) => {
+    toast.dismissToast(toastId);
+    if (toastId === noticeToastId.current) {
+      noticeToastId.current = null;
+      if (managed) managed.dismiss();
+      else dismissStandalone();
+    }
   };
 
   return (
     <>
-      <StudioToastViewport toasts={toast.toasts} dismissToast={toast.dismissToast} />
-      <EntitlementPromoView
-        open
-        isGuest
-        draftPreserved={prompt.draftPreserved === true}
-        blackFridayActive={false}
-        busy={busy}
-        redirecting={redirecting}
-        media={promoMedia}
-        onPrimary={signIn}
-        onDismiss={dismiss}
-        onCancelRedirect={async () => {
-          const controller = attempt.current;
-          if (!controller || controller.signal.aborted) return;
-          controller.abort();
-          await cancellation.current?.();
-          if (!mounted.current || attempt.current !== controller) return;
-          attempt.current = null;
-          setRedirecting(false);
-          setBusy(false);
-        }}
-      />
+      <StudioToastViewport toasts={toast.toasts} dismissToast={handleDismissToast} />
+      {status === "redirecting" && (
+        <div className="motion-loading" data-full-page data-fixed role="status" aria-live="polite">
+          <OpenDesignLoadingMark height={32} className="motion-loading-mark" />
+          <span className="motion-loading-label">{t("Connecting…")}</span>
+          <button
+            type="button"
+            className="om-button"
+            onClick={() => void (managed ? managed.cancelRedirect() : cancelStandaloneRedirect("close_button"))}
+          >
+            {t("Cancel")}
+          </button>
+        </div>
+      )}
     </>
   );
 }

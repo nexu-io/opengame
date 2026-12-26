@@ -6,6 +6,8 @@
 export type SuperAgentLiveMediaRemoteEndpoint = 'audio' | 'images' | 'videos' | '3d' | 'worlds';
 
 export interface SuperAgentLiveMediaRemoteFields {
+  /** Resolved model provider ID (e.g. `opendesign`, `account`, `fal`) for failure attribution. */
+  provider?: string;
   /** Non-secret upstream AMR media task ID for read-only status observation. */
   remoteTaskId?: string;
   /** AMR media task endpoint family matching `remoteTaskId`. */

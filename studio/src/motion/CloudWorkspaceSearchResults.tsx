@@ -14,6 +14,7 @@ import { assetRequest } from './assetClient';
 import { creationKinds } from './AssetCreationVisuals';
 import { mediaLabels, modelDestination, sceneDestination, studioIconTone, supportsScene } from './creativeStudios';
 import { newTrackingId, reportCommandPaletteSearch, reportCommandPaletteSelect } from './pageTracking';
+import { prepareStudioSearchCatalog } from './workspaceSearchCatalog';
 import type { SearchItemKind } from './workspaceSearchTypes';
 import { motionSkills } from './skillCatalog';
 import { ModelAvatar } from './settingsPrimitives';
@@ -162,9 +163,12 @@ export default function WorkspaceSearchResults({ onSkill, onScene, onStudio, onA
   const pattern = query ? new RegExp('(' + [...terms].sort((a, b) => b.length - a.length).map(escapeRegex).join('|') + ')', 'iu') : null;
   const matches = (...fields: string[]) => terms.every(term => fields.join(' ').toLocaleLowerCase().includes(term));
   const providers = new Map(catalog.catalog?.status.providers.map(provider => [provider.id, provider.label]));
-  const visibleStudios = creativeStudios.filter(studio =>
-    (gameStudioEnabled || studio.id !== 'game') && (designStudioEnabled || studio.id !== 'design') && (openAdsEnabled || studio.id !== 'ads'),
-  );
+  const studioSearch = prepareStudioSearchCatalog(t, {
+    openAdsEnabled,
+    studios: creativeStudios.filter(studio =>
+      (gameStudioEnabled || studio.id !== 'game') && (designStudioEnabled || studio.id !== 'design'),
+    ),
+  });
   const groups: [string, Result[]][] = [
     ['Tasks', searchTasks && tasks ? tasks.conversations.flatMap(chat => {
       const intent = superAgentIntentMeta(chat.intent, chat);
@@ -177,8 +181,8 @@ export default function WorkspaceSearchResults({ onSkill, onScene, onStudio, onA
         open: () => onAgentChat?.(chat.id),
       }];
     }) : []],
-    ['Studios', visibleStudios.filter(studio => matches(studio.title, t(studio.title))).map(studio =>
-      ({ id: studio.id, searchKind: 'studio' as const, entityId: studio.id, label: t(studio.title), icon: searchIcon(studio.icon, studioIconTone(studio)), open: () => onStudio(studio) }))],
+    ['Studios', studioSearch.entries.filter(({ studio, label, aliases }) => matches(studio.title, label, ...aliases)).map(({ studio, label }) =>
+      ({ id: studio.id, searchKind: 'studio' as const, entityId: studio.id, label, icon: searchIcon(studio.icon, studioIconTone(studio)), open: () => onStudio(studio) }))],
     ['Scenes', studioScenes.filter(scene => query && matches(scene.id, t(scene.label), t(scene.hint), t(mediaLabels[scene.modality]))).map(scene =>
       ({ id: scene.id, searchKind: 'scene' as const, entityId: scene.id, label: t(scene.label), detail: t(mediaLabels[scene.modality]), icon: searchIcon(scene.icon, scene.modality), open: () => onScene(sceneDestination(scene, destination)) }))],
     ['Skills', motionSkills.filter(skill => query && matches(skill.name, t(skill.title), t(skill.tagline), t(skill.category))).map(skill =>

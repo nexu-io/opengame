@@ -1,5 +1,7 @@
 // Run after build:studio with node --test tests/studio-upgrade-attribution-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
+import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -28,7 +30,7 @@ function assertAttribution(href, origin) {
 
 test('signed-in Studio preserves landing attribution on upgrade links and API requests across a page reload', { timeout: 60_000 }, async () => {
   const html = (await readFile(new URL('index.html', build), 'utf8')).replace('</head>',
-    '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
+    runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
   const assetRequests = [];
@@ -112,7 +114,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       const json = data => route.fulfill({ json: data });
       if (pathname === '/auth/upgrade-handoff') return route.fulfill({ body: 'Mock subscription handoff' });
       if (pathname === '/auth/session') return json({ authenticated: true });
-      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace' }, billing: { plan: 'free' } });
+      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace' }, billing: { plan: 'free', signupGrantUsage: { enabled: true, defaultImageModelId: null, models: [], status: 'ineligible', balanceUsd: '0', expiresAt: null } } });
       if (pathname.includes('/template-catalog')) return json({ items: [], total: 0, next: null, catalogVersion: 'test' });
       if (pathname.endsWith('/agent-runtimes')) return json({ deploymentMode: 'cloud', defaultRuntimeId: PILOT_RUNTIME_ID, localDirectAvailable: false, runtimes: [] });
       if (pathname.endsWith('/projects')) return json({ projects: [], sessions: [] });
@@ -139,7 +141,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
 
     // A direct settings navigation removes the query and reloads the app.
     await page.goto(origin + '/settings/subscription');
-    const upgrade = page.getByRole('button', { name: 'Upgrade to Plus' }).first();
+    const upgrade = page.getByRole('button', { name: 'Go to upgrade' }).first();
     await upgrade.waitFor();
     const popupPromise = context.waitForEvent('page');
     await upgrade.click();

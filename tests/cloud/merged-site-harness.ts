@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import type { AuthKeyValueCache, AuthStore, OidcService } from '../../src/auth/index.ts';
-import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
+import { createApiApp, type CreateApiAppDeps, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { SERVER_PRODUCT_LIBRARY_META } from '../../shared/studio-products.ts';
 
@@ -58,9 +58,16 @@ export async function createMergedSiteTestRuntime(): Promise<string> {
   return runtimeRoot;
 }
 
-export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string, string | undefined> = {}, authStore?: AuthStore, authCache?: AuthKeyValueCache) {
+export function createMergedSiteTestApp(
+  runtimeRoot: string,
+  env: Record<string, string | undefined> = {},
+  authStore?: AuthStore,
+  authCache?: AuthKeyValueCache,
+  observability?: Pick<CreateApiAppDeps, 'lens' | 'logger'>,
+) {
   const eventBus = { publish: async () => {}, subscribe: () => () => {}, checkHealth: async () => true };
   return createApiApp({
+    ...observability,
     config: parseConfig({ ...MERGED_SITE_BASE_ENV, ...env }),
     db: {} as unknown as Database,
     storage: {} as unknown as StoragePort,

@@ -16,6 +16,16 @@ export interface VirtualFileRecord {
   readonly metadata?: BlobMetadata | null;
 }
 
+// Callers with a prefetch budget can hydrate large snapshots on demand using their blob IDs.
+export function selectTextFiles(
+  files: readonly VirtualFileRecord[],
+  includeText: ((path: string) => boolean) | undefined,
+  maxPrefetchBytes: number,
+): VirtualFileRecord[] {
+  const selected = files.filter(file => file.isText && (!includeText || includeText(file.path)));
+  return selected.reduce((bytes, file) => bytes + file.sizeBytes, 0) > maxPrefetchBytes ? [] : selected;
+}
+
 /**
  * In-memory snapshot of a project's virtual file tree used by the 4 pure Hyperframes engines:
  * `bundlePreviewInMemory`, `lintProjectInMemory`, `infoInMemory`, and `timelineInMemory`.

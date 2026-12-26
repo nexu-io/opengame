@@ -2,6 +2,7 @@
   "legacy hand-off start (plain)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",
@@ -14,6 +15,7 @@
   "legacy hand-off start (spoofed merged origin)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",
@@ -26,6 +28,7 @@
   "legacy hand-off page (plain)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",
@@ -38,6 +41,7 @@
   "legacy hand-off page (spoofed merged origin)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",
@@ -50,6 +54,7 @@
   "legacy hand-off complete (plain)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",
@@ -62,6 +67,7 @@
   "legacy hand-off complete (spoofed merged origin)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",
@@ -74,6 +80,7 @@
   "legacy hand-off complete without a session (plain)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",
@@ -86,6 +93,7 @@
   "legacy hand-off complete without a session (spoofed merged origin)": {
     "status": 404,
     "headers": {
+      "cache-control": "no-store",
       "content-type": "application/json",
       "traceparent": "<per-request>",
       "x-app-generation": "opengame-cloud",

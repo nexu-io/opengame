@@ -1,3 +1,4 @@
+import { checkExplicitSessions } from './one-tap-session-fixtures.ts';
 import { pricingFixture, registerPricingTicketTests } from './pricing-ticket-fixtures.ts';
 import { createPosthogSink, makeBrowserEvent } from './one-tap-tracking-fixtures.ts';
 import assert from 'node:assert/strict';
@@ -1413,6 +1414,24 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(tab1Ok.status, 200);
     const sessionToken = extractCookieValue(tab1Ok.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
 
+    // Another tab has signed in since the automatic prompt started.
+    const activeHeaders = {
+      Origin: PUBLIC_ORIGIN, 'content-type': 'application/json',
+      Cookie: `${SESSION_COOKIE_NAME}=${sessionToken}; ${sharedJarCookie}`,
+    };
+    for (const path of ['/auth/one-tap/challenge', '/auth/one-tap']) {
+      const res = await app.request(path, {
+        method: 'POST',
+        headers: activeHeaders,
+        body: JSON.stringify(path.endsWith('challenge')
+          ? { attemptId: 'signed-in-tab' }
+          : { challengeId: tab2Challenge.challengeId, idToken: 'good_token' }),
+      });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { code: 'SESSION_ACTIVE' });
+      assert.equal(extractCookieValue(res.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    }
+
     // Logout clears om_session and every om_onetap_ctx* cookie
     const logoutRes = await app.request('/auth/logout', {
       method: 'POST',
@@ -1426,6 +1445,12 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.ok(logoutCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`) && c.includes('Max-Age=0')));
     assert.ok(logoutCookies.some((c) => c.startsWith(`${tab2CookieName}=`) && c.includes('Max-Age=0')));
     assert.ok(logoutCookies.some((c) => c.startsWith(`${ONETAP_CTX_COOKIE_NAME}=`) && c.includes('Max-Age=0')));
+
+    // A revoked cookie must not block a new login.
+    const afterLogout = await app.request('/auth/one-tap/challenge', {
+      method: 'POST', headers: activeHeaders, body: JSON.stringify({ attemptId: 'after-logout' }),
+    });
+    assert.equal(afterLogout.status, 200);
   });
 
   it('maps authoritative AMR membershipTier: null to free and attributes One Tap events to the server-resolved user in the PostHog sender', async () => {
@@ -3068,59 +3093,5 @@ it('retains the explicit GIS context until confirmation, cancels an unconfirmed 
     AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'a'.repeat(32),
     OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32),
   });
-  const store = new InMemoryAuthStore();
-  const cache = new InMemoryAuthCache();
-  let attempt = 0;
-  const amrIdentity = new AmrIdentityClient({
-    apiUrl: AMR_API_URL, internalToken: INTERNAL_TOKEN,
-    oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL, oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
-    cache,
-    fetcher: async input => {
-      const pathname = new URL(String(input)).pathname;
-      if (pathname.endsWith('/challenge')) return Response.json({
-        challengeId: `fixture-${++attempt}`, nonce: 'fixture-nonce', clientId: 'fixture-client', expiresAt: new Date(Date.now() + 300_000).toISOString(),
-      });
-      if (pathname.endsWith('/exchange')) return Response.json({
-        ok: true, authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
-        name: 'Fixture', image: null, isNewUser: false, planTier: 'free',
-      });
-      if (pathname.includes('/api/internal/identity/')) return Response.json({
-        active: true, status: 'active', authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
-        name: 'Fixture', image: null, workspace: { workspaceId: 'ws_fixture', workspaceName: 'Fixture', workspaceType: 'personal', workspaceMemberId: 'wm_fixture', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
-      });
-      return new Response(null, { status: 404 });
-    },
-  });
-  const pilot = new AmrPilotAuthClient({
-    baseUrl: AMR_API_URL, serviceToken: 'fixture-service',
-    fetch: async () => Response.json({ actor: 'actor_fixture', workspace: 'ws_fixture', status: 'active' }),
-  });
-  const app = createAuthRoutes({ config, store, cache, amrIdentity, amrPilotAuth: pilot });
-  const post = (path: string, body: object, cookie = '', challengeId?: string) =>
-    app.request(path, { method: 'POST', headers: {
-      Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: cookie,
-      ...(challengeId ? { 'x-one-tap-challenge': challengeId } : {}),
-    }, body: JSON.stringify(body) });
-
-  for (const terminal of ['cancel', 'finish'] as const) {
-    const challenge = await post('/auth/one-tap/challenge', { explicit: true });
-    assert.equal(challenge.status, 200);
-    const { challengeId } = await challenge.json() as { challengeId: string };
-    const name = oneTapChallengeCookieName(challengeId);
-    const value = extractCookieValue(challenge.headers.getSetCookie(), name)!;
-    const exchange = await post('/auth/one-tap', { challengeId, idToken: 'fixture-token' }, `${name}=${value}`);
-    assert.equal(exchange.status, 200);
-    const issuedContext = exchange.headers.getSetCookie().find(header => header.startsWith(name + '='));
-    assert.ok(issuedContext && !issuedContext.includes('Max-Age=0'), 'Explicit context survives exchange until account confirmation');
-    const session = extractCookieValue(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
-    const cookie = `${name}=${value}; ${SESSION_COOKIE_NAME}=${session}`;
-    assert.equal((await post(`/auth/one-tap/${terminal}`, {}, cookie, challengeId)).status, 204);
-    if (terminal === 'finish') {
-      // Stale modal cleanup must not revoke a session whose confirmation completed.
-      assert.equal((await post('/auth/one-tap/cancel', {}, cookie, challengeId)).status, 204);
-    }
-    const probe = await app.request('/auth/session', { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session}` } });
-    const status = await probe.json() as { authenticated: boolean };
-    assert.equal(status.authenticated, terminal === 'finish');
-  }
+  await checkExplicitSessions(config, extractCookieValue);
 });

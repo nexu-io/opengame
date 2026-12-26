@@ -250,6 +250,8 @@ export function reportZeroResultSkillsShown(skillCount: number, context: ListCon
   send('surface_view', { ...studio, area: 'template_zero_result_skills', element: 'skill_fallback', result_count: skillCount, ...list(context) });
 }
 export function reportZeroResultSkillClicked(skill: MotionSkill, position: number, context: ListContext) {
+  const sid = slugField('skill_id', skill.id).skill_id;
+  if (sid) rememberActiveTemplateAttribution({ skillId: sid, hookOrigin: 'skill_fallback' });
   trackV2ElementClicked({ page: 'explore', scene: 'templates', area: 'template_zero_result_skills', element: 'open_skill_fallback', option_value: sanitizeSnakeEnum(skill.id), position }, motion);
   send('ui_click', { ...studio, area: 'template_zero_result_skills', element: 'open_skill_fallback', ...slugField('skill_id', skill.id), skill_category: skillCategoryId(skill.category), position, ...list(context) });
 }

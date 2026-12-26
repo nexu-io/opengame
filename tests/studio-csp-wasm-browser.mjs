@@ -22,7 +22,12 @@ test('enforced Studio CSP permits compilation of the bundled 3D Wasm decoders in
       if (path === '/') {
         const origin = `http://127.0.0.1:${server.address().port}`;
         res.writeHead(200, { ...buildStudioDocumentSecurityHeaders({ appOrigin: origin, enforce: true }), 'content-type': 'text/html' });
-        res.end(`<!doctype html><script>
+        res.end('<!doctype html><script src="/decoder-test.js"></script>');
+        return;
+      }
+      if (path === '/decoder-test.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript' });
+        res.end(`
           const workerUrl = URL.createObjectURL(new Blob([
             'onmessage = async ({data}) => { try { await WebAssembly.compile(data); postMessage("compiled"); } catch (error) { postMessage(String(error)); } }'
           ], {type: 'text/javascript'}));
@@ -37,7 +42,7 @@ test('enforced Studio CSP permits compilation of the bundled 3D Wasm decoders in
               });
             } finally { worker.terminate(); }
           })).finally(() => URL.revokeObjectURL(workerUrl));
-        </script>`);
+        `);
         return;
       }
       const name = path.slice(1);

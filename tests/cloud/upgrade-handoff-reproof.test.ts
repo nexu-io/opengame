@@ -429,4 +429,21 @@ describe('Signed-in billing recovery without a session proof (OPEND-7768)', () =
     assert.equal(resume.searchParams.get('expectedExternalWorkspaceId'), 'ws_team');
     assert.equal(sha256Hex(h.original.token), h.original.tokenHash);
   });
+
+  it('forwards aligned checkout plan and interval parameters alongside od_placement_id', async () => {
+    const h = await harness();
+    await h.cache.set(oneTapSessionProofCacheKey(h.original.tokenHash), 'fresh-proof', 3600);
+    const cookie = `${SESSION_COOKIE_NAME}=${h.original.token}`;
+    const url = '/auth/upgrade-handoff?billing=plan&plan=plus&plan_id=plus&interval=monthly&billing_interval=monthly&billing_cycle=monthly&checkout=auto&od_placement_id=cloud_web__balance_gate__super_agent__all__e07_plus_monthly';
+    const res = await h.html(url, cookie);
+    assert.equal(res.status, 302);
+    const target = new URL(h.tickets.at(-1)!.targetPath, CONSOLE);
+    assert.equal(target.searchParams.get('plan'), 'plus');
+    assert.equal(target.searchParams.get('plan_id'), 'plus');
+    assert.equal(target.searchParams.get('interval'), 'monthly');
+    assert.equal(target.searchParams.get('billing_interval'), 'monthly');
+    assert.equal(target.searchParams.get('billing_cycle'), 'monthly');
+    assert.equal(target.searchParams.get('checkout'), 'auto');
+    assert.equal(target.searchParams.get('od_placement_id'), 'cloud_web__balance_gate__super_agent__all__e07_plus_monthly');
+  });
 });

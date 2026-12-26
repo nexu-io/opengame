@@ -352,10 +352,56 @@ const singular: Record<string, string> = {
 };
 const pluralRules = Object.fromEntries(languages.map(({ locale }) => [locale, new Intl.PluralRules(locale)]));
 
-export const isKnownMessage = (message: string): boolean => {
+const MCP_RECOVERY_PRODUCTS = new Set(['opengame', 'openmotion']);
+const MCP_RECOVERY_MESSAGE_TEMPLATES = [
+  {
+    prefix: 'Your OpenDesign balance is too low for this request. Top up or upgrade at ',
+    suffix: ', then try again.',
+    hookId: 'mcp_balance_low',
+    placementId: 'local_app__mcp__all__media__mcp_402',
+    template: 'Your OpenDesign balance is too low for this request. Top up or upgrade at {url}, then try again.',
+  },
+  {
+    prefix: 'You have used up your OpenDesign plan quota. Top up or upgrade at ',
+    suffix: ', then try again.',
+    hookId: 'mcp_balance_low',
+    placementId: 'local_app__mcp__all__media__mcp_402',
+    template: 'You have used up your OpenDesign plan quota. Top up or upgrade at {url}, then try again.',
+  },
+  {
+    prefix: 'Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ',
+    suffix: '.',
+    hookId: 'mcp_plan_upgrade',
+    placementId: 'local_app__mcp__all__media__mcp_plan_gate',
+    template: 'Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.',
+  },
+] as const;
+
+function matchMcpRecoveryMessage(message: string): { template: string; url: string } | null {
+  for (const entry of MCP_RECOVERY_MESSAGE_TEMPLATES) {
+    if (!message.startsWith(entry.prefix) || !message.endsWith(entry.suffix)) continue;
+    const url = message.slice(entry.prefix.length, message.length - entry.suffix.length);
+    const urlPrefix = `https://apps.open-design.ai/account?hook_id=${entry.hookId}&od_origin=`;
+    const urlSuffix = `&od_placement_id=${entry.placementId}`;
+    if (!url.startsWith(urlPrefix) || !url.endsWith(urlSuffix)) continue;
+    const product = url.slice(urlPrefix.length, url.length - urlSuffix.length);
+    if (MCP_RECOVERY_PRODUCTS.has(product)) {
+      return { template: entry.template, url };
+    }
+  }
+  return null;
+}
+
+const isKnownKey = (message: string): boolean => {
   const zh = loadedDictionaries['zh-CN'];
   if (zh && Object.hasOwn(zh, message)) return true;
   return knownKeyHashSet.has(hashMessageKey(message));
+};
+
+export const isKnownMessage = (message: string): boolean => {
+  if (isKnownKey(message)) return true;
+  const mcp = matchMcpRecoveryMessage(message);
+  return mcp ? isKnownKey(mcp.template) : false;
 };
 
 /** Accept legacy Chinese labels and already-localized built-in labels. */
@@ -384,6 +430,10 @@ export function translate(locale: Locale, message: string, values: MessageValues
   // Prism returns a legacy Chinese warning followed by an untouched diagnostic.
   const warningPrefix = '模板更新失败，使用已缓存目录：';
   if (message.startsWith(warningPrefix)) return translate(locale, 'Template update failed; using cached catalogue: {message}', { message: message.slice(warningPrefix.length) });
+  if (Object.keys(values).length === 0) {
+    const mcp = matchMcpRecoveryMessage(message);
+    if (mcp) return translate(locale, mcp.template, { url: mcp.url }, context);
+  }
   message = sourceMessage(message, locale);
   hydrateTestLocale(locale);
   const dictionary = locale === 'en' ? undefined : loadedDictionaries[locale];

@@ -101,7 +101,7 @@ describe('Studio document CSP frame-src allowlist', () => {
     assert.equal(enforcing['Reporting-Endpoints'], 'studio-csp="https://app.open-design.ai/api/security/csp-report"');
     const sources = enforcing['Content-Security-Policy']!.split('; ').map(part => part.split(' '));
     const scripts = sources.find(([directive]) => directive === 'script-src')!.slice(1);
-    assert.deepEqual(scripts, ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com/beacon.min.js', 'https://static.cloudflareinsights.com/beacon.min.js/']);
+    assert.deepEqual(scripts, ["'self'", "'wasm-unsafe-eval'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com/beacon.min.js', 'https://static.cloudflareinsights.com/beacon.min.js/']);
     assert.ok(scripts.includes("'wasm-unsafe-eval'"), 'Local 3D preview decoders require Wasm compilation');
     assert.ok(!scripts.includes("'unsafe-eval'"), 'JavaScript eval must remain blocked');
     const connections = sources.find(([directive]) => directive === 'connect-src')!.slice(1);
