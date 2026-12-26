@@ -984,7 +984,8 @@ export async function advanceDramaAdRun(
 
   // Keep downloads and the editor ZIP on the exact cue timings used by libass.
   const srt = stitchResult.alignedSrt ?? state.plan.srt;
-  const totalSec = stitchResult.durationSec ?? existingShots.reduce((acc, s) => acc + s.durationSec, 0);
+  const seconds = stitchResult.durationSec ?? existingShots.reduce((acc, s) => acc + s.durationSec, 0);
+  const totalSec = Number(seconds.toFixed(2));
   const finishedMs = Date.now();
   const finishedIso = new Date(finishedMs).toISOString();
   const outputs: Record<string, WorkflowAppArtifactRecord> = {

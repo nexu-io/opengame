@@ -68,6 +68,7 @@ export interface ProbedClipMeta {
   readonly videoDurationSec?: number;
   readonly hasAudio: boolean;
   readonly frameRate?: number;
+  readonly frameRateDenominator?: number;
   readonly videoCodec?: string;
   readonly pixFmt?: string;
   readonly audioCodec?: string;
@@ -127,6 +128,45 @@ export function validateDramaClips(probed: readonly ProbedClipMeta[], timeline: 
   // finish.assemble uses the first accepted source's native dimensions.
   if (timeline.templateId) return { width: probed[0].width, height: probed[0].height, targetRatio };
   return canvas;
+}
+
+// Match finish.assemble exactly. Each scene is rounded independently on the
+// first source's frame clock. Comparing the sum with integer script seconds can
+// reject a correct export even when every individual cut is frame-accurate.
+export function dramaDeliverySeconds(
+  timeline: ReturnType<typeof prepareDramaFinish>,
+  first: Pick<ProbedClipMeta, 'frameRate' | 'frameRateDenominator'>,
+): number {
+  if (!timeline.templateId) return timeline.duration;
+  const { frameRate, frameRateDenominator } = first;
+  const fps = frameRate && frameRate >= 12 && frameRate <= 60 && (frameRateDenominator ?? 1) <= 1001
+    ? frameRate : 24;
+  let frames = 0;
+  for (const scene of timeline.scenes) {
+    const exact = scene.duration * fps;
+    const lower = Math.floor(exact);
+    // Python round() selects the even neighbour on an exact half frame.
+    frames += exact - lower === 0.5 && lower % 2 === 0 ? lower : Math.round(exact);
+  }
+  return frames / fps;
+}
+
+export function validateDramaDelivery(
+  name: string,
+  output: ProbedClipMeta | null,
+  canvas: { width: number; height: number },
+  seconds: number,
+): void {
+  if (!output) throw new Error('Cannot read the finished ' + name + ' video.');
+  if (!output.hasAudio) throw new Error('Missing audio track in the ' + name + ' video.');
+  if (output.width !== canvas.width || output.height !== canvas.height) {
+    throw new Error(`Unexpected ${name} dimensions: ${output.width}x${output.height}, expected ${canvas.width}x${canvas.height}.`);
+  }
+  for (const [track, measured] of [['video', output.videoDurationSec], ['container', output.durationSec]] as const) {
+    if (measured !== undefined && !(measured >= seconds - 0.09 && measured <= seconds + 0.09)) {
+      throw new Error(`Unexpected ${name} ${track} duration: ${measured.toFixed(3)}s, expected ${seconds.toFixed(3)}s.`);
+    }
+  }
 }
 
 export function buildFfprobeClipArgs(filePath: string): string[] {
@@ -324,7 +364,7 @@ async function probeVideoClip(filePath: string, env: Record<string, string>): Pr
       durationSec,
       ...(Number.isFinite(videoDurationSec) ? { videoDurationSec } : {}),
       hasAudio: Boolean(audio),
-      ...(den && Number.isFinite(num / den) ? { frameRate: num / den } : {}),
+      ...(den && Number.isFinite(num / den) ? { frameRate: num / den, frameRateDenominator: den } : {}),
       videoCodec: video.codec_name,
       pixFmt: video.pix_fmt,
       audioCodec: audio?.codec_name,
@@ -551,14 +591,11 @@ export function createFfmpegWorkflowAppStitcher(
           if (roughMeta?.width !== canvas.width || roughMeta.height !== canvas.height) {
             throw new Error('Drama rough cut failed: check output dimensions.');
           }
+          durationSec = dramaDeliverySeconds(timeline, probed[0]);
           for (const output of [cleanPath, finalPath]) {
             const result = await probeVideoClip(output, subprocessEnv);
-            if (!result?.hasAudio || result.width !== canvas.width || result.height !== canvas.height ||
-                Math.abs(result.durationSec - timeline.duration) > 0.09) {
-              throw new Error('Drama finishing failed: check output sound, dimensions and duration.');
-            }
+            validateDramaDelivery(output === cleanPath ? 'clean' : 'final', result, canvas, durationSec);
           }
-          durationSec = timeline.duration;
           const roughBytes = await readFile(assemblyPath);
           roughCut = { storageKey: `workspaces/${workspaceId}/workflow-apps/${runId}/rough.mp4`, bytes: roughBytes.length };
           await storage?.putObject(roughCut.storageKey, roughBytes, 'video/mp4', roughBytes.length);

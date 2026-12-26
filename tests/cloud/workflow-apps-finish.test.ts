@@ -7,6 +7,8 @@ import {
   DramaClipAspectError,
   DramaClipDurationError,
   validateDramaClips,
+  dramaDeliverySeconds,
+  validateDramaDelivery,
 } from '../../src/services/workflow-app-stitcher.ts';
 
 function hasMediaRuntime() {
@@ -108,6 +110,65 @@ describe('drama ad post-production', () => {
         '2', '00:00:01,020 --> 00:00:02,000', 'Sure!', '',
       ].join('\n'));
     }
+  });
+
+  it('matches per-scene rounding, even half frames and template frame-rate fallback', () => {
+    const shots = [9, 9, 8, 9, 10, 10].map((durationSec, i) => ({ ...silent, index: i + 1, durationSec }));
+    const ids = shots.map(shot => shot.index);
+    const timing = prepareDramaFinish({ templateId: 'commerce-dialogue', shots }, ids);
+    const rate = { frameRate: 13020 / 541, frameRateDenominator: 541 };
+    assert.ok(Math.abs(dramaDeliverySeconds(timing, rate) - 55.097235) < 0.000001);
+    assert.equal(dramaDeliverySeconds(prepareDramaFinish({ shots }, ids), rate), 55);
+    assert.equal(dramaDeliverySeconds(timing, { ...rate, frameRateDenominator: 1002 }), 55);
+    assert.equal(dramaDeliverySeconds(timing, { frameRate: 75 }), 55);
+    assert.equal(dramaDeliverySeconds(timing, { frameRate: 25 }), 55);
+    assert.equal(dramaDeliverySeconds(timing, { frameRate: 24.5 }), (3 * 220 + 196 + 2 * 245) / 24.5);
+    assert.equal(dramaDeliverySeconds(timing, { frameRate: 25.5 }), (3 * 230 + 204 + 2 * 255) / 25.5);
+  });
+
+  it('keeps the 90ms tolerance and distinguishes audio, dimensions and truncated video from container drift', () => {
+    const meta = { width: 1080, height: 1920, durationSec: 55.098, videoDurationSec: 55.097, hasAudio: true };
+    const seconds = 1326 * 541 / 13020;
+    validateDramaDelivery('clean', meta, meta, seconds);
+    assert.throws(() => validateDramaDelivery('clean', meta, meta, 55), /video duration/);
+    assert.throws(() => validateDramaDelivery('final', null, meta, seconds), /Cannot read/);
+    assert.throws(() => validateDramaDelivery('final', { ...meta, hasAudio: false }, meta, seconds), /audio track/);
+    assert.throws(() => validateDramaDelivery('final', { ...meta, width: 1920 }, meta, seconds), /dimensions/);
+    for (const direction of [-1, 1]) {
+      validateDramaDelivery('final', { ...meta, durationSec: seconds + direction * 0.09 }, meta, seconds);
+      assert.throws(() => validateDramaDelivery('final', {
+        ...meta, durationSec: seconds + direction * 0.091,
+      }, meta, seconds), /final container duration/);
+      assert.throws(() => validateDramaDelivery('clean', {
+        ...meta, videoDurationSec: seconds + direction * 0.091,
+      }, meta, seconds), /clean video duration/);
+    }
+  });
+
+  it('accepts the original director’s frame clock for fractional-rate video from Seedance', async t => {
+    if (!hasMediaRuntime()) {
+      t.skip('requires the worker-media runtime with FFmpeg, libass, ffprobe and NumPy');
+      return;
+    }
+    // The first returned 9s shot contained 217 frames at an average of 13020/541 fps.
+    const durations = [9, 9, 8, 9, 10, 10];
+    const samples = new Map<number, Buffer>();
+    for (const seconds of new Set(durations)) {
+      samples.set(seconds, execFileSync('ffmpeg', [
+        '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=s=90x160:r=13020/541',
+        '-frames:v', String(Math.round(seconds * 13020 / 541)), '-c:v', 'libx264', '-threads', '1',
+        '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+      ], { timeout: 15000 }));
+    }
+    const shots = durations.map((durationSec, i) => ({
+      index: i + 1, durationSec, dialogue: 'test', lines: [{ speaker: 'A', text: 'test', startSec: 0.08 }],
+    }));
+    const result = await createFfmpegWorkflowAppStitcher().stitchDramaAd({
+      workspaceId: 'w', runId: 'fractional', srt: '', finish: { templateId: 'commerce-dialogue', shots },
+      clips: shots.map(({ index, durationSec }) => ({ index, buffer: samples.get(durationSec)! })),
+    });
+    assert.ok(Math.abs(result.durationSec! - 1326 * 541 / 13020) < 0.00001);
+    assert.ok(result.cleanBytes && result.finalBytes);
   });
 
   it('reports every out-of-format clip with its persisted index, including incorrect durations', () => {
