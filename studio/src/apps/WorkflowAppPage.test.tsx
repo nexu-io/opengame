@@ -835,6 +835,27 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(requests.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
+  it('never counts an AMR receipt under reconciliation as a rendering clip or offers another payment', async () => {
+    const base = interruptedVideo('failed');
+    const run: WorkflowAppRunRecord = {
+      ...base, status: 'running', errorMessage: null,
+      state: { ...base.state, shots: [
+        base.state.shots![0],
+        { ...base.state.shots![1], status: 'running', stage: 'awaiting_confirmation', progress: 80 },
+      ] },
+    };
+    await renderWorkbench([run], videoCatalog);
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    expect(queue()?.textContent).toContain('Awaiting confirmation');
+    expect(stage()?.textContent).toContain('Awaiting confirmation (1)');
+    expect(stage()?.textContent).toContain('Checking the original job without resubmitting');
+    expect(stage()?.textContent).toContain('50%');
+    expect(stage()?.textContent).not.toContain('80%');
+    expect(stage()?.textContent).not.toContain('1 rendering');
+    expect(stage()?.textContent).not.toContain('Billed again');
+  });
+
   it('distinguishes querying the original job from clips held without a submission', async () => {
     const base = interruptedVideo('pending');
     const run: WorkflowAppRunRecord = {

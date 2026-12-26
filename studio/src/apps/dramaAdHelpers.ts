@@ -194,6 +194,7 @@ export function shotsAggregatePercent(shots: NonNullable<WorkflowAppRunRecord['s
   const total = shots.reduce((sum, shot) => {
     if (shot.status === 'succeeded') return sum + 100;
     if (shot.status === 'running') {
+      if (shot.stage === 'awaiting_confirmation') return sum;
       const p = clampPercent(shot.progress);
       return sum + (p !== null && p > 0 ? Math.min(99, p) : 10);
     }
@@ -226,6 +227,8 @@ export function mediaStageLabel(
   t: Translate,
 ): string {
   switch (stage) {
+    case 'awaiting_confirmation':
+      return t('Checking the original job without resubmitting');
     case 'queued':
     case 'queued_busy':
       return t('Queued in cloud...');
@@ -280,6 +283,10 @@ export function isUnconfirmed(shot: WorkflowAppShotState) {
 }
 
 export function dramaRunLabel(run: WorkflowAppRunRecord, t: Translate): string {
+  if (run.status === 'running' && run.currentStep === 'shots' &&
+      run.state.shots?.some(s => s.status === 'running' && s.stage === 'awaiting_confirmation')) {
+    return t('Awaiting confirmation');
+  }
   if (run.status === 'failed' && run.currentStep === 'shots') {
     const failed = run.state.shots?.filter(s => s.status === 'failed');
     if (failed?.length && failed.every(isUnconfirmed)) return t('Awaiting confirmation');

@@ -841,6 +841,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     );
 
     const status = typeof result.status === 'string' ? result.status : '';
+    if (input.modality === 'video' && !['succeeded', 'failed', 'cancelled', 'canceled'].includes(status) &&
+        (status === 'request_state_unknown' || result.phase === 'needs_reconciliation')) {
+      return { remoteTaskId: input.remoteTaskId, status: 'pending', awaitingConfirmation: true };
+    }
     if (['queued', 'pending', 'submitted'].includes(status)) {
       return { remoteTaskId: input.remoteTaskId, status: 'pending' };
     }
@@ -898,9 +902,6 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       };
     }
 
-    if (input.modality === 'video' && (status === 'request_state_unknown' || result.phase === 'needs_reconciliation')) {
-      return { remoteTaskId: input.remoteTaskId, status: 'pending' };
-    }
     throw new GatewayError('provider_error', `Unknown OpenDesign task status: ${status || '<empty>'}`);
   }
 

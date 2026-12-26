@@ -21,8 +21,10 @@ test('a pending AMR video receipt is polled to completion without another submis
   const calls: string[] = [];
   const replies = [
     { status: 'request_state_unknown' },
-    { status: 'unconfirmed', phase: 'needs_reconciliation' },
-    { status: 'succeeded' },
+    { status: 'running', phase: 'needs_reconciliation' },
+    { status: 'pending', phase: 'needs_reconciliation' },
+    { status: 'running' },
+    { status: 'succeeded', phase: 'needs_reconciliation' },
     { status: 'failed', phase: 'needs_reconciliation', error: 'request_state_unknown' },
   ];
   const adapter = new OpenDesignModelGateway({
@@ -38,11 +40,12 @@ test('a pending AMR video receipt is polled to completion without another submis
   });
   const receipt = await adapter.submitTask(testCtx, videoJob);
   assert.equal(receipt.remoteTaskId, 'v_42');
-  for (const status of ['pending', 'pending', 'succeeded', 'failed']) {
+  for (const status of ['pending', 'pending', 'pending', 'running', 'succeeded', 'failed']) {
     const poll = await adapter.pollTask(testCtx, { ...receipt, modality: 'video' });
     assert.equal(poll.status, status);
+    assert.equal(poll.awaitingConfirmation, status === 'pending' ? true : undefined);
   }
-  assert.deepEqual(calls, ['POST /api/v1/media/videos/tasks', ...Array(4).fill('GET /api/v1/media/videos/tasks/v_42')]);
+  assert.deepEqual(calls, ['POST /api/v1/media/videos/tasks', ...Array(6).fill('GET /api/v1/media/videos/tasks/v_42')]);
 });
 
 test('other conflicts and unknown submissions without a valid video receipt remain errors', async () => {

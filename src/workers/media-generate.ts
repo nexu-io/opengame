@@ -150,6 +150,7 @@ export interface GatewayTaskOutput {
 export interface GatewayTaskPollResult {
   readonly remoteTaskId: string;
   readonly status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  readonly awaitingConfirmation?: boolean;
   readonly outputs?: readonly GatewayTaskOutput[];
   readonly metadata?: Record<string, unknown>;
   readonly error?: {
@@ -1291,8 +1292,13 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         });
       }
 
+      // A submitted video can have a receipt before the provider confirms acceptance.
+      // Keep polling that ID without presenting reconciliation as rendering progress.
+      const awaitingConfirmation = spec.modality === 'video' && pollResult.awaitingConfirmation === true
+        && (pollResult.status === 'pending' || pollResult.status === 'running');
+      const nextStage = awaitingConfirmation ? 'awaiting_confirmation' : 'generating';
       const baseProgress = Math.max(Number(claimedJob.progress ?? 25), 25);
-      const estimatedProgress = Math.min(80, Math.max(30, baseProgress + 5));
+      const nextProgress = awaitingConfirmation ? baseProgress : Math.min(80, Math.max(30, baseProgress + 5));
       if (useCooperativePollYield) {
         const remainingMs = pollDeadline - Date.now();
         if (remainingMs <= 0) break;
@@ -1305,8 +1311,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           claimToken,
           remoteId,
           pollDeadline,
-          nextStage: 'generating',
-          nextProgress: estimatedProgress,
+          nextStage,
+          nextProgress,
           prevTransientErrors: spec.transientPollErrors,
           nextTransientErrors: 0,
           delayMs: Math.max(10, Math.min(pollIntervalMs, remainingMs)),
@@ -1321,8 +1327,22 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         });
         if (yielded) return releaseCancelledResult(yielded);
       }
-      claimedJob = { ...claimedJob, progress: estimatedProgress };
-      await publishProgress('running', 'generating', estimatedProgress);
+      // Inline polling normally emits only SSE. Persist confirmation transitions too
+      // so workflow runs reading the job row see the same stage as live subscribers.
+      if (!useCooperativePollYield && spec.modality === 'video' &&
+          awaitingConfirmation !== (claimedJob.stage === 'awaiting_confirmation')) {
+        try {
+          await deps.db.update(jobs)
+            .set(asUpdate(jobs, { stage: nextStage, progress: nextProgress, updatedAt: new Date() }))
+            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId),
+              eq(jobs.claimToken, claimToken), eq(jobs.state, 'running')));
+        } catch (error) {
+          // A progress-only write must not abandon a potentially paid remote task.
+          deps.logger.warn('Could not persist video confirmation stage', { jobId, stage: nextStage, error });
+        }
+      }
+      claimedJob = { ...claimedJob, stage: nextStage, progress: nextProgress };
+      await publishProgress('running', nextStage, nextProgress);
     }
 
     if (!pollResult || pollResult.status !== 'succeeded') {

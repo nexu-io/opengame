@@ -62,6 +62,92 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
     assert.equal(isExpiredCachedReferenceSubmitError(new GatewayError('asset_expired', undefined, { status: 410 })), true);
   });
 
+  for (const cooperative of [true, false]) {
+    it(`holds video progress until acceptance and completes the same task (${cooperative ? 'cooperative' : 'inline'} polls)`, async t => {
+      // The inline worker deliberately unrefs the delay between polls.
+      const keepAlive = setTimeout(() => {}, 5_000);
+      t.after(() => clearTimeout(keepAlive));
+      const row = makeJobRow();
+      const db = createStatefulJobDb({ row });
+      const remoteTaskId = 'awaiting_original';
+      const polls: string[] = [];
+      let submits = 0;
+      const events: unknown[] = [];
+      const gateway: PlatformModelGateway = {
+        providerId: 'opendesign',
+        async listMediaModels() { return []; },
+        async uploadReference() { throw new Error('unused'); },
+        async submitTask() { submits++; return { remoteTaskId }; },
+        async pollTask(_ctx, input) {
+          polls.push(input.remoteTaskId);
+          switch (polls.length) {
+            case 1: return { remoteTaskId, status: 'pending', awaitingConfirmation: true };
+            case 2:
+            case 4: return { remoteTaskId, status: 'running', awaitingConfirmation: true };
+            case 3:
+            case 5: return { remoteTaskId, status: 'running' };
+            default: return { remoteTaskId, status: 'succeeded', outputs: [{ inlineBytes: Buffer.from('clip') }] };
+          }
+        },
+        async downloadOutput() { throw new Error('unused'); },
+      };
+      const run = () => processMediaGenerateJob({
+        db, gateway, storage: {} as never, logger: SILENT_LOGGER, workerId: 'confirmation-poll',
+        library: new FakeLibraryFileStore(),
+        generateThumbnailBuffer: async () => null,
+        probeMedia: async () => ({ modality: 'video', mimeType: 'video/mp4', extension: 'mp4', sizeBytes: 4 }),
+        eventBus: {
+          publish: async (channel, payload) => {
+            const { stage, progress } = payload as Record<string, unknown>;
+            if (channel === jobChannel(JID) && (stage === 'awaiting_confirmation' || stage === 'generating')) {
+              events.push([stage, progress, row.stage, row.progress]);
+            }
+            return 1;
+          },
+          subscribe: async () => async () => {},
+        },
+        ...(cooperative ? { delayJob: async () => {} } : {}),
+        pollIntervalMs: 1, maxPollMs: 60_000,
+      }, 'generate_media', { jobId: JID, workspaceId: WID });
+      const expected = [
+        ['awaiting_confirmation', 25], ['awaiting_confirmation', 25], ['generating', 30],
+        ['awaiting_confirmation', 30], ['generating', 35],
+      ];
+      if (cooperative) {
+        for (const [stage, progress] of expected) {
+          const result = await run();
+          assert.deepEqual([result.stage, result.progress], [stage, progress]);
+          assert.equal(row.claimToken, null);
+        }
+      }
+      assert.equal((await run()).state, 'completed');
+      assert.deepEqual(events, expected.map(pair => [...pair, ...pair]));
+      assert.equal(row.remoteId, remoteTaskId);
+      assert.equal(submits, 1);
+      assert.deepEqual(polls, Array(6).fill(remoteTaskId));
+    });
+  }
+
+  it('ignores confirmation metadata on non-video jobs', async () => {
+    const row = makeJobRow();
+    Object.assign(row.inputPayload, { modality: 'image', mode: 'text-to-image' });
+    const result = await processMediaGenerateJob({
+      db: createStatefulJobDb({ row }), storage: {} as never, logger: SILENT_LOGGER, workerId: 'image-poll',
+      eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+      delayJob: async () => {},
+      gateway: {
+        providerId: 'opendesign',
+        async listMediaModels() { return []; },
+        async uploadReference() { throw new Error('unused'); },
+        async submitTask() { return { remoteTaskId: 'image_task' }; },
+        async pollTask() { return { remoteTaskId: 'image_task', status: 'pending', awaitingConfirmation: true }; },
+        async downloadOutput() { throw new Error('unused'); },
+      },
+    }, 'generate_media', { jobId: JID, workspaceId: WID });
+    assert.equal(result.stage, 'generating');
+    assert.equal(result.progress, 30);
+  });
+
   it('checks only the original video ID twice across cooperative wakeups without resetting its deadline', async () => {
     for (const scenario of ['recovered', 'uncertain', 'intermittent', 'later-busy', 'no-time', 'image']) {
       const row = makeJobRow();

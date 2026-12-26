@@ -144,7 +144,8 @@ export function DramaAdStagePanel({
   const videoEstimate = selectedRunPreset
     ? t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(selectedRunPreset, allShots.length)) })
     : t('Estimate unavailable');
-  const busyCount = allShots.filter((s) => s.status === 'running').length;
+  const reconciling = allShots.filter(s => s.status === 'running' && s.stage === 'awaiting_confirmation');
+  const busyCount = allShots.filter(s => s.status === 'running').length - reconciling.length;
   const awaitingReview = selectedRun?.status === 'awaiting_confirmation';
   const processingShots = selectedRun?.currentStep === 'shots' &&
     (selectedRun.status === 'running' || selectedRun.status === 'queued');
@@ -223,6 +224,7 @@ export function DramaAdStagePanel({
     </Button>
   );
   const waiting = trouble.filter(isUnconfirmed);
+  const awaitingCount = waiting.length + reconciling.length;
   const onlyUnconfirmed = waiting.length > 0 && waiting.length === trouble.length;
   const recoverySummary = trouble.length > 0 && selectedRun?.currentStep === 'shots' && (
     <div className="od-wa-stage-empty-desc" role="status">
@@ -384,7 +386,7 @@ export function DramaAdStagePanel({
                     <div className="od-wa-stage-empty-desc">
                       {retryWarning || (recoverySummary
                         ? t('{done}/{total} clips ready', { done: doneCount, total: allShots.length })
-                        : runError) ||
+                        : reconciling.length ? t('Checking the original job without resubmitting') : runError) ||
                           t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
                             step: getRunStepLabel(selectedRun.currentStep, t),
                           })}
@@ -709,7 +711,7 @@ export function DramaAdStagePanel({
                   <span>
                     {t('{done}/{total} clips ready', { done: doneCount, total: allShots.length })}
                     {busyCount > 0 ? ` · ${t('{count} rendering', { count: busyCount })}` : ''}
-                    {waiting.length > 0 ? ` · ${t('Awaiting confirmation')} (${waiting.length})` : ''}
+                    {awaitingCount > 0 ? ` · ${t('Awaiting confirmation')} (${awaitingCount})` : ''}
                     {errCount > waiting.length ? ` · ${t('{count} failed', { count: errCount - waiting.length })}` : ''}
                   </span>
                   <span className="od-wa-mono">{`${shotsPct}%`}</span>
@@ -758,7 +760,8 @@ export function DramaAdStagePanel({
               {allShots.map((shot) => {
                 const isErr = shot.status === 'failed';
                 const isBusy = shot.status === 'running';
-                const checking = shot.status === 'pending' && shot.stage === 'checking_original';
+                const checking = (shot.status === 'pending' && shot.stage === 'checking_original') ||
+                  (isBusy && shot.stage === 'awaiting_confirmation');
                 const held = shot.status === 'pending' && shot.stage === 'recovery_only';
                 const isPendingActive = shot.status === 'pending' && processingShots && !held && !checking;
                 const shotPct = clampPercent(shot.progress);
@@ -818,7 +821,7 @@ export function DramaAdStagePanel({
                         : shot.dialogue}
                     </div>
                     {checking && <div className="od-wa-field-dim">{t('Checking the original job without resubmitting')}</div>}
-                    {(isBusy || isPendingActive) && (
+                    {!checking && (isBusy || isPendingActive) && (
                       <div className="od-wa-shot-progress">
                         <div className="od-wa-shot-progress-row">
                           <span className="od-wa-shot-progress-label">

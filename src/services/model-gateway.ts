@@ -86,6 +86,8 @@ export interface GatewayTaskError {
 
 export interface GatewayTaskPollResult {
   readonly remoteTaskId: string;
+  /** AMR is reconciling an existing receipt, with no confirmed rendering progress yet. */
+  readonly awaitingConfirmation?: boolean;
   readonly status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   readonly outputs?: readonly GatewayTaskOutput[];
   readonly metadata?: Record<string, unknown>;

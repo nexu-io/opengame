@@ -657,7 +657,7 @@ export async function yieldCooperativeMediaPoll(params: {
   claimToken: string;
   remoteId: string;
   pollDeadline: number;
-  nextStage: 'generating' | 'reconnecting';
+  nextStage: 'generating' | 'reconnecting' | 'awaiting_confirmation';
   nextProgress: number;
   prevTransientErrors: number;
   nextTransientErrors: number;
