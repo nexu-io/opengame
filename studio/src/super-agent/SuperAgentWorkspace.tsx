@@ -7,7 +7,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
 import { modelCatalogAvailable } from '../gameHostBoundary/availability';
 import { downloadGameFile } from './gameDownload';
-import { currentGameUrl, gameArtifactPath, replaceGameUrl } from '../gameHostBoundary/chrome';
+import { gameArtifactPath } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -69,7 +69,7 @@ import {
   type QueuedAutoSendHandoff,
   type SuperAgentDraftSeed,
 } from './optimisticHandoff';
-import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeHandoff';
 import { applySuperAgentHandoffFallback, isUnauthorizedError, openSuperAgentGuestSignIn } from './superAgentGuestHandoff';
 import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
@@ -1866,20 +1866,6 @@ export function SuperAgentWorkspace({
     }
   }, [active, chatId, composerScopeKey, attachments, createChat, onChatIdChange, showToast, t]);
 
-  // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
-  // new-chat handoff, prefilled but not sent, and drop it from the address bar.
-  useEffect(() => {
-    if (!active || typeof window === 'undefined') return;
-    const url = currentGameUrl();
-    const link = readSuperAgentPromptLink(url.search);
-    if (!link) return;
-    replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-    // A prompt link always starts a new chat: leave any routed conversation first
-    // so its in-flight load is cancelled and cannot reclaim the composer.
-    holdSuperAgentHandoff(link);
-    if (chatId) onChatIdChange(null, true, link.mode ?? null);
-    else applyPendingHandoff();
-  }, [active, chatId, onChatIdChange, applyPendingHandoff]);
   useEffect(() => {
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);
@@ -3559,6 +3545,17 @@ export function SuperAgentWorkspace({
   };
 
   const agentsLoaded = agentDir !== null || runtimesDir !== null;
+  const handoffRuntimeId = selection.runtimeId ?? (isCloudOnly ? PILOT_RUNTIME_ID : undefined);
+  const handoffRuntime = availableRuntimes.find(runtime => runtime.id === handoffRuntimeId);
+  const markHandoffModelPicked = useCallback(() => { userPickedEngineRef.current = true; }, []);
+  useLandingHomeHandoff({
+    active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents),
+    agentsLoaded: handoffRuntimeId ? runtimesDir !== null : agentDir !== null,
+    chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection, onChatIdChange,
+    markModelPicked: markHandoffModelPicked, applyPendingHandoff,
+    onNotice: message => showToast(t(message), 'error', 'feedback'),
+    onExpired: () => showToast(t('This prompt expired. Return to the homepage and try again.'), 'error', 'feedback'),
+  });
   const openRuntimes = useCallback(() => {
     openAgentRuntimesSettings();
     onOpenAgentSettings();
@@ -3672,32 +3669,34 @@ export function SuperAgentWorkspace({
     if (!existingChatId && payload.newChat === false && chatId && activeChat?.id !== chatId && !loadFailed) return;
     if (dispatchedHandoffIdsRef.current.has(pendingAutoSend.id)) return;
     dispatchedHandoffIdsRef.current.add(pendingAutoSend.id);
-
     if (existingChatId && (chatId !== existingChatId || activeChat?.id !== existingChatId)) {
       setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
       return;
     }
     const handoffAttachments = payload.attachments ?? [];
-
+    const verify = landingSubmissionGuard(payload);
+    if (!existingChatId && !agentStatus.ready && verify) {
+      setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
+      void verify().then(ok => {
+        if (ok && composerScopeRef.current.key === pendingAutoSend.scopeKey) { setAttachments(handoffAttachments); setDraftSeed(buildHandoffDraftSeed(pendingAutoSend.id, payload)); }
+      });
+      return;
+    }
     if (!existingChatId && applySuperAgentHandoffFallback({
-      cloud, guest: cloudGuest, agentReady: agentStatus.ready, id: pendingAutoSend.id, payload,
-      attachments: handoffAttachments, intent: modeChatIntent(payload.mode), publishArtifactId,
+      cloud, guest: cloudGuest, agentReady: agentStatus.ready, id: pendingAutoSend.id, payload, attachments: handoffAttachments,
+      intent: modeChatIntent(payload.mode), publishArtifactId,
       onClearPending: () => setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id)),
       setAttachments, setDraftSeed, createChat, bindPublishChat: bindGamePublishChatIfUnbound,
       onLoadedDraft: () => showToast(t('Loaded into Super Agent'), 'info', 'feedback'),
     })) return;
 
-    const activeEntryId = pendingAutoSend.id;
-    setPendingAutoSends(current => current.map(entry => (entry.id === activeEntryId ? { ...entry, inFlight: true } : entry)));
+    setPendingAutoSends(current => current.map(entry => (entry.id === pendingAutoSend.id ? { ...entry, inFlight: true } : entry)));
     void (async () => {
       beginSending();
-      // Capture the composer scope before awaiting chat creation. `applyChatSnapshot`/`onChatIdChange` skip the
-      // routed-chat check on an initial load, so a user who opens another conversation or starts a new task while
-      // creation is pending must not be dragged into the newly created chat, and a failed turn must not restore
-      // the handoff draft into that newer conversation.
       const handoffScopeKey = composerScopeRef.current.key;
       const scopeStillOwned = () => composerScopeRef.current.key === handoffScopeKey;
       try {
+        if (verify && (!await verify() || !scopeStillOwned())) return;
         const intent = modeChatIntent(payload.mode);
         const reuse = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact)) ? activeChat : null;
         const { requestId, handoffTrack, handoffSupportsChoiceCard, turn } = buildAutoSendTurnPayload({
@@ -3737,7 +3736,7 @@ export function SuperAgentWorkspace({
         if (!existingChatId) { setAttachments(handoffAttachments); setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, payload)); }
         if (!gateHandled) showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
       } finally {
-        setPendingAutoSends(current => current.filter(entry => entry.id !== activeEntryId));
+        setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
         endSending();
       }
     })();
