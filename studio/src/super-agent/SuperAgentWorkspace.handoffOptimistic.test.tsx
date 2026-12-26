@@ -11,6 +11,8 @@ import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRunt
 import { clearSuperAgentCache } from './superAgentClient';
 import { resetLaunchHostAgentForTests } from './launchHost';
 import { loadExecutionTimelineComponent } from './executionTimelinePreload';
+import * as accounts from '../motion/AccountSettings';
+import * as handoff from './landingHomeHandoff';
 import { SuperAgentWorkspace } from './SuperAgentWorkspace';
 
 type Deferred<T> = {
@@ -82,7 +84,10 @@ function createHarness(options?: {
               label: 'Pilot',
               installed: true,
               auth: 'authenticated',
-              models: [{ id: 'deepseek/deepseek-v4', label: 'DeepSeek V4', default: true }],
+              models: [
+                { id: 'deepseek/deepseek-v4', label: 'DeepSeek V4', default: true },
+                { id: 'provider/chosen', label: 'Chosen' },
+              ],
             },
           ],
         },
@@ -490,4 +495,39 @@ it('defers announce and preserves new-chat auto-send across active mode-landing 
   await harness.render({ active: true, chatId: serverChat.id, requestedMode: null });
   expect(harness.container.querySelector('.om-sa-home')).toBeNull();
   expect(harness.container.querySelector('.om-sa-stream-title')?.textContent).toContain('Motion search campaign');
+});
+
+it.each(['chosen', undefined])('creates a chat from a manual homepage draft with model %s', async model => {
+  const harness = createHarness({ noLocalAgents: true });
+  const url = window.location.href;
+  const record = {
+    id: 'homepage-model', createdAt: Date.now(), ownerKind: 'authenticated' as const, ownerAccountId: 'account',
+    prompt: 'Build a puzzle', model, media: {}, files: [], rolloutAutoSend: false,
+  };
+  window.history.replaceState({}, '', '/agent?home_handoff=' + record.id);
+  const account = vi.spyOn(accounts, 'readHostedAccountSummary').mockResolvedValue({
+    state: 'signed-in', userId: 'user', appUserId: 'account', activeWorkspace: { id: 'workspace' },
+  } as Awaited<ReturnType<typeof accounts.readHostedAccountSummary>>);
+  const read = vi.spyOn(handoff, 'readLandingHomeHandoff').mockResolvedValue(record);
+  const claim = vi.spyOn(handoff, 'claimLandingHomeHandoff').mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
+  onTestFinished(() => {
+    account.mockRestore();
+    read.mockRestore();
+    claim.mockRestore();
+    window.history.replaceState({}, '', url);
+  });
+  await harness.render();
+  const send = () => harness.container.querySelector<HTMLButtonElement>('.om-sa-send-btn');
+  await vi.waitFor(() => {
+    expect(harness.container.querySelector('.om-sa-composer-editor')?.textContent).toContain(record.prompt);
+    expect(harness.container.querySelector('.om-sa-model-trigger-name')?.textContent).toBe(model ? 'Chosen' : 'DeepSeek V4');
+    expect(send()?.disabled).toBe(false);
+  });
+  expect(harness.createBodies).toHaveLength(0);
+  await act(async () => send()!.click());
+  await vi.waitFor(() => expect(harness.createBodies).toHaveLength(1));
+  const body = harness.createBodies[0];
+  expect(body).toMatchObject({ requestId: record.id, turn: { text: record.prompt, model: model ? 'provider/chosen' : 'default' } });
+  if (model) expect(body).toHaveProperty('model', 'provider/chosen');
+  else expect(body).not.toHaveProperty('model');
 });

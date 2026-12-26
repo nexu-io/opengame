@@ -124,7 +124,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
-import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission } from './optimisticHandoff';
+import { buildOptimisticDisplayChat, draftAttachments, prepareDraftTurn, type DraftRequest, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
 
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
@@ -163,7 +163,6 @@ import {
   type MediaPromptExtra,
   type ModeComposerOptions,
 } from './ModeComposerControls';
-import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
@@ -247,6 +246,7 @@ export function ConversationStream({
   composerScopeKey,
   draftStudio = null,
   draftOwner,
+  onLandingEditor,
   homeVisit = 0,
   conversations = [],
   activeArtifacts = [],
@@ -346,6 +346,7 @@ export function ConversationStream({
   composerScopeKey?: number;
   draftStudio?: DraftStudio | null;
   draftOwner?: string;
+  onLandingEditor?: (state: import('./useLandingDraft').LandingEditor) => void;
   conversations?: SuperAgentChatSummary[];
   activeArtifacts?: SuperAgentArtifact[];
   requestedMode?: SuperAgentCreationModeId | null;
@@ -370,18 +371,7 @@ export function ConversationStream({
   activeViewerArtifactId?: string | null;
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
-  draftSeed?: {
-    id: number;
-    text: string;
-    requestId?: string;
-    gameBriefRequestId?: string;
-    remix?: boolean;
-    hiddenInstructions?: string;
-    contextTags?: SuperAgentContextTag[];
-    mode?: SuperAgentCreationModeId;
-    designModule?: SuperAgentDesignModuleId;
-    motionOptions?: SuperAgentMotionHandoffOptions;
-  } | null;
+  draftSeed?: SuperAgentDraftSeed | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
   agentsLoaded?: boolean;
@@ -738,17 +728,14 @@ export function ConversationStream({
     mediaProvidersRef.current = cat.providers ?? [];
   }, []);
 
-  useEffect(() => {
-    setBrowsingEngine(selection.engine);
-  }, [selection.engine]);
+  useEffect(() => { setBrowsingEngine(selection.engine); }, [selection.engine]);
 
   const appliedDraftSeedRef = useRef<number | null>(null);
-  const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string } | null>(null);
+  const pendingDraftRequestIdRef = useRef<DraftRequest | null>(null);
   const pendingGameBrief = useRef<{ text: string; requestId: string } | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
-  // Set when a draft seed lands in this commit, so a chat switch committed alongside it (a new-chat handoff
-  // leaving an open conversation) does not clear the prefill. Reset after every commit's effects.
+  // Preserve the prefill across a simultaneous chat switch. Reset after each commit.
   const seededThisCommitRef = useRef(false);
   const restoredStudioRef = useRef(false);
   const invalidatePendingUploads = useCallback(() => {
@@ -782,11 +769,18 @@ export function ConversationStream({
     };
   }, []);
 
+  const hasLandingInput = useCallback(() => Boolean(activeUploadIdRef.current !== null || pendingSampleUploadRef.current ||
+    attachmentsRef.current.length || composerRef.current?.hasLiveInput()), []);
   useEffect(() => {
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
+    if (draftSeed.landing) {
+      if (!draftSeed.landing.accept(hasLandingInput())) return;
+      onAttachmentsChange(draftSeed.landing.attachments);
+    }
     invalidatePendingUploads();
-    pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
+    const { text: seedText, requestId, prepareLanding, consumeLanding } = draftSeed;
+    pendingDraftRequestIdRef.current = requestId ? { text: seedText, requestId, prepareLanding, consumeLanding } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
     seededThisCommitRef.current = true;
     exampleDraftRef.current = null;
@@ -810,19 +804,16 @@ export function ConversationStream({
     }
     if (draftSeed.remix) triggerRemixAttention();
     requestAnimationFrame(() => composerRef.current?.focus());
-  }, [draftSeed, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
+  }, [draftSeed, chat?.messages.length, hasLandingInput, onAttachmentsChange, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
 
-  // Runs after the `draftSeed` effect so a handoff switching chats in the same commit keeps its
-  // seeded prompt and attachments, while any ordinary task switch cancels in-flight uploads and
-  // clears stale composer draft attachments immediately.
+  // After applying seeds, clear stale uploads and attachments on ordinary task switches.
   useEffect(() => {
     if (prevScopeKeyRef.current === effectiveScopeKey) return;
     prevScopeKeyRef.current = effectiveScopeKey;
     invalidatePendingUploads();
     setPendingSubmission(null);
     setEditingQueuedId(null);
-    // A game scaffold (`copy` / `create`) belongs to the composer scope that started it: reset its locked sending
-    // state so the new scope can submit immediately instead of waiting for (or being blocked by) the old request.
+    // A new scope must not wait for the previous game scaffold.
     scaffoldTokenRef.current += 1;
     setScaffoldingGame(false);
     submittingRef.current = false;
@@ -1334,6 +1325,13 @@ export function ConversationStream({
   const hasMotionMedia = motionTabs && (localMotionFiles.length > 0 || attachments.some(isMotionMedia));
   const hasDraft = Boolean(text.trim() || cloneUrl || hasMotionMedia) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
   useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
+  useLayoutEffect(() => {
+    if (active && !chat && prevScopeKeyRef.current === effectiveScopeKey) onLandingEditor?.({
+      requestId: pendingDraftRequestIdRef.current?.requestId, prompt: text, attachments, hasLandingInput,
+      detach: () => { pendingDraftRequestIdRef.current = null; pendingHiddenInstructionsRef.current = pendingContextTagsRef.current = undefined; },
+      busy: uploading || submittingRef.current || sending, occupied: Boolean(text || hasDraft || attachments.length || uploading || inlineMentions.length),
+    });
+  });
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
@@ -1702,7 +1700,7 @@ export function ConversationStream({
     // Replace before enforcing the limit so a full tray can still switch templates.
     const singleDesignTemplate = activeModeId === 'design' || isHomeComposer;
     const selected = singleDesignTemplate ? keepLatestDesignTemplate(items) : items;
-    const next = selected.slice(0, 30);
+    const next = selected.slice(0, Math.max(MAX_TURN_ATTACHMENTS, attachmentsRef.current.length));
     if (singleDesignTemplate) {
       // An old inline template would otherwise be added back by the editor on Send.
       for (const mention of composerRef.current?.getSnapshot().mentions ?? []) {
@@ -2024,6 +2022,7 @@ export function ConversationStream({
 
   const clearComposerAfterSubmit = (options?: { clearAttachments?: boolean; resetMode?: boolean }) => {
     invalidatePendingUploads();
+    pendingDraftRequestIdRef.current = null;
     setText('');
     setSegments([]);
     setInlineMentions([]);
@@ -2044,7 +2043,7 @@ export function ConversationStream({
     }
   };
 
-  const restoreComposerDraft = (snapshot: ComposerDraft & { scopeKey: string; editingQueuedId?: string | null }) => {
+  const restoreComposerDraft = (snapshot: ComposerDraft & { scopeKey: string; request: typeof pendingDraftRequestIdRef.current; editingQueuedId?: string | null }) => {
     if (!mountedRef.current || effectiveScopeKeyRef.current !== snapshot.scopeKey) {
       return;
     }
@@ -2058,6 +2057,7 @@ export function ConversationStream({
     if (snapshot.editingQueuedId !== undefined) {
       setEditingQueuedId(snapshot.editingQueuedId);
     }
+    pendingDraftRequestIdRef.current = snapshot.request;
     applyComposerDraft(snapshot);
   };
 
@@ -2066,7 +2066,6 @@ export function ConversationStream({
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
-    pendingDraftRequestIdRef.current = null;
     const submittedBrief = pendingGameBrief.current;
     pendingGameBrief.current = null;
     try {
@@ -2106,8 +2105,10 @@ export function ConversationStream({
         }
       }
       const resources = (activeModeId === 'design' || isHomeComposer) ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
-      let cappedAttachments = resources.slice(0, MAX_TURN_ATTACHMENTS);
+      let cappedAttachments = draftAttachments(submittedDraftRequest, resources, MAX_TURN_ATTACHMENTS, t, onError);
+      if (!cappedAttachments) return;
       const draftSnapshot = {
+        request: submittedDraftRequest,
         scopeKey: scopeAtStart,
         ...captureComposerDraft({ ...snap, text: snapText }, cappedAttachments),
       };
@@ -2203,6 +2204,8 @@ export function ConversationStream({
             )
           : undefined;
         const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
+        const prepared = submittedDraftRequest?.prepareLanding?.(snapText, cappedAttachments);
+        if (prepared === false) return;
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
         followRef.current = true;
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
@@ -2212,6 +2215,7 @@ export function ConversationStream({
           mode: 'game',
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
+          ...(prepared ? { requestId: prepared } : {}),
           initialArtifact: toGameArtifact(remixCopy, displayTitle),
           interactionTrack: 'direct',
           supportsChoiceCard: false,
@@ -2230,8 +2234,7 @@ export function ConversationStream({
       }
       if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
-      // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
-      // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
+      // Cloud agents only pre-scaffold local templates. Local agents also scaffold community remixes.
       const isLocalTemplateRemix = Boolean(selectedGameTemplate && !selectedGameTemplate.external);
       // A new game's first send keeps one request ID across retries and sign-in, so it starts one conversation.
       let gameFirstSendId: string | undefined;
@@ -2240,19 +2243,21 @@ export function ConversationStream({
         if (submittedBrief?.text === snapText.trim()) firstSendRef.current = { key: firstSendKey, id: submittedBrief.requestId };
         gameFirstSendId = firstSendRequestId(firstSendRef, firstSendKey);
       }
-      if (
-        canScaffoldGame
-        && !isExplicitNoCreateAdvisoryPrompt(snapText)
+      const scaffold = canScaffoldGame && !isExplicitNoCreateAdvisoryPrompt(snapText)
         && (getCachedCloudDisklessMode()
           ? isLocalTemplateRemix
           : selectedGameTemplate && (engineReadyForScaffold || isLocalTemplateRemix))
-        && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'))
-      ) {
-        // The new game project also occupies an attachment slot.
-        if (cappedAttachments.length === 30) {
-          onError(t('Remove an attachment to make room for the template.'));
-          return;
-        }
+        && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'));
+      if (scaffold && cappedAttachments.length === MAX_TURN_ATTACHMENTS) {
+        onError(t('Remove an attachment to make room for the template.'));
+        return;
+      }
+      // A built-in template owns its retries from this click, including any restored editor snapshot.
+      if (canScaffoldGame && isLocalTemplateRemix && activeModeOptions.gameTemplate?.source === 'template' && submittedDraftRequest?.consumeLanding) {
+        if (!submittedDraftRequest.consumeLanding()) return;
+        draftSnapshot.request = pendingDraftRequestIdRef.current = null;
+      }
+      if (scaffold) {
         const selectedTemplate = selectedGameTemplate;
         const firstSendId = gameFirstSendId!;
         const pendingGameText = getCachedCloudDisklessMode() ? snapText.trim() || (selectedTemplate
@@ -2744,6 +2749,8 @@ export function ConversationStream({
         }
         activeChoiceCardDraftRef.current = null;
       }
+      const effectiveRequestId = prepareDraftTurn(draftSnapshot.request, snapText, outgoingAttachments, cloudGameFirstSendId);
+      if (effectiveRequestId === false) return;
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
       const optimisticId = `optimistic-${Date.now()}`;
@@ -2758,10 +2765,6 @@ export function ConversationStream({
         });
         followRef.current = true;
       }
-      const matchedDraftRequestId = submittedDraftRequest && submittedDraftRequest.text.trim() === snapText.trim()
-        ? submittedDraftRequest.requestId
-        : undefined;
-      const effectiveRequestId = cloudGameFirstSendId ?? matchedDraftRequestId;
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
         const ok = await onSend(outgoingBody, {
@@ -2783,9 +2786,6 @@ export function ConversationStream({
         if (!ok) {
           if (canMergeChoiceCardDraft && activeCardDraft) {
             activeChoiceCardDraftRef.current = activeCardDraft;
-          }
-          if (matchedDraftRequestId && effectiveScopeKeyRef.current === scopeAtStart) {
-            pendingDraftRequestIdRef.current = submittedDraftRequest;
           }
           restoreComposerDraft(draftSnapshot);
         } else if (cloudGameFirstSendId && effectiveScopeKeyRef.current === scopeAtStart) {
