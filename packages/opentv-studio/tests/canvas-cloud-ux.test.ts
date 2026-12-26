@@ -351,6 +351,22 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
       ),
       /1–4/,
     );
+    assert.match(
+      formatCloudQuoteError(
+        new ApiError('HTTP 403', 403, { error: 'UNAVAILABLE_CLOUD_MODEL', message: 'UNAVAILABLE_CLOUD_MODEL: No cloud image models are currently available in this workspace.' }),
+        'en-US',
+        fallback,
+      ),
+      /No cloud generation models are currently available in this workspace/i,
+    );
+    assert.match(
+      formatCloudQuoteError(
+        new ApiError('HTTP 403', 403, { error: 'UNAVAILABLE_CLOUD_MODEL', message: 'UNAVAILABLE_CLOUD_MODEL: No cloud image models are currently available in this workspace.' }),
+        'zh-CN',
+        fallback,
+      ),
+      /暂无可用的云端生成模型/,
+    );
   });
 
   it('sends multi-node nodeIds in quoteBatch and never calls confirm when user declines', async () => {

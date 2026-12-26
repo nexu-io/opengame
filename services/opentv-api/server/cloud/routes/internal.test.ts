@@ -4108,7 +4108,7 @@ it('OPEND-9236: GET /models returns live model capability hints and fails open w
 });
 
 it('SHD-1074: returns non-retryable 403 UNAVAILABLE_CLOUD_MODEL on empty workspace catalog for canvas_author and quotes/preview instead of misleading INVALID_BATCH hints', async () => {
-  const token = 'svc-secret-shd-1074';
+  const token = 'test-internal-service-token-shd-1074';
   const unpricedGraph = {
     nodes: [
       { id: 'img-1', type: 'image', data: { label: 'Shot 1', prompt: 'Dawn skyline' } },

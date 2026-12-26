@@ -366,6 +366,11 @@ export function formatCloudQuoteError(
         ? '可用积分不足，本次未提交生成，请充值后重试。'
         : 'Insufficient credits. No generation was submitted.';
     }
+    if (code?.toUpperCase() === 'UNAVAILABLE_CLOUD_MODEL') {
+      return isZh
+        ? '当前工作区暂无可用的云端生成模型，请检查套餐权益或联系管理员。'
+        : 'No cloud generation models are currently available in this workspace. Check workspace plan entitlement or contact an administrator.';
+    }
     if (error.status === 401 || error.status === 403) {
       return isZh
         ? '当前登录已失效或无操作权限，请重新登录后重试。'
