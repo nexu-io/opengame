@@ -10,7 +10,9 @@ import {
 import type { SelectOption } from '../components/ui/Select';
 import { useI18n } from '../i18n/I18n';
 import type { CloudAccountSummary } from '../motion/AccountSettings';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, type HostedSubscriptionAccount } from '../motion/accountOffer';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { markExternalCheckoutPending } from '../motion/entitlementModalBus';
 import { guestMediaCatalog } from '../motion/guestMediaCatalog';
 import {
   generationAccountPrompt,
@@ -18,8 +20,13 @@ import {
   isUnifiedCloudGateway,
   openDesignImageModelTier,
 } from '../motion/imageMenuModels';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { reportEntitlementGateClick } from '../motion/pageTracking';
+import { getV2ActivePageContext, trackV2ElementClicked } from '../motion/trackingV2';
+import { openPlanGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
+import { openPlansDialogWith } from '../motion/upgradeRouting';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { openExternalUrl } from '../utils/platformHost';
 import {
   buildPricingComparisonRows,
   fmtUsd,
@@ -92,16 +99,63 @@ export function useDramaAdModels(
     : modelPresetId;
 
   const openLockedModelGate = useCallback((lockedModel: Model, modality: 'image' | 'video') => {
-    openBalanceGate({
-      reason: 'plan_not_included',
-      requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
-      pageName: 'creative_studio',
+    const entryId = newCampaignEntryId();
+    const recommendedPlan: 'plus' | 'pro' = openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus';
+    if (resolveWorkspaceBillingNotice(account).isTeamNonOwner) {
+      openPlanGate({
+        requiredPlan: recommendedPlan,
+        recommendedPlan,
+        pageName: 'creative_studio',
+        studioId: 'motion',
+        modality,
+        hookId: 'model_picker_upgrade',
+        entryId,
+      });
+      return;
+    }
+    const attribution = {
+      hookId: 'model_picker_upgrade' as const,
+      entryId,
       studioId: 'motion',
       modality,
-      entryId: newCampaignEntryId(),
-      hookId: 'model_picker_upgrade',
+      billing: 'plan' as const,
+      recommendedPlan,
+    };
+    const v2PageCtx = getV2ActivePageContext();
+    trackV2ElementClicked(
+      {
+        page: v2PageCtx?.page ?? 'studio',
+        ...(v2PageCtx?.scene && { scene: v2PageCtx.scene }),
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        nav_target: 'pricing',
+        hook_id: 'model_switcher_gate',
+        entry_id: entryId,
+      },
+      { studio: 'motion' },
+    );
+    reportEntitlementGateClick('creative_studio', 'open_pricing', 'model_picker_upgrade', {
+      studio_id: 'motion',
+      modality,
+      entry_id: entryId,
     });
-  }, []);
+    if (getCachedCloudDisklessMode()) {
+      markExternalCheckoutPending('model_picker_upgrade', entryId, { studioId: 'motion', modality });
+    }
+    const cloudAccount = (account ?? getHostedSubscriptionAccount() ?? null) as HostedSubscriptionAccount | null;
+    const fallbackHref = buildCloudSubscriptionUrl(attribution, cloudAccount, {
+      requireAuth: true,
+      billing: 'plan',
+      recommendedPlan,
+      persistAuthContext: true,
+    });
+    // Align with ModelPickerMenu: locked model clicks route straight to AMR Plans instead of a legacy gate modal.
+    void openPlansDialogWith(attribution)
+      .catch(() => openExternalUrl(fallbackHref))
+      .catch(() => {
+        // fail-open: external pricing navigation fallback is best-effort if popup/tab open fails
+      });
+  }, [account]);
 
   const modelSelectOptions = useMemo<SelectOption[]>(
     () =>

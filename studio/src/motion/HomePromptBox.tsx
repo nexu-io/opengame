@@ -3,9 +3,19 @@ import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import {
+  clearAuthPendingDraft,
+  currentReturnToPath,
+  matchesAuthReturnPath,
+  readAuthPendingDraft,
+  saveAuthPendingDraft,
+} from './authRecoveryStore';
+import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { trackV2ElementClicked } from './trackingV2';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './homeLanding.css';
 
@@ -31,7 +41,15 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
   label: string;
 }) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState('');
+  const chrome = useOptionalWorkspaceChrome();
+  const cloudGuest = useIsKnownCloudGuest();
+  const [draft, setDraft] = useState(() => {
+    const pending = readAuthPendingDraft();
+    if (pending?.action === 'create_brief' && pending.instruction && matchesAuthReturnPath(pending.returnTo)) {
+      return pending.instruction;
+    }
+    return '';
+  });
   const hint = hints[useRotatingIndex(hints.length)];
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -47,6 +65,48 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
       },
       { studio: 'super_agent', workType: 'none' },
     );
+    if (prompt && (cloudGuest || chrome?.guestMode || isKnownCloudGuest())) {
+      const returnTo = currentReturnToPath();
+      const persistDraft = () => saveAuthPendingDraft({
+        action: 'create_brief',
+        instruction: prompt,
+        returnTo,
+      });
+      if (hasEntitlementModalListeners()) {
+        persistDraft();
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'studio_generate',
+          returnTo,
+          preferPopup: true,
+          ...(mode === 'motion' || mode === 'game' || mode === 'design' ? { attribution: { studioId: mode } } : {}),
+          onBeforeAuthRedirect: persistDraft,
+        });
+        return;
+      }
+      if (chrome?.startGuestSignIn) {
+        chrome.startGuestSignIn({
+          action: 'create_brief',
+          instruction: prompt,
+          hookId: 'studio_generate',
+        });
+        return;
+      }
+      persistDraft();
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: 'studio_generate',
+        returnTo,
+        preferPopup: true,
+        ...(mode === 'motion' || mode === 'game' || mode === 'design' ? { attribution: { studioId: mode } } : {}),
+        onBeforeAuthRedirect: persistDraft,
+      });
+      return;
+    }
+    const pendingBrief = readAuthPendingDraft();
+    if (pendingBrief?.action === 'create_brief' && matchesAuthReturnPath(pendingBrief.returnTo)) {
+      clearAuthPendingDraft();
+    }
     const allowCreativeAlign =
       mode === 'game'
       || mode === 'design'

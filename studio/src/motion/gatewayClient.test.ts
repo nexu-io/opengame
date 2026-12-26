@@ -26,6 +26,14 @@ afterEach(() => {
 });
 
 describe('gatewayRequest refusals', () => {
+  it('keeps the default redirect policy unless the caller explicitly rejects redirects', async () => {
+    respond(200, {});
+    const path = 'account/summary?refresh=true';
+    await gatewayRequest(path, 'GET', undefined, { suppressAuthRecovery: true });
+    await gatewayRequest(path, 'GET', undefined, { suppressAuthRecovery: true, rejectRedirects: true });
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.redirect)).toEqual([undefined, 'error']);
+  });
+
   it('keeps the HTTP status and the service code, so a 402 with any wording opens the top-up card', async () => {
     const error = await refusal(402, { error: 'QA simulated refusal', code: 'insufficient_balance' });
     expect(error.message).toBe('QA simulated refusal');

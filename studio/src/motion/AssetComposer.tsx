@@ -1,3 +1,4 @@
+import { FormItem } from 'open-design-ui-studio/form';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -7,22 +8,23 @@ import { getPrivateSwrIdentity } from './swrCache';
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
 import { signupGrantImageModel, signupImageParameters } from '../../../shared/signup-grant';
 import { useCreationModels } from './useCreationModels';
-import { Button } from 'open-design-ui/button';
+import { Button } from 'open-design-ui-studio/button';
 import * as tracking from './pageTracking';
-import { Tooltip } from "../components/ui/Tooltip";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { Tooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
+import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
-import { cn } from '../components/ui/cn';
-import { Popover } from '../components/ui/Popover';
-import { Skeleton } from '../components/ui/Skeleton';
-import { RemixIcon } from '../icons/RemixIcons';
+import { cn } from 'open-design-ui-studio/cn';
+import { Popover, PopoverTrigger, PopoverContent } from 'open-design-ui-studio/popover';
+import { SkeletonBlock as Skeleton } from 'open-design-ui-studio/skeleton';
+import { RiAddLine, RiArrowDownSLine, RiArrowRightLine, RiChat1Line, RiCloseLine, RiErrorWarningLine, RiFlashlightFill, RiHistoryLine, RiImageLine, RiInformationLine, RiLoader4Line, RiPenNibLine, RiPlugLine, RiRefreshLine, RiRepeatLine, RiSettings3Line, RiSparklingFill, RiSparklingLine, RiSunLine, RiUploadLine } from 'open-design-ui-studio/icons';
 import { gatewayRequest, type Modality } from './gatewayClient';
 import { assetRequest } from './assetClient';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Tabs, TabsList, TabsIndicator, Tab } from 'open-design-ui-studio/tabs';
+import { IconButton } from 'open-design-ui-studio/icon-button';
 import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
 import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
@@ -39,8 +41,7 @@ import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
 import { startSignupGrantLogin } from './accountLogin';
 import { AssetConversation } from './AssetConversation';
-import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
-import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { AssetGenerationCard, creationKinds, creationIcons } from './AssetCreationVisuals';
 import { GenerationParameters, emptyParameters, parameterDraftFromParams, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters, type ParameterDraft } from './GenerationParameters';
 import {
   assertOpenDesignMediaRequestParameters,
@@ -58,9 +59,7 @@ import { buildCapabilityParameters, buildCapabilityPrompt, defaultCapabilities, 
 import { isFeatureScene, needsImage, sceneFeature, sceneVideoFeature } from './creativeStudios';
 import { imageFeaturePrompt, imageFeatures, relightControls, type RelightChoices } from '../../../shared/image-features';
 import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../../../shared/video-features';
-import { FieldTextarea } from '../components/ui/FormField';
-import { Select } from '../components/ui/Select';
-import { SelectArrow } from '../components/ui/SelectArrow';
+import { AssetChoice } from './AssetChoice';
 import { attachableReferenceLimit } from './creationModels';
 import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
 import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestModel } from './modelHubMeta';
@@ -238,10 +237,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
-  const {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
-  } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
+  const { currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning, trackFreeGenerateClick } = useComposerGrant({
+    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError, selectedModelKey: selected?.id, v2Page, v2Scene,
+    freeGenerateVisible: active && !(isDock && dockCollapsed) && !hostedGuest && Boolean(selected) && !draft.references.length && !routeCtx.suppressed, v2Studio: v2StudioCtx.studio, v2WorkType: v2StudioCtx.workType,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
@@ -419,6 +417,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : draft.references.map(r => r.reference);
   const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, submittedReferences);
   const kind = creationKinds.find(k => k.id === draft.modality)!;
+  const KindIcon = creationIcons[kind.id];
   const latest = jobs.find(job => job.id === taskIds.direct);
   useEffect(() => {
     setSubmitError(null);
@@ -520,6 +519,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
       if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
+      if (!autoRetry && coveredByGrant) trackFreeGenerateClick(selected.modelId);
       const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
       if (runCount <= 1) {
         const result = await createJob(requestIds[0]);
@@ -704,15 +704,21 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     void submitRef.current();
   }, [gateway, failed, modelId, active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
-  const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;
-  const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
+  const showReferences = !scene && (maximumReferences > 0 || draft.references.length > 0);
+  const referenceButton = (disabled = false) => <Button variant="ghost" size="sm" className="om-creation-reference"
+    onClick={() => onReference()} disabled={disabled}><RiAddLine size={16} />{t('Reference asset')}</Button>;
+  const referenceChips = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void) =>
+    items.map(item => <Button variant="ghost" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-asset-reference-chip"
+      onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}>
+      <RiImageLine size={14} /><span>{item.name}</span><RiCloseLine size={14} />
+    </Button>);
 
   const providerSettingsButton = modelProvidersEnabled
-    ? <IconButton variant="plain" className="om-nav-item" aria-label={t('Model providers')} onClick={openModelSettings} icon={<RemixIcon name="settings-3-line" size={15} />} />
+    ? <IconButton variant="ghost" aria-label={t('Model providers')} onClick={openModelSettings} icon={<RiSettings3Line size={15} />} />
     : null;
-  const providerHeading = <div className="om-creation-row"><span className="om-eyebrow">{t('Provider')}</span>{providerSettingsButton}</div>;
-  const modelHeading = <div className="om-creation-row"><span className="om-eyebrow">{t('Generation model')}</span>{providerSettingsButton}</div>;
-  const studioModelHeading = <span className="om-eyebrow">{t('Generation model')}</span>;
+  const providerHeading = <div className="om-creation-row"><span className="om-asset-caption">{t('Provider')}</span>{providerSettingsButton}</div>;
+  const modelHeading = <div className="om-creation-row"><span className="om-asset-caption">{t('Generation model')}</span>{providerSettingsButton}</div>;
+  const studioModelHeading = <span className="om-asset-caption">{t('Generation model')}</span>;
   const speechPrompt = scene?.id === 'speech' || selected?.mode === 'text-to-speech';
   const insertReferenceMention = (name: string) => {
     const token = `@${name} `;
@@ -770,17 +776,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     },
   };
   const mentionTrigger = isVideoSidebar && draft.references.length > 0 && (
-    <Popover
-      side="right"
-      align="start"
-      open={mentionOpen}
-      onOpenChange={setMentionOpen}
-      aria-label={t('Reference asset')}
-      className={cn('om-vertical-popover om-video-mention-popover', formPopupClass)}
-      trigger={<Button variant="plain" className="om-mention-trigger" aria-label={t('Mention asset')}>
+    <Popover open={mentionOpen} onOpenChange={setMentionOpen}><PopoverTrigger render={<Button variant="plain" size="sm" className="om-mention-trigger" aria-label={t('Mention asset')}>
         <span aria-hidden="true">@</span><span>{t('Mention asset')}</span>
-      </Button>}
-    >
+      </Button>} /><PopoverContent data-odui-surface="studio" positionerClassName="z-200" side="right"
+      align="start"
+      aria-label={t('Reference asset')}
+      className={cn('om-vertical-popover om-video-mention-popover', formPopupClass)} initialFocus={false}>
       <div className="om-vertical-popover-head">
         <strong>{t('Reference asset')}</strong>
       </div>
@@ -798,30 +799,33 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           </Button>
         ))}
       </div>
-    </Popover>
+    </PopoverContent></Popover>
   );
-  const promptField = mediaWorkspace ? <div className={isVideoSidebar ? 'om-label om-video-prompt-card' : 'om-label'}>
+  const promptField = mediaWorkspace ? <div className={isVideoSidebar ? 'om-asset-field-group om-video-prompt-card' : 'om-asset-field-group'}>
     <div className={isVideoSidebar ? 'om-video-prompt-header' : 'om-creation-row'}>
-      <label className="om-eyebrow" htmlFor={promptId}>{t(isVideoSidebar ? 'Prompt' : 'Detailed description')}</label>
+      <label className="inline-flex items-center gap-1 text-(--od-muted)" htmlFor={promptId}>{t(isVideoSidebar ? 'Prompt' : 'Detailed description')}</label>
       {isVideoSidebar ? mentionTrigger : (
-        <Button type="button" variant="plain" className="om-nav-item" onClick={handlePickRandomMediaStarter}><RemixIcon name="sparkling-line" size={14} /><span>{t('Random inspiration')}</span></Button>
+        <Button type="button" variant="ghost" size="sm" onClick={handlePickRandomMediaStarter}><RiSparklingLine size={14} /><span>{t('Random inspiration')}</span></Button>
       )}
     </div>
-    <div className="om-field" data-form-field="intrinsic" data-prompt-applied={promptHighlight}>
-      <FieldTextarea ref={promptRef} {...promptInput} appearance="embedded" className="om-media-prompt" />
+    <div className="om-asset-prompt-field" data-prompt-applied={promptHighlight}>
+      <textarea ref={promptRef} {...promptInput} className="om-media-prompt" />
     </div>
-  </div> : <div className="om-creation-prompt" data-prompt-applied={promptHighlight}>
+  </div> : <FormItem className="om-creation-prompt" data-prompt-applied={promptHighlight}>
     <div className="om-creation-row">
-      <label className="om-eyebrow" htmlFor={promptId}><RemixIcon name="pen-nib-line" size={14} />{t(speechPrompt ? 'Speech text' : 'Your idea')}</label>
-      <Button type="button" variant="plain" className="om-nav-item" onClick={handlePickRandomMediaStarter}><RemixIcon name="sparkling-line" size={14} /><span>{t('Random inspiration')}</span></Button>
+      <label className="inline-flex items-center gap-1 text-(--od-muted)" htmlFor={promptId}><RiPenNibLine size={14} />{t(speechPrompt ? 'Speech text' : 'Your idea')}</label>
+      <Button type="button" variant="ghost" size="sm" onClick={handlePickRandomMediaStarter}><RiSparklingLine size={14} /><span>{t('Random inspiration')}</span></Button>
     </div>
     <textarea ref={promptRef} {...promptInput} />
-    {!scene && (maximumReferences > 0 || draft.references.length > 0) && references}
-    {!mediaWorkspace && <div className="om-creation-prompt-footer">
-      <span className="om-eyebrow">{t(draft.references.length ? 'References stay linked to their versions' : 'Start with a few words. Make it your own.')}</span>
-      <span className="om-eyebrow">{draft.prompt.length.toLocaleString()} / 20k</span>
+    {showReferences && draft.references.length > 0 && <div className="om-asset-references" title={t('References stay linked to their versions')}>
+      {referenceChips(draft.references, references => setDraft({ ...draft, references }))}
     </div>}
-  </div>;
+    <div className="om-creation-prompt-footer">
+      {showReferences ? referenceButton(draft.references.length >= maximumReferences)
+        : <span className="om-asset-caption">{t('Start with a few words. Make it your own.')}</span>}
+      <span className="om-asset-caption">{draft.prompt.length.toLocaleString()} / 20k</span>
+    </div>
+  </FormItem>;
 
   // Keep the fallback notice when there is no compatible catalog to browse.
   const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded && !(previewCatalog && compatible.length));
@@ -897,18 +901,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   // Provider settings are hidden in Cloud Phase 1, so every setup notice omits the entry instead of
   // routing a gated cloud user into a settings page the deployment does not expose.
   const manageProviders = modelProvidersEnabled
-    ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model providers')}</Button>
+    ? <Button variant="outline" onClick={openModelSettings}>{t('Model providers')}</Button>
     : null;
   const configureOpenDesign = <>
-    <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('opendesign')}>{t('Configure {provider}', { provider: providerDisplayName('opendesign', gateway?.status.providers) })}</Button>
-    <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('account')}>{t('Sign in with OpenDesign')}</Button>
+    <Button variant="outline" onClick={() => configureProvider('opendesign')}>{t('Configure {provider}', { provider: providerDisplayName('opendesign', gateway?.status.providers) })}</Button>
+    <Button variant="outline" onClick={() => configureProvider('account')}>{t('Sign in with OpenDesign')}</Button>
   </>;
   const manageProvidersNotice = imageWorkspace
     ? <ProviderSetupNotice message={providerSetupMessage}>{manageProviders}</ProviderSetupNotice>
-    : <div className="om-creation-setup"><RemixIcon name="plug-line" size={20} /><p className="om-muted">{providerSetupMessage}</p>{manageProviders}</div>;
+    : <div className="om-asset-setup"><RiPlugLine size={20} /><p className="text-(--od-muted)">{providerSetupMessage}</p>{manageProviders}</div>;
   const openDesignSetup = imageWorkspace
     ? <ProviderSetupNotice message={openDesignSetupMessage}>{configureOpenDesign}</ProviderSetupNotice>
-    : <div className="om-creation-setup" role="status"><RemixIcon name="plug-line" size={20} /><p className="om-muted">{openDesignSetupMessage}</p><div className="om-control-row">{configureOpenDesign}</div></div>;
+    : <div className="om-asset-setup" role="status"><RiPlugLine size={20} /><p className="text-(--od-muted)">{openDesignSetupMessage}</p><div className="flex flex-wrap items-center gap-2">{configureOpenDesign}</div></div>;
   const rememberAccountModel = () => {
     if (preferred && modelId !== preferred.id) setDraft(current => ({ ...current, model: preferred.id }));
   };
@@ -934,14 +938,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const nb3Notice = nb3FlagshipLocked ? subscriptionNotice : nb3GrantMessage
     ? <div role="status">
-      <p className="om-muted">{t(nb3GrantMessage)}</p>
-      {!nb3LiteCatalogUnavailable && <div className="om-control-row">
-        {!giftDoesNotCoverLite && <Button variant="plain" className="om-nav-item" disabled={syncing} onClick={() => {
+      <p className="text-(--od-muted)">{t(nb3GrantMessage)}</p>
+      {!nb3LiteCatalogUnavailable && <div className="flex flex-wrap items-center gap-2">
+        {!giftDoesNotCoverLite && <Button variant="ghost" disabled={syncing} onClick={() => {
           setSyncing(true);
           void refreshAccount(true).then(() => notifyProvidersChanged()).finally(() => { if (mounted.current) setSyncing(false); });
         }}>{t(syncing ? 'Working…' : refreshGift ? 'Refresh account' : 'Sync models')}</Button>}
         {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) &&
-          <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
+          <Button variant="ghost" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
       </div>}
     </div> : undefined;
   const requestedHubId = isModelHubId(draft.source?.hubId)
@@ -963,7 +967,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   );
   const setup = nb3Notice ?? <>
       {hubFallbackNotice && (
-        <p className="om-muted" role="status">
+        <p className="text-(--od-muted)" role="status">
           {t('{requested} is not currently available for this workspace. Using {fallback} instead.', {
             requested: requestedHubLabel!,
             fallback: modelFamilyLabel(selected!),
@@ -972,18 +976,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       )}
       {unconfiguredPreferred && (mediaWorkspace
         ? <ProviderSetupNotice message={t('{provider} needs setup before generating.', { provider: providerLabel })}>
-          <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
+          <Button variant="outline" onClick={() => configureProvider(preferred!.provider)}>
             {preferred!.provider === 'account' ? t('Sign in with OpenDesign') : t('Configure {provider}', { provider: providerLabel })}
           </Button>
         </ProviderSetupNotice>
-        : <p className="om-muted" role="status">{t('{provider} needs setup before generating.', { provider: providerLabel })}</p>)}
+        : <p className="text-(--od-muted)" role="status">{t('{provider} needs setup before generating.', { provider: providerLabel })}</p>)}
       {studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable && (imageWorkspace
         ? manageProvidersNotice
         : modelProvidersEnabled
-          ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{providerSetupMessage}</Button>
-          : <p className="om-muted" role="status">{providerSetupMessage}</p>)}
+          ? <Button variant="outline" onClick={openModelSettings}>{providerSetupMessage}</Button>
+          : <p className="text-(--od-muted)" role="status">{providerSetupMessage}</p>)}
       {showInlineSubscriptionNotice && accountNotIncluded && subscriptionNotice}
-      {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
+      {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="text-(--od-muted)" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
   const openLockedModel = (lockedModel: Model) => {
@@ -1017,7 +1021,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
         returnTo: currentReturnToPath(),
         attribution: { studioId: effectiveStudioId, modality: draft.modality },
-      });
+      }, { signInClickReported: true });
       return;
     }
     openBalanceGate({
@@ -1043,9 +1047,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
     {!isDock && modelHeading}
     {failed
-      ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
+      ? <Button variant="outline" onClick={retry}><RiRefreshLine size={16} />{t('Retry loading models')}</Button>
       : !gateway ? <Skeleton className="om-asset-model-skeleton" />
-        : exhaustedGrant ? <p className="om-muted" role="status">
+        : exhaustedGrant ? <p className="text-(--od-muted)" role="status">
           {imageGrantState === 'expired' ? t('Your signup gift has expired.') : t('No active signup gift remains.')}
         </p>
         : nb3Notice ? null : cloudUpgradeNeeded ? subscriptionNotice
@@ -1053,7 +1057,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             : openDesignMissing ? openDesignSetup
               : accountNotIncluded ? null : manageProvidersNotice}
   </>;
-  const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
+  const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="text-(--od-muted)" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="outline" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="text-(--od-muted)">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
   const modelPicker = renderModelPicker();
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const generationSettings = parameterModel && <GenerationParameters key={isDock ? scene?.id : parameterKey} model={parameterModel} draft={parameters}
@@ -1099,28 +1103,26 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
   const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
     : exhaustedGrant ? 'Upgrade to Plus'
-    : !hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
-  const generateButton = guestGrantSignup && hostedGuest ? <Button variant="plain" type="button"
-    className="om-button om-creation-submit-button om-creation-login-cta" data-primary {...generateAction}>
-    <RemixIcon name="sparkling-fill" size={16} />{generateLabel}
-  </Button> : !exhaustedGrant && !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
-    <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
+    : !hostedGuest && busy ? 'Submitting your idea…' : (!hostedGuest && currentGrantModel && !draft.references.length) ? 'Free Generate' : featureRule?.actionLabel ?? kind.action);
+  const generateButton = guestGrantSignup && hostedGuest ? <Button variant="primary" type="button" className="om-creation-submit-button w-full whitespace-normal" data-primary {...generateAction}>
+    <RiSparklingFill size={16} />{generateLabel}
+  </Button> : !exhaustedGrant && !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="primary" className="om-creation-submit-button w-full" data-primary onClick={() => configureProvider(setupProvider)}>
+    <RiPlugLine size={16} />{t('Set up to generate')}<RiArrowRightLine size={16} />
   </Button> : isVideoSidebar || isDock ? <Button
     variant="primary"
     size={isDock ? 'lg' : 'md'}
-    className="om-creation-submit-button"
-    icon={<RemixIcon name="sparkling-fill" size={16} />}
+    className="om-creation-submit-button w-full"
+    icon={<RiSparklingFill size={16} />}
     {...generateAction}
   >
     {generateLabel}
-  </Button> : <Button variant="plain" className="om-button om-creation-submit-button" data-primary {...generateAction}>
-    <RemixIcon name="sparkling-fill" size={19} />{generateLabel}
-    <RemixIcon name="arrow-right-line" size={18} />
+  </Button> : <Button variant="primary" className="om-creation-submit-button w-full" data-primary {...generateAction}>
+    <RiSparklingFill size={16} />{generateLabel}<RiArrowRightLine size={16} />
   </Button>;
 
-  const generate = <>{showGrantWarning && <Button variant="plain" className="om-trial-low-upgrade" data-testid="trial-low-upgrade-bar" onClick={() => openGrantPricing('insufficient_credits')}>
-        <span className="om-trial-low-lead"><RemixIcon name="flashlight-fill" size={14} className="om-trial-low-icon" /><span className="om-trial-low-copy">{t('Free trial credits running low')}</span></span>
-        <span className="om-trial-low-action">{t('Upgrade to Plus')}<RemixIcon name="arrow-right-line" size={14} className="om-trial-low-arrow" /></span></Button>}{generateButton}</>;
+  const grantWarning = showGrantWarning && <Button variant="plain" className="om-trial-low-upgrade" data-testid="trial-low-upgrade-bar" onClick={() => openGrantPricing('insufficient_credits')}>
+        <span className="om-trial-low-lead"><RiFlashlightFill size={14} className="om-trial-low-icon" /><span className="om-trial-low-copy">{t('Free trial credits running low')}</span></span>
+        <span className="om-trial-low-action">{t('Upgrade to Plus')}<RiArrowRightLine size={14} className="om-trial-low-arrow" /></span></Button>;
 
   const renderReferenceThumbnails = () => draft.references.length > 0 && (
     <div className="om-scene-source-files" data-layout={gridReferences ? 'grid' : undefined}>
@@ -1129,7 +1131,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         const key = assetId + '/' + versionId;
         const preview = <><img src={assetMediaUrl(assetId, versionId)} alt="" /><span>{item.name}</span></>;
         const removeLabel = t('Remove reference: {name}', { name: item.name });
-        const removeIcon = <RemixIcon name="close-line" size={gridReferences ? 13 : 16} />;
+        const removeIcon = <RiCloseLine size={gridReferences ? 13 : 16} />;
         const remove = () => setDraft(current => ({
           ...current, references: current.references.filter(reference => reference !== item),
         }));
@@ -1138,12 +1140,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           {feature === 'image-blend' ? (
             <span className={isDock ? 'sr-only' : 'om-scene-source-index'}>{t('Image {index}', { index: index + 1 })}</span>
           ) : null}
-          <span className="om-sr-only">{item.name}</span>
+          <span className="sr-only">{item.name}</span>
           <IconButton variant="plain" className="om-scene-source-remove" aria-label={removeLabel} icon={removeIcon} onClick={remove} />
         </div> : <div key={key} className="om-scene-source-file">
           {preview}
           <IconButton variant="plain" aria-label={removeLabel} icon={removeIcon} onClick={remove} />
-        </div>) : <Button variant="plain" key={key} className="om-nav-item" aria-label={removeLabel} onClick={remove}>
+        </div>) : <Button variant="ghost" key={key} aria-label={removeLabel} onClick={remove}>
           {preview}{removeIcon}
         </Button>;
       })}
@@ -1153,8 +1155,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const renderReferenceSection = () => {
     if (!showReferenceSection || !scene) return null;
     const blendHint = missingBlendReferences && (
-      <p className={cn('om-muted om-scene-source-status', isDock && draft.references.length > 0 && 'sr-only')} role="status">
-        <RemixIcon name="information-line" size={14} />
+      <p className={cn('text-(--od-muted) om-scene-source-status', isDock && draft.references.length > 0 && 'sr-only')} role="status">
+        <RiInformationLine size={14} />
         {t('Add at least {min} images to blend ({count}/{min}).', { min: minimumReferences, count: draft.references.length })}
       </p>
     );
@@ -1239,10 +1241,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
 
           <div className="om-video-media-card">
             <div className="om-scene-source-header">
-              <h3 className="om-eyebrow om-video-card-title">{t(videoMediaMode === 'frames' ? 'First & end frames' : 'Reference media')}</h3>
+              <h3 className="om-asset-caption om-video-card-title">{t(videoMediaMode === 'frames' ? 'First & end frames' : 'Reference media')}</h3>
               <div className="om-video-card-actions">
                 {attachableReferences > 1 && videoMediaMode === 'reference' && (
-                  <span className="om-eyebrow om-scene-source-count">{draft.references.length} / {attachableReferences}</span>
+                  <span className="om-asset-caption om-scene-source-count">{draft.references.length} / {attachableReferences}</span>
                 )}
                 {draft.references.length > 0 ? (
                   <Button variant="plain" className="om-video-card-reset" onClick={clearReferences}>{t('Reset')}</Button>
@@ -1267,7 +1269,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                           variant="plain"
                           className="om-video-frame-remove"
                           aria-label={t('Remove reference: {name}', { name: videoFirstFrameItem.name })}
-                          icon={<RemixIcon name="close-line" size={12} />}
+                          icon={<RiCloseLine size={12} />}
                           onClick={() => removeReference(videoFirstFrameItem)}
                         />
                       </>
@@ -1279,18 +1281,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                         aria-busy={uploadingReferences || undefined}
                         onClick={() => onReference('first_frame')}
                       >
-                        <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={15} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
+                        {uploadingReferences ? <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" /> : <RiAddLine size={15} />}
                         <span>{t('Add first frame')}</span>
                       </Button>
                     )}
                   </div>
                   {videoSupportsEndFrame && (videoFirstFrameItem || videoLastFrameItem) && (
-                    <Tooltip label={t('Swap first and end frames')} wrap>
-                      <IconButton
+                    <Tooltip><TooltipTrigger render={<IconButton
                         variant="plain"
                         className="om-video-frame-swap"
                         aria-label={t('Swap first and end frames')}
-                        icon={<RemixIcon name="repeat-line" size={13} />}
+                        icon={<RiRepeatLine size={13} />}
                         onClick={() => setDraft(current => {
                           const first = current.references.find(item => item.reference.role !== 'last_frame');
                           const last = current.references.find(item => item.reference.role === 'last_frame');
@@ -1300,8 +1301,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                           if (first) next.push({ ...first, reference: { ...first.reference, role: 'last_frame' } });
                           return { ...current, references: next };
                         })}
-                      />
-                    </Tooltip>
+                      />} /><TooltipContent positionerClassName="z-200">{t('Swap first and end frames')}</TooltipContent></Tooltip>
                   )}
                   {videoSupportsEndFrame || videoLastFrameItem ? (
                     <div className="om-video-frame-slot" data-filled={Boolean(videoLastFrameItem) || undefined}>
@@ -1316,7 +1316,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                             variant="plain"
                             className="om-video-frame-remove"
                             aria-label={t('Remove reference: {name}', { name: videoLastFrameItem.name })}
-                            icon={<RemixIcon name="close-line" size={12} />}
+                            icon={<RiCloseLine size={12} />}
                             onClick={() => removeReference(videoLastFrameItem)}
                           />
                         </>
@@ -1328,29 +1328,28 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                           aria-busy={uploadingReferences || undefined}
                           onClick={() => onReference('last_frame')}
                         >
-                          <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={15} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
+                          {uploadingReferences ? <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" /> : <RiAddLine size={15} />}
                           <span>{t('Add end frame')}</span>
                         </Button>
                       )}
                     </div>
                   ) : (
                     <div className="om-video-frame-slot om-video-frame-slot-soon" aria-disabled="true">
-                      <RemixIcon name="add-line" size={14} />
+                      <RiAddLine size={14} />
                       <span>{t('End frame')}</span>
                       <small>{t('First frame only')}</small>
                     </div>
                   )}
                 </div>
                 {missingFirstFrameForEnd && (
-                  <p className="om-muted" role="status">{t('Add a first frame to pair with the end frame.')}</p>
+                  <p className="text-(--od-muted)" role="status">{t('Add a first frame to pair with the end frame.')}</p>
                 )}
               </>
             ) : (
               <div className="om-video-ref-row">
                 {draft.references.length < attachableReferences && (
                   <div className="om-source-actions om-video-ref-add-wrap" role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
-                    <Tooltip label={t('Choose an asset')} wrap>
-                      <Button
+                    <Tooltip><TooltipTrigger render={<Button
                         variant="plain"
                         className="om-compact-add-tile"
                         aria-label={t('Choose an asset')}
@@ -1358,10 +1357,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                         aria-busy={uploadingReferences || undefined}
                         onClick={() => onReference(attachableReferences > 1 ? 'reference' : undefined)}
                       >
-                        <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
+                        {uploadingReferences ? <RiLoader4Line size={18} className="animate-spin motion-reduce:animate-none" /> : <RiAddLine size={18} />}
                         <span className="sr-only">{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>
-                      </Button>
-                    </Tooltip>
+                      </Button>} /><TooltipContent positionerClassName="z-200">{t('Choose an asset')}</TooltipContent></Tooltip>
                   </div>
                 )}
                 {draft.references.map(item => {
@@ -1369,12 +1367,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                   return (
                     <div key={`${assetId}/${versionId}/${item.reference.role ?? ''}`} className="om-scene-source-file om-video-ref-thumb" title={item.name}>
                       <img src={assetMediaUrl(assetId, versionId)} alt="" />
-                      <span className="om-sr-only">{item.name}</span>
+                      <span className="sr-only">{item.name}</span>
                       <IconButton
                         variant="plain"
                         className="om-video-frame-remove"
                         aria-label={t('Remove reference: {name}', { name: item.name })}
-                        icon={<RemixIcon name="close-line" size={12} />}
+                        icon={<RiCloseLine size={12} />}
                         onClick={() => removeReference(item)}
                       />
                     </div>
@@ -1391,24 +1389,24 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       <section className="om-scene-source" data-dragging={draggingFiles || undefined} data-drop-blocked={draggingFiles && dropBlocked ? 'true' : undefined}
         onDragEnter={handleReferenceDragEnter} onDragOver={handleReferenceDragOver} onDragLeave={handleReferenceDragLeave} onDrop={handleReferenceDrop}>
         <div className="om-scene-source-header">
-          <h3 className="om-eyebrow">{t(imageWorkspace ? 'Reference media' : scene.modality === 'video' ? 'First frame' : needsImage(scene) ? 'Reference asset' : 'Reference image')}</h3>
+          <h3 className="om-asset-caption">{t(imageWorkspace ? 'Reference media' : scene.modality === 'video' ? 'First frame' : needsImage(scene) ? 'Reference asset' : 'Reference image')}</h3>
           <div className="om-video-card-actions">
-            {attachableReferences > 1 && <span className="om-eyebrow om-scene-source-count">{draft.references.length} / {attachableReferences}</span>}
+            {attachableReferences > 1 && <span className="om-asset-caption om-scene-source-count">{draft.references.length} / {attachableReferences}</span>}
           </div>
         </div>
         <div>
           {renderReferenceThumbnails()}
           {draft.references.length < attachableReferences && (
             <div className="om-source-actions" role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
-              {!mediaWorkspace && onUploadReference && <Button variant="ghost" className="om-button h-auto" disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={onUploadReference}>
-                <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'upload-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
+              {!mediaWorkspace && onUploadReference && <Button variant="outline" disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={onUploadReference}>
+                {uploadingReferences ? <RiLoader4Line size={18} className="animate-spin motion-reduce:animate-none" /> : <RiUploadLine size={18} />}
                 {t(uploadingReferences ? 'Uploading…' : 'Upload image')}
               </Button>}
-              <Button variant={mediaWorkspace ? 'plain' : 'ghost'} className={mediaWorkspace ? 'om-unified-add-btn' : 'om-button h-auto'} disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={() => onReference()}>
-                <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={16} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
+              <Button variant={mediaWorkspace ? 'plain' : 'outline'} className={mediaWorkspace ? 'om-unified-add-btn' : undefined} disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={() => onReference()}>
+                {uploadingReferences ? <RiLoader4Line size={16} className="animate-spin motion-reduce:animate-none" /> : <RiAddLine size={16} />}
                 <span>{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>
               </Button>
-              {onUploadFiles && <p className="om-muted om-source-hint">{t('Drop or paste images here')}</p>}
+              {onUploadFiles && <p className="text-(--od-muted) om-source-hint">{t('Drop or paste images here')}</p>}
             </div>
           )}
         </div>
@@ -1436,7 +1434,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <div className="om-image-setting-head"><strong>{label}</strong></div>
         <div className="om-option-pills" role="group" aria-label={label}>
           {control.choices.map(choice => (
-            <Button key={choice.value} variant="plain" className="om-option-pill"
+            <Button key={choice.value} variant={selectedChoice.value === choice.value ? 'secondary' : 'ghost'} size="sm" className="om-option-pill"
               aria-pressed={selectedChoice.value === choice.value} onClick={() => selectChoice(choice.value)}>
               {t(choice.label)}
             </Button>
@@ -1445,8 +1443,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       </div>;
     }
     return <div className="om-relight-field" key={control.key}>
-      <span className="om-eyebrow">{label}</span>
-      <Select appearance="boxed" popupClassName={formPopupClass} label={label} value={selectedChoice.value}
+      <span className="om-asset-caption">{label}</span>
+      <AssetChoice popupClassName={formPopupClass} label={label} value={selectedChoice.value}
         options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))} onCommit={selectChoice} />
     </div>;
   });
@@ -1455,27 +1453,40 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {feature === 'relight' && <section className="om-relight-controls" aria-label={t('Lighting')}>{renderLightingFields()}</section>}
     {videoFeatureRule && <section className={cn('om-relight-controls', isVideoSidebar && 'om-video-feature-card')} aria-label={t(scene!.label)}>
       {(capabilityControls.length ? capabilityControls : videoFeatureRule.controls).map(control => <div className="om-relight-field" key={control.key}>
-        <span className="om-eyebrow">{t(control.label)}</span>
-        <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
+        <span className="om-asset-caption">{t(control.label)}</span>
+        <AssetChoice popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
           onCommit={value => commitCapabilityChoice(control.key, value, 'videoChoices')} />
       </div>)}
     </section>}
     {!feature && !videoFeatureRule && capabilityControls.length > 0 && <section className="om-relight-controls" aria-label={t(activeCapability?.title ?? scene?.label ?? 'Options')}>
       {capabilityControls.map(control => <div className="om-relight-field" key={control.key}>
-        <span className="om-eyebrow">{t(control.label)}</span>
-        <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
+        <span className="om-asset-caption">{t(control.label)}</span>
+        <AssetChoice popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
           onCommit={value => commitCapabilityChoice(control.key, value)} />
       </div>)}
     </section>}
   </>;
 
+  const submitErrorNotice = submitError && (
+    <div className="om-composer-submit-error" role="alert">
+      <div className="om-composer-submit-error-head">
+        <RiErrorWarningLine size={16} />
+        <p>{submitError}</p>
+      </div>
+      <div className="om-composer-submit-error-actions">
+        <Button variant="ghost" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+        <Button variant="ghost" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
+      </div>
+    </div>
+  );
+
   if (isDock) {
     if (dockCollapsed) {
       const pillPreview = draft.prompt.trim() || t(scene?.label ?? 'Create image');
       const pillModel = parameterModel ? modelFamilyLabel(parameterModel) : undefined;
-      return <aside className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
+      return <aside className="om-asset-composer om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
         data-collapsed="true" data-form-surface="subtle" aria-label={t('Create asset')}
         onDragEnter={event => {
           if (hasFileTransfer(event.dataTransfer)) onDockCollapsedChange?.(false);
@@ -1490,14 +1501,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             window.requestAnimationFrame(() => promptRef.current?.focus());
           }}
         >
-          <RemixIcon name="sparkling-line" size={15} className="om-dock-pill-spark" />
+          <RiSparklingLine size={15} className="om-dock-pill-spark" />
           <span className="om-dock-pill-text">{pillPreview}</span>
           {draft.references.length > 0 && (
             <span className="om-dock-pill-refs" aria-hidden="true">@{draft.references.length}</span>
           )}
           {pillModel && <span className="om-dock-pill-model">{pillModel}</span>}
           <span className="om-dock-pill-expand" aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={16} />
+            <RiArrowDownSLine size={16} />
           </span>
         </Button>
       </aside>;
@@ -1515,7 +1526,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     );
     const hasDockNotices = !hostedGuest && Boolean(hasSetupContent || unknownReferences || cloudModelMissing || submitError);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
-    return <aside className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
+    return <aside className="om-asset-composer om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
       data-form-surface="subtle" aria-label={t('Create asset')}
       onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
       {(hasDockNotices || hasDockCapabilityControls) && (
@@ -1523,18 +1534,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
           {!hostedGuest && hasSetupContent && setup}
           {!hostedGuest && (unknownReferences || cloudModelMissing) && modelNotice}
-          {!hostedGuest && submitError && (
-            <div className="om-composer-submit-error" role="alert">
-              <div className="om-composer-submit-error-head">
-                <RemixIcon name="error-warning-line" size={16} />
-                <p>{submitError}</p>
-              </div>
-              <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
-                <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
-              </div>
-            </div>
-          )}
+          {!hostedGuest && submitErrorNotice}
         </div>
       )}
       <div ref={dockCardRef} className="om-image-dock-card" data-dragging={draggingFiles || undefined}>
@@ -1543,21 +1543,19 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             <div className="om-image-dock-scenes">
               {dockHeader}
               {showCollapseHandle && (
-                <Tooltip label={t('Collapse composer')} wrap>
-                  <IconButton
+                <Tooltip><TooltipTrigger render={<IconButton
                     variant="ghost"
                     aria-label={t('Collapse composer')}
-                    icon={<RemixIcon name="arrow-down-s-line" size={16} />}
+                    icon={<RiArrowDownSLine size={16} />}
                     onClick={() => onDockCollapsedChange?.(true)}
-                  />
-                </Tooltip>
+                  />} /><TooltipContent positionerClassName="z-200">{t('Collapse composer')}</TooltipContent></Tooltip>
               )}
             </div>
           )}
           <div className="om-dock-prompt-row">
             {showDockReferenceStrip && renderReferenceSection()}
             <label className="sr-only" htmlFor={promptId}>{t('Prompt')}</label>
-            <FieldTextarea ref={promptRef} {...promptInput} appearance="embedded" className="om-media-prompt om-dock-prompt-input" rows={2} />
+            <textarea ref={promptRef} {...promptInput} className="om-media-prompt om-dock-prompt-input" rows={2} />
             {mentionOpen && draft.references.length > 0 && (
               <div className={cn('om-vertical-popover om-dock-mention-popover', formPopupClass)} role="listbox" aria-label={t('Reference asset')}>
                 <div className="om-vertical-popover-head">
@@ -1582,33 +1580,30 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           <div className="om-dock-bottom-bar">
             <div className="om-dock-controls-row">
               {showDockAddButton && (
-                <Tooltip label={t('Choose an asset')} wrap>
-                  <IconButton
+                <Tooltip><TooltipTrigger render={<IconButton
                     variant="ghost"
                     className="om-dock-add-btn"
                     aria-label={t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}
                     aria-busy={uploadingReferences || undefined}
                     disabled={uploadingReferences || draft.references.length >= attachableReferences}
                     onClick={() => onReference()}
-                    icon={<RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={17} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />}
-                  />
-                </Tooltip>
+                    icon={uploadingReferences ? <RiLoader4Line size={17} className="animate-spin motion-reduce:animate-none" /> : <RiAddLine size={17} />}
+                  />} /><TooltipContent positionerClassName="z-200">{t('Choose an asset')}</TooltipContent></Tooltip>
               )}
               {feature === 'relight' && (
-                <Popover side="top" align="start" initialFocus={false} aria-label={t('Lighting settings')}
-                  className={cn('om-image-settings-popover om-relight-popover', formPopupClass)}
-                  trigger={<Button variant="plain" className="om-dock-pill om-relight-trigger">
-                    <RemixIcon name="sun-line" size={15} />{t('Lighting settings')}<SelectArrow />
-                  </Button>}>
+                <Popover><PopoverTrigger render={<Button variant="plain" className="om-dock-pill om-relight-trigger">
+                    <RiSunLine size={15} />{t('Lighting settings')}<RiArrowDownSLine size={14} />
+                  </Button>} /><PopoverContent data-odui-surface="studio" positionerClassName="z-200" side="top" align="start" initialFocus={false} aria-label={t('Lighting settings')}
+                  className={cn('om-image-settings-popover om-relight-popover', formPopupClass)}>
                   {renderLightingFields()}
-                </Popover>
+                </PopoverContent></Popover>
               )}
               <div className="om-creation-model om-dock-model-slot">
                 {studio && generationSettings ? generationSettings : <>{modelPicker}{generationSettings}</>}
               </div>
             </div>
             <div className="om-dock-actions">
-              {generate}
+              {grantWarning}{generateButton}
             </div>
           </div>
         </div>
@@ -1616,26 +1611,26 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </aside>;
   }
 
-  return <aside className={isVideoSidebar ? 'om-asset-composer om-creation-surface om-video-sidebar-composer' : 'om-asset-composer om-creation-surface'} data-active={active} data-mode={mode}
+  return <aside className={isVideoSidebar ? 'om-asset-composer om-video-sidebar-composer' : 'om-asset-composer'} data-active={active} data-mode={mode}
     data-layout={isVideoSidebar ? 'video-sidebar' : undefined}
     data-form-surface={mediaWorkspace ? 'subtle' : undefined} aria-label={t('Create asset')}
     onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
     {scene ? showSceneIntro && <header className="om-studio-form-heading" data-landing={studio?.destination.landing}>
       {scene.modality === 'image' && <img src={studioExamples(studio!.destination)[0].poster} alt="" />}
-      {!studio?.destination.landing && <h2 className="om-title">{t(scene.label)}</h2>}
-      <p className="om-muted">{t(scene.hint)}</p>
+      {!studio?.destination.landing && <h2 className="text-[length:var(--od-text-title)] font-semibold text-(--od-strong)">{t(scene.label)}</h2>}
+      <p className="text-(--od-muted)">{t(scene.hint)}</p>
     </header> : <header className="om-task-toolbar">
-      <h2 className="om-sr-only">{t(draft.target ? 'Create a new version' : 'Creative studio')}</h2>
-      <div className="om-choice-tabs om-task-modes" role="group" aria-label={t('Task type')}>{(cloudWeb ? ['direct'] as const : ['direct', 'agent'] as const).map(value => <Tooltip label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} wrap key={value}><Button variant="plain" className="om-nav-item" aria-pressed={mode === value} aria-label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} disabled={switching} onClick={() => onMode(value)}><RemixIcon name={value === 'direct' ? 'sparkling-line' : 'chat-1-line'} size={15} /><span>{t(value === 'direct' ? 'Generate' : 'Agent')}</span></Button></Tooltip>)}</div>
-      <AssetTaskHistory tooltip={selectedTask?.title ?? t('New task')} {...history} trigger={<Button variant="plain" className="om-nav-item om-task-picker" aria-label={t('Select task')} disabled={switching}><span>{selectingTask ? t('Loading tasks…') : selectedTask?.title ?? t('New task')}</span><RemixIcon name="arrow-down-s-line" size={14} /></Button>} />
-      <Tooltip label={t('New task')} wrap><IconButton aria-label={t('New task')} icon={<RemixIcon name="add-line" size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
-      <Tooltip label={t('Close creator')} wrap><IconButton aria-label={t('Close creator')} icon={<RemixIcon name="close-line" size={17} />} onClick={onClose} /></Tooltip>
+      <h2 className="sr-only">{t(draft.target ? 'Create a new version' : 'Creative studio')}</h2>
+      <div className="om-task-modes" role="group" aria-label={t('Task type')}>{(cloudWeb ? ['direct'] as const : ['direct', 'agent'] as const).map(value => <Tooltip key={value}><TooltipTrigger render={<Button variant={mode === value ? 'secondary' : 'ghost'} size="sm" aria-pressed={mode === value} aria-label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} disabled={switching} onClick={() => onMode(value)}>{value === 'direct' ? <RiSparklingLine size={15} /> : <RiChat1Line size={15} />}<span>{t(value === 'direct' ? 'Generate' : 'Agent')}</span></Button>} /><TooltipContent positionerClassName="z-200">{t(value === 'direct' ? 'Direct generation' : 'Agent conversation')}</TooltipContent></Tooltip>)}</div>
+      <AssetTaskHistory tooltip={selectedTask?.title ?? t('New task')} {...history} trigger={<Button variant="ghost" className="om-task-picker" aria-label={t('Select task')} disabled={switching}><span>{selectingTask ? t('Loading tasks…') : selectedTask?.title ?? t('New task')}</span><RiArrowDownSLine size={14} /></Button>} />
+      <Tooltip><TooltipTrigger render={<IconButton aria-label={t('New task')} icon={<RiAddLine size={17} />} disabled={switching} onClick={onNew} />} /><TooltipContent positionerClassName="z-200">{t('New task')}</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger render={<IconButton aria-label={t('Close creator')} icon={<RiCloseLine size={17} />} onClick={onClose} />} /><TooltipContent positionerClassName="z-200">{t('Close creator')}</TooltipContent></Tooltip>
     </header>}
-    {!scene && !cloudWeb && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={referenceControls(agentReferences, setAgentReferences)} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} onError={onError} /></div>}{mode === 'direct' && <>
+    {!scene && !cloudWeb && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={<div className="om-asset-references">{referenceButton()}{referenceChips(agentReferences, setAgentReferences)}</div>} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} onError={onError} /></div>}{mode === 'direct' && <>
       {isVideoSidebar ? (
         <>
           <div className="om-asset-direct-scroll">
-            {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+            {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
             <div className="om-asset-direct om-video-sidebar-stack">
               <div className="om-creation-model">{modelPicker}</div>
               {renderReferenceSection()}
@@ -1644,35 +1639,35 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {generationSettings}
               {!hostedGuest && setup}
               {modelNotice}
-              {inputImageRatio && <p className="om-muted" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
+              {inputImageRatio && <p className="text-(--od-muted)" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
             </div>
           </div>
-          <div className="om-media-submit om-video-sidebar-submit">{generate}</div>
+          <div className="om-media-submit om-video-sidebar-submit">{grantWarning}{generateButton}</div>
         </>
       ) : (
         <div ref={directScrollRef} className="om-asset-direct-scroll">
-          {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
-          {submitError && (
-            <div className="om-composer-submit-error" role="alert">
-              <div className="om-composer-submit-error-head">
-                <RemixIcon name="error-warning-line" size={16} />
-                <p>{submitError}</p>
-              </div>
-              <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
-                <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
-              </div>
-            </div>
-          )}
+          {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+          {submitErrorNotice}
           <div className="om-asset-direct">
-            {draft.target && <div className="om-card om-asset-edit-target"><span><RemixIcon name="history-line" size={16} />{draft.target.asset.name} · V{draft.target.asset.versions.findIndex(v => v.id === draft.target!.versionId) + 1}</span><Button variant="plain" className="om-nav-item" onClick={() => setDraft({ ...draft, target: undefined })}>{t('Create separately')}</Button></div>}
-            {!scene && <div className="om-creation-types" role="group" aria-label={t('Media type')}>{creationKinds.map(item => <Button variant="plain" key={item.id} className="om-creation-type" data-tone={item.id} aria-pressed={draft.modality === item.id} disabled={Boolean(draft.target) && item.id !== draft.modality} onClick={() => setDraft({ ...draft, modality: item.id, model: undefined, parameters: undefined, ...(item.id === 'audio' ? { references: [] } : {}) })}><span className="om-creation-icon" data-tone={item.id}><RemixIcon name={item.icon} size={20} /></span><span>{t(item.label)}</span>{draft.modality === item.id && <RemixIcon name="check-line" size={13} />}</Button>)}</div>}
+            {draft.target && <div className="rounded-(--od-radius-lg) bg-(--od-inset) om-asset-edit-target"><span><RiHistoryLine size={16} />{draft.target.asset.name} · V{draft.target.asset.versions.findIndex(v => v.id === draft.target!.versionId) + 1}</span><Button variant="ghost" onClick={() => setDraft({ ...draft, target: undefined })}>{t('Create separately')}</Button></div>}
+            {!scene && <Tabs variant="sliding" size="small" value={draft.modality} onValueChange={value => {
+              const item = creationKinds.find(kind => kind.id === value);
+              if (!item || item.id === draft.modality || draft.target) return;
+              setDraft({ ...draft, modality: item.id, model: undefined, parameters: undefined, ...(item.id === 'audio' ? { references: [] } : {}) });
+            }}>
+              <TabsList activateOnFocus className="om-creation-types" aria-label={t('Media type')}>
+                {creationKinds.map(item => <Tab key={item.id} value={item.id} className="min-w-0 flex-1" disabled={Boolean(draft.target) && item.id !== draft.modality}>
+                  {createElement(creationIcons[item.id], { size: 16 })}<span>{t(item.label)}</span>
+                </Tab>)}
+                <TabsIndicator aria-hidden="true" />
+              </TabsList>
+            </Tabs>}
             {renderReferenceSection()}
             {renderCapabilityControls()}
-            {!scene && <div className="om-creation-scene"><span className="om-badge"><RemixIcon name={selected?.mode === 'text-to-speech' ? 'voiceprint-line' : kind.icon} size={14} />{t(selected?.mode === 'text-to-speech' ? 'Text to speech' : draft.modality === 'audio' ? 'Music & sound' : draft.modality === 'video' ? draft.references.length ? 'Image to video' : 'Create video' : draft.references.length && selected?.supportsImageReference ? 'Edit image' : 'Create image')}</span><span className="om-eyebrow">{t('Settings follow your model')}</span></div>}
+            {!scene && <div className="om-creation-scene"><span className="inline-flex items-center gap-1 text-(--od-muted)"><KindIcon size={14} />{t(selected?.mode === 'text-to-speech' ? 'Text to speech' : draft.modality === 'audio' ? 'Music & sound' : draft.modality === 'video' ? draft.references.length ? 'Image to video' : 'Create video' : draft.references.length && selected?.supportsImageReference ? 'Edit image' : 'Create image')}</span><span className="om-asset-caption">{t('Settings follow your model')}</span></div>}
             {promptField}
             {!mediaWorkspace && <><div className="om-creation-model">{modelPicker}</div>{!hostedGuest && setup}{!hostedGuest && modelNotice}</>}
-            {inputImageRatio && <p className="om-muted" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
+            {inputImageRatio && <p className="text-(--od-muted)" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
             {!mediaWorkspace && generationSettings}
           </div>
           {mediaWorkspace && <>
@@ -1682,16 +1677,16 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {!hostedGuest && setup}
               {modelNotice}
             </div>
-            <div className="om-media-submit">{generate}</div>
+            <div className="om-media-submit">{grantWarning}{generateButton}</div>
           </>}
         </div>
       )}
     {!mediaWorkspace && <div className="om-creation-submit" data-video={scene?.modality === 'video' || undefined}>
-      {generate}
-      {!offerWorkspace && <>
-        <p className="om-creation-save-note"><RemixIcon name="stack-line" size={13} />{t('Saved automatically to your library')}</p>
-        <p className="om-eyebrow om-creation-billing">{t('Model usage is billed to your configured account.')}</p>
-      </>}
+      {grantWarning}
+      {offerWorkspace ? generateButton : <div className="om-creation-actions">
+        <p className="om-creation-billing">{t('Autosaved to library · Billed to your account')}</p>
+        <div className="om-creation-action">{generateButton}</div>
+      </div>}
     </div>}
     </>}
   </aside>;

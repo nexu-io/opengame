@@ -2,12 +2,12 @@
 .om-entitlement-gate:not([data-generation-offer]) {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--od-space-10);
   width: 100%;
-  padding: 12px 14px;
+  padding: var(--od-space-12) var(--od-space-14);
   border: 0;
-  border-radius: var(--motion-radius-xl, 12px);
-  background: var(--motion-inset, color-mix(in srgb, var(--motion-text) 6%, transparent));
+  border-radius: var(--od-radius-xl);
+  background: var(--od-inset);
 }
 
 .om-entitlement-gate[data-generation-offer] {
@@ -21,37 +21,37 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--motion-neutral-n4);
-  font-size: var(--motion-text-xs);
+  color: var(--od-neutral-n4);
+  font-size: var(--od-text-xs);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .om-entitlement-gate-secondary:hover {
-  color: var(--motion-neutral-n0);
+  color: var(--od-neutral-n0);
 }
 
 .om-entitlement-gate[data-tone="warning"] {
-  background: color-mix(in srgb, var(--motion-warning) 12%, var(--motion-inset));
+  background: color-mix(in srgb, var(--od-warning) 12%, var(--od-inset));
 }
 
 .om-entitlement-gate-copy {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 13px;
+  font-size: var(--od-text-sm);
   line-height: 1.45;
 }
 
 .om-entitlement-gate-copy strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--motion-text);
+  font-size: var(--od-text-sm);
+  font-weight: var(--od-weight-semibold);
+  color: var(--od-text);
 }
 
 .om-entitlement-gate-copy p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--od-text-xs);
 }
 
 .om-entitlement-gate-actions {
@@ -59,12 +59,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-
-.om-entitlement-gate-actions .om-button {
-  border: 0;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .om-assets-guest-empty {
@@ -78,18 +72,18 @@
   margin: 72px auto;
   padding: 32px 24px;
   border: 0;
-  border-radius: var(--motion-radius-xl, 12px);
-  background: var(--motion-inset, color-mix(in srgb, var(--motion-text) 5%, transparent));
+  border-radius: var(--od-radius-xl);
+  background: var(--od-inset);
 }
 
 .om-assets-guest-icon {
   width: 56px;
   height: 56px;
-  border-radius: 16px;
+  border-radius: var(--od-radius-xl);
   display: grid;
   place-items: center;
-  color: var(--motion-text);
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--od-text);
+  background: color-mix(in srgb, var(--od-text) 8%, transparent);
 }
 
 .om-assets-guest-empty h2 {
@@ -98,6 +92,6 @@
 
 .om-assets-guest-empty p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--od-text-sm);
   line-height: 1.5;
 }

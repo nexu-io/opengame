@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioPreviewWaveform } from '../components/nle/AudioPreviewWaveform';
 import { mediaCrossOriginForUrl } from '../components/nle/mediaCrossOrigin';
-import '../components/nle/audioPreview.css';
 
 /** Visual feedback for the library's existing native audio player. */
 export function AssetAudioPreview({ src, autoPlay = false, onError }: { src: string; autoPlay?: boolean; onError: () => void }) {

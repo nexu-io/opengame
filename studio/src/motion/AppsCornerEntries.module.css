@@ -30,18 +30,17 @@
   transform: translateY(-1px);
 }
 
-/* Float top-right utility controls over the stage so studios bleed uninterrupted from y=0.
-   Expand across the top only when leading media tabs or a back link are mounted inside. */
+/* Full-width transparent stage header at y=0 (blending into the top hero/canvas),
+   transitioning to a full-width frosted-glass header on scroll via stage-header-glass. */
 .stageTopRightBar > * { pointer-events: auto; }
 .stageTopRightBar {
   position: absolute;
   top: 0;
-  inset-inline-end: 0;
+  inset-inline: 0;
   pointer-events: none;
   height: 48px;
   min-height: 48px;
-  width: auto;
-  max-width: 100%;
+  width: 100%;
   padding: 0 16px;
   box-sizing: border-box;
   display: flex;
@@ -50,8 +49,4 @@
   gap: 8px;
   background: transparent;
   z-index: 30;
-}
-
-.stageTopRightBar:has(> [data-media-tabs]:not(:empty)) {
-  inset-inline-start: 0;
 }

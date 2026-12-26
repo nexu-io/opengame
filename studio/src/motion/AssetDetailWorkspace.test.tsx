@@ -165,9 +165,9 @@ it('reveals a clipped action label only on overflow and rechecks resized or tran
   };
   const hover = async () => {
     await act(async () => {
-      action.parentElement!.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, composed: true }));
-      action.parentElement!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, composed: true }));
-      action.parentElement!.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true }));
+      action.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, composed: true }));
+      action.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, composed: true }));
+      action.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true }));
       await vi.advanceTimersByTimeAsync(250);
     });
   };

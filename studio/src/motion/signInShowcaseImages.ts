@@ -1,3 +1,7 @@
+import mediaCdn from '../../../shared/repository-media-cdn.json';
+
+const mediaBase = `${mediaCdn.origin}/${mediaCdn.prefix}`;
+
 export type ShowcaseImage = Readonly<{
   url: string;
   sha256: string;
@@ -8,7 +12,7 @@ export type ShowcaseImage = Readonly<{
 }>;
 
 function webp(sha256: string, bytes: number, width: number, height: number, alt: string): ShowcaseImage {
-  return { url: `https://releases.open-design.ai/open-game/media/sha256/${sha256}.webp`, sha256, bytes, width, height, alt };
+  return { url: `${mediaBase}${sha256}.webp`, sha256, bytes, width, height, alt };
 }
 
 export const showcaseImages = {
@@ -23,7 +27,7 @@ export const showcaseImages = {
 } as const;
 
 function mp4(sha256: string, bytes: number, width: number, height: number, alt: string): ShowcaseImage {
-  return { url: `https://releases.open-design.ai/open-game/media/sha256/${sha256}.mp4`, sha256, bytes, width, height, alt };
+  return { url: `${mediaBase}${sha256}.mp4`, sha256, bytes, width, height, alt };
 }
 
 export const showcaseVideos = {
@@ -55,7 +59,7 @@ export const cards: ShowcaseCard[] = [
 
 function modelIcon(name: string, sha256?: string) {
   const fallback = `/design-system/providers/${name}.svg`;
-  const src = sha256 ? `https://releases.open-design.ai/open-game/media/sha256/${sha256}.svg` : fallback;
+  const src = sha256 ? `${mediaBase}${sha256}.svg` : fallback;
   return { src, fallback, tile: name === 'models/happywan' };
 }
 

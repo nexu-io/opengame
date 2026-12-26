@@ -2,12 +2,21 @@ import { prismGuideFiles } from '../../shared/template-motion-guide-document.ts'
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
-import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
+import { isStudioHome } from '../../shared/merged-studio-path.ts';
+import { studioCspEnforced, DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 
-function studioCspEnforced(config: AppConfig, publicOrigin: string): boolean {
-  return config.STUDIO_CSP_ENFORCE_ORIGIN
-    ? config.STUDIO_CSP_ENFORCE_ORIGIN === publicOrigin
-    : config.STUDIO_CSP_ENFORCE === true;
+export function hostedPopupOrigin(config: AppConfig, publicOrigin: string, url: URL): string | null {
+  if (publicOrigin !== config.STUDIO_HOSTED_POPUP_ORIGIN || !studioCspEnforced(config, publicOrigin)) return null;
+  if (['embed', 'preview', 'hostChrome', 'share', 'play', 'game', 'work'].some(key => url.searchParams.has(key))) return null;
+  if (/^(?:404|preview|share|play|work)$/.test(url.searchParams.get('page') ?? '')) return null;
+  const home = isStudioHome(url.pathname.replace(/^\/studios\//, '/'));
+  return home || /^\/(?:index\.html|agent|explore|create|studios|settings|assets|editor(?:\/[a-zA-Z0-9_-]+)?)?\/?$/.test(url.pathname)
+    ? config.OPENDESIGN_API_URL : null;
+}
+
+export function hostedPopupMeta(config: AppConfig, popupOrigin: string | null): string {
+  return popupOrigin && config.OIDC_ISSUER
+    ? ` data-hosted-popup-origin="${popupOrigin}" data-hosted-popup-issuer="${new URL(config.OIDC_ISSUER).origin}"` : '';
 }
 
 export function studioDocumentPolicies(config: AppConfig, options: Parameters<typeof buildStudioDocumentSecurityHeaders>[0]) {
@@ -23,9 +32,12 @@ export function studioDocumentPolicies(config: AppConfig, options: Parameters<ty
   });
   const enforcing = policies(true);
   const reporting = policies(false);
-  return (publicOrigin: string, allowSameOriginEmbed: boolean) => {
+  const email = buildStudioDocumentSecurityHeaders({ ...common, enforce: true, directEmail: true });
+  return (publicOrigin: string, allowSameOriginEmbed: boolean, popupEnabled = false) => {
     const selected = studioCspEnforced(config, publicOrigin) ? enforcing : reporting;
-    return allowSameOriginEmbed ? selected.embedded : selected.standard;
+    if (allowSameOriginEmbed) return selected.embedded;
+    if (popupEnabled && selected === enforcing && publicOrigin === config.STUDIO_HOSTED_POPUP_ORIGIN) return email;
+    return selected.standard;
   };
 }
 
@@ -66,6 +78,7 @@ export function buildStudioDocumentSecurityHeaders(
     amrSessionSyncOrigin?: string | null;
     enforce?: boolean;
     embeddedAuth?: boolean;
+    directEmail?: boolean;
     allowSameOriginEmbed?: boolean;
     clarityEnabled?: boolean;
     scriptHashes?: readonly string[];
@@ -75,23 +88,29 @@ export function buildStudioDocumentSecurityHeaders(
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
   const amrSessionSyncOrigin = normalizeCspOrigin(options.amrSessionSyncOrigin) ?? '';
-  const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
+  const challenge = 'https://challenges.cloudflare.com';
+  const challengeOrigin = options.embeddedAuth && options.enforce ? challenge : '';
+  const direct = options.directEmail && options.enforce && !options.allowSameOriginEmbed;
+  const widgetOrigin = direct ? challenge : challengeOrigin;
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
     "'self'",
     ...(options.scriptHashes ?? []).filter(hash => /^[A-Za-z0-9+/]{43}=$/.test(hash)).map(hash => `'sha256-${hash}'`),
     "'wasm-unsafe-eval'",
     'https://accounts.google.com/gsi/client',
-    'https://static.cloudflareinsights.com/beacon.min.js',
-    'https://static.cloudflareinsights.com/beacon.min.js/',
-    challengeOrigin,
+    // Exclude the edge-injected analytics script from documents that can collect credentials.
+    ...(direct ? [] : [
+      'https://static.cloudflareinsights.com/beacon.min.js',
+      'https://static.cloudflareinsights.com/beacon.min.js/',
+    ]),
+    widgetOrigin,
     ...(options.clarityEnabled ? ['https://www.clarity.ms', 'https://scripts.clarity.ms'] : []),
   ]);
   const frameSrc = uniqueSources([
     "'self'",
     'blob:',
     'https://accounts.google.com/gsi/',
-    challengeOrigin,
+    widgetOrigin,
     normalizeStrictHttpsCspOrigin(normalizeCspOrigin(options.oidcIssuer)) ?? '',
     preview,
     // A published guide can fall back to sandboxed navigation when CORS blocks reads.
@@ -122,8 +141,6 @@ export function buildStudioDocumentSecurityHeaders(
     ...(!options.enforce ? { 'Content-Security-Policy': frameAncestors } : {}),
     [options.enforce ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only']: [
       "default-src 'self'",
-      // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
-      // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
       // Local model-viewer Draco/Basis decoders require Wasm compilation, not JavaScript eval.
       `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",

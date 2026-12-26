@@ -290,3 +290,14 @@ test('redirect cancellation waits for a late save and discards the saved interac
   assert.equal(state.intent, null);
   assert.deepEqual(state.calls, []);
 });
+
+test('a settled popup drops its cancellation listeners even when the dialog stays open', async t => {
+  const { host } = await mount(t, { state: 'signed-out' }, { popupSignIn: async () => failure('USER_DENIED') });
+  const view = dialog(host);
+  requestInteractionSignIn({ action: 'game_reaction', gameId: 'abc', reactionValue: 1, onAuthSuccess: () => assert.fail() });
+  const click = new AbortController();
+  const remove = t.mock.method(click.signal, 'removeEventListener');
+  assert.equal(await view.accept(click.signal).outcome, 'retry');
+  assert.equal(remove.mock.calls.filter(call => call.arguments[0] === 'abort').length, 1);
+  view.off();
+});

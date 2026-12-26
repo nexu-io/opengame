@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { STUDIO_MANUAL_EDITS_PATH } from '@hyperframes/studio-server/manual-edits-render-script';
+import { STUDIO_MOTION_PATH } from '@hyperframes/studio-server/studio-motion-render-script';
+import { discoverPreviewSiblings, hasPendingPreviewSources } from './preview-sources.ts';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
 import type { PreviewLiveEdits } from '../../../shared/preview-timing.ts';
 import { readBuiltinTemplateEntry } from '../../services/builtin-template-source.ts';
@@ -36,7 +39,12 @@ export function previewBehaviorDigest(project: VirtualProjectReader, capabilitie
       continue;
     }
     const source = project.readText(file.path);
-    if (source === null || !appendScripts(parseHTMLContent(source), file.path)) return null;
+    if (source === null) {
+      // A reviewed declaration binds every HTML file, including unmounted clips.
+      discoverPreviewSiblings(project, files.filter(f => /\.html?$/i.test(f.path)));
+      return null;
+    }
+    if (!appendScripts(parseHTMLContent(source), file.path)) return null;
   }
   return hash.digest('hex');
 }
@@ -58,4 +66,21 @@ export async function verifiedPreviewLiveEdits(project: VirtualProjectReader): P
       previewBehaviorDigest(project, capabilities.join(' ')) !== expected) return;
   return { ...Object.fromEntries(capabilities.map(name => [name, true])),
     ...(expected === welcomeAudioTrimDigest && { audioTrimV1: true }) };
+}
+
+/** Discover any edit dependencies before compiling scripts or fetching fonts. */
+export async function preparePreviewEdits(
+  project: VirtualProjectReader,
+  options: { bridgeOrigin?: string; capture?: boolean; variables?: Record<string, unknown> | null },
+  canRebindTiming = false,
+) {
+  const motionManifest = project.readText(STUDIO_MOTION_PATH) ?? '';
+  const manualEditsManifest = project.readText(STUDIO_MANUAL_EDITS_PATH) ?? '';
+  if (hasPendingPreviewSources(project)) return null;
+  const authoredLayout = !options.capture && !Object.keys(options.variables ?? {}).length &&
+    !project.exists(STUDIO_MOTION_PATH) && !project.exists(STUDIO_MANUAL_EDITS_PATH);
+  const reviewed = options.bridgeOrigin && authoredLayout && !canRebindTiming
+    ? await verifiedPreviewLiveEdits(project) : undefined;
+  if (hasPendingPreviewSources(project)) return null;
+  return { motionManifest, manualEditsManifest, authoredLayout, reviewed };
 }

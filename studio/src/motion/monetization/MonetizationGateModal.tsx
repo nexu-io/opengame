@@ -8,8 +8,8 @@ import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { useAccountSummary, type CloudAccountSummary } from '../AccountSettings';
-import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../accountOffer';
+import { useAccountSummary } from '../AccountSettings';
+import { buildCloudSubscriptionUrl } from '../accountOffer';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { workspacePageHref } from '../workspacePageRouting';
 import { yearEndFields } from '../yearEndTracking';
@@ -35,11 +35,12 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
+  resolveHostedWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
-import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate } from './monetizationGateCopy';
+import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate, teamNonOwnerGateNoticeCopy } from './monetizationGateCopy';
 import { describePlanGate, resolvePlanGateTier, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
 
@@ -161,7 +162,9 @@ export function MonetizationGateModal() {
   const gate = useMonetizationGate();
   const openSubscriptionSettings = useOptionalWorkspaceChrome()?.openSubscriptionSettings;
   const { account, refresh } = useAccountSummary({ eager: false });
+  const { hostedAccount, billingNotice, isTeamNonOwner } = resolveHostedWorkspaceBillingNotice(account);
   const campaign = useBlackFridayActive();
+  const effectiveCampaign = campaign && !isTeamNonOwner;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(gate?.pageName ?? 'creative_studio') });
   const routeCtxRef = useRef(routeCtx);
   routeCtxRef.current = routeCtx;
@@ -253,7 +256,7 @@ export function MonetizationGateModal() {
       ...(gate.modality ? { modality: gate.modality } : {}),
       ...gateTemplateTrackingIds(resolveTemplateAttribution(gate)),
       entry_id: effectiveEntryId,
-      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
     });
 
     void refresh(true).then(summary => {
@@ -264,7 +267,7 @@ export function MonetizationGateModal() {
         quota: quotaShare(summary?.quota),
       };
     });
-  }, [gate, campaign, initialEntryId, refresh]);
+  }, [gate, effectiveCampaign, initialEntryId, refresh]);
 
   const runOnRecovered = useCallback(async (target: MonetizationGateRequest) => {
     const scheduleClose = () => {
@@ -394,17 +397,6 @@ export function MonetizationGateModal() {
   const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : defaultGateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
-  const storedHostedAccount = getHostedSubscriptionAccount();
-  const rawCloudAccount = account as CloudAccountSummary | null;
-  const hostedAccount = rawCloudAccount
-    ? {
-        ...storedHostedAccount,
-        ...rawCloudAccount,
-        appUserId: rawCloudAccount.appUserId ?? storedHostedAccount?.appUserId,
-        activeWorkspace: rawCloudAccount.activeWorkspace ?? storedHostedAccount?.activeWorkspace,
-        authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
-      }
-    : storedHostedAccount;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isPaidAccount = classifyBalanceGateAudience(accountPlanRaw) === 'paid';
   const isUltra = isUltraPlanTier(accountPlanRaw);
@@ -472,7 +464,7 @@ export function MonetizationGateModal() {
       ...(gate?.modality ? { modality: gate.modality } : {}),
       ...gateTemplateTrackingIds(resolveTemplateAttribution(gate)),
       entry_id: activeEntryId,
-      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
     });
     trackV2ElementClicked(
       {
@@ -492,6 +484,7 @@ export function MonetizationGateModal() {
   }
 
   function handleOpenPricing(event: MouseEvent<HTMLAnchorElement>) {
+    if (isTeamNonOwner) { event.preventDefault(); return; }
     const activeEntryId = resolvedEntryIdRef.current;
     const activeTpl = resolveTemplateAttribution(gate);
     const clickContextExtras = gateTemplateContextExtras(activeTpl, gate?.subGate);
@@ -540,7 +533,7 @@ export function MonetizationGateModal() {
         ...clickTrackingIds,
         entry_id: activeEntryId,
         destination: 'amr_plans',
-        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
       });
       setPollTimedOut(false);
       setPolling(true);
@@ -570,7 +563,7 @@ export function MonetizationGateModal() {
         ...clickTrackingIds,
         entry_id: activeEntryId,
         destination,
-        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
       }),
     });
     setPollTimedOut(false);
@@ -582,14 +575,14 @@ export function MonetizationGateModal() {
       ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate?.modality ? { modality: gate.modality } : {}),
       entry_id: resolvedEntryIdRef.current,
-      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
     });
     setPollTimedOut(false);
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
-  const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
+  const showPerks = !isTeamNonOwner && !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
+  const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp && !isTeamNonOwner;
 
   const gatePerks = !showPerks
     ? []
@@ -717,7 +710,7 @@ export function MonetizationGateModal() {
           initialFocus={popupRef}
           className="om-mg-popup"
           data-paid="true"
-          data-campaign={campaign ? 'year-end' : undefined}
+          data-campaign={campaign && !isTeamNonOwner ? 'year-end' : undefined}
           data-testid={`${gate.kind}-gate-dialog`}
         >
           <header className="om-mg-head">
@@ -766,7 +759,14 @@ export function MonetizationGateModal() {
                   <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
                   <span>{gateYearEndPromoCopy(gate, isMax, t)}</span>
                 </span>
-                <span className="om-mg-promo-badge" lang="en">-60%</span>
+                <span className="om-mg-promo-badge">{t('60% off')}</span>
+              </div>
+            )}
+
+            {isTeamNonOwner && (
+              <div className="om-mg-status" data-tone="notice" role="status" data-testid="monetization-gate-contact-owner">
+                <RemixIcon name="information-line" size={15} />
+                <span>{teamNonOwnerGateNoticeCopy(billingNotice.workspaceName, isPastDue, t)}</span>
               </div>
             )}
 
@@ -818,9 +818,9 @@ export function MonetizationGateModal() {
 
           <footer className="om-mg-foot">
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={() => handleDismiss('close_button')}>
-              {isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
+              {isTeamNonOwner || isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
             </Button>
-            {isPastDue && gate.onRecovered && !recovered && (
+            {isPastDue && !isTeamNonOwner && gate.onRecovered && !recovered && (
               <Button
                 variant="plain"
                 type="button"
@@ -832,7 +832,7 @@ export function MonetizationGateModal() {
                 {t("I've updated payment — continue")}
               </Button>
             )}
-            {isUltraMediaQuota ? <a
+            {!isTeamNonOwner && (isUltraMediaQuota ? <a
               className="om-mg-primary"
               href={workspacePageHref(window.location.href, { settings: 'subscription' })}
               onClick={event => {
@@ -855,7 +855,7 @@ export function MonetizationGateModal() {
               data-testid="monetization-gate-cta"
             >
               <span>{primaryLabel}</span>
-            </a>}
+            </a>)}
           </footer>
         </Dialog.Popup>
       </Dialog.Portal>

@@ -1,6 +1,6 @@
 import { hasOneTapGuestEvidence, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
-import { normalizeAccountSummary } from './normalizeAccountSummary';
+import { normalizeAccountSummary, privateAccountIdentity } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
@@ -15,6 +15,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
+import { cancelHostedPopup, hostedPopupPending } from '../utils/hostedPopup';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
@@ -44,12 +45,10 @@ import { GITHUB_REPOSITORY } from './githubRepository';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { createOfferVisit, reportOfferClick, useOfferImpression, type OfferVisit } from './offerTracking';
 import { AccountOfferBadge } from './AccountOfferBadge';
-import { MultimodalUpgradeButton } from './MultimodalOfferCard';
 import { activeAccountOffer, buildCloudSubscriptionUrl, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES, setHostedSubscriptionAccount } from './accountOffer';
 import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitives';
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, peekPendingAttribution, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
-import { McpAccountRecoveryBanner } from './McpAccountRecoveryBanner';
 import { setMotionSignedIn } from './trackingContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
@@ -591,6 +590,7 @@ function rereadHostedAccount(login = false): void {
   publishHostedAccount(null);
 }
 function checkMergedSession(state: MergedSessionState, source: MergedSessionSource) {
+  if (hostedPopupPending() && state !== 'signed_out' && getHostedAccountState() !== 'signed-in') return;
   const pending = pendingMergedSessionSignOut;
   if (state === 'signed_out' && pending?.source && pending.source !== source && !pending.consumed) {
     pending.consumed = true;
@@ -603,7 +603,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
   dispatchPrivateAccountChanged(false, true);
 }
 subscribeMergedSessionChanges(checkMergedSession, {
-  isSignedOut: () => getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession(),
+  isSignedOut: () => !hostedPopupPending() && getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession(),
 });
 
 subscribeRemoteAccountChange(change => {
@@ -623,7 +623,10 @@ subscribeRemoteAccountChange(change => {
 });
 
 type SignoutOptions = { skipProviderRefresh?: boolean; account?: CloudAccountSummary | null };
-export const signOutHostedAccount = (options?: SignoutOptions) => shareHostedSignout(() => performHostedSignout(options));
+export function signOutHostedAccount(options?: SignoutOptions) {
+  cancelHostedPopup();
+  return shareHostedSignout(() => performHostedSignout(options));
+}
 async function performHostedSignout(options?: SignoutOptions): Promise<CloudAccountSummary> {
   const account = options?.account ?? hostedAccountSummary, merged = mergedSignoutEnabled();
   let change = hostedAccountChange;
@@ -649,17 +652,16 @@ async function performHostedSignout(options?: SignoutOptions): Promise<CloudAcco
 }
 
 /** Refresh account state after popup sign-in, preserving caches on transient failure. */
-export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
+export async function syncHostedAccountAfterSignIn(accept?: (account: CloudAccountSummary) => boolean): Promise<CloudAccountSummary | null> {
   const change = advanceHostedAccount(true), pending = pendingGameLogout();
   invalidateCloudBillingSummary();
   const resumeOneTap = pauseAutomaticOneTap();
   publishOneTapAccount();
   try {
-    const raw = await gatewayRequest<CloudSummaryApiResponse>(
-      'account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true },
-    );
+    const raw = await gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true, ...(accept && { rejectRedirects: true }) });
     const value = normalizeAccountSummary(raw);
-    if (change !== hostedAccountChange || value.state !== 'signed-in') return null;
+    const identity = privateAccountIdentity(value);
+    if (change !== hostedAccountChange || value.state !== 'signed-in' || (accept && (!identity || !accept(value)))) return null;
     clearPrivateSwrCache();
     invalidateCloudAccountSummary();
     invalidateCloudBillingSummary();
@@ -667,10 +669,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
     setCloudAuthHint('authenticated');
     setMotionSignedIn(true);
     markAuthenticatedSession(true);
-    setPrivateSwrIdentity({
-      userId: value.userId ?? value.user?.email ?? 'signed-in',
-      workspaceId: value.activeWorkspace?.id ?? 'default',
-    });
+    setPrivateSwrIdentity(identity);
     if (motionLaneEnabled()) resetOdSilentSignInAfterSignIn(pending, value.userId);
     publishHostedAccount(value);
     notifyProvidersChanged();
@@ -726,7 +725,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       isBilling: cloud && (billing || (coalesce && Boolean(pendingCloudBillingSummary))),
     };
     const superseded = () => current !== request.current || (cloud && (
-      change !== hostedAccountChange
+      hostedPopupPending() || change !== hostedAccountChange
       || stamp.accountEpoch !== cloudAccountEpoch
       || (stamp.isBilling && stamp.billingEpoch !== cloudBillingEpoch)
     ));
@@ -766,9 +765,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           invalidateCloudBillingSummary();
           if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         }
-        identityChanged = setPrivateSwrIdentity(value.state === 'signed-in' ? {
-          userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
-        } : null);
+        identityChanged = setPrivateSwrIdentity(privateAccountIdentity(value));
       }
       if (cloud) publishHostedAccount(value, result?.confirmedGuest);
       else setLocalAccount(value);
@@ -884,8 +881,8 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
       || JSON.stringify(updated.signupGrantUsage) !== JSON.stringify(account?.signupGrantUsage)
       || JSON.stringify(updated.signupGrant) !== JSON.stringify(account?.signupGrant)));
     if (stateOrBillingChanged) notifyProvidersChanged();
-    // The header balance reads its own copy of the account; announce a new balance so it follows.
-    if (updated && updated.balance !== account?.balance) window.dispatchEvent(new Event('motion:account-changed'));
+    // A plan upgrade can change model access without changing the balance.
+    if (planChanged || (updated && updated.balance !== account?.balance)) window.dispatchEvent(new Event('motion:account-changed'));
     if (checkout) {
       tracking.reportEntitlementRefresh(
         inGenerator ? 'creative_studio' : 'settings',
@@ -1096,12 +1093,6 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
         <h1 className="om-title">{subscription ? t('Subscription & usage') : named ? name : email || t('Your OpenDesign account')}</h1>
         <p className="om-muted">{(subscription || named) && email ? email : t('Your creative workspace, connected.')}</p>
       </div>
-      <McpAccountRecoveryBanner signedIn={signedIn} busy={busy} subscription={subscription} fallbackLink={subscriptionOpener.link}
-        onOpenBilling={(attr, billing) => { void subscriptionOpener.openSubscription('view_plans', attr, attr.entryId, { v2Area: 'entitlement_gate', billing }); }}
-        onStartSignIn={(attr, opts) => { void action('login', attr, attr.entryId, opts); }} />
-      {plan && !(cloud && subscription && account?.signupGrantUsage?.enabled) && <SubscriptionGuide kind="upgrade" visit={visit}>
-        <MultimodalUpgradeButton visit={visit} subscription={subscriptionOpener} label={t('Upgrade to Plus', undefined, 'subscription offer')} />
-      </SubscriptionGuide>}
       {(!subscription || !signedIn) && <AccountStatus account={account} busy={busy} action={action} showToast={toast.showToast} onOpenBrowserSignIn={trackBrowserSignIn}
         renderSignIn={() => <SubscriptionGuide kind="sign-in" visit={visit}>
           <Button variant="plain" title={t('Sign in with OpenDesign')} disabled={busy} onClick={() => void action('login', reportOfferClick(visit, 'sign_in'))}>

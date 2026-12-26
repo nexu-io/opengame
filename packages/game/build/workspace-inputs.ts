@@ -36,6 +36,7 @@ export const gameDefines = {
 // lazy imports, so all imports of each reviewed file are checked separately.
 export const workspaceInputs = new Set([
   "AssetHoverVideo.tsx", "HorizontalRail.tsx", "MediaModelPopover.tsx", "mediaModelPopover.css",
+  "ModelArtwork.tsx", "providerArtwork.ts",
   "RouteSurfaceFallback.tsx", "settingsPrimitives.tsx",
   "creationModels.ts", "creativeStudios.ts", "generationLabels.ts", "imageMenuModels.ts",
   "modelHubMeta.ts", "studioDestinations.ts", "hostedGamePreviews.ts", "model-hubs/fableCollection.ts",

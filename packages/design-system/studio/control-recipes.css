@@ -12,3 +12,8 @@
 :root[data-motion-ui] .hf-od-field {
   --color-accent: var(--motion-focus);
 }
+
+/* Use the published secondary surface on ODUI panels, independent of shell hover colors. */
+[data-odui-surface] {
+  --color-hover: var(--od-hover);
+}

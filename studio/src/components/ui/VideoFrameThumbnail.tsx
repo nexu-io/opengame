@@ -1,3 +1,4 @@
+import { SkeletonBlock } from "open-design-ui-studio/skeleton";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useRef, useState } from "react";
 import { getCachedVideoFrame, subscribeVideoFrame } from "./videoFrameThumbnailLoader";
@@ -157,14 +158,14 @@ export function VideoFrameThumbnail({
 
   if (failed && !current.frame) {
     return (
-      <div ref={setHost} className="w-full h-full bg-neutral-800 flex items-center justify-center">
-        <span className="text-[9px] font-medium text-neutral-600">{fallbackLabel ?? t("Video")}</span>
+      <div ref={setHost} className="w-full h-full bg-(--od-inset) flex items-center justify-center">
+        <span className="text-[length:var(--od-text-xs)] font-medium text-(--od-muted)">{fallbackLabel ?? t("Video")}</span>
       </div>
     );
   }
 
   if (!current.frame) {
-    return <div ref={setHost} data-thumbnail-loading className="w-full h-full bg-panel-surface" />;
+    return <div ref={setHost} data-thumbnail-loading className="w-full h-full"><SkeletonBlock width="100%" height="100%" /></div>;
   }
 
   return <img src={current.frame} alt="" draggable={false} className="w-full h-full object-contain" />;

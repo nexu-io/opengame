@@ -326,6 +326,20 @@
   background: color-mix(in srgb, var(--motion-text) 6%, transparent);
 }
 
+.om-mg-status svg {
+  flex: none;
+}
+
+.om-mg-status[data-tone="notice"] {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+
+.om-mg-status[data-tone="notice"] svg {
+  margin-top: 1px;
+  color: var(--motion-muted);
+}
+
 .om-mg-status[data-tone="success"] {
   background: color-mix(in srgb, var(--motion-success) 14%, transparent);
   color: var(--motion-success);

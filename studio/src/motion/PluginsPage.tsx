@@ -12,7 +12,6 @@ import { SkillCard, SkillsPage } from './SkillsPage';
 import { motionSkills, type MotionSkill } from './skillCatalog';
 import { trackV2ElementClicked } from './trackingV2';
 import { useIntegrationInfo } from './useIntegrationInfo';
-import '../../../packages/design-system/studio/mcp.css';
 import './PluginsPage.css';
 
 const FEATURED_SKILL_IDS = [

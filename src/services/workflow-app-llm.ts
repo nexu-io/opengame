@@ -9,7 +9,20 @@ import { amrPilotAuthFromConfig, type AmrPilotAuthClient, type AmrPilotGrant } f
 import type { AuthContext } from '../contracts/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { Logger } from '../infra/logger.ts';
-import { buildSrtFromBeats, type WorkflowAppLlmPlanInput, type WorkflowAppLlmPort } from './workflow-app-runner-helpers.ts';
+import {
+  detectDramaScriptLanguage,
+  dialogueFromBeatLines,
+  estimateNaturalShotDurationSec,
+  extractSoftRoleRoster,
+  loadDramaAdDirectorSkill,
+  normalizeBeatLines,
+} from './workflow-app-drama-director.ts';
+import {
+  DEFAULT_DRAMA_AD_CONFIG,
+  buildSrtFromBeats,
+  type WorkflowAppLlmPlanInput,
+  type WorkflowAppLlmPort,
+} from './workflow-app-runner-helpers.ts';
 
 interface PilotListedModel {
   readonly provider: string;
@@ -120,6 +133,7 @@ export function normalizeParsedDramaPlan(
   parsed: Record<string, unknown>,
   input: {
     readonly title: string;
+    readonly script?: string;
     readonly config: WorkflowAppDramaAdConfig;
   },
   modelUsed?: string,
@@ -129,24 +143,38 @@ export function normalizeParsedDramaPlan(
     throw new Error('LLM script planner returned no storyboard shots');
   }
 
+  const lang = detectDramaScriptLanguage(
+    [input.script ?? '', input.title, cleanString(parsed.continuityNote, 400)].join('\n'),
+  );
   const maxShots = Math.max(1, Math.min(12, input.config.shotCount || 6));
   const beats: WorkflowAppPlanBeat[] = rawBeats.slice(0, maxShots).map((raw, idx) => {
     const item = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-    const rawDur = typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) && item.durationSec > 0
-      ? Math.round(item.durationSec)
-      : input.config.shotDurationSec;
-    const camera = cleanString(item.camera, 240) || `Shot ${idx + 1}`;
-    const action = cleanString(item.action, 500) || cleanString(item.dialogue, 500) || `Shot ${idx + 1}`;
-    const dialogue = cleanString(item.dialogue, 800);
+    const rawDur =
+      typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) && item.durationSec > 0
+        ? Math.round(item.durationSec)
+        : typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0
+          ? Math.round(item.duration)
+          : input.config.shotDurationSec;
+    const rawDialogue = cleanString(item.dialogue, 800);
+    const provisionalDur = Math.max(4, Math.min(10, rawDur));
+    const lines = normalizeBeatLines(item.lines, provisionalDur, rawDialogue);
+    const dialogue = rawDialogue || dialogueFromBeatLines(lines);
+    const durationSec = estimateNaturalShotDurationSec(
+      { lines, dialogue, requestedDurationSec: provisionalDur },
+      lang,
+    );
+    const camera = cleanString(item.camera, 800) || `Shot ${idx + 1}`;
+    const action = cleanString(item.action, 500) || dialogue || `Shot ${idx + 1}`;
     const visualPrompt =
       cleanString(item.visualPrompt, 2000) ||
-      `${input.config.shotPromptPrefix}. ${camera}. ${action}`;
+      (camera !== `Shot ${idx + 1}` ? camera : `${input.config.shotPromptPrefix}. ${action}`);
     return {
       index: idx + 1,
-      durationSec: Math.max(3, Math.min(15, rawDur)),
+      durationSec,
       camera,
       action,
       dialogue,
+      ...(lines.length > 0 ? { lines } : {}),
       visualPrompt,
     };
   });
@@ -164,22 +192,25 @@ export function normalizeParsedDramaPlan(
     })
     .filter((ch) => ch.name.length > 0 && (ch.appearance.length > 0 || ch.wardrobe.length > 0));
 
-  if (characters.length === 0) {
-    throw new Error('LLM script planner returned no character descriptions');
-  }
-
   const title = cleanString(parsed.title, 200) || input.title;
   const visualStyle = cleanString(parsed.visualStyle, 400) || 'Cinematic 9:16 vertical short drama';
   const productProp = cleanString(parsed.productProp, 400) || undefined;
-  const turnaroundPrompt = cleanString(parsed.turnaroundPrompt, 2400) || undefined;
+  const turnaroundPrompt =
+    cleanString(parsed.turnaroundPrompt, 2400) || cleanString(parsed.cast, 2400) || undefined;
+  if (characters.length === 0 && !turnaroundPrompt) {
+    throw new Error('LLM script planner returned neither character descriptions nor a turnaround prompt');
+  }
   const continuityNote =
-    cleanString(parsed.continuityNote, 600) ||
-    `Cast: ${characters.map((c) => `${c.name}(${[c.appearance, c.wardrobe].filter(Boolean).join('; ')})`).join('; ')}`;
+    cleanString(parsed.continuityNote, 1200) ||
+    cleanString(parsed.continuity, 1200) ||
+    (characters.length > 0
+      ? `Cast: ${characters.map((c) => `${c.name}(${[c.appearance, c.wardrobe].filter(Boolean).join('; ')})`).join('; ')}`
+      : visualStyle);
   const lockedKeywords = Array.isArray(parsed.lockedKeywords)
     ? parsed.lockedKeywords
         .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
         .map((item) => item.trim().slice(0, 60))
-        .slice(0, 8)
+        .slice(0, 12)
     : [];
   const rawSrt = rawBeats.length <= maxShots && typeof parsed.srt === 'string' ? parsed.srt.trim() : '';
 
@@ -198,14 +229,33 @@ export function normalizeParsedDramaPlan(
 }
 
 function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
-  const shotCount = Math.max(1, Math.min(12, input.config.shotCount || 6));
-  const shotDurationSec = Math.max(4, Math.min(15, input.config.shotDurationSec || 5));
+  const maxShots = Math.max(1, Math.min(12, input.config.shotCount || 6));
+  const scriptLang = detectDramaScriptLanguage(input.script || input.title);
+  const candidateRoster = extractSoftRoleRoster(input.script);
+  const langDirective =
+    scriptLang === 'zh'
+      ? 'Script language is Chinese. Write ALL JSON text fields (title, visualStyle, continuityNote, turnaroundPrompt, characters, beats[].camera, beats[].action, beats[].visualPrompt, and beats[].lines) in natural cinematic Chinese, keeping every spoken line verbatim.'
+      : scriptLang === 'en'
+        ? 'Script language is English. Write ALL JSON text fields in natural cinematic English, keeping every spoken line verbatim.'
+        : 'Write ALL JSON text fields in the exact same language as the original script, keeping every spoken line verbatim.';
+
   return [
-    'Analyze the following short-drama script and return ONLY one valid JSON object matching the schema below (no markdown fences, no commentary).',
+    'Analyze the following script and return ONLY one valid JSON object matching the schema below (no markdown fences, no extra prose).',
+    langDirective,
     '',
-    `Title: ${input.title}`,
-    `Target shots: ${shotCount} vertical (${input.config.aspectRatio}) shots, ~${shotDurationSec}s each`,
-    ...(input.adaptationNote?.trim() ? [`User adaptation requirement: ${input.adaptationNote.trim()}`] : []),
+    'Input metadata JSON:',
+    JSON.stringify(
+      {
+        title: input.title,
+        aspectRatio: input.config.aspectRatio,
+        maxShots,
+        preferredDurationPerShotSec: '4-10 (adapt flexibly to dialogue length so no line is rushed or cut off)',
+        ...(candidateRoster.length > 0 ? { advisoryRoleRoster: candidateRoster } : {}),
+        ...(input.adaptationNote?.trim() ? { adaptationDirection: input.adaptationNote.trim() } : {}),
+      },
+      null,
+      2,
+    ),
     '',
     'Original Script:',
     input.script,
@@ -213,29 +263,38 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
     'Required JSON schema:',
     JSON.stringify(
       {
-        title: 'Short title matching the script',
-        visualStyle: 'Art style & lighting strictly faithful to the script genre (e.g. fairy tale, costume drama, anime, modern comedy, sci-fi)',
-        continuityNote: 'Concise cast & visual direction summary in the same language as the script',
-        productProp: 'Visual description of the actual promoted product/app ONLY if mentioned in script (e.g. smartphone showing an orange reading app); otherwise empty string',
+        title: 'Short catchy title in the script language',
+        visualStyle: 'Visual medium, art style & lighting strictly faithful to the script genre',
+        continuityNote:
+          'Shared continuity bible reused verbatim on EVERY video shot (in the script language): map each character to Reference Image 1 (explicitly note multi-angle views are the same single character, not clones), lock shared setting, left/right blocking, eyeline axis, key light direction, key prop/product appearance, AND each speaking character (and narrator if any) fixed voice profile (gender, age, pitch, tone, cadence). Mention ambient room tone and Foley SFX, no background music.',
+        productProp: 'Actual promoted product or key story prop ONLY if mentioned in script; otherwise empty string',
         lockedKeywords: ['Exact brand names, promo phrases, or prices from the script'],
         characters: [
           {
-            name: 'Short character name ONLY (e.g. Grandmother, Big Bad Wolf, Little Red Riding Hood — NEVER put action clauses like "Grandmother said to Big Bad Wolf" as a name; keep names in the script language)',
+            name: 'Short character name ONLY (never action clauses; keep in script language)',
             appearance: 'Specific species/age/face/hair/fur/expression matching the script',
-            wardrobe: 'Specific costume/outfit matching the script genre',
+            wardrobe: 'Specific costume/outfit/shoes matching the script genre',
           },
         ],
         turnaroundPrompt:
-          'One rich English visual prompt for a 3:2 character turnaround & cast reference sheet depicting EVERY main character from the script in full-body clear studio/storybook neutral backdrop views (front/side/back or clear ensemble lineup), matching visualStyle and optional productProp. Do NOT invent unrelated clothing or skincare/cosmetic jars. Strictly NO speech bubbles, NO captions, NO Chinese or English text labels, NO watermarks.',
+          'One rich visual prompt (in the script language) for a single seamless 3:2 studio/neutral-backdrop character turnaround reference sheet depicting EVERY main on-screen character in full-body front, strict 90-degree side, and back views grouped cleanly with identical outfit & shoes, plus optional product/key story prop ONLY if relevant. NEVER invent unrelated clothing or skincare/cosmetic jars. Strictly NO grid lines, NO borders, NO titles, NO character-name text labels, NO speech bubbles, NO watermarks.',
         beats: [
           {
             index: 1,
-            durationSec: shotDurationSec,
-            camera: 'Camera framing and movement',
-            action: 'Concrete character action and facial expression',
-            dialogue: 'Exact verbatim dialogue line(s) from the original script without altering words or numbers',
+            durationSec: 7,
+            camera:
+              '2-4 timed actionable camera beats inside this shot duration (e.g. 0-2s ... 2-5s ... 5-7s ...) with action within 0.5s, shot-reverse-shot eyelines, expressive close-up reactions, causal prop/product macro when relevant, and concrete Foley SFX cues. Do NOT repeat dialogue text verbatim here; never show the turnaround reference sheet or on-screen text.',
+            action: 'Concise beat action summary',
+            dialogue: 'Verbatim dialogue line(s) spoken during this shot (empty string if purely visual silent beat)',
+            lines: [
+              {
+                speaker: 'Short character name (or narrator/VO)',
+                text: 'Exact verbatim spoken line without altering words, brands, or prices',
+                startSec: 0.1,
+              },
+            ],
             visualPrompt:
-              'Rich English video generation prompt describing the exact characters from the turnaround reference, their setting from the script, concrete actions, expressions, lighting, and motion. No speech bubbles or on-screen text.',
+              'Complete cinematic shot choreography matching the characters from Reference Image 1, concrete timed actions, expressions, lighting, and Foley SFX (in the script language). No speech bubbles or on-screen text.',
           },
         ],
       },
@@ -380,12 +439,18 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
 
         const sessionReqId = `${input.requestId}_s`.slice(0, 120);
         const turnReqId = `${input.requestId}_t`.slice(0, 120);
+        const baseDirectorSkill = loadDramaAdDirectorSkill().directorSkill;
+        const customPrompt =
+          input.config.systemPrompt.trim() &&
+          input.config.systemPrompt.trim() !== DEFAULT_DRAMA_AD_CONFIG.systemPrompt.trim()
+            ? `\n\nAdditional app instructions:\n${input.config.systemPrompt.trim()}`
+            : '';
         const created = await pilotJson<{ sessionId?: string }>(activeBaseUrl, '/v1/sessions', token, {
           method: 'POST',
           body: {
             modelProvider: selectedModel.provider,
             modelId: selectedModel.id,
-            instructions: input.config.systemPrompt,
+            instructions: `${baseDirectorSkill}${customPrompt}`,
             requestId: sessionReqId,
           },
         });
@@ -496,7 +561,7 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
 
         return normalizeParsedDramaPlan(
           parsedJson,
-          { title: input.title, config: input.config },
+          { title: input.title, script: input.script, config: input.config },
           `${selectedModel.provider}/${selectedModel.id}`,
         );
       } finally {

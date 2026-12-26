@@ -5,7 +5,7 @@ import { motionLaneEnabled } from '../utils/motionLane';
 import { isDesktopApp } from '../utils/platformHost';
 import { publicUrl } from '../utils/publicBase';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
-import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, isHomeBriefDraftAction, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { templateTrackingIds } from './entitlementAttribution';
 import {
   entitlementAttributionFields,
@@ -177,7 +177,14 @@ export function startDirectGuestSignIn(params: DirectGuestSignInParams): DirectG
     const announceSession = () => {
       if (sessionAnnounced) return;
       sessionAnnounced = true;
-      clearAuthPendingDraft();
+      const pending = readAuthPendingDraft();
+      if (pending) {
+        if (isHomeBriefDraftAction(pending.action)) {
+          if (pending.autoResume) saveAuthPendingDraft({ ...pending, autoResume: false });
+        } else {
+          clearAuthPendingDraft();
+        }
+      }
       // The lane callback already published the cross-tab result, including same-account retries.
       dispatchPrivateAccountChanged(false, motionLaneEnabled());
     };

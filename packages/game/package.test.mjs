@@ -998,6 +998,16 @@ test("the cold composer defers workspace controls and no bundle resets the shell
   }
 });
 
+test("Game ships the ODUI model avatar layout and theme tokens", () => {
+  const css = builtStyle("GameWorkspace.css");
+  for (const name of ["inline-grid", "size-6", "place-items-center", "align-middle"]) {
+    assert.ok(css.includes(`.${name}{`), name);
+  }
+  for (const token of ["--r2", "--r3", "--od-raised", "--od-space-4"]) {
+    assert.ok(css.includes(`${token}:`), token);
+  }
+});
+
 test("Game emits shared control durations, reduced motion and the reference theme defaults", () => {
   const css = builtStyle("GameWorkspace.css");
   const sheet = postcss.parse(css);

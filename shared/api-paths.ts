@@ -26,3 +26,8 @@ export function apiRelativePath(pathname: string): string | null {
   }
   return null;
 }
+
+/** Resolve the browser account on the configured AMR origin, outside Studio's API groups. */
+export function amrAccountResolveUrl(origin: string): string {
+  return new URL('api/auth/account/resolve', origin).href;
+}

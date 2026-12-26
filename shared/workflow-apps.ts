@@ -232,12 +232,19 @@ export interface WorkflowAppPlanCharacter {
   readonly wardrobe: string;
 }
 
+export interface WorkflowAppPlanLine {
+  readonly speaker: string;
+  readonly text: string;
+  readonly startSec: number;
+}
+
 export interface WorkflowAppPlanBeat {
   readonly index: number;
   readonly durationSec: number;
   readonly camera: string;
   readonly action: string;
   readonly dialogue: string;
+  readonly lines?: readonly WorkflowAppPlanLine[];
   readonly visualPrompt: string;
 }
 
@@ -310,6 +317,7 @@ export interface WorkflowAppShotState {
   readonly durationSec: number;
   readonly camera?: string;
   readonly dialogue: string;
+  readonly lines?: readonly WorkflowAppPlanLine[];
   readonly visualPrompt: string;
   readonly mediaJobId?: string;
   readonly assetId?: string;

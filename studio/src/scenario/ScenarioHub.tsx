@@ -59,6 +59,7 @@ import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePa
 import { findCuratedAdTemplateById } from './adsTemplateLayout';
 import { reportAdsClick } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
+import { handleScenarioBriefAccess, initialScenarioHeroUrl } from './scenarioBriefAccess';
 import type { StudioSceneId } from './scenarioStudios';
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
@@ -164,7 +165,7 @@ export function ScenarioHub({
     if (category === 'role') return 'social';
     return draft?.brief.current?.scene ?? 'all';
   });
-  const [heroUrl, setHeroUrl] = useState(() => draft?.brief.current?.heroUrl ?? '');
+  const [heroUrl, setHeroUrl] = useState(() => initialScenarioHeroUrl(draft?.brief.current?.heroUrl));
   useLayoutEffect(() => {
     if (draft) draft.brief.current = { heroUrl, agentFollowUp: '', verticalTrack, scene };
   }, [draft, heroUrl, verticalTrack, scene]);
@@ -433,6 +434,7 @@ export function ScenarioHub({
         promptEdited: Boolean(trimmed || hasPhoto),
       });
     }
+    if (handleScenarioBriefAccess({ cloudGuest, chrome, instruction: trimmed })) return;
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);

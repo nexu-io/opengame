@@ -1,5 +1,10 @@
 {
   "zh-CN": {
+    "Sign-in failed. Choose another sign-in method or try again.": "这次登录没成功，请换一种方式，或再试一次",
+    "Verification is unavailable. Try again or use another sign-in method.": "暂时无法完成验证，请重试或选择其他登录方式。",
+    "Go to sign-in page": "去登录页",
+    "Check your internet connection and try again.": "请检查网络连接后重试。",
+    "We couldn’t confirm the result. Start again.": "没能确认结果，请重新开始。",
     "Signing out…": "正在退出…",
     "Sign-out failed. Please try again.": "退出没成功，请重试",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "暂时无法验证登录状态。你的会话与草稿已保留，请稍后重试。",
@@ -71,6 +76,11 @@
     "Enter your email address (work email recommended)": "输入邮箱地址（推荐企业邮箱）"
   },
   "ja": {
+    "Sign-in failed. Choose another sign-in method or try again.": "ログインできませんでした。別の方法でログインするか、もう一度お試しください。",
+    "Verification is unavailable. Try again or use another sign-in method.": "現在、認証できません。再試行するか、別のログイン方法を選んでください。",
+    "Go to sign-in page": "ログインページへ",
+    "Check your internet connection and try again.": "インターネット接続を確認して、もう一度お試しください。",
+    "We couldn’t confirm the result. Start again.": "結果を確認できませんでした。最初からやり直してください。",
     "Signing out…": "ログアウト中…",
     "Sign-out failed. Please try again.": "ログアウトできませんでした。もう一度お試しください。",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "ログイン状態を一時的に確認できません。セッションと下書きは保持されています。しばらくしてから再試行してください。",
@@ -142,6 +152,11 @@
     "Enter your email address (work email recommended)": "メールアドレスを入力（勤務先のメールを推奨）"
   },
   "ko": {
+    "Sign-in failed. Choose another sign-in method or try again.": "로그인하지 못했습니다. 다른 로그인 방법을 선택하거나 다시 시도해 주세요.",
+    "Verification is unavailable. Try again or use another sign-in method.": "지금은 인증할 수 없습니다. 다시 시도하거나 다른 로그인 방법을 선택하세요.",
+    "Go to sign-in page": "로그인 페이지로 이동",
+    "Check your internet connection and try again.": "인터넷 연결을 확인하고 다시 시도하세요.",
+    "We couldn’t confirm the result. Start again.": "결과를 확인할 수 없습니다. 처음부터 다시 시작하세요.",
     "Signing out…": "로그아웃 중…",
     "Sign-out failed. Please try again.": "로그아웃하지 못했습니다. 다시 시도해 주세요.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "일시적으로 로그인 상태를 확인할 수 없습니다. 세션과 초안은 보존되어 있으니 잠시 후 다시 시도하세요.",
@@ -213,6 +228,11 @@
     "Enter your email address (work email recommended)": "이메일 주소 입력 (직장 이메일 권장)"
   },
   "de": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Anmeldung fehlgeschlagen. Wähle eine andere Anmeldemethode oder versuche es erneut.",
+    "Verification is unavailable. Try again or use another sign-in method.": "Die Überprüfung ist nicht verfügbar. Versuche es erneut oder wähle eine andere Anmeldemethode.",
+    "Go to sign-in page": "Zur Anmeldeseite",
+    "Check your internet connection and try again.": "Prüfe deine Internetverbindung und versuche es erneut.",
+    "We couldn’t confirm the result. Start again.": "Das Ergebnis konnte nicht bestätigt werden. Bitte beginne von vorn.",
     "Signing out…": "Abmeldung läuft…",
     "Sign-out failed. Please try again.": "Abmeldung fehlgeschlagen. Bitte versuche es erneut.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Dein Anmeldestatus konnte vorübergehend nicht überprüft werden. Sitzung und Entwürfe bleiben erhalten – bitte versuche es gleich erneut.",
@@ -284,6 +304,11 @@
     "Enter your email address (work email recommended)": "E-Mail-Adresse eingeben (geschäftliche E-Mail empfohlen)"
   },
   "fr": {
+    "Sign-in failed. Choose another sign-in method or try again.": "La connexion a échoué. Choisissez un autre mode de connexion ou réessayez.",
+    "Verification is unavailable. Try again or use another sign-in method.": "Vérification indisponible. Réessayez ou choisissez un autre mode de connexion.",
+    "Go to sign-in page": "Aller à la page de connexion",
+    "Check your internet connection and try again.": "Vérifiez votre connexion Internet et réessayez.",
+    "We couldn’t confirm the result. Start again.": "Impossible de confirmer le résultat. Veuillez recommencer.",
     "Signing out…": "Déconnexion en cours…",
     "Sign-out failed. Please try again.": "La déconnexion a échoué. Veuillez réessayer.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossible de vérifier votre connexion pour le moment. Votre session et vos brouillons sont conservés — veuillez réessayer dans un instant.",
@@ -355,6 +380,11 @@
     "Enter your email address (work email recommended)": "Saisissez votre adresse e-mail (e-mail professionnel recommandé)"
   },
   "ru": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Не удалось войти. Выберите другой способ входа или повторите попытку.",
+    "Verification is unavailable. Try again or use another sign-in method.": "Проверка недоступна. Повторите попытку или выберите другой способ входа.",
+    "Go to sign-in page": "На страницу входа",
+    "Check your internet connection and try again.": "Проверьте подключение к интернету и повторите попытку.",
+    "We couldn’t confirm the result. Start again.": "Не удалось подтвердить результат. Начните заново.",
     "Signing out…": "Выход…",
     "Sign-out failed. Please try again.": "Не удалось выйти. Повторите попытку.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Временно не удаётся проверить статус входа. Ваша сессия и черновики сохранены — повторите попытку чуть позже.",
@@ -426,6 +456,11 @@
     "Enter your email address (work email recommended)": "Введите адрес электронной почты (желательно рабочий)"
   },
   "es": {
+    "Sign-in failed. Choose another sign-in method or try again.": "No se pudo iniciar sesión. Elige otro método de inicio de sesión o inténtalo de nuevo.",
+    "Verification is unavailable. Try again or use another sign-in method.": "La verificación no está disponible. Inténtalo de nuevo o elige otro método de inicio de sesión.",
+    "Go to sign-in page": "Ir a la página de inicio de sesión",
+    "Check your internet connection and try again.": "Comprueba tu conexión a Internet e inténtalo de nuevo.",
+    "We couldn’t confirm the result. Start again.": "No se pudo confirmar el resultado. Vuelve a empezar.",
     "Signing out…": "Cerrando sesión…",
     "Sign-out failed. Please try again.": "No se pudo cerrar sesión. Vuelve a intentarlo.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "No se puede verificar tu estado de inicio de sesión temporalmente. Tu sesión y borradores se conservan; inténtalo de nuevo en unos momentos.",
@@ -497,6 +532,11 @@
     "Enter your email address (work email recommended)": "Introduce tu correo electrónico (preferiblemente de trabajo)"
   },
   "pt-BR": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Não foi possível entrar. Escolha outra forma de entrar ou tente novamente.",
+    "Verification is unavailable. Try again or use another sign-in method.": "A verificação está indisponível. Tente novamente ou escolha outra forma de entrar.",
+    "Go to sign-in page": "Ir para a página de login",
+    "Check your internet connection and try again.": "Verifique sua conexão com a internet e tente novamente.",
+    "We couldn’t confirm the result. Start again.": "Não foi possível confirmar o resultado. Comece de novo.",
     "Signing out…": "Saindo…",
     "Sign-out failed. Please try again.": "Não foi possível sair. Tente novamente.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Não foi possível verificar seu status de login temporariamente. Sua sessão e seus rascunhos foram preservados — tente novamente em instantes.",
@@ -568,6 +608,11 @@
     "Enter your email address (work email recommended)": "Digite seu e-mail (de preferência profissional)"
   },
   "it": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Accesso non riuscito. Scegli un altro metodo di accesso o riprova.",
+    "Verification is unavailable. Try again or use another sign-in method.": "Verifica non disponibile. Riprova o scegli un altro metodo di accesso.",
+    "Go to sign-in page": "Vai alla pagina di accesso",
+    "Check your internet connection and try again.": "Controlla la connessione a Internet e riprova.",
+    "We couldn’t confirm the result. Start again.": "Impossibile confermare il risultato. Ricomincia.",
     "Signing out…": "Disconnessione…",
     "Sign-out failed. Please try again.": "Disconnessione non riuscita. Riprova.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossibile verificare temporaneamente lo stato di accesso. La sessione e le bozze sono state conservate — riprova tra poco.",
@@ -639,6 +684,11 @@
     "Enter your email address (work email recommended)": "Inserisci il tuo indirizzo email (preferibilmente di lavoro)"
   },
   "tr": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Giriş yapılamadı. Başka bir giriş yöntemi seçin veya tekrar deneyin.",
+    "Verification is unavailable. Try again or use another sign-in method.": "Doğrulama şu anda kullanılamıyor. Tekrar deneyin veya başka bir giriş yöntemi seçin.",
+    "Go to sign-in page": "Giriş sayfasına git",
+    "Check your internet connection and try again.": "İnternet bağlantınızı kontrol edip tekrar deneyin.",
+    "We couldn’t confirm the result. Start again.": "Sonuç doğrulanamadı. Baştan başlayın.",
     "Signing out…": "Çıkış yapılıyor…",
     "Sign-out failed. Please try again.": "Çıkış yapılamadı. Lütfen tekrar deneyin.",
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Oturum durumunuz geçici olarak doğrulanamıyor. Oturumunuz ve taslaklarınız korundu — lütfen biraz sonra yeniden deneyin.",

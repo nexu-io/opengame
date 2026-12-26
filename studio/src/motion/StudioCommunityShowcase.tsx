@@ -14,6 +14,7 @@ import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLin
 import { studioDestination } from './creativeStudios';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { markExternalCheckoutPending, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { reportHubCardImpression, reportHubClick, reportHubPromoPillViewV2 } from './exploreTracking';
 import { yearEndFields } from './yearEndTracking';
 import { isUltraPlanTier } from './yearEndFlagships';
@@ -177,7 +178,8 @@ export function StudioCommunityShowcase({
     }
   }, [cloudWeb, selectedHub?.id, signedIn, visible, refreshAccount]);
   const promoBadgeText = selectedHub?.promoBadge ? t(selectedHub.promoBadge) : undefined;
-  const showBfPill = Boolean(selectedHub && selectedHub.kind !== 'nano-banana-3' && bfActive && promoBadgeText && !isUltraPlanTier(account.account?.plan));
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account.account).isTeamNonOwner;
+  const showBfPill = Boolean(selectedHub && selectedHub.kind !== 'nano-banana-3' && bfActive && promoBadgeText && !isUltraPlanTier(account.account?.plan) && !isTeamNonOwner);
 
   useEffect(() => {
     if (!selectedHub || !showBfPill) {

@@ -11,6 +11,7 @@ import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { campaignPricingUrl, campaignRechargeUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { SignupGrantRescueHint } from '../motion/monetization/SignupGrantRescueHint';
 import { reportEntitlementGateClick } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
@@ -331,6 +332,7 @@ export function BalanceGateActionCard({
             )}
           </div>
         )}
+        <SignupGrantRescueHint studioId={resolvedStudio} />
         {showCampaignPromo && (
           <div className="om-sa-action-card-promo">
             <span className="om-sa-action-card-promo-copy">
