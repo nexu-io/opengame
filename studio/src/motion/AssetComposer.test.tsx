@@ -4158,6 +4158,9 @@ it('preserves a clean example across reload and protects subsequent edits', asyn
   try {
     savePersistedStudioDraft('example', { ...props.draft, cleanInput: { prompt, references } });
     savePersistedStudioDraft('other', { ...props.draft, prompt: 'Other scene' });
+    const scenes = readPersistedStudioDrafts<AssetDraft>();
+    await act(async () => root.render(<AssetComposer {...props} draft={scenes.other} />));
+    expect(canLeave()).toBe(false);
     clearPersistedStudioDraft('other');
     const draft = readPersistedStudioDrafts<AssetDraft>().example;
     await act(async () => root.render(<AssetComposer {...props} draft={draft} />));

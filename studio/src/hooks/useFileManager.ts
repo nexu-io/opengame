@@ -1,4 +1,5 @@
 import type { RemoteFileRead } from "./remoteFileReads";
+import { useUnsentDraft } from "../utils/motionLane";
 import { motionApi } from '../motion/useWorkspace';
 import { useI18n } from "../i18n/I18n";
 import { importValidationMessage } from "../i18n/importMessages";
@@ -54,6 +55,8 @@ export function useFileManager({
   // ── Shared refs ──
 
   const [pendingImport, setPendingImport] = useState<{ projectId: string; files: File[]; dir?: string; entryPoint?: ImportEntryPoint; attempt?: ManualImportAttempt } | null>(null);
+  const currentImport = pendingImport?.projectId === projectId ? pendingImport : null;
+  useUnsentDraft(Boolean(currentImport?.files.length));
   const [importBatch, setImportBatch] = useState<ManualImportBatch | null>(null);
   const importBatchRef = useRef(importBatch);
   importBatchRef.current = importBatch;
@@ -837,7 +840,7 @@ export function useFileManager({
     handleContentChange,
     refreshFileTree,
     uploadProjectFiles,
-    pendingImport: pendingImport?.projectId === projectId ? pendingImport : null,
+    pendingImport: currentImport,
     retryPendingImport,
     importBatch: importBatch?.projectId === projectId ? importBatch : null,
     importFailedReplacements,

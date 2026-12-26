@@ -6,8 +6,10 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
+import { installMotionLane, simulateBrowserEvent } from '../utils/motionLaneTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import type { SuperAgentChat, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { canRetryUpload } from './composerUploads';
 import { ConversationStream } from './ConversationStream';
 import { ResourcePickerPanel } from './ResourcePickerDialog';
 
@@ -107,13 +109,16 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe('ConversationStream upload session isolation (OPEND-6427)', () => {
-  it('discards an in-flight upload when switching to a blank new task and keeps the new task uploadable', async () => {
-    vi.stubGlobal('navigator', Object.create(navigator, { userAgent: { value: 'Electron/46' } }));
-    const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const canLeave = () => simulateBrowserEvent(window, new Event('beforeunload', { cancelable: true }));
+
+  async function mountComposer(host = 'Electron') {
+    if (host === 'lane') installMotionLane();
+    if (host === 'Electron') vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron/46');
     const uploadG1 = deferred<SuperAgentResourceAttachment>();
     const uploadG2 = deferred<SuperAgentResourceAttachment>();
     uploadSuperAgentFile
@@ -186,6 +191,50 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
     const attachButton = () => container!.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!;
 
     const redFile = new File([new Uint8Array([1, 2, 3])], 'red.png', { type: 'image/png' });
+    return { fileInput, attachButton, redFile, uploadG1, uploadG2, switchToNewTask, onNotify, attachments: () => latestAttachments };
+  }
+
+  it.each(['Electron', 'lane', 'browser'])('keeps a failed clipboard image protected through retry in %s', async host => {
+    const { redFile, uploadG1, uploadG2, attachments } = await mountComposer(host);
+    const editor = container!.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', {
+      value: { getData: () => '', files: [redFile], items: [{ kind: 'file', getAsFile: () => redFile }] },
+    });
+    await act(async () => { editor.focus(); editor.dispatchEvent(paste); });
+    expect(canLeave()).toBe(host === 'browser');
+    await act(async () => uploadG1.reject(new Error('offline')));
+    expect(attachments()).toEqual([]);
+    expect(canLeave()).toBe(host === 'browser');
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-upload-status-retry')!.click());
+    expect(uploadSuperAgentFile.mock.calls[1][0]).toBe(redFile);
+    expect(canLeave()).toBe(host === 'browser');
+    await act(async () => uploadG2.resolve(makeAttachment('att-red', redFile.name)));
+    expect(container!.querySelector('.om-sa-upload-status-retry')).toBeNull();
+    expect(attachments().map(item => item.title)).toEqual([redFile.name]);
+    expect(canLeave()).toBe(host === 'browser');
+  });
+
+  it('allows leaving when only skipped files or failures without a file remain', () => {
+    expect(canRetryUpload({ key: 'skip', name: 'large.png', status: 'skipped' })).toBe(false);
+    expect(canRetryUpload({ key: 'missing', name: 'gone.png', status: 'failed' })).toBe(false);
+  });
+
+  it.each(['dismiss', 'new task'])('releases a retryable upload on %s', async action => {
+    const { redFile, fileInput, uploadG1, switchToNewTask } = await mountComposer();
+    await act(async () => triggerFileInput(fileInput, [redFile]));
+    await act(async () => uploadG1.reject(new Error('offline')));
+    expect(canLeave()).toBe(false);
+    await act(async () => {
+      if (action === 'dismiss') container!.querySelector<HTMLButtonElement>('.om-sa-upload-status-dismiss')!.click();
+      else switchToNewTask();
+    });
+    expect(container!.querySelector('.om-sa-upload-status-retry')).toBeNull();
+    expect(canLeave()).toBe(true);
+  });
+
+  it('discards an in-flight upload when switching to a blank new task and keeps the new task uploadable', async () => {
+    const { fileInput, attachButton, redFile, uploadG1, uploadG2, switchToNewTask, onNotify, attachments } = await mountComposer();
     await act(async () => { triggerFileInput(fileInput, [redFile]); });
     await flush();
     expect(uploadSuperAgentFile).toHaveBeenCalledTimes(1);
@@ -210,7 +259,7 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
       uploadG1.resolve(makeAttachment('att-red', 'red.png'));
     });
     await flush();
-    expect(latestAttachments).toEqual([]);
+    expect(attachments()).toEqual([]);
     expect(container!.textContent).not.toContain('red.png');
     expect(attachButton().disabled).toBe(true);
 
@@ -219,7 +268,7 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
       uploadG2.resolve(makeAttachment('att-blue', 'blue.png'));
     });
     await flush();
-    expect(latestAttachments.map(item => item.title)).toEqual(['blue.png']);
+    expect(attachments().map(item => item.title)).toEqual(['blue.png']);
     expect(canLeave()).toBe(false);
     expect(container!.textContent).toContain('blue.png');
     expect(container!.textContent).not.toContain('red.png');

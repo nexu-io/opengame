@@ -1,4 +1,4 @@
-import { useAssetInput } from './assetInput';
+import { submittedInput, useAssetInput } from './assetInput';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -310,7 +310,7 @@ export function SoundComposer({
         references: draft.references.map(item => item.reference),
       });
       if (mounted.current) {
-        setDraft(current => current === draft ? { ...current, cleanInput: { prompt: draft.prompt, references: draft.references, jobId: result.job.id }, model: selected.id, parameters: submitParams } : current);
+        setDraft(current => current === draft ? { ...current, cleanInput: submittedInput(draft, result.job.id), model: selected.id, parameters: submitParams } : current);
         onCreated(result.job);
       }
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);

@@ -59,7 +59,7 @@ import { getRemixState } from '../motion/game/gameSkins';
 import { ComposerSurface } from './ComposerSurface';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
 import {
-  collectDroppedFiles, initialUploadReport, MAX_TURN_ATTACHMENTS, selectUploads, updateUploadReport, uploadBatch,
+  canRetryUpload, collectDroppedFiles, initialUploadReport, MAX_TURN_ATTACHMENTS, selectUploads, updateUploadReport, uploadBatch,
   type UploadBatchItem, type UploadRequest,
 } from './composerUploads';
 import { uploadSuperAgentFile } from './superAgentClient';
@@ -1334,7 +1334,8 @@ export function ConversationStream({
   const cloneUrl = activeMode?.id === 'design' ? designReferenceUrl(modeOptions) : '';
   const hasMotionMedia = motionTabs && (localMotionFiles.length > 0 || attachments.some(isMotionMedia));
   const hasDraft = Boolean(text.trim() || cloneUrl || hasMotionMedia) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
-  useUnsentDraft(hasDraft || attachments.length > 0 || uploading);
+  const hasRetryableUpload = uploadBatchItems.some(canRetryUpload);
+  useUnsentDraft(hasDraft || attachments.length > 0 || uploading || hasRetryableUpload);
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
@@ -4041,7 +4042,6 @@ export function ConversationStream({
             const failedCount = uploadBatchItems.filter(item => item.status === 'failed').length;
             const skippedCount = uploadBatchItems.filter(item => item.status === 'skipped').length;
             const uploadedCount = uploadBatchItems.filter(item => item.status === 'uploaded').length;
-            const retryableCount = uploadBatchItems.filter(item => item.status === 'failed' && item.upload).length;
             const summaryParts = [
               uploadedCount > 0 ? `${t('Added')}: ${uploadedCount}` : null,
               failedCount > 0 ? `${t('Failed')}: ${failedCount}` : null,
@@ -4055,7 +4055,7 @@ export function ConversationStream({
                     <span>{summaryParts.join(' · ')}</span>
                   </div>
                   <div className="om-sa-upload-status-actions">
-                    {retryableCount > 0 && (
+                    {hasRetryableUpload && (
                       <Button
                         variant="plain"
                         type="button"
@@ -4098,7 +4098,7 @@ export function ConversationStream({
                           {item.reason}
                         </span>
                       )}
-                      {item.status === 'failed' && item.upload && (
+                      {canRetryUpload(item) && (
                         <Button
                           variant="plain"
                           type="button"

@@ -24,6 +24,7 @@ vi.mock("./useEditorSave", () => ({
   }),
 }));
 
+import { installMotionLane, simulateBrowserEvent } from "../utils/motionLaneTestUtils";
 import { useFileManager } from "./useFileManager";
 import { resetStudioWriteTokens, studioFileContentVersion } from "../utils/studioFileVersion";
 import { isolatedEditVersion } from "../utils/isolatedEditVersions";
@@ -365,17 +366,25 @@ describe("useFileManager uploads", () => {
 
 
 it("retains selected files on native preparation refusal and imports them only on explicit retry", async () => {
+  installMotionLane();
+  const canLeave = () => simulateBrowserEvent(window, new Event('beforeunload', { cancelable: true }));
   let ready = false;
   const fetch = vi.fn(async () => Response.json(ready ? { ok: true, files: ['clip.mp4'] } : { code: 'NATIVE_RUNTIME_NOT_READY' }, { status: ready ? 201 : 409 }));
   vi.stubGlobal('fetch', fetch);
   const mounted = await mountTestFileManager('project-a'), file = new File(['x'], 'clip.mp4');
   await act(async () => { await mounted.manager.uploadProjectFiles([file]); });
   expect(mounted.manager.pendingImport?.files[0]).toBe(file);
+  expect(canLeave()).toBe(false);
+  await mounted.rerender('project-b');
+  expect(canLeave()).toBe(true);
+  await mounted.rerender('project-a');
+  expect(canLeave()).toBe(false);
   expect(fetch).toHaveBeenCalledTimes(1);
   ready = true;
   await act(async () => { await mounted.manager.retryPendingImport(); });
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(mounted.manager.pendingImport).toBeNull();
+  expect(canLeave()).toBe(true);
   await act(async () => mounted.root.unmount());
   vi.unstubAllGlobals();
 });

@@ -244,12 +244,14 @@ function createReporter(scene: string, epoch: number) {
     flush(entry);
   }
 
-  window.addEventListener('focus', focus);
-  window.addEventListener('online', reconnect);
-  window.addEventListener('offline', invalidate);
-  window.addEventListener('pageshow', reconnect);
-  window.addEventListener('od-jobs-v1-reconcile', reconnect);
-  document.addEventListener('visibilitychange', visibility);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  window.addEventListener('focus', focus, { signal });
+  window.addEventListener('online', reconnect, { signal });
+  window.addEventListener('offline', invalidate, { signal });
+  window.addEventListener('pageshow', reconnect, { signal });
+  window.addEventListener('od-jobs-v1-reconcile', reconnect, { signal });
+  document.addEventListener('visibilitychange', visibility, { signal });
 
   return {
     reset, ready, track,
@@ -271,12 +273,7 @@ function createReporter(scene: string, epoch: number) {
     },
     dispose() {
       reset();
-      window.removeEventListener('focus', focus);
-      window.removeEventListener('online', reconnect);
-      window.removeEventListener('offline', invalidate);
-      window.removeEventListener('pageshow', reconnect);
-      window.removeEventListener('od-jobs-v1-reconcile', reconnect);
-      document.removeEventListener('visibilitychange', visibility);
+      listeners.abort();
     },
   };
 }
@@ -308,8 +305,8 @@ export function acquireMediaJobReporter() {
 function pageSession(scene: string, epoch: number, knownJobs: RefObject<GenerationJob[]>) {
   const pending = new Map<string, Submission>();
   let lease: ReturnType<typeof acquireMediaJobReporter>;
-  let active = false;
-  const current = () => active && epoch === getPrivateCacheEpoch() && scene === desktopJobScene();
+  let listeners: AbortController | undefined;
+  const current = () => Boolean(listeners) && epoch === getPrivateCacheEpoch() && scene === desktopJobScene();
   const latest = (id: string) => knownJobs.current.find(job => job.id === id);
 
   function register() {
@@ -322,13 +319,11 @@ function pageSession(scene: string, epoch: number, knownJobs: RefObject<Generati
   }
 
   function leave() {
-    active = false;
+    listeners?.abort();
+    listeners = undefined;
     pending.clear();
     lease?.release();
     lease = undefined;
-    window.removeEventListener('od-jobs-v1-ready', register);
-    window.removeEventListener(WORKSPACE_LOCATION_CHANGED, checkRoute);
-    window.removeEventListener('popstate', checkRoute);
   }
 
   function checkRoute() {
@@ -337,10 +332,11 @@ function pageSession(scene: string, epoch: number, knownJobs: RefObject<Generati
 
   return {
     attach() {
-      active = true;
-      window.addEventListener('od-jobs-v1-ready', register);
-      window.addEventListener(WORKSPACE_LOCATION_CHANGED, checkRoute);
-      window.addEventListener('popstate', checkRoute);
+      listeners = new AbortController();
+      const { signal } = listeners;
+      window.addEventListener('od-jobs-v1-ready', register, { signal });
+      window.addEventListener(WORKSPACE_LOCATION_CHANGED, checkRoute, { signal });
+      window.addEventListener('popstate', checkRoute, { signal });
       register();
       return leave;
     },

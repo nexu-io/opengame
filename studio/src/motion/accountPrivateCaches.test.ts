@@ -304,6 +304,18 @@ describe('private account cache invalidation', () => {
     expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
   });
 
+  it.each(['user-b:workspace-a', 'user-a:workspace-b'])('retires submitted and unsent scenes after switching to %s and back', scope => {
+    const draft = { modality: 'image', prompt: 'A', references: [] };
+    savePersistedStudioDraft('sent', { ...draft, cleanInput: { ...draft, jobId: 'job-a' } });
+    savePersistedStudioDraft('unsent', draft);
+    expect(readPersistedStudioDrafts().sent.cleanInput).toBeDefined();
+    expect(readPersistedStudioDrafts().unsent.cleanInput).toBeUndefined();
+    sendStorage(PRIVATE_SCOPE_STORAGE_KEY, scope);
+    expect(readPersistedStudioDrafts()).toEqual({});
+    sendStorage(PRIVATE_SCOPE_STORAGE_KEY, 'user-a:workspace-a');
+    expect(readPersistedStudioDrafts()).toEqual({});
+  });
+
   it('rejects unowned drafts and submission markers from an earlier client', () => {
     const key = 'assets/create';
     const storage = safeSessionStorage()!;

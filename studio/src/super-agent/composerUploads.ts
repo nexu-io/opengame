@@ -93,10 +93,14 @@ export type UploadRequest =
   | { files: File[] | FileList | null; dropped?: Awaited<ReturnType<typeof collectDroppedFiles>> }
   | { retry: UploadBatchItem[]; targetKey?: string };
 
+export function canRetryUpload(item: UploadBatchItem): item is UploadBatchItem & { upload: PendingUpload } {
+  return item.status === 'failed' && Boolean(item.upload);
+}
+
 export function selectUploads(request: UploadRequest): BatchEntry[] {
   if ('retry' in request) {
     return request.retry.flatMap(item =>
-      item.status === 'failed' && item.upload && (!request.targetKey || request.targetKey === item.key)
+      canRetryUpload(item) && (!request.targetKey || request.targetKey === item.key)
         ? [{ key: item.key, upload: item.upload }]
         : [],
     );

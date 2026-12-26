@@ -1,4 +1,4 @@
-import { useAssetInput, type AssetInput } from './assetInput';
+import { submittedInput, useAssetInput, type AssetInput } from './assetInput';
 import { FormItem } from 'open-design-ui-studio/form';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
@@ -524,7 +524,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       if (!autoRetry && coveredByGrant) trackFreeGenerateClick(selected.modelId);
       const markSubmitted = (jobId: string) => setDraft(current => current === draft ? {
         ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined,
-        cleanInput: { prompt: draft.prompt, references: draft.references, jobId },
+        cleanInput: submittedInput(draft, jobId),
       } : current);
       const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
       if (runCount <= 1) {
