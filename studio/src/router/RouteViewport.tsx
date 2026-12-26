@@ -264,7 +264,7 @@ export function RouteViewport({
     };
   }, [tvStudioActive, activeTvWorkspaceId]);
   const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive || tvCanvasCompanionActive ? 'agent' : activeRoute.id;
-  const { visited: keepAliveVisited, setAgentRetained, setAssetsRetained } = useWorkspaceKeepAlive(keepAliveRouteId, [
+  const { visited: keepAliveVisited, setAgentRetained, setAssetsRetained, exploreViewStateRef } = useWorkspaceKeepAlive(keepAliveRouteId, [
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') || designStudioCloudActive || tvCanvasCompanionActive ? (['agent'] as const) : []),
     ...(opentvCloudEnabled && page.specialty?.id === 'tv' && !tvCanvasCompanionActive ? (['tv'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
@@ -316,6 +316,7 @@ export function RouteViewport({
         <RouteSurface>
           <LazyExploreStudios
             campaign={exploreCampaign}
+            viewStateRef={exploreViewStateRef}
             onMarkGridCheckoutReturn={markGridCheckoutReturn}
             initialTemplateCollection={page.templateCollection}
             onModel={openModelFromPage}

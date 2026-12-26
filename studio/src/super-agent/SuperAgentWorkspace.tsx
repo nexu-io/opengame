@@ -1,4 +1,4 @@
-import { useReportKeepAliveState } from '../router/useKeepAliveRetain';
+import { useReportKeepAliveState } from '../hooks/useReportKeepAliveState';
 import { DraftRecoveryContext } from '../../../packages/opendesign-studio/src/components/cloud/draftRecovery';
 import { Checkbox } from 'open-design-ui/checkbox';
 import { useDesignDraftRecovery } from '../opendesign/useDesignDraftRecovery';
@@ -3830,7 +3830,7 @@ export function SuperAgentWorkspace({
   }, [viewerOpen, activeTabId, viewerArtifacts]);
 
   const [hasComposerDraft, setHasComposerDraft] = useState(false);
-  useReportKeepAliveState(Boolean(chatId || activeChat || activeChatRunning || sending || pendingAutoSends.length > 0 || stoppingChatIds.size > 0 || openingTvCompanion || openingDesignProject || requestedDesignProjectId || requestedTvCanvas || (viewerOpen && previewArtifacts.length > 0) || playingGameId || latestRemixedGame || hasComposerDraft || attachments.length > 0 || draftSeed || externalPendingSubmission || gameTemplateSeed), onKeepAliveStateChange);
+  useReportKeepAliveState(Boolean(chatId || activeChat || activeChatRunning || sending || pendingAutoSends.length > 0 || stoppingChatIds.size > 0 || openingTvCompanion || openingDesignProject || requestedDesignProjectId || requestedTvCanvas || (viewerOpen && previewArtifacts.length > 0) || playingGameId || hasComposerDraft || attachments.length > 0 || externalPendingSubmission), onKeepAliveStateChange);
 
   useEffect(() => { onActiveGameChange?.(active ? playingGameId : null); }, [active, playingGameId, onActiveGameChange]);
   useEffect(() => () => onActiveGameChange?.(null), [onActiveGameChange]);

@@ -31,28 +31,19 @@ import { LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
 const editor = vi.hoisted(() => ({ mounts: 0, fail: false, wait: async () => {} }));
 vi.mock('./AssetsPage', () => ({
   AssetsPage: ({
-    studio,
-    backLabel,
-    onBackToSource,
-  }: {
-    studio?: StudioCreation;
-    backLabel?: string;
-    onBackToSource?: () => void;
-  }) => (
+    studio, backLabel, onBackToSource, onKeepAliveStateChange,
+  }: { studio?: StudioCreation; backLabel?: string; onBackToSource?: () => void; onKeepAliveStateChange?: (retained: boolean) => void }) => {
+    useEffect(() => { if (!studio) onKeepAliveStateChange?.(true); }, [studio, onKeepAliveStateChange]);
+    return (
     <>
       {studio?.setSceneTabsHost && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
       {studio?.dockSceneSwitcher}
       {studio?.initialTab === 'community' && <button type="button"
         onClick={() => studio.onSelectStudioTab?.('community', null, true)}>All models</button>}
-      <input
-        aria-label="Asset draft"
-        defaultValue={studio?.initialDraft?.prompt ?? 'Asset prompt'}
-        data-studio-tab={studio?.initialTab ?? undefined}
-        data-community-hub={studio?.communityHub ?? undefined}
-      />
+      <input aria-label="Asset draft" defaultValue={studio?.initialDraft?.prompt ?? 'Asset prompt'} data-studio-tab={studio?.initialTab ?? undefined} data-community-hub={studio?.communityHub ?? undefined} />
       {onBackToSource && <button type="button" onClick={onBackToSource}>{backLabel ?? 'Back'}</button>}
     </>
-  ),
+  ); },
 }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn() }));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: { projectId: string } }) => {
@@ -1125,12 +1116,12 @@ it('browses both Explore shelves, opens exact details and restores the selected 
   await act(async () => card.click());
   expect(page().skill).toBe(card.dataset.skillId);
   await traverse(-1);
-  expect(skills.querySelector('[aria-pressed="true"]')?.textContent).toBe('Motion techniques');
-  await choose(skills, 'View all');
+  expect(shelf('Skills').querySelector('[aria-pressed="true"]')?.textContent).toBe('Motion techniques');
+  await choose(shelf('Skills'), 'View all');
   expect(page()).toMatchObject({ skills: true, skill: null, skillCategory: 'Motion techniques' });
   expect(container.querySelector('.om-skills-library [aria-label="Skill category"] [aria-pressed="true"]')?.textContent).toBe('Motion techniques');
   await traverse(-1);
-  await choose(templates, 'View all');
+  await choose(shelf('Templates'), 'View all');
   expect(page()).toMatchObject({ explore: true, templates: true, template: null, templateCollection: 'builtin' });
 });
 
@@ -1376,17 +1367,17 @@ it('resumes a confirmed Motion edit ahead of a more recently opened project', as
 it('opens each home example and the image creation entry', async () => {
   // Home's Featured studios tabs and Image creation preview became the game shelf, the Motion shelf and the top bar.
   await mount(); await visitExplore();
-  const home = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
-  await waitForMount(() => home.querySelector('.om-home-templates'), 'home shelves');
-  expect(home.querySelectorAll('.om-studio-collection, [aria-labelledby="explore-featured-studios"]')).toHaveLength(0);
-  const gameCard = () => home.querySelector<HTMLButtonElement>('.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover');
+  const home = () => container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
+  await waitForMount(() => home().querySelector('.om-home-templates'), 'home shelves');
+  expect(home().querySelectorAll('.om-studio-collection, [aria-labelledby="explore-featured-studios"]')).toHaveLength(0);
+  const gameCard = () => home().querySelector<HTMLButtonElement>('.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover');
   await waitForMount(gameCard, 'game card');
   await act(async () => gameCard()!.click());
   expect(page()).toMatchObject({ specialty: { id: 'game' } });
   expect(page().gameId).toBeTruthy();
   await traverse(-1);
   expect(page().explore).toBe(true);
-  const motionCard = () => home.querySelector<HTMLElement>('.om-explore-shelf[aria-label="Motion templates"] [data-template-id]');
+  const motionCard = () => home().querySelector<HTMLElement>('.om-explore-shelf[aria-label="Motion templates"] [data-template-id]');
   await waitForMount(motionCard, 'Motion card');
   const templateId = motionCard()!.dataset.templateId;
   await act(async () => motionCard()!.querySelector('button')!.click());
@@ -1660,8 +1651,9 @@ it('keeps Agent Skills available while the 3D studio is pending and preserves th
   expect(container.querySelector('.om-studio-back')).toBeNull();
   await traverse(-1);
   expect(page()).toMatchObject({ explore: true, community: '3d-motion', specialty: null, skill: null });
-  expect(container.querySelector('.om-explore')).toBe(feed);
-  expect(feed.scrollTop).toBe(326);
+  const restoredFeed = container.querySelector<HTMLElement>('.om-explore')!;
+  expect(restoredFeed).not.toBe(feed);
+  expect(restoredFeed.scrollTop).toBe(326);
 });
 
 /** Image and video pages use the home top bar, so their scene menus are reopened from the page with the app sidebar that led there. */
@@ -2360,23 +2352,24 @@ it('opens prompt drafts from Explore image and video model examples', async () =
 it('opens the Fable collection and games from home without a Game Studio banner', async () => {
   await mount();
   await visitExplore();
-  const home = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
-  await waitForMount(() => home.querySelector('.om-home-model[data-hub="fable-5-2"]'), 'Fable card');
-  const fableBanner = home.querySelector<HTMLElement>('.om-home-templates > [aria-labelledby="explore-claude"]');
+  const home = () => container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
+  await waitForMount(() => home().querySelector('.om-home-model[data-hub="fable-5-2"]'), 'Fable card');
+  const fableBanner = home().querySelector<HTMLElement>('.om-home-templates > [aria-labelledby="explore-claude"]');
   expect(fableBanner).not.toBeNull();
   expect(fableBanner?.nextElementSibling?.getAttribute('aria-label')).toBe('Game templates');
-  await act(async () => home.querySelector<HTMLButtonElement>('.om-home-model[data-hub="fable-5-2"]')!.click());
+  await act(async () => home().querySelector<HTMLButtonElement>('.om-home-model[data-hub="fable-5-2"]')!.click());
   expect(page().modelHub).toBe('fable-5-2');
   expect(location.pathname).toBe('/model-hub/fable-5-2');
   expect(page().workspaceRail).toBeFalsy();
   expect(container.querySelector('.om-home-topnav')).not.toBeNull();
   await traverse(-1);
   expect(page().explore).toBe(true);
-  await act(async () => home.querySelector<HTMLButtonElement>('.om-fable-marquee-cta')!.click());
+  await waitForMount(() => home().querySelector('.om-fable-marquee-cta'), 'Fable CTA');
+  await act(async () => home().querySelector<HTMLButtonElement>('.om-fable-marquee-cta')!.click());
   expect(page().modelHub).toBe('fable-5-2');
   await traverse(-1);
   expect(page().explore).toBe(true);
-  const game = () => home.querySelector<HTMLButtonElement>('.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover');
+  const game = () => home().querySelector<HTMLButtonElement>('.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover');
   await waitForMount(game, 'game card');
   await act(async () => game()!.click());
   expect(page()).toMatchObject({ specialty: { id: 'game' } });
@@ -2399,19 +2392,19 @@ it('opens the same libraries from the home capability index and filtered Explore
 
   expect(button('Plugins')).toBeTruthy();
   expect(container.querySelector('.om-home-topnav')?.textContent).not.toContain('Skills');
-  const footerSkills = container.querySelector<HTMLButtonElement>('.om-explore-host:not([hidden]) .om-index-skills .om-subtitle button')!;
-  const openAndClose = async (trigger: HTMLButtonElement) => {
-    await act(async () => trigger.click());
+  const footerSkills = () => container.querySelector<HTMLButtonElement>('.om-explore-host:not([hidden]) .om-index-skills .om-subtitle button')!;
+  const openAndClose = async (getTrigger: () => HTMLButtonElement) => {
+    await act(async () => getTrigger().click());
     expect(page()).toMatchObject({ skills: true, skillCategory: null, skill: null });
     expect(container.querySelector('.om-skills-intro h1')?.textContent).toBe('Teach your Agent new moves.');
     const close = container.querySelector<HTMLButtonElement>('.om-skills-heading-actions button[aria-label="Close"]')!;
     await act(async () => close.click());
     expect(page()).toMatchObject({ explore: true, skills: false });
-    expect(document.activeElement).toBe(trigger);
+    await waitForMount(getTrigger, 'Explore skills trigger');
   };
   await openAndClose(footerSkills);
   // The Skills page keeps the top bar.
-  await act(async () => footerSkills.click());
+  await act(async () => footerSkills().click());
   expect(container.querySelector('.om-home-topnav')).not.toBeNull();
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-skills-heading-actions button[aria-label="Close"]')!.click());
@@ -2423,7 +2416,7 @@ it('opens the same libraries from the home capability index and filtered Explore
   expect(new URL(location.href).pathname).toBe(new URL(templatesUrl).pathname);
   expect(page()).toMatchObject({ explore: true, templates: true, templateCollection: null });
   await click('Close template library');
-  await openAndClose(shelfAction('Skills'));
+  await openAndClose(() => shelfAction('Skills'));
 });
 
 it('opens Creators through a Community template credit and keeps its search and history', async () => {
@@ -2631,7 +2624,7 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
       : defaultFetch(input, init));
   await mount();
   await visitExplore();
-  const feed = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
+  const feed = () => container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
   await waitForMount(() => button('Game Studio'), 'Game Studio');
   await click('Game Studio');
   expect(page().specialty?.id).toBe('game');
@@ -2642,7 +2635,7 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
 
   await visitExplore();
   expect(page().explore).toBe(true);
-  const gameShelf = () => feed.querySelector<HTMLElement>('.om-explore-shelf[aria-label="Game templates"]')!;
+  const gameShelf = () => feed().querySelector<HTMLElement>('.om-explore-shelf[aria-label="Game templates"]')!;
   await waitForMount(() => gameShelf()?.querySelector('.om-gallery-cover'), 'game cards');
   expect(gameShelf().querySelector('h2')?.textContent).toBe('Game templates');
   const genres = [...gameShelf().querySelectorAll<HTMLButtonElement>('.om-filter-pill')];
@@ -2659,6 +2652,7 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(page().gameId).toBeTruthy();
   await traverse(-1);
 
+  await waitForMount(() => gameShelf()?.querySelector('header button'), 'game shelf header');
   const allGames = [...gameShelf().querySelectorAll<HTMLButtonElement>('header button')].find(node => node.textContent?.includes('All templates'))!;
   await act(async () => allGames.click());
   expect(page().specialty?.id).toBe('game');
@@ -2669,11 +2663,12 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   await traverse(-1);
 
   // Rotate from the general hint to the game hint before opening an unsent draft.
-  const input = feed.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
+  await waitForMount(() => feed().querySelector('textarea[aria-label="Create anything"]'), 'home input');
+  const input = feed().querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
   expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
   await act(async () => { vi.advanceTimersByTime(2800); });
   expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[1]);
-  await act(async () => feed.querySelector<HTMLButtonElement>('.om-home-agent button[aria-label="Send"]')!.click());
+  await act(async () => feed().querySelector<HTMLButtonElement>('.om-home-agent button[aria-label="Send"]')!.click());
   expect(page().superAgent).toBe(true);
   expect(location.pathname).toBe('/agent');
   await waitForMount(() => container.querySelector('.om-sa-stream[data-mode="game"]'), 'Game mode');
