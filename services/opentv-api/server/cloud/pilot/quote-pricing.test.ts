@@ -674,4 +674,58 @@ describe('OPEND-8364: Catalog non-TV modality filtering & video estimate audio c
     );
     assert.equal(fallbackEst.amrBody?.audio, 'off');
   });
+
+  it('SHD-1074: forwards x-vela-workspace-id and x-vela-product-app-user-id, filters enabled=false rows, and avoids retry prompts on entitlement/balance errors', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const fakeFetch: typeof fetch = async (url, init) => {
+      const headers = Object.fromEntries(new Headers(init?.headers).entries());
+      seenHeaders.push(headers);
+      if (String(url).includes('models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { model: 'nano-banana-3', kind: 'image', enabled: true },
+              { model: 'disabled-img', kind: 'image', enabled: false },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ code: 'TIER_MODEL_NOT_ENTITLED', message: 'Upgrade required' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const mediaApi = pilotMedia(
+      { AMR_API_INTERNAL_URL: 'https://amr.internal', AMR_INTERNAL_TOKEN: 'secret-token' },
+      fakeFetch,
+    );
+    const catalog = await mediaApi.catalog(ACTOR);
+    assert.equal(seenHeaders[0]['x-vela-workspace-id'], ACTOR.workspaceId);
+    assert.equal(seenHeaders[0]['x-vela-product-app-user-id'], ACTOR.appUserId);
+    assert.equal(catalog.some((m) => m.id === 'opendesign:nano-banana-3'), true);
+    assert.equal(catalog.some((m) => m.id === 'opendesign:disabled-img'), false);
+
+    await assert.rejects(
+      () =>
+        priceNodesWithDedup(
+          [{ id: 'img-ent', type: 'image', data: { model: 'opendesign:nano-banana-3' } }],
+          {
+            getCacheKey: (n) => {
+              const p = prepareMediaEstimateSpec({ ...n.data, nodeType: n.type });
+              return { key: p.cacheKey, batchCount: p.batchCount };
+            },
+            estimateUnit: (n) => mediaApi.estimateUnit(ACTOR, { ...n.data, nodeType: n.type, batchCount: 1 }),
+          },
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof NodePricingDenied);
+        assert.equal(err.status, 403);
+        assert.match(err.detail ?? '', /Do not retry automatically/);
+        assert.doesNotMatch(err.detail ?? '', /Switch to an available cloud model and retry/);
+        return true;
+      },
+    );
+  });
 });

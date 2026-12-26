@@ -2,6 +2,7 @@ import { legacyToolName } from '../../shared/public-names.mjs';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { PublishError } from '../../shared/wechat-publish.ts';
 import type { V2FailureCategory, V2ToolFailureCode } from '../../tracking/v2/enums.ts';
+import { policyRejectionFailure } from '../../tracking/v2/policy-rejection.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { GatewayError } from '../services/model-gateway.ts';
 
@@ -122,15 +123,38 @@ export async function runWithMcpToolTimeout<T>(
   }
 }
 
+const CLOUD_LEGACY_ENTITLEMENT_CODES = new Set([
+  'MEDIA_FORBIDDEN', 'TIER_MODEL_NOT_ENTITLED', 'TIER_REQUEST_KIND_NOT_ENTITLED',
+  'MODEL_ACCESS_DENIED', 'PLAN_NOT_ENTITLED', 'ACCOUNT_NOT_ENTITLED',
+  'ENTITLEMENT_REQUIRED', 'MODEL_UNAVAILABLE',
+]);
+
 export function classifyMcpToolError(
   error: unknown,
   argumentCategory: V2FailureCategory = 'user',
 ): { code: V2ToolFailureCode; category: V2FailureCategory } {
   if (isCloudError(error)) {
+    const legacyCode =
+      typeof error.details?.legacyCode === 'string' ? error.details.legacyCode.trim().toUpperCase() : '';
+    if (legacyCode && policyRejectionFailure({ codes: [legacyCode] })) {
+      return { code: 'policy_blocked', category: 'policy' };
+    }
     switch (error.code) {
       case 'INVALID_ARGUMENT':
-      case 'INVALID_PATH':
+      case 'INVALID_PATH': {
+        const hasUnavailableModalities =
+          Array.isArray(error.details?.unavailableModalities) && error.details.unavailableModalities.length > 0;
+        if (
+          legacyCode
+          && (
+            CLOUD_LEGACY_ENTITLEMENT_CODES.has(legacyCode)
+            || (legacyCode === 'UNAVAILABLE_CLOUD_MODEL' && (error.retryable === false || hasUnavailableModalities))
+          )
+        ) {
+          return { code: 'forbidden', category: 'user' };
+        }
         return { code: 'invalid_arguments', category: argumentCategory };
+      }
       case 'NOT_FOUND':
       case 'PROJECT_NOT_FOUND':
       case 'EXPORT_NOT_FOUND':
@@ -138,8 +162,15 @@ export function classifyMcpToolError(
       case 'UNAUTHORIZED':
         return { code: 'unauthorized', category: 'user' };
       case 'FORBIDDEN':
+      case 'WORKSPACE_FORBIDDEN':
+      case 'INSUFFICIENT_SCOPE':
+      case 'PROJECT_GRANT_REQUIRED':
+      case 'CLOUD_MODEL_UNAVAILABLE':
         return { code: 'forbidden', category: 'user' };
+      case 'INSUFFICIENT_BALANCE':
+        return { code: 'insufficient_balance', category: 'user' };
       case 'RATE_LIMITED':
+      case 'QUOTA_EXCEEDED':
         return { code: 'rate_limited', category: 'user' };
       case 'SERVICE_UNAVAILABLE':
       case 'STORAGE_ERROR':
