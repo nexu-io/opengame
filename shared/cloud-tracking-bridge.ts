@@ -176,6 +176,45 @@ export interface CloudBridgeGenerationFinishedEvent {
   readonly turnId?: string;
   readonly traceId?: string;
   readonly occurredAt?: Date;
+  /** Internal structured-logging diagnostic summary (redacted and truncated; never forwarded to Tracking v2 properties). */
+  readonly diagnosticErrorSummary?: string;
+}
+
+const DIAGNOSTIC_MAX_INPUT_CHARS = 16_384;
+const DIAGNOSTIC_SENSITIVE_JSON_FIELD_RE =
+  /("(?:prompt|input_prompt|system_prompt|negative_prompt|text|cookie|cookies|authorization|token|access_token|refresh_token|id_token|api_?key|secret|password)"\s*:\s*)"(?:\\.|[^"\\])*(?:"|$)/gi;
+const DIAGNOSTIC_PROMPT_KV_RE = /\b((?:input_|system_|negative_)?prompt)\s*=\s*[^\r\n&;,}"']+/gi;
+const DIAGNOSTIC_COOKIE_HEADER_RE = /\b((?:set-)?cookie)\s*:\s*[^\r\n}"']+/gi;
+const DIAGNOSTIC_AUTH_HEADER_RE = /\b(authorization)\s*[:=]\s*(?:[A-Za-z0-9._-]+\s+)?[^\r\n,"'}]+/gi;
+const DIAGNOSTIC_QUERY_SECRET_RE =
+  /([?&](?:x-amz-signature|x-amz-security-token|x-amz-credential|signature|sig|token|access_token|refresh_token|id_token|api_?key|key|ticket|auth|secret)=)[^&#\s"'<>]+/gi;
+const DIAGNOSTIC_URL_CRED_RE = /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:)([^/\s@]+)(@)/gi;
+const DIAGNOSTIC_CREDENTIAL_RE =
+  /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43}|om_(?:pat|oat|ort|gpt|dpt|csec)_[\w.-]+|og_pt[tr]_[\w.-]+|sk-amr-[\w.-]+|sk_(?:live|test)_[\w-]+|sk-[A-Za-z0-9_-]{16,}|vela_[\w.-]{8,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|phc_[A-Za-z0-9_-]{10,}|Bearer\s+[A-Za-z0-9._~+/-]{8,}=*|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}|\both_[\w-]{16,})/gi;
+const DIAGNOSTIC_EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+
+/**
+ * Single-source redactor and truncator for structured media failure log summaries.
+ * Strips JSON prompt/audio-text/credential fields (including truncated JSON values), unquoted
+ * `prompt=...` pairs, multi-pair Cookie and Authorization headers, signed-URL query tokens,
+ * API keys, JWTs, handoff tickets, and emails.
+ */
+export function sanitizeDiagnosticErrorSummary(raw: string | undefined, maxLen = 240): string | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const cleaned = raw
+    .slice(0, DIAGNOSTIC_MAX_INPUT_CHARS)
+    .replace(DIAGNOSTIC_SENSITIVE_JSON_FIELD_RE, '$1"[REDACTED]"')
+    .replace(DIAGNOSTIC_PROMPT_KV_RE, '$1=[REDACTED]')
+    .replace(DIAGNOSTIC_COOKIE_HEADER_RE, '$1: [REDACTED]')
+    .replace(DIAGNOSTIC_AUTH_HEADER_RE, '$1: [REDACTED]')
+    .replace(DIAGNOSTIC_QUERY_SECRET_RE, '$1[REDACTED]')
+    .replace(DIAGNOSTIC_URL_CRED_RE, '$1[REDACTED]$3')
+    .replace(DIAGNOSTIC_CREDENTIAL_RE, '[REDACTED]')
+    .replace(DIAGNOSTIC_EMAIL_RE, '[REDACTED_EMAIL]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
 }
 
 export interface CloudBridgeExportFinishedEvent {

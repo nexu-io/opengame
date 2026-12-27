@@ -8,11 +8,13 @@ import { amrHeaders, setActiveTraceContextProvider, withTraceSampling } from '..
 import { amr } from './auth/amr.ts';
 import {
   getActiveTraceCarrier,
+  isConcurrencyLimitCode,
   isContentPolicyCode,
   mapStatusToFailureCode,
   metrics,
   normalizeFailureCode,
   normalizeLensPathname,
+  sanitizeUpstreamErrorCode,
 } from './metrics.ts';
 import { router } from './pilot/access.ts';
 import { pilot } from './pilot/index.ts';
@@ -1219,5 +1221,160 @@ test('amr.submit handles oversized (>4096-byte) content_policy_violation errors 
   assert.doesNotMatch(
     prom,
     /opentv_multimodal_requests_total\{[^}]*modality="image"[^}]*failure_code="invalid_input"/,
+  );
+});
+
+test('concurrency limit 429s map to concurrency_limit_exceeded while genuine 429s remain rate_limited, with redacted structured logs', async t => {
+  const logs: StructuredLogEntry[] = [];
+  const monitor = metrics(baseEnv, {
+    role: 'worker-gen',
+    listen: false,
+    collectDefaultMetrics: false,
+    logSink: entry => logs.push(entry),
+  });
+  t.after(() => monitor.close());
+
+  for (const code of [
+    'video_concurrency_limit_exceeded',
+    'VIDEO_CONCURRENCY_LIMIT_EXCEEDED',
+    'image_concurrency_limit_exceeded',
+    'audio_concurrency_limit_exceeded',
+    'concurrency_limit_exceeded',
+    'quota_concurrency_limit',
+    'video-concurrency-limit-exceeded',
+  ]) {
+    assert.equal(isConcurrencyLimitCode(code), true, `expected concurrency limit match for ${code}`);
+    assert.equal(mapStatusToFailureCode(429, code), 'concurrency_limit_exceeded', `429 + ${code}`);
+    assert.equal(normalizeFailureCode(code), 'concurrency_limit_exceeded', `normalize(${code})`);
+  }
+
+  for (const code of ['rate_limit_exceeded', 'too_many_requests', 'rate_limited', 'quota_exceeded', undefined]) {
+    assert.equal(isConcurrencyLimitCode(code), false, `expected non-concurrency for ${String(code)}`);
+    assert.equal(mapStatusToFailureCode(429, code), 'rate_limited', `429 + ${String(code)}`);
+  }
+
+  // sanitizeUpstreamErrorCode must keep bounded codes and reject prompts, tokens, URLs, and emails.
+  assert.equal(sanitizeUpstreamErrorCode('video_concurrency_limit_exceeded'), 'video_concurrency_limit_exceeded');
+  assert.equal(sanitizeUpstreamErrorCode('DataInspectionFailed.InputText'), 'DataInspectionFailed.InputText');
+  assert.equal(sanitizeUpstreamErrorCode('sk-secret-key-123456789'), undefined);
+  assert.equal(sanitizeUpstreamErrorCode('eyJhbGciOiJIUzI1NiJ9.payload.sig'), undefined);
+  assert.equal(sanitizeUpstreamErrorCode('Prompt "secret plot" failed for user@example.com'), undefined);
+  assert.equal(sanitizeUpstreamErrorCode('https://s3.example.com/a?X-Amz-Signature=deadbeef'), undefined);
+
+  const actor = { appUserId: 'u1', workspaceId: 'mr16cfa8a7zuuplzimqto9ow', memberId: 'm1', role: 'owner', writable: true };
+  const secretPrompt = 'TOP_SECRET_USER_PROMPT_DO_NOT_LOG sk-live-secret-99999999 user@example.com';
+
+  // 1. AMR HTTP 429 video_concurrency_limit_exceeded -> concurrency_limit_exceeded + warn log
+  const concurrencyAmr = amr(
+    baseEnv,
+    async () => new Response(
+      JSON.stringify({
+        error: 'video_concurrency_limit_exceeded',
+        message: `Service is busy. Prompt=${secretPrompt}`,
+      }),
+      { status: 429, headers: { 'content-type': 'application/json' } },
+    ),
+    monitor,
+  );
+  await monitor.withCarrier({ traceparent: INBOUND_TRACEPARENT }, async () => {
+    await concurrencyAmr.submit(
+      actor,
+      'idem-concurrency-1',
+      JSON.stringify({ model: 'happywan', prompt: secretPrompt }),
+      'video',
+      { jobId: 'job-conc-1', attempt: 1 },
+    );
+  }, { disableSpan: true });
+
+  // 2. AMR HTTP 429 rate_limit_exceeded -> rate_limited + error log
+  const rateLimitAmr = amr(
+    baseEnv,
+    async () => new Response(
+      JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'Upstream provider 429' } }),
+      { status: 429, headers: { 'content-type': 'application/json' } },
+    ),
+    monitor,
+  );
+  await rateLimitAmr.submit(
+    actor,
+    'idem-rate-1',
+    JSON.stringify({ model: 'happywan', prompt: secretPrompt }),
+    'video',
+    { jobId: 'job-rate-1', attempt: 2 },
+  );
+
+  // 3. defer429Log suppresses duplicate amr.submit 429 log while still incrementing Prometheus
+  await concurrencyAmr.submit(
+    actor,
+    'idem-concurrency-deferred',
+    JSON.stringify({ model: 'happywan', prompt: secretPrompt }),
+    'video',
+    { jobId: 'job-conc-deferred', attempt: 1, defer429Log: true },
+  );
+
+  // 4. Hono HTTP 429 response with video_concurrency_limit_exceeded classifies access log consistently
+  const app = router();
+  app.use('*', monitor.honoMiddleware());
+  app.post('/api/opentv/generation', c => c.json({ error: 'video_concurrency_limit_exceeded' }, 429));
+  const httpRes = await app.request('/api/opentv/generation', { method: 'POST' });
+  assert.equal(httpRes.status, 429);
+  const httpLog = logs.find(e => e.message === 'http_request' && e.status === 429);
+  assert.equal(httpLog?.failure_code, 'concurrency_limit_exceeded');
+
+  // 5. Pilot media invalid-JSON and parse-error branches also emit structured failure logs
+  const badJsonMedia = media(
+    baseEnv,
+    async () => new Response('{not-json', { status: 200, headers: { 'content-type': 'application/json' } }),
+    monitor,
+    'web',
+  );
+  await assert.rejects(() => badJsonMedia.models(actor), { message: 'MEDIA_UPSTREAM_INVALID' });
+  const badSchemaMedia = media(
+    baseEnv,
+    async () => Response.json({ models: [{ broken: true }] }),
+    monitor,
+    'web',
+  );
+  await assert.rejects(() => badSchemaMedia.models(actor), { message: 'MEDIA_UPSTREAM_INVALID' });
+  const catalogInvalidLogs = logs.filter(
+    e => e.event === 'multimodal_upstream_failure' && e.modality === 'catalog' && e.upstream_error_code === 'MEDIA_UPSTREAM_INVALID',
+  );
+  assert.equal(catalogInvalidLogs.length, 2);
+  assert.ok(catalogInvalidLogs.every(e => e.level === 'error' && e.failure_code === 'upstream_error' && e.http_status === 200));
+
+  const concLogs = logs.filter(e => e.event === 'multimodal_upstream_failure' && e.job_id === 'job-conc-1');
+  assert.equal(concLogs.length, 1);
+  assert.equal(concLogs[0]?.level, 'warn');
+  assert.equal(concLogs[0]?.modality, 'video');
+  assert.equal(concLogs[0]?.failure_code, 'concurrency_limit_exceeded');
+  assert.equal(concLogs[0]?.upstream_error_code, 'video_concurrency_limit_exceeded');
+  assert.equal(concLogs[0]?.http_status, 429);
+  assert.equal(concLogs[0]?.attempt, 1);
+  assert.equal(concLogs[0]?.trace_id, INBOUND_TRACE_ID);
+  assert.equal(logs.some(e => e.job_id === 'job-conc-deferred'), false, 'defer429Log must prevent duplicate log');
+
+  const rateLogs = logs.filter(e => e.event === 'multimodal_upstream_failure' && e.job_id === 'job-rate-1');
+  assert.equal(rateLogs.length, 1);
+  assert.equal(rateLogs[0]?.level, 'error');
+  assert.equal(rateLogs[0]?.failure_code, 'rate_limited');
+  assert.equal(rateLogs[0]?.upstream_error_code, 'rate_limit_exceeded');
+  assert.equal(rateLogs[0]?.http_status, 429);
+  assert.equal(rateLogs[0]?.attempt, 2);
+
+  // Never log prompts, API keys, tokens, or PII in any emitted structured log entry.
+  const serializedLogs = JSON.stringify(logs);
+  assert.doesNotMatch(serializedLogs, /TOP_SECRET_USER_PROMPT_DO_NOT_LOG/);
+  assert.doesNotMatch(serializedLogs, /sk-live-secret/);
+  assert.doesNotMatch(serializedLogs, /user@example\.com/);
+  assert.doesNotMatch(serializedLogs, /amr-secret-token/);
+
+  const prom = await monitor.renderMetrics();
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="video",outcome="error",failure_code="concurrency_limit_exceeded"\} 2\b/,
+  );
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="video",outcome="error",failure_code="rate_limited"\} 1\b/,
   );
 });

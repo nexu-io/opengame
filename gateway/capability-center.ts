@@ -42,6 +42,7 @@ import {
   capabilityControlSchema,
   capabilitySupportsModel,
   checkCapabilityGenerateInput,
+  missingCapabilityPromptMessage,
   findCapability,
   listCapabilitiesForChannel,
   resolveCapabilityCatalog,
@@ -1347,7 +1348,10 @@ export async function capabilityDiscover(
           ? compatible.find(m => m.modelId === args.model)
           : undefined);
       if (!chosen) {
-        throw new Error(`CAPABILITY_MODEL_INCOMPATIBLE: Model ${args.model} does not support capability ${cap.id}${refCount > 0 ? ` with ${refCount} reference(s)` : ''}`);
+        const refHint = cap.id === 'text-to-image' && refCount > 0
+          ? '. Use capabilityId "image-edit" (1+ reference images) or "image-blend" (2-5 references), or omit references for text-to-image.'
+          : '';
+        throw new Error(`CAPABILITY_MODEL_INCOMPATIBLE: Model ${args.model} does not support capability ${cap.id}${refCount > 0 ? ` with ${refCount} reference(s)` : ''}${refHint}`);
       }
     } else {
       chosen = selectAutoModelForRequest(cap, compatible, routeId, {
@@ -1475,7 +1479,10 @@ async function throwNamedCapabilityModelError(
       );
     }
   }
-  throw new Error(`CAPABILITY_MODEL_INCOMPATIBLE: Model ${requestedModel} does not support capability ${cap.id}`);
+  const refHint = cap.id === 'text-to-image' && referenceCount > 0
+    ? ` with ${referenceCount} reference image(s). Use capabilityId "image-edit" (1+ reference images) or "image-blend" (2-5 references), or choose an edit-capable model / omit references.`
+    : '';
+  throw new Error(`CAPABILITY_MODEL_INCOMPATIBLE: Model ${requestedModel} does not support capability ${cap.id}${refHint}`);
 }
 
 export async function preflightAssetCapabilityGenerate(
@@ -1673,7 +1680,7 @@ export async function capabilityRun(
       const options = validateCapabilityOptions(cap, args.options);
       const rawPrompt = typeof args.prompt === 'string' ? args.prompt : '';
       if (cap.input.promptRequired && !rawPrompt.trim()) {
-        throw new ToolInputError(`prompt is required for capability ${cap.id}`, 'prompt', 'missing');
+        throw new ToolInputError(missingCapabilityPromptMessage(cap.id), 'prompt', 'missing');
       }
 
       const references: AssetReference[] = args.references ?? [];

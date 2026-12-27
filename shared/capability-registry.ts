@@ -1027,6 +1027,16 @@ export function validateCapabilityOptions(capability: CapabilityDefinition, opti
   return resolveCapabilityOptions(capability, record);
 }
 
+export function missingCapabilityPromptMessage(capabilityId: string): string {
+  if (capabilityId === 'sound-effects') {
+    return `prompt is required for capability ${capabilityId}: pass the sound effect description in top-level prompt (not inside parameters.text)`;
+  }
+  if (capabilityId === 'music') {
+    return `prompt is required for capability ${capabilityId}: pass the music description in top-level prompt (not inside parameters.text)`;
+  }
+  return `prompt is required for capability ${capabilityId}`;
+}
+
 /**
  * Static checks for generating a library asset with a capability, shared by the local
  * gateway and the cloud API so both accept and reject the same requests. Model selection
@@ -1059,7 +1069,7 @@ export function checkCapabilityGenerateInput(
   const options = validateCapabilityOptions(cap, args.capabilityOptions);
   const rawPrompt = typeof args.prompt === 'string' ? args.prompt : '';
   if (cap.input.promptRequired && !rawPrompt.trim()) {
-    throw new ToolInputError(`prompt is required for capability ${cap.id}`, 'prompt', 'missing');
+    throw new ToolInputError(missingCapabilityPromptMessage(cap.id), 'prompt', 'missing');
   }
   const referenceCount = Array.isArray(args.references) ? args.references.length : 0;
   if (referenceCount < cap.input.minReferences || referenceCount > cap.input.maxReferences) {

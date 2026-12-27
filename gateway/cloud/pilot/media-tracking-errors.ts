@@ -1,6 +1,7 @@
 /**
  * Failure and upstream error classification helpers for Cloud Pilot media tracking (OPEND-7848).
  */
+import { sanitizeDiagnosticErrorSummary } from '../../../shared/cloud-tracking-bridge.ts';
 import { sanitizeV2UpstreamErrorCode } from '../../../tracking/v2/contract.ts';
 import type {
   V2FailureCategory,
@@ -14,18 +15,38 @@ import {
   classifyPaidMediaApprovalError,
 } from './approval-errors.ts';
 
+export { sanitizeDiagnosticErrorSummary as sanitizePilotDiagnosticErrorSummary };
+
 const AMR_MEDIA_ERROR_RE = /\[media_error:([a-z0-9_]+)\]/i;
+const BRACKET_CODE_RE = /\[code=([a-z0-9_.-]+)\]/i;
 const LEADING_STRUCTURED_CODE_RE = /^(?:\[media_error:[a-z0-9_]+\]\s*)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?=\s*[:([]|$)/i;
-const INLINE_HTTP_STATUS_RE = /\bhttp[_\s:]+([45]\d{2})\b/i;
+const PLAIN_TEXT_HTTP_STATUS_RE = /\b(?:http(?:[_\s:]+|(?:\s+status)?\s*[:=]?\s*)|status(?:\s+code)?\s*[:=]\s*)([45]\d{2})\b/i;
 const HARNESS_TOOL_ABORT_RE =
-  /<harness>[\s\S]*?\b(?:was\s+)?(?:abort(?:ed)?|cancell?ed)\b|\btool\s+[\w.:-]+\s+was\s+(?:aborted|cancell?ed)\b|\b(?:the\s+operation|request|execution|tool\s+call)\s+was\s+(?:aborted|cancell?ed)\b/i;
+  /<harness>\s*(?:\[error\]\s*)?(?:tool\s+[\w.:-]+\s+was\s+(?:aborted|cancell?ed)|(?:the\s+operation|request|execution|tool\s+call)\s+was\s+(?:aborted|cancell?ed)|(?:aborted|cancell?ed)\b)|\btool\s+[\w.:-]+\s+was\s+(?:aborted|cancell?ed)\b|\b(?:the\s+operation|request|execution|tool\s+call)\s+was\s+(?:aborted|cancell?ed)\b/i;
 const GENERIC_ABORT_TOKEN_RE = /\b(?:abort_?error|err_aborted)\b/i;
+const NEGATED_OR_PEER_ABORT_RE = /\b(?:(?:not|never)\s+(?:been\s+)?(?:aborted|cancell?ed)|(?:aborted|reset)\s+by\s+peer)\b/i;
+const TOOL_VALIDATION_TEXT_RE = /\bvalidation\s+failed\s+for\s+tool\b/i;
+const TOP_LEVEL_PROMPT_GUIDANCE_RE = /\bpass\b[^\n]{0,80}\bin\s+top-level\s+prompt\b/i;
+const CAPABILITY_REF_RANGE_RE = /\bcapability\s+[\w-]+\s+requires\s+\d+\.\.\d+\s+reference\b/i;
+const NOT_ENTITLED_TEXT_RE = /\bnot\s+entitled\b/i;
 
 function isPlainTextToolAbort(rawErrorText: string, lower: string): boolean {
   if (!rawErrorText) return false;
-  // Never misclassify AbortSignal timeouts as user/harness cancellation.
+  // Never misclassify AbortSignal timeouts, schema validation, peer resets, or negated phrases as cancellation.
   if (lower.includes('timed out') || lower.includes('timeout')) return false;
+  if (TOOL_VALIDATION_TEXT_RE.test(rawErrorText)) return false;
+  if (NEGATED_OR_PEER_ABORT_RE.test(rawErrorText)) return false;
   return HARNESS_TOOL_ABORT_RE.test(rawErrorText) || GENERIC_ABORT_TOKEN_RE.test(rawErrorText);
+}
+
+function isPlainTextGuardCancelled(lower: string): boolean {
+  return (
+    lower.includes('paid media generation paused for human confirmation') ||
+    lower.includes('paid media generation was declined') ||
+    lower.includes('paid media confirmation was cancelled') ||
+    lower.includes('paid media confirmation was superseded') ||
+    lower.includes('blocked standalone media generation outside the tv canvas')
+  );
 }
 
 const PILOT_LOCAL_ONLY_ERROR_CODES = new Set([
@@ -59,7 +80,7 @@ const BACKEND_INFRA_UNAVAILABLE_TEXT_RE = new RegExp(`\\b(?:${[...BACKEND_INFRA_
 const BACKEND_INFRA_INTERNAL_CODES = new Set([
   'media_api_disabled', 'database_unavailable', 'redis_unavailable', 'invalid_amr',
   'media_upstream_auth_failed', 'unauthorized', 'unauthenticated', 'forbidden_api_key',
-  'api_key_invalid', 'internal_token_invalid', 'outbound_host_denied',
+  'api_key_invalid', 'invalid_api_key', 'internal_token_invalid', 'outbound_host_denied',
 ]);
 
 const BALANCE_FAILURE_CODES = new Set([
@@ -87,9 +108,12 @@ const RISK_POLICY_CODES = new Set([
 const INVALID_INPUT_CODES = new Set([
   'invalid_request', 'invalid_parameters', 'invalid_input', 'invalid_filename',
   'invalid_argument', 'invalid_arguments', 'invalid_batch', 'invalid_batch_count',
-  'media_request_invalid', 'media_client_error', 'media_conflict', 'quote_confirmation_required',
-  'reference_image_not_found', 'asset_too_large', 'unsupported_media_type', 'media_model_not_found',
-  'model_not_found', 'invalid_model', 'unknown_model', 'capability_not_found', 'prompt_too_long',
+  'invalid_prompt', 'missing_prompt', 'validation_failed', 'schema_validation_failed',
+  'capability_model_incompatible', 'media_request_invalid', 'media_client_error',
+  'media_conflict', 'quote_confirmation_required', 'reference_image_not_found',
+  'asset_too_large', 'reference_too_large', 'reference_invalid_format',
+  'unsupported_media_type', 'media_model_not_found', 'model_not_found',
+  'invalid_model', 'unknown_model', 'capability_not_found', 'prompt_too_long',
 ]);
 
 const USER_RATE_LIMIT_CODES = new Set([
@@ -106,6 +130,7 @@ const UPSTREAM_RATE_LIMIT_CODES = new Set([
 const UPSTREAM_PROVIDER_CODES = new Set([
   'provider_error', 'provider_failed', 'provider_unavailable', 'model_unavailable',
   'upstream_error', 'upstream_failed', 'upstream_unavailable',
+  'forbidden', 'upstream_forbidden', 'upstream_provider_forbidden',
   'remote_task_failed', 'remote_failed', 'task_failed', 'generation_failed', 'inference_failed',
   'bad_gateway', 'media_upstream_invalid', 'service_unavailable', 'temporarily_unavailable',
   'downstream_unavailable', 'internal_error', 'internal_server_error',
@@ -135,10 +160,12 @@ function readHttpStatus(obj: Record<string, unknown> | null, rawErrorText = ''):
     }
   }
   if (rawErrorText) {
-    const match = INLINE_HTTP_STATUS_RE.exec(rawErrorText);
-    if (match?.[1]) {
-      const parsed = Number(match[1]);
-      if (Number.isInteger(parsed) && parsed >= 400 && parsed <= 599) return parsed;
+    const matched = PLAIN_TEXT_HTTP_STATUS_RE.exec(rawErrorText.slice(0, 1024))?.[1];
+    if (matched) {
+      const parsed = Number.parseInt(matched, 10);
+      if (Number.isInteger(parsed) && parsed >= 400 && parsed <= 599) {
+        return parsed;
+      }
     }
   }
   return undefined;
@@ -156,7 +183,12 @@ function readExplicitStage(obj: Record<string, unknown> | null): V2GenerationFai
 
 function extractLeadingTextCode(rawErrorText: string): string | undefined {
   if (!rawErrorText) return undefined;
-  const match = LEADING_STRUCTURED_CODE_RE.exec(rawErrorText.trim());
+  const trimmed = rawErrorText.trim();
+  const bracketCandidate = BRACKET_CODE_RE.exec(trimmed.slice(0, 1024))?.[1];
+  if (bracketCandidate) {
+    return sanitizeV2UpstreamErrorCode(bracketCandidate);
+  }
+  const match = LEADING_STRUCTURED_CODE_RE.exec(trimmed);
   const candidate = match?.[1];
   return candidate ? sanitizeV2UpstreamErrorCode(candidate) : undefined;
 }
@@ -302,14 +334,14 @@ export function classifyPilotMediaFailure(
     codeSet.has('aborted') ||
     codeSet.has('cancelled') ||
     codeSet.has('canceled') ||
-    isPlainTextToolAbort(rawErrorText, lower)
+    isPlainTextGuardCancelled(lower)
   ) {
     return { outcome: 'cancelled' };
   }
 
   // OPEND-8434: Hard-isolate interactive paid-media approval & per-turn policy outcomes
-  // BEFORE checking `permission_denied` or infra availability, because Pilot wraps them with
-  // `[media_error:permission_denied]` and they are NOT missing-plan entitlement errors.
+  // BEFORE plain-text aborts, `permission_denied`, or infra availability, because Pilot wraps
+  // them with `[media_error:permission_denied]` and they are NOT missing-plan entitlement errors.
   const approvalError = resolvePaidMediaApprovalError(outputObj, rawErrorText, allCodes, leadingTextCode);
   if (approvalError) {
     if (approvalError.kind === 'approval_declined' || approvalError.kind === 'approval_cancelled') {
@@ -324,6 +356,15 @@ export function classifyPilotMediaFailure(
     if (approvalError.kind === 'policy_forbidden') {
       return { outcome: 'failure', failureStage: 'validation', failureCode: 'policy_blocked', failureCategory: 'user' };
     }
+  }
+
+  // Plain-text Harness tool aborts only apply when no concrete non-cancel structured error/status is present.
+  const hasConcreteStructuredError =
+    Boolean(explicitCategory) ||
+    [...codeSet].some((c) => !PILOT_INTERNAL_ERROR_CODES.has(c)) ||
+    httpStatus !== undefined;
+  if (!hasConcreteStructuredError && isPlainTextToolAbort(rawErrorText, lower)) {
+    return { outcome: 'cancelled' };
   }
 
   if (
@@ -355,6 +396,17 @@ export function classifyPilotMediaFailure(
     return { outcome: 'failure', failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
   }
 
+  // Download failures take precedence over free-text HTTP 403 / permission_denied on signed URLs.
+  if (
+    explicitStage === 'download' ||
+    codeSet.has('download_failed') ||
+    codeSet.has('media_download_failed') ||
+    codeSet.has('output_download_failed') ||
+    (lower.includes('download') && (lower.includes('failed') || lower.includes('rejected') || lower.includes('error')))
+  ) {
+    return { outcome: 'failure', failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
+  }
+
   // Control-plane / runtime-authority / wallet-admission / benefit-grants / media service outages
   // MUST run before HTTP 402 / balance / entitlement substring heuristics (e.g.
   // `api_wallet_admission_unavailable` can carry HTTP 402, and `entitlement_check_unavailable`
@@ -362,13 +414,23 @@ export function classifyPilotMediaFailure(
   if (
     hasAnyCode(BACKEND_INFRA_UNAVAILABLE_CODES) ||
     BACKEND_INFRA_UNAVAILABLE_CODES.has(explicitCategory) ||
-    BACKEND_INFRA_UNAVAILABLE_TEXT_RE.test(rawErrorText)
+    BACKEND_INFRA_UNAVAILABLE_TEXT_RE.test(rawErrorText) ||
+    lower.includes('runtime authority unavailable')
   ) {
     return { outcome: 'failure', failureStage: explicitStage ?? 'upstream', failureCode: 'upstream_error', failureCategory: 'infra' };
   }
 
-  if (hasAnyCode(BACKEND_INFRA_INTERNAL_CODES) || BACKEND_INFRA_INTERNAL_CODES.has(explicitCategory)) {
+  if (
+    hasAnyCode(BACKEND_INFRA_INTERNAL_CODES) ||
+    BACKEND_INFRA_INTERNAL_CODES.has(explicitCategory) ||
+    httpStatus === 401
+  ) {
     return { outcome: 'failure', failureStage: explicitStage ?? 'upstream', failureCode: 'internal_error', failureCategory: 'infra' };
+  }
+
+  // Explicit tool schema validation harness errors must never be misattributed to entitlement or policy.
+  if (TOOL_VALIDATION_TEXT_RE.test(rawErrorText)) {
+    return { outcome: 'failure', failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }
 
   if (
@@ -379,12 +441,15 @@ export function classifyPilotMediaFailure(
     (!is5xx && !isTimeoutSignal && (
       lower.includes('insufficient_quota') ||
       lower.includes('insufficient balance') ||
+      lower.includes('account balance is insufficient') ||
       lower.includes('insufficient credits') ||
       lower.includes('not enough credits') ||
       lower.includes('out of credits') ||
       lower.includes('credits exhausted') ||
       lower.includes('balance is too low') ||
+      lower.includes('quota_exceeded') ||
       lower.includes('quota exceeded') ||
+      lower.includes('billing_past_due') ||
       lower.includes('billing past due') ||
       lower.includes('subscription past due') ||
       lower.includes('payment method required') ||
@@ -405,6 +470,7 @@ export function classifyPilotMediaFailure(
     return { outcome: 'failure', failureStage: 'validation', failureCode: 'entitlement_required', failureCategory: 'user' };
   }
 
+  // Content-policy & risk-control rejections precede generic `invalid_parameters`/`invalid_request` (aligned with `worker-media`).
   const policyCode = policyRejectionFailure({
     codes: [...codeSet, explicitCategory],
     text: rawErrorText,
@@ -417,6 +483,7 @@ export function classifyPilotMediaFailure(
     return { outcome: 'failure', failureStage: 'upstream', failureCode: 'policy_blocked', failureCategory: 'policy' };
   }
 
+  // Explicit structured or free-text account/plan entitlement denials (guarded against 5xx, timeouts, and infra-unavailable prose).
   if (
     explicitCategory === 'permission_denied' ||
     hasAnyCode(ENTITLEMENT_FAILURE_CODES) ||
@@ -425,10 +492,17 @@ export function classifyPilotMediaFailure(
       lower.includes('paid_generation_forbidden') ||
       lower.includes('tier_model_not_entitled') ||
       lower.includes('tier_request_kind_not_entitled') ||
+      lower.includes('plan_not_entitled') ||
+      lower.includes('plan_required') ||
       lower.includes('signup_grant_required') ||
       lower.includes('signup_grant_restricted') ||
       lower.includes('model_access_denied') ||
-      lower.includes('entitlement')
+      lower.includes('entitlement') ||
+      lower.includes('currently entitled for this account') ||
+      lower.includes('no media generation models are currently entitled') ||
+      lower.includes('no entitled model is currently available') ||
+      lower.includes('not available for this account') ||
+      NOT_ENTITLED_TEXT_RE.test(rawErrorText)
     ))
   ) {
     return { outcome: 'failure', failureStage: 'upstream', failureCode: 'entitlement_required', failureCategory: 'user' };
@@ -444,9 +518,24 @@ export function classifyPilotMediaFailure(
     explicitCategory === 'invalid_input' ||
     hasAnyCode(INVALID_INPUT_CODES) ||
     lower.includes('invalid_parameters') ||
+    lower.includes('asset_too_large') ||
+    lower.includes('reference_too_large') ||
+    lower.includes('unsupported_media_type') ||
     lower.includes('reference_image_not_found') ||
     lower.includes('invalid_filename') ||
-    lower.includes('parameter validation failed')
+    lower.includes('parameter validation failed') ||
+    lower.includes('capability_model_incompatible') ||
+    lower.includes('does not support capability') ||
+    lower.includes('is not available for capability') ||
+    lower.includes('requires a non-empty prompt') ||
+    lower.includes('prompt is required') ||
+    lower.includes('pass sound effect description in top-level prompt') ||
+    lower.includes('cannot combine output with aspect_ratio or resolution') ||
+    lower.includes('cannot combine size with aspect_ratio or resolution') ||
+    lower.includes('requires both aspect_ratio and resolution') ||
+    (lower.includes('accepts at most') && (lower.includes('reference image') || lower.includes('input image'))) ||
+    TOP_LEVEL_PROMPT_GUIDANCE_RE.test(rawErrorText) ||
+    CAPABILITY_REF_RANGE_RE.test(rawErrorText)
   ) {
     return { outcome: 'failure', failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }
@@ -479,19 +568,10 @@ export function classifyPilotMediaFailure(
   }
 
   if (
-    explicitStage === 'download' ||
-    codeSet.has('download_failed') ||
-    codeSet.has('media_download_failed') ||
-    codeSet.has('output_download_failed') ||
-    (lower.includes('download') && (lower.includes('failed') || lower.includes('rejected') || lower.includes('error')))
-  ) {
-    return { outcome: 'failure', failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
-  }
-
-  if (
     UPSTREAM_PROVIDER_CODES.has(explicitCategory) ||
     hasAnyCode(UPSTREAM_PROVIDER_CODES) ||
     is5xx ||
+    httpStatus === 403 ||
     lower.includes('econnreset') ||
     lower.includes('econnrefused') ||
     lower.includes('enotfound') ||
@@ -503,12 +583,6 @@ export function classifyPilotMediaFailure(
     return { outcome: 'failure', failureStage: 'upstream', failureCode: 'upstream_error', failureCategory: 'upstream' };
   }
 
-  if (httpStatus === 403) {
-    return { outcome: 'failure', failureStage: 'upstream', failureCode: 'entitlement_required', failureCategory: 'user' };
-  }
-  if (httpStatus === 401) {
-    return { outcome: 'failure', failureStage: 'upstream', failureCode: 'internal_error', failureCategory: 'infra' };
-  }
   if (httpStatus === 400 || httpStatus === 413 || httpStatus === 422) {
     return { outcome: 'failure', failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }

@@ -30,8 +30,23 @@ export type OpenTvMcpCallerSource = 'external_mcp' | 'internal_pilot';
 export type OpenTvModality = 'video' | 'image' | 'audio' | 'text' | 'catalog' | 'estimate' | 'other';
 export type OpenTvFailureCode =
   | 'none' | 'invalid_input' | 'content_policy' | 'unauthorized' | 'forbidden' | 'insufficient_balance'
-  | 'quote_required' | 'not_found' | 'conflict' | 'rate_limited' | 'timeout'
+  | 'quote_required' | 'not_found' | 'conflict' | 'concurrency_limit_exceeded' | 'rate_limited' | 'timeout'
   | 'upstream_error' | 'service_unavailable' | 'other';
+
+export interface MultimodalFailureLogParams {
+  readonly event?: string;
+  readonly callerSource?: OpenTvCallerSource;
+  readonly modality: OpenTvModality | string;
+  readonly failureCode: OpenTvFailureCode;
+  readonly upstreamErrorCode?: string | null;
+  readonly httpStatus?: number;
+  readonly jobId?: string | null;
+  readonly attempt?: number;
+  readonly workspaceId?: string | null;
+  readonly phase?: 'submit' | 'poll';
+  readonly action?: 'requeue' | 'fail';
+  readonly retryDelayMs?: number;
+}
 
 export interface OpenTvTraceCarrier extends LensSerializedContext {
   readonly is_synthetic?: boolean;
@@ -43,9 +58,27 @@ const ALLOWED_CALLER_SOURCES = new Set<string>(['external_mcp', 'internal_pilot'
 const ALLOWED_MODALITIES = new Set<string>(['video', 'image', 'audio', 'text', 'catalog', 'estimate', 'other']);
 const ALLOWED_FAILURE_CODES = new Set<string>([
   'none', 'invalid_input', 'content_policy', 'unauthorized', 'forbidden', 'insufficient_balance',
-  'quote_required', 'not_found', 'conflict', 'rate_limited', 'timeout',
+  'quote_required', 'not_found', 'conflict', 'concurrency_limit_exceeded', 'rate_limited', 'timeout',
   'upstream_error', 'service_unavailable', 'other',
 ]);
+const CONCURRENCY_LIMIT_CODES = new Set<string>([
+  'concurrency_limit_exceeded',
+  'video_concurrency_limit_exceeded',
+  'image_concurrency_limit_exceeded',
+  'audio_concurrency_limit_exceeded',
+  'quota_concurrency_limit',
+]);
+const WARN_MULTIMODAL_FAILURE_CODES = new Set<OpenTvFailureCode>([
+  'concurrency_limit_exceeded',
+  'content_policy',
+  'insufficient_balance',
+  'quote_required',
+  'invalid_input',
+  'forbidden',
+  'not_found',
+  'conflict',
+]);
+const SAFE_UPSTREAM_ERROR_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 const CLOUD_SEGMENTS = new Set([
   'projects', 'assets', 'generation', 'materials', 'adapt', 'remake',
   '3d', 'quotes', 'interactive', 'pilot', 'models', 'features', 'account',
@@ -175,11 +208,26 @@ export function extractErrorCodeFromPartialJson(text: string): string | undefine
   return candidate ? candidate : undefined;
 }
 
+export function isConcurrencyLimitCode(raw?: string | null): boolean {
+  if (!raw) return false;
+  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return CONCURRENCY_LIMIT_CODES.has(normalized);
+}
+
+export function sanitizeUpstreamErrorCode(raw?: string | null): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || SECRET_ID_PREFIX_RE.test(trimmed)) return undefined;
+  if (!SAFE_UPSTREAM_ERROR_CODE_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {
   if (!raw) return 'other';
   const normalized = raw.trim().toLowerCase();
   if (ALLOWED_FAILURE_CODES.has(normalized)) return normalized as OpenTvFailureCode;
   if (isContentPolicyCode(normalized)) return 'content_policy';
+  if (isConcurrencyLimitCode(normalized)) return 'concurrency_limit_exceeded';
   if (normalized.includes('timeout')) return 'timeout';
   if (normalized.includes('upstream')) return 'upstream_error';
   if (normalized.includes('invalid') || normalized.includes('bad_request')) return 'invalid_input';
@@ -213,7 +261,9 @@ export function mapStatusToFailureCode(status: number, rawCode?: string): OpenTv
   if (status === 404) return 'not_found';
   if (status === 408 || status === 504) return 'timeout';
   if (status === 409) return 'conflict';
-  if (status === 429) return 'rate_limited';
+  if (status === 429) {
+    return isConcurrencyLimitCode(rawCode) ? 'concurrency_limit_exceeded' : 'rate_limited';
+  }
   if (status === 502) return 'upstream_error';
   if (status >= 500) {
     const lowered = rawCode?.trim().toLowerCase() ?? '';
@@ -892,7 +942,7 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
                 let failureCode = c.get('failureCode') as OpenTvFailureCode | undefined;
                 if (!failureCode && status >= 400) {
                   failureCode =
-                    status === 400 || status === 402 || status === 403 || status === 422
+                    status === 400 || status === 402 || status === 403 || status === 422 || status === 429
                       ? await resolveResponseFailureCode(c, status)
                       : mapStatusToFailureCode(status);
                 }
@@ -939,6 +989,47 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
         product, surface, caller_source: callerSource,
         modality: ALLOWED_MODALITIES.has(params.modality) ? params.modality : 'other',
         outcome: params.outcome, failure_code: params.outcome === 'ok' ? 'none' : (params.failureCode ?? 'other'),
+      });
+    },
+    logMultimodalFailure(params: MultimodalFailureLogParams) {
+      const synthetic = isSyntheticContext();
+      const callerSource = params.callerSource ?? activeExecutionStorage.getStore()?.getCallerSource() ?? 'web';
+      const modality = ALLOWED_MODALITIES.has(params.modality) ? params.modality : 'other';
+      const failureCode = ALLOWED_FAILURE_CODES.has(params.failureCode) ? params.failureCode : 'other';
+      const upstreamErrorCode = sanitizeUpstreamErrorCode(params.upstreamErrorCode);
+      const httpStatus =
+        typeof params.httpStatus === 'number' && Number.isInteger(params.httpStatus) && params.httpStatus >= 100 && params.httpStatus <= 599
+          ? params.httpStatus
+          : undefined;
+      const jobId = sanitizeUserId(params.jobId);
+      const workspaceId = sanitizeUserId(params.workspaceId);
+      const attempt =
+        typeof params.attempt === 'number' && Number.isInteger(params.attempt) && params.attempt > 0
+          ? params.attempt
+          : undefined;
+      const retryDelayMs =
+        typeof params.retryDelayMs === 'number' && Number.isFinite(params.retryDelayMs) && params.retryDelayMs >= 0
+          ? Math.round(params.retryDelayMs)
+          : undefined;
+      const event = params.event?.trim() || 'multimodal_upstream_failure';
+      const level: 'warn' | 'error' =
+        synthetic || WARN_MULTIMODAL_FAILURE_CODES.has(failureCode) ? 'warn' : 'error';
+      lens.log(level, event, {
+        event,
+        product,
+        surface,
+        caller_source: callerSource,
+        modality,
+        failure_code: failureCode,
+        ...(upstreamErrorCode ? { upstream_error_code: upstreamErrorCode } : {}),
+        ...(httpStatus !== undefined ? { http_status: httpStatus } : {}),
+        ...(jobId ? { job_id: jobId } : {}),
+        ...(attempt !== undefined ? { attempt } : {}),
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
+        ...(params.phase ? { phase: params.phase } : {}),
+        ...(params.action ? { action: params.action } : {}),
+        ...(retryDelayMs !== undefined ? { retry_delay_ms: retryDelayMs } : {}),
+        ...(synthetic ? { is_synthetic: true } : {}),
       });
     },
     recordMultimodalAsyncContentPolicy(params: { readonly callerSource?: OpenTvCallerSource; readonly modality: OpenTvModality | string }) {

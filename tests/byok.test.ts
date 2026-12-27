@@ -300,7 +300,8 @@ test('public inspect requests billing refresh and exposes only sanitized account
 
 test('account media hints distinguish personal tiers, invalid balances and unfetched billing', () => {
   const summary = { state: 'signed-in' as const, billingUnavailable: false, consoleUrl: 'https://example.test' };
-  for (const plan of ['plus', 'PRO', 'max', ' Max ', 'team_plus', 'team_pro', 'team_max', 'team_ultra']) {
+  for (const plan of ['plus', 'PRO', 'max', ' Max ', 'ultra', 'go_plus', 'go_pro', 'go_max', 'go_ultra',
+    'team_plus', 'team_pro', 'team_max', 'team_ultra']) {
     assert.equal(accountMediaState({ ...summary, plan }).mediaEntitlement, 'included', plan);
   }
   for (const balance of [undefined, null, '', '  ', 'NaN', 'Infinity', 'invalid']) {
@@ -313,7 +314,10 @@ test('account media hints distinguish personal tiers, invalid balances and unfet
     assert.equal(hint.mediaEntitlement, 'not-included', plan + balance); assert.equal(hint.hasBalance, hasBalance, plan + balance);
     assert.equal(hint.reason, 'Signed in; multimodal generation requires OpenDesign Plus or above');
   }
-  for (const plan of ['future-tier']) {
+  for (const plan of ['free', 'go', 'team_basic', 'team_go']) {
+    assert.equal(accountMediaState({ ...summary, plan, balance: '0' }).mediaEntitlement, 'not-included', plan);
+  }
+  for (const plan of ['enterprise', 'future-tier']) {
     assert.equal(accountMediaState({ ...summary, plan, balance: '0' }).mediaEntitlement, 'unknown', plan);
   }
   for (const input of [{ ...summary, plan: '   ', balance: '1.00' }, { ...summary }, { ...summary, plan: 'plus', billingUnavailable: true },

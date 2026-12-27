@@ -2176,3 +2176,29 @@ test('kernel-dispatcher routes studio="tv" across discover, project_read, verify
   assert.equal(presented.artifact.kind, 'web');
   assert.match(presented.previewUrl, /\/opentv-app\/projects\/p1\/canvas\/c1\?cloud=1&embed=studio$/);
 });
+
+test('OPEND-9271: opendesign_capability_run description and capability validation messages guide reference-image, audio prompt, and output schema usage within Kernel gates', async () => {
+  const { defaultCapabilities, checkCapabilityGenerateInput } = await import('../shared/capability-registry.ts');
+  const capRun = OPENDESIGN_KERNEL_TOOLS.find(t => t.name === 'opendesign_capability_run');
+  assert.ok(capRun);
+  assert.match(capRun.description, /image-edit/i);
+  assert.match(capRun.description, /sound-effects\/music.*top-level prompt/i);
+  assert.match(capRun.description, /parameters\.text/i);
+  assert.match(capRun.description, /output:\{aspect_ratio,resolution\}/i);
+
+  // Must remain well inside Kernel gate limits.
+  const gates = evaluateKernelGates(OPENDESIGN_KERNEL_TOOLS, kernelInstructions());
+  assert.equal(gates.ok, true, JSON.stringify(gates.violations));
+
+  // Missing prompt on sound-effects / music gives actionable top-level prompt guidance (not parameters.text).
+  const sfxCap = defaultCapabilities.find(c => c.id === 'sound-effects')!;
+  const musicCap = defaultCapabilities.find(c => c.id === 'music')!;
+  assert.throws(
+    () => checkCapabilityGenerateInput(sfxCap, { prompt: '   ' }, 'mcp'),
+    /prompt is required for capability sound-effects.*top-level prompt.*parameters\.text/i,
+  );
+  assert.throws(
+    () => checkCapabilityGenerateInput(musicCap, { prompt: '' }, 'mcp'),
+    /prompt is required for capability music.*top-level prompt.*parameters\.text/i,
+  );
+});

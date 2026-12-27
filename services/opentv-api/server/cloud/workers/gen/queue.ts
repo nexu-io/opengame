@@ -24,7 +24,118 @@ export const queueName = 'tv-worker-gen';
 export const channel = (ws: string) => 'tv:events:ws:' + ws + ':';
 const planKey = (ws: string, run: string) => 'tv:gen:plan:' + ws + ':' + run;
 const slots = (ws: string) => 'tv:video-slots:' + ws;
+const modalitySlots = (ws: string, modality: string) => 'tv:gen:slots:' + ws + ':' + modality;
+const concurrencyPaceKey = (ws: string, modality: string) => 'tv:gen:pace:' + ws + ':' + modality;
 const ticketKey = (ws: string, id: string) => digest(JSON.stringify([ws, id]));
+
+const KNOWN_SLOT_MODALITIES = ['video', 'image', 'audio', 'text', 'editor'] as const;
+export const CONCURRENCY_PACE_TTL_MS = 180_000;
+export const CONCURRENCY_SLOT_WAIT_MIN_MS = 2_500;
+export const CONCURRENCY_SLOT_WAIT_JITTER_MS = 2_000;
+export const CONCURRENCY_COOLDOWN_JITTER_MS = 1_500;
+export const MAX_CONCURRENCY_PACE_DELAY_MS = 300_000;
+
+export type SlotAcquisitionResult =
+  | { acquired: true }
+  | { acquired: false; retryAfterMs: number; reason: 'workspace_limit' | 'concurrency_cooldown' | 'concurrency_cap' };
+
+export interface ReleaseSlotOptions {
+  readonly modality?: string;
+  readonly clearCooldown?: boolean;
+}
+
+function normalizeSlotModality(modality?: string): string {
+  const normalized = modality?.trim().toLowerCase();
+  if (normalized && (KNOWN_SLOT_MODALITIES as readonly string[]).includes(normalized)) {
+    return normalized;
+  }
+  return 'video';
+}
+
+const RESERVE_SLOT_LUA = `
+local now = tonumber(redis.call('TIME')[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+if not redis.call('ZSCORE', KEYS[1], ARGV[1]) and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2])
+  then return 0 end
+redis.call('ZADD', KEYS[1], now + 65, ARGV[1])
+redis.call('EXPIRE', KEYS[1], 90)
+if KEYS[2] then
+  redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+  redis.call('ZADD', KEYS[2], now + 65, ARGV[1])
+  redis.call('EXPIRE', KEYS[2], 90)
+end
+return 1`;
+
+const ACQUIRE_SLOT_LUA = `
+local t = redis.call('TIME')
+local nowSec = tonumber(t[1])
+local nowMs = nowSec * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowSec)
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', nowSec)
+if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+  redis.call('ZADD', KEYS[1], nowSec + 65, ARGV[1])
+  redis.call('EXPIRE', KEYS[1], 90)
+  redis.call('ZADD', KEYS[2], nowSec + 65, ARGV[1])
+  redis.call('EXPIRE', KEYS[2], 90)
+  return {1, 0, 0}
+end
+local cooldownUntil = tonumber(redis.call('HGET', KEYS[3], 'cooldown_until') or '0')
+if cooldownUntil > nowMs then
+  return {0, 1, cooldownUntil - nowMs}
+end
+local cap = tonumber(redis.call('HGET', KEYS[3], 'cap') or '0')
+if cap > 0 and redis.call('ZCARD', KEYS[2]) >= cap then
+  return {0, 2, 0}
+end
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+  return {0, 3, 0}
+end
+redis.call('ZADD', KEYS[1], nowSec + 65, ARGV[1])
+redis.call('EXPIRE', KEYS[1], 90)
+redis.call('ZADD', KEYS[2], nowSec + 65, ARGV[1])
+redis.call('EXPIRE', KEYS[2], 90)
+return {1, 0, 0}`;
+
+const PACE_CONCURRENCY_LIMIT_LUA = `
+local t = redis.call('TIME')
+local nowSec = tonumber(t[1])
+local nowMs = nowSec * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowSec)
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', nowSec)
+local activeOther = redis.call('ZCARD', KEYS[2])
+local learnedCap = activeOther
+if learnedCap < 1 then learnedCap = 1 end
+local existingCap = tonumber(redis.call('HGET', KEYS[3], 'cap') or '0')
+local nextCap = learnedCap
+if existingCap > 0 and existingCap < nextCap then
+  nextCap = existingCap
+end
+local cooldownMs = tonumber(ARGV[2]) or 8000
+if cooldownMs < 1500 then cooldownMs = 1500 end
+local nextCooldown = nowMs + cooldownMs
+local existingCooldown = tonumber(redis.call('HGET', KEYS[3], 'cooldown_until') or '0')
+if existingCooldown > nextCooldown then
+  nextCooldown = existingCooldown
+end
+local minTtl = tonumber(ARGV[3]) or 180000
+local ttl = math.max(minTtl, (nextCooldown - nowMs) + 60000)
+redis.call('HSET', KEYS[3], 'cap', tostring(nextCap), 'cooldown_until', tostring(nextCooldown))
+redis.call('PEXPIRE', KEYS[3], ttl)
+return {nextCap, nextCooldown}`;
+
+const RELEASE_SLOT_LUA = `
+local removed = redis.call('ZREM', KEYS[1], ARGV[1])
+local clearCooldown = tonumber(ARGV[2]) == 1
+local modKeyCount = tonumber(ARGV[3]) or 0
+for i = 2, 1 + modKeyCount do
+  redis.call('ZREM', KEYS[i], ARGV[1])
+end
+if clearCooldown and KEYS[2 + modKeyCount] then
+  redis.call('HDEL', KEYS[2 + modKeyCount], 'cooldown_until')
+end
+return removed`;
 
 export function transport(
   env: NodeJS.ProcessEnv,
@@ -55,18 +166,87 @@ export function transport(
       const raw = await client.get(planKey(ws, run));
       return raw && JSON.parse(raw);
     },
-    async reserve(ws: string, job: string) {
-      return await client.eval(`
-        local now = tonumber(redis.call('TIME')[1])
-        redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-        if not redis.call('ZSCORE', KEYS[1], ARGV[1]) and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2])
-          then return 0 end
-        redis.call('ZADD', KEYS[1], now + 65, ARGV[1])
-        redis.call('EXPIRE', KEYS[1], 90)
-        return 1`, 1, slots(ws), job, limit) === 1;
+    async reserve(ws: string, job: string, modality?: string) {
+      if (modality) {
+        const mod = normalizeSlotModality(modality);
+        return await client.eval(RESERVE_SLOT_LUA, 2, slots(ws), modalitySlots(ws, mod), job, limit) === 1;
+      }
+      return await client.eval(RESERVE_SLOT_LUA, 1, slots(ws), job, limit) === 1;
     },
-    release(ws: string, job: string) {
-      return client.zrem(slots(ws), job);
+    async acquireSlot(ws: string, job: string, modality?: string): Promise<SlotAcquisitionResult> {
+      const mod = normalizeSlotModality(modality);
+      const raw = await client.eval(
+        ACQUIRE_SLOT_LUA,
+        3,
+        slots(ws),
+        modalitySlots(ws, mod),
+        concurrencyPaceKey(ws, mod),
+        job,
+        limit,
+      ) as [number, number, number];
+      const [acquired, reasonCode, remainingMs] = Array.isArray(raw) ? raw : [0, 3, 0];
+      if (Number(acquired) === 1) return { acquired: true };
+      if (Number(reasonCode) === 1) {
+        const baseWait = Math.max(1_500, Number(remainingMs) || 1_500);
+        const jitter = Math.floor(Math.random() * CONCURRENCY_COOLDOWN_JITTER_MS);
+        return {
+          acquired: false,
+          reason: 'concurrency_cooldown',
+          retryAfterMs: Math.min(MAX_CONCURRENCY_PACE_DELAY_MS, baseWait + jitter),
+        };
+      }
+      if (Number(reasonCode) === 2) {
+        const jitter = Math.floor(Math.random() * CONCURRENCY_SLOT_WAIT_JITTER_MS);
+        return {
+          acquired: false,
+          reason: 'concurrency_cap',
+          retryAfterMs: CONCURRENCY_SLOT_WAIT_MIN_MS + jitter,
+        };
+      }
+      return { acquired: false, reason: 'workspace_limit', retryAfterMs: 2500 };
+    },
+    async paceConcurrencyLimit(ws: string, modality: string, job: string, cooldownMs: number) {
+      const mod = normalizeSlotModality(modality);
+      const boundedCooldown = Math.min(MAX_CONCURRENCY_PACE_DELAY_MS, Math.max(1_500, Math.ceil(cooldownMs)));
+      const raw = await client.eval(
+        PACE_CONCURRENCY_LIMIT_LUA,
+        3,
+        slots(ws),
+        modalitySlots(ws, mod),
+        concurrencyPaceKey(ws, mod),
+        job,
+        boundedCooldown,
+        CONCURRENCY_PACE_TTL_MS,
+      ) as [number, number];
+      return {
+        cap: Math.max(1, Number(raw?.[0]) || 1),
+        cooldownUntil: Number(raw?.[1]) || (Date.now() + boundedCooldown),
+      };
+    },
+    async release(ws: string, job: string, options?: ReleaseSlotOptions) {
+      if (options?.modality) {
+        const mod = normalizeSlotModality(options.modality);
+        const keys = [slots(ws), modalitySlots(ws, mod)];
+        if (options.clearCooldown) keys.push(concurrencyPaceKey(ws, mod));
+        return Number(await client.eval(
+          RELEASE_SLOT_LUA,
+          keys.length,
+          ...keys,
+          job,
+          options.clearCooldown ? 1 : 0,
+          1,
+        )) || 0;
+      }
+      const modKeys = KNOWN_SLOT_MODALITIES.map(m => modalitySlots(ws, m));
+      return Number(await client.eval(
+        RELEASE_SLOT_LUA,
+        1 + modKeys.length,
+        slots(ws),
+        ...modKeys,
+        job,
+        0,
+        modKeys.length,
+      )) || 0;
     },
     async enqueue(workspaceId: string, jobId: string, delay = 0, traceOverride?: OpenTvTraceCarrier) {
       const trace = traceOverride && Object.keys(traceOverride).length > 0 ? traceOverride : currentTrace();
@@ -88,7 +268,14 @@ export function transport(
     },
   };
 }
-export type Transport = Omit<ReturnType<typeof transport>, 'enqueueMedia'> & {
+export type Transport = Omit<
+  ReturnType<typeof transport>,
+  'enqueueMedia' | 'acquireSlot' | 'paceConcurrencyLimit' | 'reserve' | 'release'
+> & {
+  reserve(ws: string, job: string, modality?: string): Promise<boolean>;
+  release(ws: string, job: string, options?: ReleaseSlotOptions): Promise<number>;
+  acquireSlot?: ReturnType<typeof transport>['acquireSlot'];
+  paceConcurrencyLimit?: ReturnType<typeof transport>['paceConcurrencyLimit'];
   enqueueMedia?: (job: MediaJob) => Promise<void>;
 };
 
