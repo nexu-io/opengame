@@ -3,7 +3,7 @@
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--od-radius-full);
   overflow: hidden;
   user-select: none;
   background: var(--otv-surface-2, var(--motion-panel));
