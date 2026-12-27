@@ -23,6 +23,7 @@ export function startWorker({ env, connectionString }: ReturnType<typeof runtime
     onError: (err: unknown, feature: string) =>
       monitor.captureError(err, { area: 'worker-gen', feature, failureCode: 'service_unavailable' }),
     recordMultimodalAsyncContentPolicy: monitor.recordMultimodalAsyncContentPolicy,
+    logMultimodalFailure: monitor.logMultimodalFailure,
   };
   const worker = new Worker<Ticket>(queueName, async (job, token) => {
     const delay = await monitor.withCarrier(
