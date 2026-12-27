@@ -60,7 +60,7 @@ import { useCommunityText } from './gameCommunityText';
 import './gameCommunityFeed.css';
 import { ChipRail } from './ChipRail';
 import { RiArrowLeftLine, RiChat1Line, RiCloseLine, RiExternalLinkLine, RiEyeLine, RiFireLine, RiImageLine, RiSparklingLine, RiThumbUpFill, RiThumbUpLine } from 'open-design-ui/icons';
-import { UserAvatar } from '../UserAvatar';
+import { UserAvatar } from '../../components/UserAvatar';
 
 const typeCopy: Record<CommunityFeedType, { label: string; icon: string }> = {
   earnings: { label: 'Who earned what', icon: 'money-cny-circle-line' },

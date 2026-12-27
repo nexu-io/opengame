@@ -300,7 +300,7 @@ test('public inspect requests billing refresh and exposes only sanitized account
 
 test('account media hints distinguish personal tiers, invalid balances and unfetched billing', () => {
   const summary = { state: 'signed-in' as const, billingUnavailable: false, consoleUrl: 'https://example.test' };
-  for (const plan of ['plus', 'PRO', 'max', ' Max ']) {
+  for (const plan of ['plus', 'PRO', 'max', ' Max ', 'team_plus', 'team_pro', 'team_max', 'team_ultra']) {
     assert.equal(accountMediaState({ ...summary, plan }).mediaEntitlement, 'included', plan);
   }
   for (const balance of [undefined, null, '', '  ', 'NaN', 'Infinity', 'invalid']) {
@@ -308,12 +308,12 @@ test('account media hints distinguish personal tiers, invalid balances and unfet
     assert.equal(hint.mediaEntitlement, 'not-included', String(balance)); assert.equal(hint.hasBalance, undefined);
   }
   // Free and Go entitle text models only; credits (signup grants, Go allowances, top-ups) never unlock media.
-  for (const [plan, balance, hasBalance] of [['free', '-0.25', false], ['free', '5.00', true], [' Go ', '8.00', true], ['go', '0', false]] as const) {
+  for (const [plan, balance, hasBalance] of [['free', '-0.25', false], ['free', '5.00', true], [' Go ', '8.00', true], ['go', '0', false], ['team_basic', '0', false], ['team_go', '0', false]] as const) {
     const hint = accountMediaState({ ...summary, plan, balance });
     assert.equal(hint.mediaEntitlement, 'not-included', plan + balance); assert.equal(hint.hasBalance, hasBalance, plan + balance);
     assert.equal(hint.reason, 'Signed in; multimodal generation requires OpenDesign Plus or above');
   }
-  for (const plan of ['team_plus', 'team_pro', 'team_max', 'future-tier']) {
+  for (const plan of ['future-tier']) {
     assert.equal(accountMediaState({ ...summary, plan, balance: '0' }).mediaEntitlement, 'unknown', plan);
   }
   for (const input of [{ ...summary, plan: '   ', balance: '1.00' }, { ...summary }, { ...summary, plan: 'plus', billingUnavailable: true },

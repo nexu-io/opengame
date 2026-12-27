@@ -156,7 +156,7 @@ describe('TvAssetsSection (OPEND-8412)', () => {
     expect(container.textContent).not.toContain('Cyber Neon Drama');
   });
 
-  it('supports bulk selection in TvProjectsRow without navigating away and disables non-owner team cards', async () => {
+  it('supports bulk selection in TvProjectsRow without navigating away and keeps non-owner team cards selectable', async () => {
     const toggled: string[] = [];
     const selected = new Set<string>(['proj-drama-1']);
     const dataWithNonOwner: MyTvWorkspace = {
@@ -188,16 +188,20 @@ describe('TvAssetsSection (OPEND-8412)', () => {
     const nonOwnerTile = tiles.find(tile => tile.textContent?.includes('Private Comic Draft'))!;
     expect(ownedTile.getAttribute('data-selectable')).toBe('true');
     expect(ownedTile.getAttribute('data-selected')).toBe('true');
-    expect(ownedTile.querySelector('.om-asset-select-check[data-checked]')).not.toBeNull();
+    expect(ownedTile.querySelector('.om-asset-hover-check[data-checked="true"]')).not.toBeNull();
 
-    expect(nonOwnerTile.getAttribute('data-select-disabled')).toBe('true');
-    expect(nonOwnerTile.querySelector<HTMLButtonElement>('button.om-asset-open')?.disabled).toBe(true);
-    expect(nonOwnerTile.querySelector('.om-asset-select-check')).toBeNull();
+    // Shared team projects stay selectable (e.g. for bulk Super Agent handoff) while deletion excludes non-owned items.
+    expect(nonOwnerTile.getAttribute('data-selectable')).toBe('true');
+    expect(nonOwnerTile.getAttribute('data-select-disabled')).toBeNull();
+    expect(nonOwnerTile.querySelector<HTMLButtonElement>('button.om-asset-open')?.disabled).toBe(false);
+    expect(nonOwnerTile.querySelector('.om-asset-hover-check')).not.toBeNull();
+    expect(nonOwnerTile.querySelector('.om-asset-hover-check[data-checked="true"]')).toBeNull();
 
     await act(async () => {
       ownedTile.querySelector<HTMLButtonElement>('button.om-asset-open')?.click();
+      nonOwnerTile.querySelector<HTMLButtonElement>('button.om-asset-open')?.click();
     });
-    expect(toggled).toEqual(['proj-drama-1']);
+    expect(toggled).toEqual(['proj-drama-1', 'proj-private-2']);
   });
 
   it('renders TvProjectsRow shelf with cover thumbnails and triggers onViewAll', async () => {
