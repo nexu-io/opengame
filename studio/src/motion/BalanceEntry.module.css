@@ -19,30 +19,16 @@
   stroke-linecap: round;
 }
 .ringFill[data-low] { stroke: var(--motion-warning); }
-/* The initial on a quiet grey disc, even-pixel sized (20px inside 28px) for exact concentric spacing. */
+/* Even-pixel sized (20px inside 28px) for exact concentric spacing inside BalanceRing. */
 .face {
   position: relative;
-  display: grid;
-  place-items: center;
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--motion-text) 14%, var(--motion-panel));
-  color: var(--motion-strong);
-  font-size: 11px;
-  font-weight: var(--motion-weight-semibold);
-  line-height: 1;
-  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+  transition: filter var(--motion-duration-fast) var(--motion-ease-out);
 }
 :global(.om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) .face {
-  background: light-dark(color-mix(in srgb, var(--motion-text) 18%, var(--motion-panel)), var(--motion-hover));
-}
-:global([data-theme="paper"]) .face {
-  background: color-mix(in srgb, var(--motion-text) 9%, var(--motion-bg));
-  color: var(--motion-strong);
-}
-:global([data-theme="paper"]) :global(.om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) .face {
-  background: color-mix(in srgb, var(--motion-text) 14%, var(--motion-bg));
+  filter: brightness(1.06);
 }
 
 .item.item { display: block; padding-block: var(--motion-space-10); }

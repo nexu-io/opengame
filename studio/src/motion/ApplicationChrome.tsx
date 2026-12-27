@@ -134,7 +134,6 @@ export function readWorkspaceHandoffTarget(
 
 let activeWorkspaceHandoffKey: string | null = null;
 
-const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
 /** Plans with nothing above them: the account menu shows no upgrade for these. Legacy `go max` / `go_max` count as Max. */
 const TOP_PLANS = new Set(['max', 'ultra', 'team', 'enterprise']);
@@ -243,7 +242,8 @@ export function ApplicationAccountMenu({
     };
   }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
-  const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
+  const avatarSeed = account?.user?.name?.trim() || account?.user?.email?.trim() || account?.userId || t('Account');
+  const avatarUrl = account?.user?.avatarUrl ?? null;
   const merged = mergedSignoutEnabled();
   const signingOut = useSigningOut();
   const toast = useToast();
@@ -615,7 +615,7 @@ export function ApplicationAccountMenu({
   );
 
   const avatarGlyph = signedIn ? (
-    <AccountAvatar initial={avatarInitial} share={share} />
+    <AccountAvatar initial={userName} seed={avatarSeed} avatarUrl={avatarUrl} share={share} />
   ) : silentSignInPending ? (
     <span className="ui-skeleton om-avatar-skeleton" data-testid="od-silent-signin-avatar" />
   ) : (

@@ -63,6 +63,7 @@
 .om-gallery-card-top > span, [data-motion-ui] .motion-media-label { color: var(--motion-overlay-ink); background: var(--motion-media-action-bg); }
 .om-gallery-card-bottom { position: absolute; bottom: var(--motion-space-12); left: var(--motion-space-12); right: var(--motion-space-12); display: flex; align-items: center; gap: var(--motion-space-8); color: var(--motion-overlay-ink); }
 .om-gallery-avatar { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 30px; width: 30px; height: 30px; border-radius: var(--motion-radius-full); overflow: hidden; font-size: var(--motion-text-sm); font-weight: var(--motion-weight-semibold); background: var(--color-template-brand-bg); color: var(--color-template-brand-text); box-shadow: 0 0 0 1px var(--motion-gallery-border); }
+.om-gallery-avatar-orb { width: 100%; height: 100%; }
 .om-gallery-avatar-skeleton { position: absolute; inset: 0; border-radius: inherit; }
 .om-gallery-avatar img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .om-gallery-avatar[data-favicon] img { object-fit: contain; padding: var(--motion-space-6); background: var(--motion-asset-logo-bg); }

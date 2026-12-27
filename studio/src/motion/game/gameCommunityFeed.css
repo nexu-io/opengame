@@ -42,6 +42,7 @@
 .om-game-community-card-reacts { position: relative; z-index: 2; /* Above the card picture (z-index 1), so the reaction picker is never covered by it. */ display: inline-flex; align-items: center; gap: var(--motion-space-6); margin-inline-start: auto; flex-shrink: 0; }
 .om-game-community-actions > .om-game-community-card-reacts + [data-tone="accent"] { margin-inline-start: 0; }
 .om-game-community-avatar[data-shape="round"] { width: 24px; height: 24px; border-radius: var(--motion-radius-full); font-size: var(--motion-text-xs); }
+.om-game-community-avatar-orb { width: 100%; height: 100%; }
 .om-game-community-author { min-width: 0; overflow: hidden; color: var(--motion-muted); font-size: var(--motion-text-sm); font-weight: var(--motion-weight-medium); white-space: nowrap; text-overflow: ellipsis; }
 .om-game-community-date { flex-shrink: 0; color: var(--motion-dim); font-size: var(--motion-text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .om-game-community-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--motion-space-8); margin: 0; color: var(--motion-text); font-size: var(--motion-text-heading); font-weight: var(--motion-weight-bold); line-height: 1.35; overflow-wrap: anywhere; }

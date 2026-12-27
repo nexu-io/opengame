@@ -6,6 +6,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from './AccountSettings';
+import { UserAvatar } from './UserAvatar';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   canInviteToWorkspace,
@@ -27,20 +28,6 @@ export interface ActiveProjectViewer {
 }
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
-const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
-
-function viewerInitials(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return '?';
-  if (CJK_RE.test(trimmed)) {
-    return Array.from(trimmed)[0] ?? '?';
-  }
-  const parts = trimmed.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${Array.from(parts[0]!)[0] ?? ''}${Array.from(parts[1]!)[0] ?? ''}`.toUpperCase();
-  }
-  return Array.from(trimmed).slice(0, 2).join('').toUpperCase() || '?';
-}
 
 function viewerTone(viewer: ActiveProjectViewer): 'owner' | 'admin' | 'editor' | 'member' {
   if (viewer.role === 'owner') return 'owner';
@@ -76,12 +63,8 @@ function PresenceAvatar({
   isSelf: boolean;
   size?: 'sm' | 'md';
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => {
-    setImgFailed(false);
-  }, [viewer.avatarUrl]);
-  const showImg = Boolean(viewer.avatarUrl && !imgFailed);
   const cls = size === 'md' ? 'om-presence-row-avatar' : 'om-presence-avatar';
+  const px = size === 'md' ? 30 : 26;
   return (
     <span
       className={cls}
@@ -90,18 +73,14 @@ function PresenceAvatar({
       title={viewer.displayName}
       aria-hidden={size === 'md' ? 'true' : undefined}
     >
-      {showImg ? (
-        <img
-          src={viewer.avatarUrl!}
-          alt=""
-          className="om-presence-avatar-img"
-          loading="lazy"
-          decoding="async"
-          onError={() => setImgFailed(true)}
-        />
-      ) : (
-        viewerInitials(viewer.displayName)
-      )}
+      <UserAvatar
+        size={px}
+        tone={isSelf ? 'self' : 'peer'}
+        seed={viewer.displayName || viewer.userId}
+        src={viewer.avatarUrl}
+        className="om-presence-avatar-orb"
+        aria-hidden="true"
+      />
       {size === 'md' && <span className="om-presence-online-dot" aria-hidden="true" />}
     </span>
   );
@@ -250,7 +229,7 @@ export function ProjectPresenceBar({
   const selfSoloViewer: ActiveProjectViewer | null =
     !showPresence && showHeaderInvite && selfDisplayName
       ? {
-          userId: 'self',
+          userId: account?.userId || account?.user?.email?.trim() || selfDisplayName,
           displayName: selfDisplayName,
           avatarUrl: selfAvatarUrl,
           role: account?.activeWorkspace?.role,

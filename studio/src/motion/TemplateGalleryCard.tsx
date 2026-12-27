@@ -5,6 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { BrandArtworkImage } from './BrandArtworkImage';
+import { UserAvatar } from './UserAvatar';
 import { templateAspect } from './templateDiscovery';
 import figmaLogo from './template-brands/figma.png';
 import lovableLogo from './template-brands/lovable.svg';
@@ -31,7 +32,7 @@ export function TemplateIdentity({ template, brand = false, favicon = false }: {
   const url = candidates.find((candidate): candidate is string => Boolean(candidate) && !failedUrls.includes(candidate as string));
   const loadingFavicon = Boolean(favicon && url && loadedUrl !== url);
   return <span className="om-gallery-avatar" data-favicon={favicon || undefined} data-loading={loadingFavicon || undefined} aria-hidden="true">
-    {loadingFavicon ? <Skeleton className="om-gallery-avatar-skeleton" /> : (!favicon || !url) ? name.slice(0, 1).toUpperCase() : null}
+    {loadingFavicon ? <Skeleton className="om-gallery-avatar-skeleton" /> : !url ? <UserAvatar seed={name} className="om-gallery-avatar-orb" aria-hidden="true" /> : null}
     {url && (favicon ? <BrandArtworkImage src={url} channel="favicon" alt="" style={{ opacity: loadedUrl === url ? 1 : 0 }}
         onLoad={() => setLoadedUrl(url)} onError={() => setFailedUrls(previous => [...previous, url])} />
       : <img src={url} alt="" loading="lazy" onError={() => setFailedUrls(previous => [...previous, url])} />)}

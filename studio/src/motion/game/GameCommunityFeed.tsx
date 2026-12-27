@@ -59,7 +59,8 @@ import { pagedCommunity } from './gameCommunitySource';
 import { useCommunityText } from './gameCommunityText';
 import './gameCommunityFeed.css';
 import { ChipRail } from './ChipRail';
-import { RiArrowLeftLine, RiChat1Line, RiCloseLine, RiExternalLinkLine, RiEyeLine, RiFireLine, RiGamepadLine, RiImageLine, RiSparklingLine, RiThumbUpFill, RiThumbUpLine } from 'open-design-ui/icons';
+import { RiArrowLeftLine, RiChat1Line, RiCloseLine, RiExternalLinkLine, RiEyeLine, RiFireLine, RiImageLine, RiSparklingLine, RiThumbUpFill, RiThumbUpLine } from 'open-design-ui/icons';
+import { UserAvatar } from '../UserAvatar';
 
 const typeCopy: Record<CommunityFeedType, { label: string; icon: string }> = {
   earnings: { label: 'Who earned what', icon: 'money-cny-circle-line' },
@@ -675,12 +676,13 @@ function TopicThumbnail({ image }: { image: string | null }) {
 function SourceAvatar({ item, sourceName }: { item: CommunityFeedItem; sourceName: string }) {
   const [failedIcon, setFailedIcon] = useState<string | null>(null);
   const icon = communitySourceIcon(item);
-  const initial = sourceName.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase();
   return (
     <span className="om-game-community-avatar" data-shape="round" aria-hidden="true">
       {icon && icon !== failedIcon ? (
         <img src={icon} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedIcon(icon)} />
-      ) : initial || <RiGamepadLine size={14} />}
+      ) : (
+        <UserAvatar seed={sourceName} className="om-game-community-avatar-orb" aria-hidden="true" />
+      )}
     </span>
   );
 }

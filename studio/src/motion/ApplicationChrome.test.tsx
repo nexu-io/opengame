@@ -770,7 +770,8 @@ it.each([
     const openSettings = vi.fn();
     mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
     await settle();
-    expect(document.querySelector('.om-account-trigger')?.textContent).toBe('h');
+    expect(document.querySelector('.om-account-trigger')?.textContent).toBe('H');
+    expect(document.querySelector('.om-account-trigger [data-avatar-kind="silk-mesh"]')).not.toBeNull();
     await click(document.querySelector('[aria-label="Account menu"]'));
     expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
     const item = document.querySelector('.om-account-upgrade');

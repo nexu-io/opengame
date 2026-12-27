@@ -654,13 +654,18 @@ it.each(['en', 'zh-CN'] as const)('merges launch aliases in quick and grouped fi
   await act(async () => button(t('Apply filters'), filters).click());
   expect(cards()).toEqual(['two', 'one', 'plural', 'localized']);
 });
-it('shows author avatars and falls back to initials for unavailable images', async () => {
+it('shows author avatars and falls back to silk-mesh orbs when all avatar images fail', async () => {
   await mount();
   const card = host.querySelector('[data-template-id="one"]')!;
   const avatar = card.querySelector('img[src="/ada.jpg"]')!;
   await act(async () => avatar.dispatchEvent(new Event('error')));
   expect(card.querySelector('img[src="/ada.jpg"]')).toBeNull();
-  expect(card.textContent).toContain('AFirst');
+  const fallbackImg = card.querySelector('.om-gallery-avatar img');
+  if (fallbackImg) {
+    await act(async () => fallbackImg.dispatchEvent(new Event('error')));
+  }
+  expect(card.querySelector('.om-gallery-avatar img')).toBeNull();
+  expect(card.querySelector('.om-gallery-avatar [data-avatar-kind="silk-mesh"]')).not.toBeNull();
 });
 it('filters brand templates directly and preserves category, search and reset behavior', async () => {
   fetchItems([
@@ -713,7 +718,7 @@ it('filters brand templates directly and preserves category, search and reset be
   expect(events('template_filter_result').at(-1)).toMatchObject({ action: 'category_select', result_count: 5, applied_filter_count: 0 });
   for (const item of tracked) expect(validProperties(studioEvents, item.event, item.properties), JSON.stringify(item)).toBe(true);
 });
-it('tries the bundled brand logo after a published logo fails, then falls back to initials', async () => {
+it('tries the bundled brand logo after a published logo fails, then falls back to silk-mesh orb', async () => {
   fetchItems([{ ...items[0], brand: 'Notion', brandLogoUrl: 'https://example.com/notion.svg' } as typeof items[0]]);
   await mount();
   await act(async () => button('Filters').click());
@@ -725,6 +730,8 @@ it('tries the bundled brand logo after a published logo fails, then falls back t
   expect(image.getAttribute('src')).toMatch(/notion\.png$/);
   await act(async () => image.dispatchEvent(new Event('error')));
   expect(label.querySelector('img')).toBeNull();
+  expect(label.querySelector('.om-gallery-avatar [data-avatar-kind="silk-mesh"]')).not.toBeNull();
+  expect(label.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('N');
   expect(label.textContent).toBe('NNotion');
 });
 it('copies the shared brief, retains guides and gates editable-project opening', async () => {

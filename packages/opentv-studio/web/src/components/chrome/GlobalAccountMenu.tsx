@@ -4,6 +4,7 @@ import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
 import RiLogoutBoxRLine from 'open-design-ui/icons/logout-box-r-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSettings3Line from 'open-design-ui/icons/settings-3-line';
+import RiUser3Line from 'open-design-ui/icons/user-3-line';
 import RiVipDiamondLine from 'open-design-ui/icons/vip-diamond-line';
 import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
@@ -26,6 +27,7 @@ import { canOpenPricingPage } from '../billing/Billing';
 import { ConfirmBillingWorkspace } from '../common/ConfirmBillingWorkspace';
 import { HostedBillingSummary } from '../common/HostedBillingSummary';
 import { SelectDropdown } from '../common/SelectDropdown';
+import { TvUserAvatar } from './TvUserAvatar';
 import './global-account-menu.css';
 
 export function GlobalAccountMenu() {
@@ -71,9 +73,13 @@ export function GlobalAccountMenu() {
     '';
   const projectSpendUsd = project?.totalCostUsd ?? 0;
 
-  const avatarInitial = accountStatus?.signedIn
-    ? (accountStatus.displayName || accountStatus.email || 'O').slice(0, 1).toUpperCase()
-    : 'L';
+  const avatarSeed =
+    accountStatus?.displayName ||
+    accountStatus?.email ||
+    accountStatus?.userId ||
+    'opendesign-user';
+  const avatarUrl =
+    (accountStatus as { avatarUrl?: string | null } | null)?.avatarUrl ?? null;
 
   const triggerTitle =
     accountStatus?.signedIn && hostBalance
@@ -164,13 +170,24 @@ export function GlobalAccountMenu() {
               title={triggerTitle}
               aria-label={triggerAria}
             >
-              <Avatar
-                size={20}
-                variant="accent"
-                fallback={avatarInitial}
-                data-icon-tooltip={t.workspace.accountMenu}
-                aria-label={t.workspace.accountMenu}
-              />
+              {accountStatus?.signedIn ? (
+                <TvUserAvatar
+                  size={20}
+                  tone="self"
+                  seed={avatarSeed}
+                  src={avatarUrl}
+                  data-icon-tooltip={t.workspace.accountMenu}
+                  aria-label={t.workspace.accountMenu}
+                />
+              ) : (
+                <Avatar
+                  size={20}
+                  variant="neutral"
+                  icon={<RiUser3Line size={12} />}
+                  data-icon-tooltip={t.workspace.accountMenu}
+                  aria-label={t.workspace.accountMenu}
+                />
+              )}
               {accountStatus?.signedIn && hostBalance ? (
                 <span className="otv-row1-cost-amount">{hostBalance}</span>
               ) : accountStatus?.signedIn && cloudBilling ? (

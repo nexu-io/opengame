@@ -10,6 +10,7 @@ import { api } from '../../api/client';
 import { isCloud } from '../../api/cloud';
 import { PortalContainer } from '../../productRoot';
 import { useAppStore } from '../../store/useAppStore';
+import { TvUserAvatar } from './TvUserAvatar';
 
 export interface TvActiveViewer {
   userId: string;
@@ -19,20 +20,6 @@ export interface TvActiveViewer {
 }
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
-const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
-
-function viewerInitials(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return '?';
-  if (CJK_RE.test(trimmed)) {
-    return Array.from(trimmed)[0] ?? '?';
-  }
-  const parts = trimmed.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${Array.from(parts[0]!)[0] ?? ''}${Array.from(parts[1]!)[0] ?? ''}`.toUpperCase();
-  }
-  return Array.from(trimmed).slice(0, 2).join('').toUpperCase() || '?';
-}
 
 function viewerTone(viewer: TvActiveViewer): 'owner' | 'admin' | 'editor' | 'member' {
   if (viewer.role === 'owner') return 'owner';
@@ -65,11 +52,7 @@ function TvPresenceAvatar({
   isSelf: boolean;
   size?: 'sm' | 'md';
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => {
-    setImgFailed(false);
-  }, [viewer.avatarUrl]);
-  const showImg = Boolean(viewer.avatarUrl && !imgFailed);
+  const px = size === 'md' ? 30 : 26;
   return (
     <span
       className={size === 'md' ? 'otv-presence-row-avatar' : 'otv-presence-avatar'}
@@ -78,18 +61,13 @@ function TvPresenceAvatar({
       title={viewer.displayName}
       aria-hidden={size === 'md' ? 'true' : undefined}
     >
-      {showImg ? (
-        <img
-          src={viewer.avatarUrl!}
-          alt=""
-          className="otv-presence-avatar-img"
-          loading="lazy"
-          decoding="async"
-          onError={() => setImgFailed(true)}
-        />
-      ) : (
-        viewerInitials(viewer.displayName)
-      )}
+      <TvUserAvatar
+        size={px}
+        tone={isSelf ? 'self' : 'peer'}
+        seed={viewer.displayName || viewer.userId}
+        src={viewer.avatarUrl}
+        aria-hidden="true"
+      />
       {size === 'md' && <span className="otv-presence-online-dot" aria-hidden="true" />}
     </span>
   );

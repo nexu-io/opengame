@@ -105,9 +105,11 @@ describe('ProjectCollabControls', () => {
 
     const trigger = host.querySelector<HTMLButtonElement>('[data-testid="project-presence-trigger"]');
     expect(trigger).not.toBeNull();
-    expect(trigger!.textContent).toContain('EY');
-    expect(trigger!.textContent).toContain('YQ');
-    expect(trigger!.textContent).toContain('YH');
+    const avatarTitles = [...trigger!.querySelectorAll<HTMLElement>('.om-presence-avatar')].map((el) => el.title);
+    expect(avatarTitles).toEqual(['Elian Yang', 'Yaxin Qi', 'Yuanxi Han']);
+    expect(trigger!.querySelectorAll('[data-avatar-kind="silk-mesh"]')).toHaveLength(3);
+    const glyphs = [...trigger!.querySelectorAll<HTMLElement>('[data-slot="avatar-fallback"]')].map((el) => el.textContent);
+    expect(glyphs).toEqual(['E', 'Y', 'Y']);
 
     act(() => {
       trigger!.click();

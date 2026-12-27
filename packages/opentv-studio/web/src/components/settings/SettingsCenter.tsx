@@ -10,6 +10,7 @@ import { apiEnvironment, appUpdates, diagnostics, getHost } from '../../host';
 import { desktopAppVersion } from './desktopVersion';
 import { CommunityChat } from '../common/CommunityChat';
 import { ConfirmBillingWorkspace } from '../common/ConfirmBillingWorkspace';
+import { TvUserAvatar } from '../chrome/TvUserAvatar';
 import { WorkspaceBillingActions } from '../common/WorkspaceBillingActions';
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import { useEffect, useMemo, useState } from 'react';
@@ -22,7 +23,6 @@ import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
 import RiLogoutBoxRLine from 'open-design-ui/icons/logout-box-r-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { Alert } from 'open-design-ui/alert';
-import { Avatar } from 'open-design-ui/avatar';
 import { Badge } from 'open-design-ui/badge';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { DarkMode } from 'open-design-ui/dark-mode';
@@ -244,9 +244,13 @@ export function SettingsCenter() {
     }
 
     if (section === 'account') {
-      const accountAvatarInitial = accountStatus?.signedIn
-        ? (accountStatus.displayName || accountStatus.email || 'O').slice(0, 1).toUpperCase()
-        : 'L';
+      const accountAvatarSeed =
+        accountStatus?.displayName ||
+        accountStatus?.email ||
+        accountStatus?.userId ||
+        'opendesign-user';
+      const accountAvatarUrl =
+        (accountStatus as { avatarUrl?: string | null } | null)?.avatarUrl ?? null;
       const scope = formatWorkspaceScope(accountStatus, isZh);
       const billing = accountStatus?.billing;
       const workspaces = accountStatus?.workspaces ?? [];
@@ -272,10 +276,11 @@ export function SettingsCenter() {
               <div className="otv-sc-row">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-12)', minWidth: 0, flex: '1 1 auto' }}>
                   {accountStatus?.signedIn ? (
-                    <Avatar
-                      size="md"
-                      variant="accent"
-                      fallback={accountAvatarInitial}
+                    <TvUserAvatar
+                      size={40}
+                      tone="self"
+                      seed={accountAvatarSeed}
+                      src={accountAvatarUrl}
                       alt={accountStatus.displayName || accountStatus.email || BRAND.displayName}
                     />
                   ) : (

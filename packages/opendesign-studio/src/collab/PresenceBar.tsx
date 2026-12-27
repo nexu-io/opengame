@@ -1,6 +1,11 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
+import {
+  resolveUserAvatarFontSize,
+  resolveUserAvatarGlyph,
+  resolveUserAvatarMesh,
+} from '../../../../shared/user-avatar-mesh';
 import type { CollabCloudMemberDirectoryEntry } from '../shims/contracts';
 import type { CollabPresenceMember } from './collab-client';
 import styles from './PresenceBar.module.css';
@@ -20,14 +25,94 @@ export interface PresenceBarProps {
   ) => CollabCloudMemberDirectoryEntry | null;
 }
 
-function initials(source: string): string {
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    const first = parts[0]![0] ?? '';
-    const second = parts[1]![0] ?? '';
-    return (first + second).toUpperCase();
+function PresenceOrb({
+  seed,
+  label,
+  src,
+  size,
+  isSelf = false,
+}: {
+  seed: string;
+  label?: string;
+  src?: string | null;
+  size: number;
+  isSelf?: boolean;
+}) {
+  const trimmedSrc = typeof src === 'string' && src.trim() ? src.trim() : null;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  useEffect(() => {
+    setFailedSrc(null);
+  }, [trimmedSrc]);
+  const showImg = Boolean(trimmedSrc && failedSrc !== trimmedSrc);
+  const mesh = useMemo(
+    () => resolveUserAvatarMesh(seed, { tone: isSelf ? 'self' : 'peer' }),
+    [seed, isSelf],
+  );
+  const glyph = useMemo(() => resolveUserAvatarGlyph(label || seed), [label, seed]);
+  const glyphFontSize = resolveUserAvatarFontSize(size, glyph.script);
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+
+  if (showImg) {
+    return (
+      <img
+        src={trimmedSrc!}
+        alt=""
+        className={styles.avatarImg}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        draggable={false}
+        onError={() => setFailedSrc(trimmedSrc)}
+      />
+    );
   }
-  return source.slice(0, 2).toUpperCase();
+  return (
+    <>
+      <svg className={styles.avatarSvg} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+        {mesh.tone === 'self' ? (
+          <>
+            <defs>
+              <linearGradient id={`${uid}-bg`} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor={mesh.from} />
+                <stop offset="100%" stopColor={mesh.to} />
+              </linearGradient>
+            </defs>
+            <rect width="64" height="64" fill={`url(#${uid}-bg)`} />
+          </>
+        ) : (
+          <>
+            <defs>
+              <linearGradient id={`${uid}-bg`} gradientTransform={`rotate(${mesh.angle} 0.5 0.5)`}>
+                <stop offset="0%" stopColor={mesh.from} />
+                <stop offset="56%" stopColor={mesh.mid} />
+                <stop offset="100%" stopColor={mesh.to} />
+              </linearGradient>
+              <radialGradient id={`${uid}-m1`} cx={mesh.cx1} cy={mesh.cy1} r="82%">
+                <stop offset="0%" stopColor={mesh.to} stopOpacity="0.9" />
+                <stop offset="55%" stopColor={mesh.mid} stopOpacity="0.32" />
+                <stop offset="100%" stopColor={mesh.mid} stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id={`${uid}-m2`} cx={mesh.cx2} cy={mesh.cy2} r="76%">
+                <stop offset="0%" stopColor={mesh.from} stopOpacity="0.92" />
+                <stop offset="100%" stopColor={mesh.from} stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <rect width="64" height="64" fill={`url(#${uid}-bg)`} />
+            <rect width="64" height="64" fill={`url(#${uid}-m1)`} />
+            <rect width="64" height="64" fill={`url(#${uid}-m2)`} />
+          </>
+        )}
+      </svg>
+      <span
+        className={styles.avatarGlyph}
+        data-slot="avatar-fallback"
+        data-script={glyph.script}
+        style={{ fontSize: `${glyphFontSize}px` }}
+      >
+        {glyph.text}
+      </span>
+    </>
+  );
 }
 
 function displayName(
@@ -95,7 +180,10 @@ export function PresenceBar({
     const next = { ...member };
     if (resolvedName) next.name = resolvedName;
     else delete next.name;
-    if (directoryEntry) next.role = directoryEntry.role;
+    if (directoryEntry) {
+      next.role = directoryEntry.role;
+      if (!next.avatarUrl && directoryEntry.avatarUrl) next.avatarUrl = directoryEntry.avatarUrl;
+    }
     return next;
   };
   const resolvedSelf =
@@ -155,17 +243,26 @@ export function PresenceBar({
             />
           }
         >
-          {shown.map((member) => (
-            <span
-              key={member.memberId}
-              className={styles.avatar}
-              data-role={member.role ?? 'member'}
-              data-self={resolvedSelf?.memberId === member.memberId ? 'true' : undefined}
-              title={displayName(member)}
-            >
-              {initials(displayName(member))}
-            </span>
-          ))}
+          {shown.map((member) => {
+            const isSelf = resolvedSelf?.memberId === member.memberId;
+            return (
+              <span
+                key={member.memberId}
+                className={styles.avatar}
+                data-role={member.role ?? 'member'}
+                data-self={isSelf ? 'true' : undefined}
+                title={displayName(member)}
+              >
+                <PresenceOrb
+                  seed={displayName(member) || member.memberId}
+                  label={displayName(member)}
+                  src={member.avatarUrl}
+                  size={24}
+                  isSelf={isSelf}
+                />
+              </span>
+            );
+          })}
           {overflow > 0 && (
             <span className={styles.overflow} title={t('collabPresence.moreOnline', { count: overflow })}>
               +{overflow}
@@ -197,7 +294,13 @@ export function PresenceBar({
                     data-role={member.role ?? 'member'}
                     aria-hidden="true"
                   >
-                    {initials(displayName(member))}
+                    <PresenceOrb
+                      seed={displayName(member) || member.memberId}
+                      label={displayName(member)}
+                      src={member.avatarUrl}
+                      size={30}
+                      isSelf={isSelf}
+                    />
                     <span className={styles.onlineDot} />
                   </span>
                   <span className={styles.memberText}>

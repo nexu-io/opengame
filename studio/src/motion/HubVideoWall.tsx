@@ -13,6 +13,7 @@ import type { GalleryTemplate } from '../../../shared/catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import styles from './TemplateLibraryDialog.module.css';
 import { StudioToastViewport } from '../components/StudioToastViewport';
+import { UserAvatar } from './UserAvatar';
 import { useI18n } from '../i18n/I18n';
 import type { HubVideo } from './gemini4Videos';
 import { reportHubClick } from './exploreTracking';
@@ -134,7 +135,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
           <span className="om-gallery-card-top"><span>{video.variant}</span>{video.code && <span>{t('Made in code')}</span>}<span>{t('{value}s', { value: video.duration })}</span></span>
           {video.platform === 'x' && <span className="om-hub-video-heat" aria-label={t('{count} views on X', { count: compact.format(video.views) })}>{xMark}<RiEyeLine size={12} />{compact.format(video.views)}</span>}
           <span className="om-gallery-card-bottom">
-            <span className="om-gallery-avatar" aria-hidden="true">{video.authorName.slice(0, 1).toUpperCase()}{video.avatar && <img src={video.avatar} alt="" loading="lazy" referrerPolicy="no-referrer" />}</span>
+            <UserAvatar seed={video.authorName || video.author} src={video.avatar} className="om-gallery-avatar" aria-hidden="true" />
             <span className="om-gallery-card-caption"><strong>{t(video.title)}</strong><small>{video.author}{video.platform === 'x' && <> · {t('{count} views', { count: compact.format(video.views) })}</>}</small></span>
             <span className="om-gallery-card-arrow"><RiArrowRightUpLine size={18} /></span>
           </span>
@@ -283,7 +284,7 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
             <div className={styles.detailBody}>
               <h2 className="om-media-detail-title">{t(video.title)}</h2>
               <div className={styles.creator}>
-                <span className="om-gallery-avatar" aria-hidden="true">{video.authorName.slice(0, 1).toUpperCase()}{video.avatar && <img src={video.avatar} alt="" referrerPolicy="no-referrer" />}</span>
+                <UserAvatar seed={video.authorName || video.author} src={video.avatar} className="om-gallery-avatar" aria-hidden="true" />
                 <div><strong>{video.author}</strong></div>
                 <Tooltip withinDialog wrap label={t('Source')}><a className={styles.sourceLink} href={video.post} target="_blank" rel="noreferrer" onClick={() => track('view_source', { video: video.id })} aria-label={t('Source')}><RiArrowRightUpLine size={18} className="motion-icon" /></a></Tooltip>
               </div>
@@ -344,7 +345,7 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
               <div className="om-gallery-poster" data-loaded="true"><img src={item.poster} alt="" loading="lazy" referrerPolicy="no-referrer" /></div>
               <span className="om-gallery-card-shade" />
               {item.platform === 'x' && <span className="om-hub-video-heat">{xMark}<RiEyeLine size={12} />{compact.format(item.views)}</span>}
-              <span className="om-gallery-card-bottom"><span className="om-gallery-avatar" aria-hidden="true">{item.authorName.slice(0, 1).toUpperCase()}{item.avatar && <img src={item.avatar} alt="" loading="lazy" referrerPolicy="no-referrer" />}</span><span className="om-gallery-card-caption"><strong>{t(item.title)}</strong><small>{item.author}</small></span></span>
+              <span className="om-gallery-card-bottom"><UserAvatar seed={item.authorName || item.author} src={item.avatar} className="om-gallery-avatar" aria-hidden="true" /><span className="om-gallery-card-caption"><strong>{t(item.title)}</strong><small>{item.author}</small></span></span>
             </Button></div>
           </article>)}</div>
         </section>}

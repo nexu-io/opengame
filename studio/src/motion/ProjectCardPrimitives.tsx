@@ -8,6 +8,7 @@ import { useAccountSummary } from './AccountSettings';
 import { canInviteToWorkspace, openTeamInvitePage } from './teamInvite';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { SettingsDialog } from './settingsPrimitives';
+import { UserAvatar } from './UserAvatar';
 import './studioProjects.css';
 import { RiAddLine, RiCheckLine, RiDeleteBinLine, RiEditLine, RiExternalLinkLine, RiGroupLine, RiLink, RiLockLine, RiMoreLine, RiSparklingLine } from 'open-design-ui/icons';
 
@@ -223,59 +224,50 @@ export function ProjectListRowShell({
 export function resolveProjectOwner(
   project: { ownerName?: string | null; ownerAvatarUrl?: string | null; isOwner?: boolean },
   currentUser?: ProjectOwnerFallback | null,
-): { name: string | null; avatarUrl: string | null } {
+): { name: string | null; avatarUrl: string | null; isSelf: boolean } {
   const explicitName = typeof project.ownerName === 'string' && project.ownerName.trim() ? project.ownerName.trim() : null;
   const explicitAvatar =
     typeof project.ownerAvatarUrl === 'string' && project.ownerAvatarUrl.trim() ? project.ownerAvatarUrl.trim() : null;
+  const currentName = currentUser?.name?.trim() || null;
+  const matchesCurrentUser = Boolean(
+    explicitName && currentName && explicitName.toLowerCase() === currentName.toLowerCase(),
+  );
   if (explicitName) {
+    const isSelf = project.isOwner === true || (project.isOwner !== false && matchesCurrentUser);
     return {
       name: explicitName,
       avatarUrl: explicitAvatar ?? (project.isOwner !== false ? currentUser?.avatarUrl?.trim() || null : null),
+      isSelf,
     };
   }
-  if (project.isOwner !== false && currentUser?.name?.trim()) {
+  if (project.isOwner !== false && currentName) {
     return {
-      name: currentUser.name.trim(),
-      avatarUrl: explicitAvatar ?? (currentUser.avatarUrl?.trim() || null),
+      name: currentName,
+      avatarUrl: explicitAvatar ?? (currentUser?.avatarUrl?.trim() || null),
+      isSelf: true,
     };
   }
-  return { name: null, avatarUrl: explicitAvatar };
-}
-
-function ownerInitial(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return '?';
-  const [first] = Array.from(trimmed);
-  return (first ?? '?').toUpperCase();
+  return { name: null, avatarUrl: explicitAvatar, isSelf: false };
 }
 
 export function ProjectOwnerAvatar({
   name,
   avatarUrl,
+  isSelf = false,
 }: {
   name: string;
   avatarUrl?: string | null;
+  isSelf?: boolean;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => {
-    setImgFailed(false);
-  }, [avatarUrl]);
-  const showImage = Boolean(avatarUrl && !imgFailed);
   return (
-    <span className="om-project-owner-avatar" aria-hidden="true">
-      {showImage ? (
-        <img
-          src={avatarUrl!}
-          alt=""
-          className="om-project-owner-avatar-img"
-          loading="lazy"
-          decoding="async"
-          onError={() => setImgFailed(true)}
-        />
-      ) : (
-        ownerInitial(name)
-      )}
-    </span>
+    <UserAvatar
+      size={18}
+      tone={isSelf ? 'self' : 'peer'}
+      seed={name}
+      src={avatarUrl}
+      className="om-project-owner-avatar"
+      aria-hidden="true"
+    />
   );
 }
 
@@ -305,7 +297,7 @@ export function ProjectCreatorMeta({
   }
   return (
     <span className="om-muted om-project-owner-row" title={owner.name}>
-      <ProjectOwnerAvatar name={owner.name} avatarUrl={owner.avatarUrl} />
+      <ProjectOwnerAvatar name={owner.name} avatarUrl={owner.avatarUrl} isSelf={owner.isSelf} />
       <span className="om-project-owner-name">{owner.name}</span>
       {timeLabel && <span className="om-project-owner-time">{`· ${timeLabel}`}</span>}
     </span>

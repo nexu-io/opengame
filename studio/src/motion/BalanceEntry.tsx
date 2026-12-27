@@ -1,4 +1,4 @@
-import { Avatar } from 'open-design-ui/avatar';
+import { UserAvatar } from './UserAvatar';
 import { useState, type MouseEvent } from 'react';
 import { MenuItem } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
@@ -52,11 +52,29 @@ export function BalanceRing({ share }: { share: number }) {
   </svg>;
 }
 
-/** Signed-in header avatar: a round initial concentrically framed by the remaining-credits ring. */
-export function AccountAvatar({ initial, share }: { initial?: string; share: number | null }) {
+/** Signed-in header avatar: real profile photo or silk-mesh orb + centered initial framed by the remaining-credits ring. */
+export function AccountAvatar({
+  initial,
+  seed,
+  avatarUrl,
+  share,
+}: {
+  initial?: string;
+  seed?: string | null;
+  avatarUrl?: string | null;
+  share: number | null;
+}) {
   return <>
     {share !== null && <BalanceRing share={share} />}
-    <Avatar size="xs" variant="accent" className={styles.face} fallback={initial} aria-hidden="true" />
+    <UserAvatar
+      size={20}
+      tone="self"
+      seed={seed || initial}
+      label={initial || seed}
+      src={avatarUrl}
+      className={styles.face}
+      aria-hidden="true"
+    />
   </>;
 }
 

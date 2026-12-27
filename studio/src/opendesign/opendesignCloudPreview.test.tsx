@@ -1210,8 +1210,10 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     await act(async () => { staticIframe!.dispatchEvent(new Event('load')); });
     const pin = container.querySelector<HTMLElement>('[data-testid="cloud-canvas-pin-note-1"]')!;
     expect(pin.getAttribute('aria-label')).toContain('Alex');
+    expect(pin.querySelector('[data-avatar-kind="silk-mesh"]')).not.toBeNull();
     expect(pin.textContent).toBe('A');
     const card = container.querySelector<HTMLElement>('[data-testid="cloud-comment-card-note-1"]')!;
+    expect(card.querySelector('[data-avatar-kind="silk-mesh"]')).not.toBeNull();
     expect(card.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('A');
     expect(card.textContent).not.toContain('原元素已删除或变更');
     expect(card.textContent).not.toContain('基于旧版');
@@ -1221,6 +1223,7 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     await flushUi();
     let detail = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
     expect(detail.textContent).toContain('Make this button wider');
+    expect(detail.querySelector('[data-avatar-kind="silk-mesh"]')).not.toBeNull();
     expect(detail.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('A');
     const sidebar = card.closest('aside')!;
     const collapse = sidebar.querySelector<HTMLButtonElement>('button[aria-label="收起评论区"]')!;

@@ -180,7 +180,7 @@ it('shows titles in the reader\'s language', () => {
   expect(document.querySelector('[data-community-item="newest"] .om-game-community-open')!.textContent).toBe('Title newest');
 });
 
-it('uses source initials without probing site favicons and recovers from a broken author image', async () => {
+it('uses silk-mesh avatar without probing site favicons and recovers from a broken author image', async () => {
   const source = make('author', { sourceName: 'GamesIndustry.biz', sourceAvatar: '', gamePlatform: 'steam' });
   const render = async (item: CommunityFeedItem) => {
     await act(async () => { root.render(<GameCommunityFeed items={[item]} onCreate={() => {}} />); });
@@ -188,10 +188,10 @@ it('uses source initials without probing site favicons and recovers from a broke
   const avatar = () => container.querySelector('[data-community-item="author"] .om-game-community-avatar')!;
   await render(source);
   expect(container.querySelector('img[src*="favicon.ico"], img[src=""]')).toBeNull();
-  expect(avatar().textContent).toBe('G');
+  expect(avatar().querySelector('[data-avatar-kind="silk-mesh"]')).not.toBeNull();
   await render({ ...source, sourceAvatar: 'https://example.com/author.jpg' });
   act(() => avatar().querySelector('img')!.dispatchEvent(new Event('error')));
-  expect(avatar().textContent).toBe('G');
+  expect(avatar().querySelector('[data-avatar-kind="silk-mesh"]')).not.toBeNull();
   await render({ ...source, sourceAvatar: 'https://example.com/updated.jpg' });
   expect(avatar().querySelector('img')?.getAttribute('src')).toBe('https://example.com/updated.jpg');
 });

@@ -51,6 +51,7 @@ import { AccountOfferBadge } from './AccountOfferBadge';
 import { MultimodalUpgradeButton } from './MultimodalOfferCard';
 import { activeAccountOffer, buildCloudSubscriptionUrl, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES, setHostedSubscriptionAccount } from './accountOffer';
 import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitives';
+import { UserAvatar } from './UserAvatar';
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, peekPendingAttribution, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
 import { McpAccountRecoveryBanner } from './McpAccountRecoveryBanner';
@@ -1122,12 +1123,24 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
     )}
     {state.error ? <SettingsError retry={() => void state.refresh(true)} /> : !account ? <SettingsLoading /> : <>
       <div className="om-account-identity" data-clarity-mask="true">
-        <Avatar
-          size="xl"
-          variant="neutral"
-          className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}
-          icon={<RiUser3Line size={showGuestAvatar ? 26 : 36} />}
-        />
+        {signedIn ? (
+          <UserAvatar
+            size={56}
+            tone="self"
+            seed={name || email || account.userId}
+            label={name || email}
+            src={account.user?.avatarUrl ?? null}
+            className="om-avatar"
+            aria-hidden="true"
+          />
+        ) : (
+          <Avatar
+            size="xl"
+            variant="neutral"
+            className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}
+            icon={<RiUser3Line size={showGuestAvatar ? 26 : 36} />}
+          />
+        )}
         <h1 className="om-title">{subscription ? t('Subscription & usage') : named ? name : email || t('Your OpenDesign account')}</h1>
         <p className="om-muted">{(subscription || named) && email ? email : t('Your creative workspace, connected.')}</p>
       </div>
