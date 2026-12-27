@@ -768,24 +768,26 @@ async function requeueTransientOrder(
   order: Order,
   failedTaskId: string | null,
   services: Services,
-  maxAttempts = MAX_TRANSIENT_ORDER_ATTEMPTS,
-): Promise<boolean> {
+  options: { maxAttempts?: number; concurrencyLimit?: boolean; modality?: AmrMediaModality } = {},
+): Promise<{ requeued: boolean; attempts?: number; delayMs?: number }> {
+  const maxAttempts = options.maxAttempts ?? MAX_TRANSIENT_ORDER_ATTEMPTS;
   const { workspaceId: ws, job_id: job } = order;
-  const scheduled = await transaction(db, async (cx) => {
+  const outcome = await transaction(db, async (cx) => {
     const { rows: [current] } = await cx.query<{ status: string }>(
       'SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE',
       [ws, job],
     );
     if (!current || !['queued', 'submitting', 'running'].includes(current.status)) {
-      return null;
+      return { requeued: false as const };
     }
     const { rows: [countRow] } = await cx.query<{ attempts: number | string }>(
       'SELECT count(*)::int AS attempts FROM tv_video_orders WHERE workspace_id=$1 AND job_id=$2',
       [ws, job],
     );
     const attempts = Number(countRow?.attempts ?? 1);
-    if (!Number.isFinite(attempts) || attempts >= maxAttempts) {
-      return null;
+    const validAttempts = Number.isFinite(attempts) && attempts > 0 ? attempts : undefined;
+    if (!validAttempts || validAttempts >= maxAttempts) {
+      return { requeued: false as const, attempts: validAttempts };
     }
     const failed = await cx.query<{
       project_id: string;
@@ -804,14 +806,16 @@ async function requeueTransientOrder(
       [order.idempotency_key, failedTaskId],
     );
     const prev = failed.rows[0];
-    if (!prev) return null;
+    if (!prev) return { requeued: false as const, attempts: validAttempts };
     const latest = await cx.query<{ seq: string }>(
       `SELECT COALESCE(max(order_seq), 0)::text AS seq FROM tv_video_orders
        WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
       [ws, prev.project_id, prev.canvas_id],
     );
     const nextSeq = String(BigInt(latest.rows[0]?.seq ?? order.order_seq) + 1n);
-    const delayMs = computeTransientRetryDelayMs(attempts);
+    const delayMs = options.concurrencyLimit
+      ? computeConcurrencyRetryDelayMs(validAttempts)
+      : computeTransientRetryDelayMs(validAttempts);
     await cx.query(
       `INSERT INTO tv_video_orders(
          workspace_id, project_id, canvas_id, node_id, job_id, order_seq,
@@ -838,16 +842,21 @@ async function requeueTransientOrder(
        WHERE workspace_id=$1 AND job_id=$2`,
       [ws, job],
     );
-    return { delayMs };
+    return { requeued: true as const, attempts: validAttempts, delayMs };
   });
-  if (!scheduled) return false;
-  await services.bus.release(ws, job, {
-    modality: order.modality ?? undefined,
-    clearCooldown: Boolean(failedTaskId || order.task_id),
-  });
+  if (!outcome.requeued) return outcome;
+  const effectiveModality = options.modality ?? order.modality ?? 'video';
+  if (options.concurrencyLimit && typeof services.bus.paceConcurrencyLimit === 'function') {
+    await services.bus.paceConcurrencyLimit(ws, effectiveModality, job, outcome.delayMs);
+  } else {
+    await services.bus.release(ws, job, {
+      modality: effectiveModality,
+      clearCooldown: Boolean(failedTaskId || order.task_id),
+    });
+  }
   const plan = await services.bus.load(ws, order.run_id).catch(() => null);
-  await services.bus.enqueue(ws, job, scheduled.delayMs, plan?._trace);
-  return true;
+  await services.bus.enqueue(ws, job, outcome.delayMs, plan?._trace);
+  return outcome;
 }
 
 async function finish(
@@ -1051,7 +1060,6 @@ async function persist(
         upstreamErrorCode: failure.code,
         httpStatus: response.status,
         jobId: order.job_id,
-        attempt: Number(order.order_seq) || 1,
         workspaceId: order.workspaceId,
         phase: 'poll',
       });
@@ -1084,7 +1092,7 @@ async function persist(
       && /submission_not_found|order_not_found/i.test(failure.code)
     ) {
       const priorWasUnknownState = /request_state_unknown/i.test(order.prior_error_code ?? '');
-      if (!priorWasUnknownState && services && await requeueTransientOrder(db, order, null, services, 2)) {
+      if (!priorWasUnknownState && services && (await requeueTransientOrder(db, order, null, services, { maxAttempts: 2, modality })).requeued) {
         return;
       }
       if (!priorWasUnknownState || (order.uncertain_ms ?? 0) >= 45_000) {
@@ -1180,7 +1188,10 @@ async function persist(
   const state = status === 'expired' ? 'failed' : status === 'canceled' ? 'cancelled' : status ?? 'queued';
   if (!id && (state === 'failed' || payload.error)) {
     const failure = extractPayloadFailure(payload, status ?? 'failed');
-    const requeued = Boolean(services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, null, services));
+    const isConcurrencyLimit = isConcurrencyLimitCode(failure.code);
+    const requeueOutcome = services && isTransientProviderFailure(failure)
+      ? await requeueTransientOrder(db, order, null, services, { concurrencyLimit: isConcurrencyLimit, modality })
+      : { requeued: false };
     if (phase === 'poll') {
       services?.logMultimodalFailure?.({
         event: 'multimodal_upstream_failure',
@@ -1189,13 +1200,14 @@ async function persist(
         upstreamErrorCode: failure.code,
         httpStatus: response.status,
         jobId: order.job_id,
-        attempt: Number(order.order_seq) || 1,
+        attempt: requeueOutcome.attempts,
         workspaceId: order.workspaceId,
         phase: 'poll',
-        action: requeued ? 'requeue' : 'fail',
+        action: requeueOutcome.requeued ? 'requeue' : 'fail',
+        retryDelayMs: requeueOutcome.requeued ? requeueOutcome.delayMs : undefined,
       });
     }
-    if (requeued) {
+    if (requeueOutcome.requeued) {
       return;
     }
     await finish(db, order, 'failed', null, services, { modality }, failure, phase);
@@ -1219,7 +1231,10 @@ async function persist(
     };
     const failure = state === 'failed' ? extractPayloadFailure(payload, status ?? state) : undefined;
     if (state === 'failed') {
-      const requeued = Boolean(services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, id, services));
+      const isConcurrencyLimit = isConcurrencyLimitCode(failure?.code);
+      const requeueOutcome = services && isTransientProviderFailure(failure)
+        ? await requeueTransientOrder(db, order, id, services, { concurrencyLimit: isConcurrencyLimit, modality })
+        : { requeued: false };
       if (phase === 'poll' && failure) {
         services?.logMultimodalFailure?.({
           event: 'multimodal_upstream_failure',
@@ -1228,13 +1243,14 @@ async function persist(
           upstreamErrorCode: failure.code,
           httpStatus: response.status,
           jobId: order.job_id,
-          attempt: Number(order.order_seq) || 1,
+          attempt: requeueOutcome.attempts,
           workspaceId: order.workspaceId,
           phase: 'poll',
-          action: requeued ? 'requeue' : 'fail',
+          action: requeueOutcome.requeued ? 'requeue' : 'fail',
+          retryDelayMs: requeueOutcome.requeued ? requeueOutcome.delayMs : undefined,
         });
       }
-      if (requeued) {
+      if (requeueOutcome.requeued) {
         return;
       }
     }
@@ -1357,12 +1373,11 @@ async function send(
   quoteCapabilities?: Step['quoteCapabilities'],
 ): Promise<number | SubmitOutcome | undefined> {
   await saveReceiptRef(services, order, order.idempotency_key, body);
-  const submitAttempt = Number(order.order_seq) || 1;
   let response: Response;
   try {
     response = await api.submit(order, order.idempotency_key, body, modality, {
       jobId: order.job_id,
-      attempt: submitAttempt,
+      attempt: 1,
       defer429Log: Boolean(services),
     });
   } catch (error) {
@@ -1404,7 +1419,7 @@ async function send(
       try {
         response = await api.submit(order, adaptedKey, adaptedBody, modality, {
           jobId: order.job_id,
-          attempt: submitAttempt + 1,
+          attempt: 2,
           defer429Log: Boolean(services),
         });
       } catch (error) {
@@ -1946,7 +1961,6 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
           failureCode: reqFailure.code === 'UPSTREAM_TIMEOUT' ? 'timeout' : 'upstream_error',
           upstreamErrorCode: reqFailure.code,
           jobId: order.job_id,
-          attempt: Number(order.order_seq) || 1,
           workspaceId: order.workspaceId,
           phase: 'poll',
         });

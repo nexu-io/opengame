@@ -3429,8 +3429,80 @@ it('emits structured multimodal_upstream_failure logs during inspectDue poll fai
     assert.equal(pollLogs[0]?.upstream_error_code, 'upstream_gateway_error');
     assert.equal(pollLogs[0]?.http_status, 503);
     assert.equal(pollLogs[0]?.job_id, 'job-poll-1');
-    assert.equal(pollLogs[0]?.attempt, 2);
+    assert.equal(pollLogs[0]?.attempt, undefined, 'poll HTTP failures must not conflate canvas order_seq with retry attempt');
     assert.doesNotMatch(JSON.stringify(pollLogs), /sk-secret/);
+
+    // Inline HTTP 200 status="failed" concurrency-limit payload must also invoke paceConcurrencyLimit.
+    const paceCalls: Array<{ ws: string; modality: string; jobId: string; cooldownMs: number }> = [];
+    const inlineDb = {
+      async connect() {
+        return { query: (sql: string) => inlineDb.query(sql), release: () => {} };
+      },
+      async query(sql: string) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('WITH due AS')) {
+          return {
+            rows: [{
+              workspaceId: 'ws-inline',
+              job_id: 'job-inline-1',
+              run_id: 'run-inline-1',
+              node_id: 'vid-1',
+              order_seq: '17',
+              idempotency_key: 'ik-inline-1',
+              request_body_sha256: 'a'.repeat(64),
+              task_id: null,
+              status: 'submitting',
+              modality: 'video',
+              memberId: 'm-1',
+              role: 'owner',
+            }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: 'submitting' }], rowCount: 1 };
+        if (sql.includes('SELECT count(*)::int AS attempts')) return { rows: [{ attempts: 1 }], rowCount: 1 };
+        if (sql.includes("SET status='failed'")) {
+          return {
+            rows: [{
+              project_id: 'p1', canvas_id: 'c1', node_id: 'vid-1',
+              request_body_sha256: 'a'.repeat(64), quote_id: null, execution_id: null, batch_id: null, modality: 'video',
+            }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes('COALESCE(max(order_seq)')) return { rows: [{ seq: '17' }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+    } as unknown as Pool;
+    const inlineBus = {
+      load: async () => null,
+      reserve: async () => true,
+      release: async () => 1,
+      enqueue: async () => {},
+      paceConcurrencyLimit: async (ws: string, modality: string, jobId: string, cooldownMs: number) => {
+        paceCalls.push({ ws, modality, jobId, cooldownMs });
+        return { cap: 1, cooldownUntil: Date.now() + cooldownMs };
+      },
+      client: { publish: async () => 1 },
+    } as unknown as Transport;
+    const inlineApi = createAmr(
+      env,
+      async () => Response.json({ status: 'failed', error: { code: 'video_concurrency_limit_exceeded' } }),
+      monitor,
+    );
+    await inspectDue(inlineDb, inlineApi, {
+      bus: inlineBus,
+      media: { cancel: async () => {}, save: async () => ({ sha: 'a'.repeat(64), size: 1 }) },
+      logMultimodalFailure: monitor.logMultimodalFailure,
+    }, false);
+    assert.equal(paceCalls.length, 1);
+    assert.equal(paceCalls[0]?.ws, 'ws-inline');
+    assert.equal(paceCalls[0]?.modality, 'video');
+    assert.ok((paceCalls[0]?.cooldownMs ?? 0) >= 8_000);
+    const inlineLog = logs.find(e => e.event === 'multimodal_upstream_failure' && e.job_id === 'job-inline-1');
+    assert.equal(inlineLog?.failure_code, 'concurrency_limit_exceeded');
+    assert.equal(inlineLog?.attempt, 1, 'per-job attempt count must be 1 rather than canvas order_seq 17');
+    assert.equal(inlineLog?.action, 'requeue');
   } finally {
     await monitor.close();
   }

@@ -1321,6 +1321,27 @@ test('concurrency limit 429s map to concurrency_limit_exceeded while genuine 429
   const httpLog = logs.find(e => e.message === 'http_request' && e.status === 429);
   assert.equal(httpLog?.failure_code, 'concurrency_limit_exceeded');
 
+  // 5. Pilot media invalid-JSON and parse-error branches also emit structured failure logs
+  const badJsonMedia = media(
+    baseEnv,
+    async () => new Response('{not-json', { status: 200, headers: { 'content-type': 'application/json' } }),
+    monitor,
+    'web',
+  );
+  await assert.rejects(() => badJsonMedia.models(actor), { message: 'MEDIA_UPSTREAM_INVALID' });
+  const badSchemaMedia = media(
+    baseEnv,
+    async () => Response.json({ models: [{ broken: true }] }),
+    monitor,
+    'web',
+  );
+  await assert.rejects(() => badSchemaMedia.models(actor), { message: 'MEDIA_UPSTREAM_INVALID' });
+  const catalogInvalidLogs = logs.filter(
+    e => e.event === 'multimodal_upstream_failure' && e.modality === 'catalog' && e.upstream_error_code === 'MEDIA_UPSTREAM_INVALID',
+  );
+  assert.equal(catalogInvalidLogs.length, 2);
+  assert.ok(catalogInvalidLogs.every(e => e.level === 'error' && e.failure_code === 'upstream_error' && e.http_status === 200));
+
   const concLogs = logs.filter(e => e.event === 'multimodal_upstream_failure' && e.job_id === 'job-conc-1');
   assert.equal(concLogs.length, 1);
   assert.equal(concLogs[0]?.level, 'warn');

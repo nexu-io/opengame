@@ -829,6 +829,15 @@ export function mediaRequest(
           outcome: 'error',
           failureCode: 'upstream_error',
         });
+        monitor?.logMultimodalFailure?.({
+          event: 'multimodal_upstream_failure',
+          callerSource,
+          modality,
+          failureCode: 'upstream_error',
+          upstreamErrorCode: 'MEDIA_UPSTREAM_INVALID',
+          httpStatus: response.status,
+          workspaceId: actor.workspaceId,
+        });
       }
       throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
     }
@@ -844,11 +853,21 @@ export function mediaRequest(
     } catch (error) {
       if (error instanceof Denied) {
         if (modality) {
+          const failureCode = mapStatusToFailureCode(error.status, error.message);
           monitor?.recordMultimodal({
             callerSource,
             modality,
             outcome: 'error',
-            failureCode: mapStatusToFailureCode(error.status, error.message),
+            failureCode,
+          });
+          monitor?.logMultimodalFailure?.({
+            event: 'multimodal_upstream_failure',
+            callerSource,
+            modality,
+            failureCode,
+            upstreamErrorCode: error.message,
+            httpStatus: response.status,
+            workspaceId: actor.workspaceId,
           });
         }
         throw error;
@@ -859,6 +878,15 @@ export function mediaRequest(
           modality,
           outcome: 'error',
           failureCode: 'upstream_error',
+        });
+        monitor?.logMultimodalFailure?.({
+          event: 'multimodal_upstream_failure',
+          callerSource,
+          modality,
+          failureCode: 'upstream_error',
+          upstreamErrorCode: 'MEDIA_UPSTREAM_INVALID',
+          httpStatus: response.status,
+          workspaceId: actor.workspaceId,
         });
       }
       throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
