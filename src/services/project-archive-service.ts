@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { crc32 } from 'node:zlib';
-import { and, eq, lt } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { HeadObjectResult, StoragePort } from '../contracts/storage.ts';
@@ -21,6 +21,7 @@ import {
 } from '../../shared/project-validation.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { buildContentDisposition, getMimeType, sha256Hex } from '../studio/etag.ts';
+import { claimImport, lookupImport } from './archive-import-receipts.ts';
 import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { lintProjectInMemory } from '../studio/engine/lint-project.ts';
 import { InMemoryVirtualProject, type VirtualFileRecord } from '../studio/virtual-project-store.ts';
@@ -683,41 +684,17 @@ export class ProjectArchiveService {
     }
 
     const zipSha = sha256Hex(input.zipBytes);
-    const scope = 'archive:import';
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
 
     const phase = (name: ArchiveImportPhase) => observeArchiveImport(() => input.onPhase?.(name));
     phase('lookup');
-    const existingReceipt = await this.findArchiveReceipts(ctx.workspaceId, scope, requestId);
-    if (existingReceipt[0]) {
-      if (existingReceipt[0].inputHash.trim() !== inputHash) {
-        throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different import.`, {
-          status: 409,
-          applied: false,
-        });
-      }
-      if (existingReceipt[0].state === 'completed' && existingReceipt[0].responsePayload) {
-        await this.assertReceiptProjectsReadable(ctx, existingReceipt[0].responsePayload, 'imported');
-        const replayedResult = this.stripReceiptOwnerMeta<ArchiveImportResult>(existingReceipt[0].responsePayload);
-        return {
-          ...replayedResult,
-          replayed: true,
-        };
-      }
-      if (existingReceipt[0].state === 'pending') {
-        const updatedMs =
-          existingReceipt[0].updatedAt instanceof Date
-            ? existingReceipt[0].updatedAt.getTime()
-            : Date.parse(String(existingReceipt[0].updatedAt));
-        if (!Number.isNaN(updatedMs) && updatedMs >= Date.now() - this.pendingImportLeaseMs) {
-          throw new CloudError(
-            'REQUEST_ID_CONFLICT',
-            `Import request "${requestId}" is already in progress. Retry shortly with the same requestId.`,
-            { status: 409, applied: 'unknown' },
-          );
-        }
-      }
-    }
+    const key = { workspaceId: ctx.workspaceId, userId: ctx.userId, requestId, inputHash, leaseMs: this.pendingImportLeaseMs };
+    const replay = async (payload: unknown) => {
+      await this.assertReceiptProjectsReadable(ctx, payload, 'imported');
+      return { ...this.stripReceiptOwnerMeta<ArchiveImportResult>(payload), replayed: true };
+    };
+    const { row } = await lookupImport(this.db, key);
+    if (row?.state === 'completed') return replay(row.responsePayload);
 
     phase('unzip');
     let rawFiles: Map<string, Buffer>;
@@ -774,78 +751,16 @@ export class ProjectArchiveService {
     // import periodically refreshes its lease, whereas a genuinely quiet/crashed claim can be reclaimed.
     phase('create');
     const leaseToken = randomUUID();
-    const claimed = await this.db
-      .insert(idempotencyReceipts)
-      .values(
-        asInsert(idempotencyReceipts, {
-          workspaceId: ctx.workspaceId,
-          scope,
-          requestId,
-          inputHash,
-          state: 'pending',
-          resourceId: leaseToken,
-          responsePayload: null,
-          updatedAt: new Date(),
-        }),
-      )
-      .onConflictDoNothing({
-        target: [idempotencyReceipts.workspaceId, idempotencyReceipts.scope, idempotencyReceipts.requestId],
-      })
-      .returning();
-
-    if (claimed.length === 0) {
-      const reclaimNow = new Date();
-      const staleCutoff = new Date(reclaimNow.getTime() - this.pendingImportLeaseMs);
-      const reclaimed = await this.db
-        .update(idempotencyReceipts)
-        .set(asUpdate(idempotencyReceipts, { resourceId: leaseToken, updatedAt: reclaimNow }))
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.inputHash, inputHash),
-            eq(idempotencyReceipts.state, 'pending'),
-            lt(idempotencyReceipts.updatedAt, staleCutoff),
-          ),
-        )
-        .returning();
-
-      if (reclaimed.length === 0) {
-        const [current] = await this.db
-          .select()
-          .from(idempotencyReceipts)
-          .where(
-            and(
-              eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-              eq(idempotencyReceipts.scope, scope),
-              eq(idempotencyReceipts.requestId, requestId),
-            ),
-          );
-        if (current && current.inputHash.trim() !== inputHash) {
-          throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different import.`, {
-            status: 409,
-            applied: false,
-          });
-        }
-        if (current && current.state === 'completed' && current.responsePayload) {
-          await this.assertReceiptProjectsReadable(ctx, current.responsePayload, 'imported');
-          const replayedResult = this.stripReceiptOwnerMeta<ArchiveImportResult>(current.responsePayload);
-          return {
-            ...replayedResult,
-            replayed: true,
-          };
-        }
-        throw new CloudError(
-          'REQUEST_ID_CONFLICT',
-          `Import request "${requestId}" is already in progress. Retry shortly with the same requestId.`,
-          { status: 409, applied: 'unknown' },
-        );
-      }
-    }
-
-    // Keep the pending lease fresh while creating projects (up to 500 MB / 5,000 files / 100 projects)
-    // via both periodic heartbeats and per-project renewals, fenced by our leaseToken.
+    const claimed = await claimImport(this.db, key, leaseToken);
+    if (claimed.state === 'completed') return replay(claimed.responsePayload);
+    const { scope, responsePayload: progress } = claimed;
+    const ownedLease = and(
+      eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
+      eq(idempotencyReceipts.scope, scope),
+      eq(idempotencyReceipts.requestId, requestId),
+      eq(idempotencyReceipts.state, 'pending'),
+      eq(idempotencyReceipts.resourceId, leaseToken),
+    );
     let leaseActive = true;
     let leaseLost = false;
     let pendingHeartbeat: Promise<void> = Promise.resolve();
@@ -854,15 +769,7 @@ export class ProjectArchiveService {
       const refreshed = await this.db
         .update(idempotencyReceipts)
         .set(asUpdate(idempotencyReceipts, { updatedAt: new Date() }))
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.state, 'pending'),
-            eq(idempotencyReceipts.resourceId, leaseToken),
-          ),
-        )
+        .where(ownedLease)
         .returning();
       if (refreshed.length === 0) {
         leaseLost = true;
@@ -883,10 +790,13 @@ export class ProjectArchiveService {
       await pendingHeartbeat;
     };
 
-    // Create each project independently (never overwriting or auto-switching active project).
     const imported: ArchiveImportedProjectEntry[] = [];
     try {
-      for (let i = 0; i < extractedProjects.length; i++) {
+      if (progress) {
+        await this.assertReceiptProjectsReadable(ctx, progress, 'imported');
+        imported.push(...(progress.imported as ArchiveImportedProjectEntry[]));
+      }
+      for (let i = imported.length; i < extractedProjects.length; i++) {
         if (i > 0 && (leaseLost || !(await refreshImportLease()))) {
           throw new CloudError(
             'REQUEST_ID_CONFLICT',
@@ -905,21 +815,23 @@ export class ProjectArchiveService {
           };
         });
 
-        const created = await this.workspace.createProject(ctx, {
+        await this.workspace.createProject(ctx, {
           title: proj.title,
           templateId: proj.templateId,
           namingLanguage: proj.namingLanguage,
           initialFiles,
           selectActive: false,
-        }, input.onPhase);
-
-        imported.push({
-          projectId: created.projectId,
-          sessionId: created.sessionId,
-          title: created.title,
-          revision: created.revision,
-          versionId: created.versionId,
-          fileCount: initialFiles.length,
+        }, {
+          onPhase: input.onPhase,
+          // Commit the prefix with the project so a crash cannot leave a copy outside the receipt.
+          async checkpoint(tx, created) {
+            const { projectId, sessionId, title, revision, versionId } = created;
+            imported.push({ projectId, sessionId, title, revision, versionId, fileCount: initialFiles.length });
+            const [saved] = await tx.update(idempotencyReceipts).set(asUpdate(idempotencyReceipts, {
+              responsePayload: { imported, ownerUserId: ctx.userId }, updatedAt: new Date(),
+            })).where(ownedLease).returning({ requestId: idempotencyReceipts.requestId });
+            if (!saved) throw new CloudError('REQUEST_ID_CONFLICT', 'Import lease lost.', { status: 409, applied: 'unknown' });
+          },
         });
       }
 
@@ -947,15 +859,7 @@ export class ProjectArchiveService {
             updatedAt: new Date(),
           }),
         )
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.state, 'pending'),
-            eq(idempotencyReceipts.resourceId, leaseToken),
-          ),
-        )
+        .where(ownedLease)
         .returning();
 
       if (completed.length === 0) {
@@ -970,16 +874,9 @@ export class ProjectArchiveService {
     } catch (error) {
       await stopHeartbeat();
       await this.db
-        .delete(idempotencyReceipts)
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.state, 'pending'),
-            eq(idempotencyReceipts.resourceId, leaseToken),
-          ),
-        )
+        .update(idempotencyReceipts)
+        .set(asUpdate(idempotencyReceipts, { state: 'failed', resourceId: null, updatedAt: new Date() }))
+        .where(ownedLease)
         .catch(() => {});
       throw error;
     } finally {

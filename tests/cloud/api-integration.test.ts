@@ -6344,11 +6344,11 @@ describe('Cloud API Entrypoint — OAuth Agent Workspace Access & Cross-User Iso
     const uploadRetry = await app.request(uploadUrl, uploadOptions);
     assert.equal(uploadRetry.status, 200);
     assert.deepEqual((await uploadRetry.json() as typeof imported).imported, imported.imported);
-    const otherImportReplay = await app.request(uploadUrl, {
-      ...uploadOptions,
+    const otherImport = await app.request(uploadUrl, { ...uploadOptions,
       headers: { Authorization: otherOAuthHeaders.Authorization, 'Content-Type': 'application/zip' },
     });
-    assert.equal(otherImportReplay.status, 404);
+    assert.equal(otherImport.status, 201);
+    assert.notEqual((await otherImport.json() as typeof imported).imported[0].projectId, imported.imported[0].projectId);
 
     // Overlapping ZIP upload retries with the same requestId must claim the receipt atomically and never create duplicate projects.
     const projectsBeforeRace = pgClient.rows('projects').length;
@@ -6406,7 +6406,7 @@ describe('Cloud API Entrypoint — OAuth Agent Workspace Access & Cross-User Iso
       input_hash: completedRaceReceipt.input_hash,
       state: 'pending',
       resource_id: null,
-      response_payload: null,
+      response_payload: { ownerUserId: userId, imported: [] },
       created_at: staleTimestamp,
       updated_at: staleTimestamp,
       expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
