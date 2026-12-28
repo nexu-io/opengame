@@ -962,6 +962,22 @@ test('OPEND-8931: unbound owner receives self-pairing deep-link; collaborator tr
   assert.equal(boundStore._pairings.get(rejectPairing.id)?.status, 'rejected');
   assert.equal(boundStore._channels.get(boundChannel.id)?.config.allowedSenders.includes('ou_collab_carol'), false);
 
+  // Stale Studio approve on an already-rejected pairing must NOT grant access or fabricate 'approved'
+  const staleService = createChannelService({
+    store: boundStore,
+    coordinator: createLocalChannelCoordinator(),
+    router: boundRouter,
+    publicOrigin: 'https://cloud.example.test',
+  });
+  const staleDecide = await staleService.decidePairing(
+    { workspaceId: boundChannel.workspaceId, ownerId: boundChannel.ownerId },
+    boundChannel.id,
+    rejectPairing.id,
+    true,
+  );
+  assert.equal(staleDecide.pairing.status, 'rejected');
+  assert.equal(boundStore._channels.get(boundChannel.id)?.config.allowedSenders.includes('ou_collab_carol'), false);
+
   const expiredPairing = await boundStore.createPairing({
     channelId: boundChannel.id,
     kind: 'pairing_request',

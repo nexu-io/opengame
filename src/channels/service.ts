@@ -708,6 +708,15 @@ export function createChannelService(deps: ChannelServiceDeps) {
       }
       const nextStatus = approved ? 'approved' : 'rejected';
       const updatedPairing = await store.updatePairingStatus(id, pairingId, nextStatus);
+      if (!updatedPairing) {
+        const latestPairing = (await store.findPairingById(id, pairingId)) ?? pairing;
+        const ownerClaim = await findActiveOwnerClaimCode(channel);
+        const wsName = await resolveWorkspaceLabel(channel.workspaceId, channel.workspaceName);
+        return {
+          pairing: latestPairing,
+          channel: summarizeChannel(channel, ownerClaim, wsName),
+        };
+      }
       let updatedChannel = channel;
       if (approved && pairing.externalSenderId) {
         const currentCollaborators = channel.config.collaboratorSenders ?? [];
@@ -732,9 +741,10 @@ export function createChannelService(deps: ChannelServiceDeps) {
         }
       }
       const ownerClaim = await findActiveOwnerClaimCode(updatedChannel);
+      const wsName = await resolveWorkspaceLabel(updatedChannel.workspaceId, updatedChannel.workspaceName);
       return {
-        pairing: updatedPairing ?? { ...pairing, status: nextStatus },
-        channel: summarizeChannel(updatedChannel, ownerClaim),
+        pairing: updatedPairing,
+        channel: summarizeChannel(updatedChannel, ownerClaim, wsName),
       };
     },
   };
