@@ -13,6 +13,7 @@ import { GalleryFilterPopover } from './GalleryFilters';
 import { StudioPromptBox } from './HomePromptBox';
 import { MotionStudioPage } from './MotionStudioPage';
 import { SiteFooter } from './SiteFooter';
+import { setPrivateSwrIdentity } from './swrCache';
 import { requestTemplateSuperAgent } from './templateHandoff';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { prepareStudioSearchCatalog } from './workspaceSearchCatalog';
@@ -26,6 +27,7 @@ beforeEach(() => {
   safeSessionStorage()?.clear();
   safeLocalStorage()?.clear();
   clearAuthPendingDraft();
+  setPrivateSwrIdentity(null);
   setCachedCloudDisklessMode(null);
   setCloudAuthHint(null);
   host = document.createElement('div');
@@ -39,6 +41,7 @@ afterEach(() => {
   document.querySelector('meta[name="od-public-base"]')?.remove();
   resetPublicBaseCache();
   clearAuthPendingDraft();
+  setPrivateSwrIdentity(null);
   setCachedCloudDisklessMode(null);
   setCloudAuthHint(null);
   safeSessionStorage()?.clear();
@@ -114,11 +117,14 @@ describe('12/22 site-merge dogfooding Studio frontend fixes', () => {
       expect(modalRequests[0]).toMatchObject({ mode: 'guest', hookId: 'studio_generate', preferPopup: true });
       expect(readAuthPendingDraft()?.action).toBe('create_brief');
 
-      // Completing popup sign-in replays the scene handoff and clears the pending draft.
+      // Completing popup sign-in establishes the signed-in scope, replays the scene handoff, and clears the pending draft.
+      setCloudAuthHint('authenticated');
+      setPrivateSwrIdentity({ userId: 'user-1', workspaceId: 'ws-1' });
       await act(async () => { await modalRequests[0]?.onAuthSuccess?.(); });
       expect(onOpenAgent).toHaveBeenCalledTimes(1);
       expect(readAuthPendingDraft()).toBeNull();
     } finally {
+      setPrivateSwrIdentity(null);
       unsubscribe();
     }
   });
