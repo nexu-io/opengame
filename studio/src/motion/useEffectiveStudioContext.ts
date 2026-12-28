@@ -28,7 +28,7 @@ function getRememberedStudioContext() {
  * so both the persistent top bar highlight and the left rail's "Create" action
  * stay anchored to the user's current studio context.
  */
-function resolveActiveStudioContext({
+export function resolveActiveStudioContext({
   specialty,
   motionActive,
   designActive,

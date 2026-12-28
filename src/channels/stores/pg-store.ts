@@ -1,0 +1,458 @@
+import { randomUUID } from 'node:crypto';
+import { and, desc, eq, gt, inArray } from 'drizzle-orm';
+import type {
+  ChannelBotIdentity,
+  ChannelMessageRecord,
+  ChannelPairingRecord,
+  ChannelSessionRecord,
+  ChannelStatus,
+} from '../../../shared/channels.ts';
+import type { Database } from '../../db/client.ts';
+import { asInsert, asUpdate } from '../../db/helpers.ts';
+import { channelMessages, channelPairings, channels, channelSessions } from '../../db/schema/channels.ts';
+import type { ChannelCredentialCipher } from '../crypto.ts';
+import type {
+  ChannelOwner,
+  ChannelStorePort,
+  CreateChannelRecordInput,
+  DecryptedChannel,
+  UpdateChannelRecordPatch,
+} from '../types.ts';
+
+function iso(date: Date | string | null | undefined): string | null {
+  if (!date) return null;
+  return date instanceof Date ? date.toISOString() : new Date(date).toISOString();
+}
+
+function hydrateChannel(
+  row: typeof channels.$inferSelect,
+  cipher: ChannelCredentialCipher,
+): DecryptedChannel {
+  const credentials = cipher.open(
+    { workspaceId: row.workspaceId, ownerId: row.ownerId, channelId: row.id },
+    { keyVersion: row.credentialsKeyVersion, encrypted: row.credentialsEncrypted },
+  );
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    ownerId: row.ownerId,
+    platform: row.platform,
+    name: row.name,
+    enabled: row.enabled,
+    transport: row.transport,
+    config: row.configJson,
+    credentialsKeyVersion: row.credentialsKeyVersion,
+    credentialsEncrypted: row.credentialsEncrypted,
+    webhookSecretHash: row.webhookSecretHash,
+    botIdentity: row.botIdentityJson ?? null,
+    status: row.status,
+    lastError: row.lastError ?? null,
+    lastConnectedAt: iso(row.lastConnectedAt),
+    lastEventAt: iso(row.lastEventAt),
+    createdAt: iso(row.createdAt) ?? new Date().toISOString(),
+    updatedAt: iso(row.updatedAt) ?? new Date().toISOString(),
+    credentials,
+  };
+}
+
+function toSessionRecord(row: typeof channelSessions.$inferSelect): ChannelSessionRecord {
+  return {
+    channelId: row.channelId,
+    externalThreadKey: row.externalThreadKey,
+    externalChatId: row.externalChatId,
+    externalSenderId: row.externalSenderId,
+    externalSenderName: row.externalSenderName ?? null,
+    superAgentChatId: row.superAgentChatId,
+    contextMeta: row.contextMetaJson ?? null,
+    lastMessageAt: iso(row.lastMessageAt) ?? new Date().toISOString(),
+    createdAt: iso(row.createdAt) ?? new Date().toISOString(),
+    updatedAt: iso(row.updatedAt) ?? new Date().toISOString(),
+  };
+}
+
+function toPairingRecord(row: typeof channelPairings.$inferSelect): ChannelPairingRecord {
+  return {
+    id: row.id,
+    channelId: row.channelId,
+    kind: row.kind,
+    code: row.code,
+    externalSenderId: row.externalSenderId ?? null,
+    externalSenderName: row.externalSenderName ?? null,
+    role: row.role,
+    status: row.status,
+    expiresAt: iso(row.expiresAt) ?? new Date().toISOString(),
+    createdAt: iso(row.createdAt) ?? new Date().toISOString(),
+    updatedAt: iso(row.updatedAt) ?? new Date().toISOString(),
+  };
+}
+
+function toMessageRecord(row: typeof channelMessages.$inferSelect): ChannelMessageRecord {
+  return {
+    id: row.id,
+    channelId: row.channelId,
+    externalEventId: row.externalEventId ?? null,
+    direction: row.direction,
+    externalChatId: row.externalChatId,
+    externalSenderId: row.externalSenderId ?? null,
+    superAgentChatId: row.superAgentChatId ?? null,
+    summary: row.summary,
+    status: row.status,
+    error: row.error ?? null,
+    createdAt: iso(row.createdAt) ?? new Date().toISOString(),
+  };
+}
+
+export function createPgChannelStore(db: Database, cipher: ChannelCredentialCipher): ChannelStorePort {
+  return {
+    async listByOwner(owner: ChannelOwner) {
+      const rows = await db
+        .select()
+        .from(channels)
+        .where(and(eq(channels.workspaceId, owner.workspaceId), eq(channels.ownerId, owner.ownerId)))
+        .orderBy(desc(channels.createdAt))
+        .limit(100);
+      return rows.map((row) => hydrateChannel(row, cipher));
+    },
+
+    async getByOwner(owner: ChannelOwner, id: string) {
+      const [row] = await db
+        .select()
+        .from(channels)
+        .where(and(
+          eq(channels.id, id),
+          eq(channels.workspaceId, owner.workspaceId),
+          eq(channels.ownerId, owner.ownerId),
+        ))
+        .limit(1);
+      return row ? hydrateChannel(row, cipher) : null;
+    },
+
+    async getByIdPublic(id: string) {
+      const [row] = await db
+        .select()
+        .from(channels)
+        .where(eq(channels.id, id))
+        .limit(1);
+      return row ? hydrateChannel(row, cipher) : null;
+    },
+
+    async listEnabledPersistent() {
+      const rows = await db
+        .select()
+        .from(channels)
+        .where(and(
+          eq(channels.enabled, true),
+          inArray(channels.transport, ['feishu_ws', 'discord_gateway', 'slack_socket_mode']),
+        ))
+        .orderBy(desc(channels.updatedAt))
+        .limit(200);
+      return rows.map((row) => hydrateChannel(row, cipher));
+    },
+
+    async create(input: CreateChannelRecordInput) {
+      const id = input.id?.trim() || randomUUID();
+      const sealed = cipher.seal(
+        { workspaceId: input.workspaceId, ownerId: input.ownerId, channelId: id },
+        input.credentials,
+      );
+      const now = new Date();
+      const [row] = await db
+        .insert(channels)
+        .values(asInsert(channels, {
+          id,
+          workspaceId: input.workspaceId,
+          ownerId: input.ownerId,
+          platform: input.platform,
+          name: input.name,
+          enabled: input.enabled ?? true,
+          transport: input.transport,
+          configJson: input.config,
+          credentialsKeyVersion: sealed.keyVersion,
+          credentialsEncrypted: sealed.encrypted,
+          webhookSecretHash: input.webhookSecretHash ?? null,
+          botIdentityJson: input.botIdentity ?? null,
+          status: 'disconnected',
+          createdAt: now,
+          updatedAt: now,
+        }))
+        .returning();
+      return hydrateChannel(row!, cipher);
+    },
+
+    async update(owner: ChannelOwner, id: string, patch: UpdateChannelRecordPatch) {
+      const updates: Record<string, unknown> = { updatedAt: new Date() };
+      if (patch.name !== undefined) updates.name = patch.name;
+      if (patch.enabled !== undefined) updates.enabled = patch.enabled;
+      if (patch.transport !== undefined) updates.transport = patch.transport;
+      if (patch.config !== undefined) updates.configJson = patch.config;
+      if (patch.webhookSecretHash !== undefined) updates.webhookSecretHash = patch.webhookSecretHash;
+      if (patch.botIdentity !== undefined) updates.botIdentityJson = patch.botIdentity;
+      if (patch.status !== undefined) updates.status = patch.status;
+      if (patch.lastError !== undefined) updates.lastError = patch.lastError;
+      if (patch.lastConnectedAt !== undefined) {
+        updates.lastConnectedAt = patch.lastConnectedAt ? new Date(patch.lastConnectedAt) : null;
+      }
+      if (patch.lastEventAt !== undefined) {
+        updates.lastEventAt = patch.lastEventAt ? new Date(patch.lastEventAt) : null;
+      }
+      if (patch.credentials !== undefined) {
+        const sealed = cipher.seal(
+          { workspaceId: owner.workspaceId, ownerId: owner.ownerId, channelId: id },
+          patch.credentials,
+        );
+        updates.credentialsKeyVersion = sealed.keyVersion;
+        updates.credentialsEncrypted = sealed.encrypted;
+      }
+      const [row] = await db
+        .update(channels)
+        .set(asUpdate(channels, updates))
+        .where(and(
+          eq(channels.id, id),
+          eq(channels.workspaceId, owner.workspaceId),
+          eq(channels.ownerId, owner.ownerId),
+        ))
+        .returning();
+      return row ? hydrateChannel(row, cipher) : null;
+    },
+
+    async updateRuntimeState(
+      id: string,
+      patch: {
+        status?: ChannelStatus;
+        lastError?: string | null;
+        lastConnectedAt?: string | null;
+        lastEventAt?: string | null;
+        botIdentity?: ChannelBotIdentity | null;
+      },
+    ) {
+      const updates: Record<string, unknown> = {};
+      if (patch.status !== undefined) updates.status = patch.status;
+      if (patch.lastError !== undefined) updates.lastError = patch.lastError;
+      if (patch.lastConnectedAt !== undefined) {
+        updates.lastConnectedAt = patch.lastConnectedAt ? new Date(patch.lastConnectedAt) : null;
+      }
+      if (patch.lastEventAt !== undefined) {
+        updates.lastEventAt = patch.lastEventAt ? new Date(patch.lastEventAt) : null;
+      }
+      if (patch.botIdentity !== undefined) updates.botIdentityJson = patch.botIdentity;
+      if (Object.keys(updates).length === 0) return;
+      await db.update(channels).set(asUpdate(channels, updates)).where(eq(channels.id, id));
+    },
+
+    async delete(owner: ChannelOwner, id: string) {
+      const rows = await db
+        .delete(channels)
+        .where(and(
+          eq(channels.id, id),
+          eq(channels.workspaceId, owner.workspaceId),
+          eq(channels.ownerId, owner.ownerId),
+        ))
+        .returning({ id: channels.id });
+      return rows.length > 0;
+    },
+
+    async getSession(channelId: string, externalThreadKey: string) {
+      const [row] = await db
+        .select()
+        .from(channelSessions)
+        .where(and(
+          eq(channelSessions.channelId, channelId),
+          eq(channelSessions.externalThreadKey, externalThreadKey),
+        ))
+        .limit(1);
+      return row ? toSessionRecord(row) : null;
+    },
+
+    async upsertSession(input) {
+      const now = new Date();
+      const [row] = await db
+        .insert(channelSessions)
+        .values(asInsert(channelSessions, {
+          channelId: input.channelId,
+          externalThreadKey: input.externalThreadKey,
+          externalChatId: input.externalChatId,
+          externalSenderId: input.externalSenderId,
+          externalSenderName: input.externalSenderName ?? null,
+          superAgentChatId: input.superAgentChatId,
+          contextMetaJson: input.contextMeta ?? null,
+          lastMessageAt: now,
+          createdAt: now,
+          updatedAt: now,
+        }))
+        .onConflictDoUpdate({
+          target: [channelSessions.channelId, channelSessions.externalThreadKey],
+          set: asUpdate(channelSessions, {
+            externalChatId: input.externalChatId,
+            externalSenderId: input.externalSenderId,
+            externalSenderName: input.externalSenderName ?? null,
+            superAgentChatId: input.superAgentChatId,
+            contextMetaJson: input.contextMeta ?? null,
+            lastMessageAt: now,
+            updatedAt: now,
+          }),
+        })
+        .returning();
+      return toSessionRecord(row!);
+    },
+
+    async deleteSession(channelId: string, externalThreadKey: string) {
+      await db
+        .delete(channelSessions)
+        .where(and(
+          eq(channelSessions.channelId, channelId),
+          eq(channelSessions.externalThreadKey, externalThreadKey),
+        ));
+    },
+
+    async listSessions(channelId: string, limit = 50) {
+      const bounded = Math.min(100, Math.max(1, Math.floor(limit)));
+      const rows = await db
+        .select()
+        .from(channelSessions)
+        .where(eq(channelSessions.channelId, channelId))
+        .orderBy(desc(channelSessions.lastMessageAt))
+        .limit(bounded);
+      return rows.map(toSessionRecord);
+    },
+
+    async listPairings(channelId: string, limit = 50) {
+      const bounded = Math.min(100, Math.max(1, Math.floor(limit)));
+      const rows = await db
+        .select()
+        .from(channelPairings)
+        .where(eq(channelPairings.channelId, channelId))
+        .orderBy(desc(channelPairings.createdAt))
+        .limit(bounded);
+      return rows.map(toPairingRecord);
+    },
+
+    async findPendingPairingBySender(channelId: string, externalSenderId: string) {
+      const [row] = await db
+        .select()
+        .from(channelPairings)
+        .where(and(
+          eq(channelPairings.channelId, channelId),
+          eq(channelPairings.externalSenderId, externalSenderId),
+          eq(channelPairings.status, 'pending'),
+        ))
+        .orderBy(desc(channelPairings.createdAt))
+        .limit(1);
+      return row ? toPairingRecord(row) : null;
+    },
+
+    async findPairingByCode(channelId: string, code: string) {
+      const [row] = await db
+        .select()
+        .from(channelPairings)
+        .where(and(
+          eq(channelPairings.channelId, channelId),
+          eq(channelPairings.code, code.trim().toUpperCase()),
+        ))
+        .limit(1);
+      return row ? toPairingRecord(row) : null;
+    },
+
+    async findPairingById(channelId: string, pairingId: string) {
+      const [row] = await db
+        .select()
+        .from(channelPairings)
+        .where(and(
+          eq(channelPairings.channelId, channelId),
+          eq(channelPairings.id, pairingId),
+        ))
+        .limit(1);
+      return row ? toPairingRecord(row) : null;
+    },
+
+    async createPairing(input) {
+      const now = new Date();
+      const [row] = await db
+        .insert(channelPairings)
+        .values(asInsert(channelPairings, {
+          channelId: input.channelId,
+          kind: input.kind,
+          code: input.code.trim().toUpperCase(),
+          externalSenderId: input.externalSenderId ?? null,
+          externalSenderName: input.externalSenderName ?? null,
+          role: input.role ?? 'collaborator',
+          status: 'pending',
+          expiresAt: new Date(input.expiresAt),
+          createdAt: now,
+          updatedAt: now,
+        }))
+        .returning();
+      return toPairingRecord(row!);
+    },
+
+    async updatePairingStatus(channelId: string, pairingId: string, status) {
+      const [row] = await db
+        .update(channelPairings)
+        .set(asUpdate(channelPairings, { status, updatedAt: new Date() }))
+        .where(and(
+          eq(channelPairings.channelId, channelId),
+          eq(channelPairings.id, pairingId),
+        ))
+        .returning();
+      return row ? toPairingRecord(row) : null;
+    },
+
+    async claimPairing(channelId: string, pairingId: string) {
+      const now = new Date();
+      const [row] = await db
+        .update(channelPairings)
+        .set(asUpdate(channelPairings, { status: 'used', updatedAt: now }))
+        .where(and(
+          eq(channelPairings.channelId, channelId),
+          eq(channelPairings.id, pairingId),
+          eq(channelPairings.status, 'pending'),
+          gt(channelPairings.expiresAt, now),
+        ))
+        .returning();
+      return row ? toPairingRecord(row) : null;
+    },
+
+    async recordMessage(input) {
+      const [row] = await db
+        .insert(channelMessages)
+        .values(asInsert(channelMessages, {
+          channelId: input.channelId,
+          externalEventId: input.externalEventId ?? null,
+          direction: input.direction,
+          externalChatId: input.externalChatId,
+          externalSenderId: input.externalSenderId ?? null,
+          superAgentChatId: input.superAgentChatId ?? null,
+          summary: input.summary.slice(0, 500),
+          status: input.status,
+          error: input.error ? input.error.slice(0, 500) : null,
+          createdAt: new Date(),
+        }))
+        .onConflictDoNothing()
+        .returning();
+      if (row) return toMessageRecord(row);
+      return {
+        id: '',
+        channelId: input.channelId,
+        externalEventId: input.externalEventId ?? null,
+        direction: input.direction,
+        externalChatId: input.externalChatId,
+        externalSenderId: input.externalSenderId ?? null,
+        superAgentChatId: input.superAgentChatId ?? null,
+        summary: input.summary.slice(0, 500),
+        status: input.status,
+        error: input.error ? input.error.slice(0, 500) : null,
+        createdAt: new Date().toISOString(),
+      };
+    },
+
+    async listMessages(channelId: string, limit = 50) {
+      const bounded = Math.min(100, Math.max(1, Math.floor(limit)));
+      const rows = await db
+        .select()
+        .from(channelMessages)
+        .where(eq(channelMessages.channelId, channelId))
+        .orderBy(desc(channelMessages.createdAt))
+        .limit(bounded);
+      return rows.map(toMessageRecord);
+    },
+  };
+}

@@ -58,6 +58,8 @@ export const SPA_ROUTE_PREFIXES = [
   '/templates',
   '/editor',
   '/agent',
+  '/odi',
+  '/channels',
   '/404',
 ] as const;
 
@@ -438,6 +440,13 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
       case 'agent':
         query.set('page', 'agent');
         if (second && !query.has('chat')) query.set('chat', second);
+        break;
+      case 'odi':
+        query.set('page', 'odi');
+        break;
+      case 'channels':
+        query.set('page', 'settings');
+        if (!query.has('section')) query.set('section', 'channels');
         break;
       case '404':
         query.set('page', '404');
