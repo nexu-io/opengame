@@ -527,7 +527,13 @@
     "Team": "团队",
     "Personal": "个人",
     "Shared with team": "已设为团队可见",
-    "Set to private": "已设为仅自己可见"
+    "Set to private": "已设为仅自己可见",
+    "Marketing & Ads (sidebar)": "营销广告",
+    "Film & Drama (sidebar)": "影视漫剧",
+    "Motion Studio (sidebar)": "视频工作室",
+    "Design Studio (sidebar)": "设计工作室",
+    "Game Studio (sidebar)": "游戏工作室",
+    "Generate (sidebar)": "快速生成"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -1057,7 +1063,13 @@
     "Team": "チーム",
     "Personal": "個人",
     "Shared with team": "チームに共有しました",
-    "Set to private": "非公開にしました"
+    "Set to private": "非公開にしました",
+    "Marketing & Ads (sidebar)": "マーケティング・広告",
+    "Film & Drama (sidebar)": "映像・ショートドラマ",
+    "Generate (sidebar)": "クイック生成",
+    "Motion Studio (sidebar)": "モーションスタジオ",
+    "Design Studio (sidebar)": "デザインスタジオ",
+    "Game Studio (sidebar)": "ゲームスタジオ"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1587,7 +1599,13 @@
     "Team": "팀",
     "Personal": "개인",
     "Shared with team": "팀과 공유되었습니다",
-    "Set to private": "비공개로 설정되었습니다"
+    "Set to private": "비공개로 설정되었습니다",
+    "Marketing & Ads (sidebar)": "마케팅 · 광고",
+    "Film & Drama (sidebar)": "영상 · 숏드라마",
+    "Generate (sidebar)": "빠른 생성",
+    "Motion Studio (sidebar)": "모션 스튜디오",
+    "Design Studio (sidebar)": "디자인 스튜디오",
+    "Game Studio (sidebar)": "게임 스튜디오"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -2117,7 +2135,13 @@
     "Team": "Team",
     "Personal": "Privat",
     "Shared with team": "Mit Team geteilt",
-    "Set to private": "Auf privat gestellt"
+    "Set to private": "Auf privat gestellt",
+    "Marketing & Ads (sidebar)": "Marketing & Werbung",
+    "Film & Drama (sidebar)": "Film & Serie",
+    "Generate (sidebar)": "Erstellen",
+    "Motion Studio (sidebar)": "Motion-Studio",
+    "Design Studio (sidebar)": "Designstudio",
+    "Game Studio (sidebar)": "Game-Studio"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2647,7 +2671,13 @@
     "Team": "Équipe",
     "Personal": "Personnel",
     "Shared with team": "Partagé avec l'équipe",
-    "Set to private": "Défini comme privé"
+    "Set to private": "Défini comme privé",
+    "Marketing & Ads (sidebar)": "Marketing & Pub",
+    "Film & Drama (sidebar)": "Film & Fiction",
+    "Generate (sidebar)": "Générer",
+    "Motion Studio (sidebar)": "Studio motion",
+    "Design Studio (sidebar)": "Studio design",
+    "Game Studio (sidebar)": "Studio de jeu"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -3177,7 +3207,13 @@
     "Team": "Команда",
     "Personal": "Личное",
     "Shared with team": "Открыто для команды",
-    "Set to private": "Сделано приватным"
+    "Set to private": "Сделано приватным",
+    "Marketing & Ads (sidebar)": "Маркетинг и реклама",
+    "Film & Drama (sidebar)": "Кино и драма",
+    "Generate (sidebar)": "Генерация",
+    "Motion Studio (sidebar)": "Студия анимации",
+    "Design Studio (sidebar)": "Студия дизайна",
+    "Game Studio (sidebar)": "Игровая студия"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3707,7 +3743,13 @@
     "Team": "Equipo",
     "Personal": "Personal",
     "Shared with team": "Compartido con el equipo",
-    "Set to private": "Configurado como privado"
+    "Set to private": "Configurado como privado",
+    "Marketing & Ads (sidebar)": "Marketing y anuncios",
+    "Film & Drama (sidebar)": "Cine y drama",
+    "Generate (sidebar)": "Generar",
+    "Motion Studio (sidebar)": "Estudio de animación",
+    "Design Studio (sidebar)": "Estudio de diseño",
+    "Game Studio (sidebar)": "Estudio de juegos"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -4237,7 +4279,13 @@
     "Team": "Equipe",
     "Personal": "Pessoal",
     "Shared with team": "Compartilhado com a equipe",
-    "Set to private": "Definido como privado"
+    "Set to private": "Definido como privado",
+    "Marketing & Ads (sidebar)": "Marketing e anúncios",
+    "Film & Drama (sidebar)": "Filmes e séries",
+    "Generate (sidebar)": "Gerar",
+    "Motion Studio (sidebar)": "Estúdio de animação",
+    "Design Studio (sidebar)": "Estúdio de design",
+    "Game Studio (sidebar)": "Estúdio de jogos"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4767,7 +4815,13 @@
     "Team": "Squadra",
     "Personal": "Personale",
     "Shared with team": "Condiviso con il team",
-    "Set to private": "Impostato come privato"
+    "Set to private": "Impostato come privato",
+    "Marketing & Ads (sidebar)": "Marketing e annunci",
+    "Film & Drama (sidebar)": "Film e serie",
+    "Generate (sidebar)": "Genera",
+    "Motion Studio (sidebar)": "Studio di animazione",
+    "Design Studio (sidebar)": "Studio di design",
+    "Game Studio (sidebar)": "Studio giochi"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -5297,6 +5351,12 @@
     "Team": "Ekip",
     "Personal": "Kişisel",
     "Shared with team": "Ekiple paylaşıldı",
-    "Set to private": "Özel olarak ayarlandı"
+    "Set to private": "Özel olarak ayarlandı",
+    "Marketing & Ads (sidebar)": "Pazarlama ve Reklam",
+    "Film & Drama (sidebar)": "Film ve Dizi",
+    "Generate (sidebar)": "Oluştur",
+    "Motion Studio (sidebar)": "Hareket Stüdyosu",
+    "Design Studio (sidebar)": "Tasarım Stüdyosu",
+    "Game Studio (sidebar)": "Oyun Stüdyosu"
   }
 }

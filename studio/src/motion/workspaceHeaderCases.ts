@@ -136,8 +136,8 @@ export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
   });
 
   it.each([
-    [1280, 'Short Drama Studio', 'tv', 'nav_studio', 4, false],
-    [700, 'Short Drama Studio', 'tv', 'nav_studio', 4, false],
+    [1280, 'Film & Drama', 'tv', 'nav_studio', 2, false],
+    [700, 'Film & Drama', 'tv', 'nav_studio', 2, false],
     [700, '3D', '3d', 'nav_studio', 9, false, '/studios/game'],
     [700, '3D', '3d', 'nav_studio', 9, false, '/short-drama'],
     [700, 'Nano Banana 3', 'nano3', 'open_external', 1, false],
