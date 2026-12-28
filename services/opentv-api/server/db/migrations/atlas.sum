@@ -1,4 +1,4 @@
-h1:AoSLIxJIvOIdo3HyglC7d69IXUPmfcs1baanAST2eMY=
+h1:5ers0nzKGkkIzPOf0cQKfppRdM/iuJ56dS79DrCXMGE=
 20261201000001_core.sql h1:dV52MPMoqSDbAgeziuOWih5/3GVUprPm1MAIXxqpNGM=
 20261201000002_assets.sql h1:E3SljAp4yknyF6ldF0IWpj6EMGOOHhDhljIuQqpg22o=
 20261201000003_jobs.sql h1:1KQg/CSexxzZIj3IkQ4hx4B396VkC8SEXB5q2BG4Yjs=
@@ -21,3 +21,5 @@ h1:AoSLIxJIvOIdo3HyglC7d69IXUPmfcs1baanAST2eMY=
 20261225103000_upload_session_part_size.sql h1:H043eIHHuiAXM+lv04YcRvFpt2Oz9klg5A3ufPgcmZ4=
 20261225150000_tv_jobs_heartbeat.sql h1:bbBQ0SA8tD55mvHgzDAUhFBT7DJ5Kw+9Pla6A4Z+8d0=
 20261225160000_asset_mime_and_filename.sql h1:GySu4f4N+BKemZxzGswANYs+JottMidLd5LXKhJ+k70=
+20261227090000_retake_reservations.sql h1:Kf+i7QLhLeoWv00GnPbLgjHLLdQkFqHE1n186ars6qs=
+20261227093000_retake_job_binding.sql h1:g+DFwAsY429lkOZ6nCEWw/Hzkj8f870XLpo9dP45mIM=

@@ -129,12 +129,11 @@ const PERMANENT_429_CODES = new Set([
 
 const MAX_PRE_BILLING_429_ATTEMPTS = 6;
 const MAX_PRE_BILLING_429_WINDOW_MS = 300_000;
-const PRE_BILLING_429_COUNTER_TTL_SEC = 900;
+const RETRY_COUNTER_TTL_SEC = 900;
 const preBilling429Key = (ws: string, key: string) => `tv:gen:429:${ws}:${key}`;
-const fallback429Counts = new Map<string, { count: number; expiresAt: number }>();
+const fallbackRetryCounts = new Map<string, { count: number; expiresAt: number }>();
 
-async function recordPreBilling429Attempt(services: Services, order: Order): Promise<number> {
-  const key = preBilling429Key(order.workspaceId, order.idempotency_key);
+async function recordRetryAttempt(services: Services, key: string): Promise<number> {
   const redisClient = services.bus.client as {
     incr?: (k: string) => Promise<number>;
     expire?: (k: string, ttl: number) => Promise<unknown>;
@@ -143,7 +142,7 @@ async function recordPreBilling429Attempt(services: Services, order: Order): Pro
     try {
       const count = await redisClient.incr(key);
       if (count === 1 && typeof redisClient.expire === 'function') {
-        await redisClient.expire(key, PRE_BILLING_429_COUNTER_TTL_SEC).catch(() => {});
+        await redisClient.expire(key, RETRY_COUNTER_TTL_SEC).catch(() => {});
       }
       if (Number.isFinite(count) && count > 0) return count;
     } catch {
@@ -151,20 +150,20 @@ async function recordPreBilling429Attempt(services: Services, order: Order): Pro
     }
   }
   const now = Date.now();
-  if (fallback429Counts.size > 2000) {
-    for (const [entryKey, entry] of fallback429Counts) {
-      if (entry.expiresAt <= now) fallback429Counts.delete(entryKey);
+  if (fallbackRetryCounts.size > 2000) {
+    for (const [entryKey, entry] of fallbackRetryCounts) {
+      if (entry.expiresAt <= now) fallbackRetryCounts.delete(entryKey);
     }
   }
-  const existing = fallback429Counts.get(key);
+  const existing = fallbackRetryCounts.get(key);
   const nextCount = existing && existing.expiresAt > now ? existing.count + 1 : 1;
-  fallback429Counts.set(key, { count: nextCount, expiresAt: now + PRE_BILLING_429_COUNTER_TTL_SEC * 1000 });
+  fallbackRetryCounts.set(key, { count: nextCount, expiresAt: now + RETRY_COUNTER_TTL_SEC * 1000 });
   return nextCount;
 }
 
 async function clearPreBilling429Counter(services: Services, order: Order): Promise<void> {
   const key = preBilling429Key(order.workspaceId, order.idempotency_key);
-  fallback429Counts.delete(key);
+  fallbackRetryCounts.delete(key);
   const redisClient = services.bus.client as { del?: (k: string) => Promise<unknown> } | undefined;
   if (typeof redisClient?.del === 'function') {
     await redisClient.del(key).catch(() => {});
@@ -185,6 +184,16 @@ const TRANSIENT_PROVIDER_FAILURE_CODES = new Set([
 ]);
 
 const MAX_TRANSIENT_ORDER_ATTEMPTS = 6;
+
+function isTransientReferenceRead(error: unknown) {
+  if (error instanceof TransientAmrError) return true;
+  if (!(error instanceof Error)) return false;
+  const { code, $metadata } = error as NodeJS.ErrnoException & { $metadata?: { httpStatusCode?: number } };
+  const status = $metadata?.httpStatusCode ?? 0;
+  return ['AbortError', 'TimeoutError', 'TypeError', 'NetworkingError'].includes(error.name)
+    || ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code ?? '')
+    || status === 408 || status === 429 || status >= 500;
+}
 
 export function isTransientProviderFailure(failure?: JobFailure): boolean {
   if (!failure?.code) return false;
@@ -476,7 +485,7 @@ async function buildRuntimeMediaBody(
   services: Services,
   order: Order,
   step: Step,
-): Promise<{ body: string } | { failure: JobFailure }> {
+): Promise<{ body: string } | { failure: JobFailure } | { upload: () => Promise<string> }> {
   const isMediaModality = step.modality === 'image' || step.modality === 'video';
   const isTextMultimodal = step.modality === 'text';
   const hasDynamicMedia = Boolean(step.mediaInputs?.length) && (isMediaModality || isTextMultimodal);
@@ -692,10 +701,6 @@ async function buildRuntimeMediaBody(
     return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
   }
 
-  const uploadedImageIds: string[] = [];
-  const uploadedVideoImages: Array<{ asset_id: string; role: CloudVideoImageRole; key: string }> = [];
-  const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
-
   // Respect dynamic catalog image edit limits before uploading unnecessary assets.
   const effectivePending =
     step.modality === 'image' && step.maxInputImages !== undefined
@@ -721,6 +726,20 @@ async function buildRuntimeMediaBody(
     if (digestFailure) return { failure: digestFailure };
     verifiedAssets.push({ ref, assetData });
   }
+
+  return { upload: () => uploadReferences(api, order, step, parsed, bodyMutated, verifiedAssets) };
+}
+
+async function uploadReferences(
+  api: Amr, order: Order, step: Step, parsed: Record<string, unknown>, bodyMutated: boolean,
+  verifiedAssets: Array<{
+    ref: { role: CloudVideoImageRole | 'video_ref'; assetId: string; slot: string };
+    assetData: { bytes: Uint8Array; contentType: string };
+  }>,
+) {
+  const uploadedImageIds: string[] = [];
+  const uploadedVideoImages: Array<{ asset_id: string; role: CloudVideoImageRole; key: string }> = [];
+  const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
 
   for (const { ref, assetData } of verifiedAssets) {
     const amrAssetId = await api.uploadMedia(
@@ -760,7 +779,7 @@ async function buildRuntimeMediaBody(
       bodyMutated = true;
     }
   }
-  return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
+  return bodyMutated ? JSON.stringify(parsed) : step.body;
 }
 
 async function requeueTransientOrder(
@@ -1373,13 +1392,31 @@ async function send(
   quoteCapabilities?: Step['quoteCapabilities'],
 ): Promise<number | SubmitOutcome | undefined> {
   await saveReceiptRef(services, order, order.idempotency_key, body);
+  const submit = () => api.submit(order, order.idempotency_key, body, modality, {
+    jobId: order.job_id,
+    attempt: 1,
+    defer429Log: Boolean(services),
+  });
+  let pending: Promise<Response> | undefined;
+  if (services && order.quote_id) {
+    // Start the request under the cancellation lock, then release it before waiting on the network.
+    const status = await transaction(db, async client => {
+      const gate = await client.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE',
+        [order.workspaceId, order.job_id]);
+      if (gate.rows[0]?.status === 'submitting') {
+        pending = submit();
+        void pending.catch(() => {}); // The request may reject before COMMIT completes.
+      }
+      return gate.rows[0]?.status;
+    });
+    if (!pending) {
+      if (status === 'cancelling') await finish(db, order, 'cancelled', null, services, { modality });
+      return;
+    }
+  }
   let response: Response;
   try {
-    response = await api.submit(order, order.idempotency_key, body, modality, {
-      jobId: order.job_id,
-      attempt: 1,
-      defer429Log: Boolean(services),
-    });
+    response = await (pending ?? submit());
   } catch (error) {
     await recordUncertainOutcome(db, order, services, modality, requestFailure(error), 'submit');
     if (!services) throw error;
@@ -1457,7 +1494,7 @@ async function send(
         await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
         return undefined;
       }
-      const attempts = await recordPreBilling429Attempt(services, order);
+      const attempts = await recordRetryAttempt(services, preBilling429Key(order.workspaceId, order.idempotency_key));
       const firstAttemptMs = order.uncertain_since ? Date.parse(String(order.uncertain_since)) : NaN;
       const elapsedMs = Number.isFinite(firstAttemptMs) ? Math.max(0, Date.now() - firstAttemptMs) : 0;
       if (attempts >= MAX_PRE_BILLING_429_ATTEMPTS || elapsedMs >= MAX_PRE_BILLING_429_WINDOW_MS) {
@@ -1811,6 +1848,26 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     return;
   }
 
+  let prepared;
+  try {
+    prepared = await buildRuntimeMediaBody(db, api, services, order, step);
+  } catch (error) {
+    // Keep the original order and reservation until this local read succeeds or exhausts its retries.
+    if (isTransientReferenceRead(error) &&
+        await recordRetryAttempt(services, `tv:gen:read:${ws}:${order.idempotency_key}`) < MAX_TRANSIENT_ORDER_ATTEMPTS) {
+      const delayed = await db.query(`UPDATE tv_video_orders SET inspect_at=now()+interval '3 seconds'
+        WHERE idempotency_key=$1 AND status='queued' AND task_id IS NULL`, [order.idempotency_key]);
+      if (!delayed.rowCount) return;
+      await bus.release(ws, jobId);
+      return 3000;
+    }
+    prepared = { failure: { code: 'UPSTREAM_MEDIA_UPLOAD_FAILED', message: 'Could not read reference media before submission.' } };
+  }
+  if ('failure' in prepared) {
+    await finish(db, order, 'failed', null, services, { modality: step.modality }, prepared.failure);
+    return;
+  }
+
   const claimed = await transaction(db, async cx => {
     const result = await cx.query(`UPDATE tv_jobs SET status='submitting'
       WHERE workspace_id=$1 AND job_id=$2 AND status='queued' AND EXISTS (
@@ -1824,6 +1881,10 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
       WHERE idempotency_key=$1 AND status='queued' AND task_id IS NULL AND inspect_at<=now()`,
       [order.idempotency_key, step.modality ?? 'video']);
     if (!updated.rowCount) throw new Error('Order not claimable');
+    // Never clear this on retries, including attempts whose task ID or receipt was lost.
+    if (order.quote_id) await cx.query(
+      `UPDATE tv_retake_reservations SET state='committed'
+       WHERE workspace_id=$1 AND run_id=$2 AND state='reserved'`, [ws, order.run_id]);
     return true;
   });
   if (!claimed) {
@@ -1848,12 +1909,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
 
   let outgoingBody = step.body;
   try {
-    const resolved = await buildRuntimeMediaBody(db, api, services, order, step);
-    if ('failure' in resolved) {
-      await finish(db, order, 'failed', null, services, { modality: step.modality }, resolved.failure);
-      return;
-    }
-    outgoingBody = resolved.body;
+    outgoingBody = 'upload' in prepared ? await prepared.upload() : prepared.body;
   } catch (err) {
     if (
       err instanceof TransientAmrError

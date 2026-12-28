@@ -52,6 +52,7 @@ import {
   type PreparedMediaEstimateSpec,
 } from '../pilot/media.ts';
 import { findCatalogModel } from '../pilot/model-capabilities.ts';
+import { cancelQueuedJob, reacquireRetake, recordRetake, releaseRetake, retakeBinding } from '../pilot/retake-budget.ts';
 import {
   canonicalizeGraphInputs,
   collectReferencedAssetIds,
@@ -2478,8 +2479,10 @@ export function internalSuperAgentRoutes(
         modality: string | null;
         order_seq: string;
         prior_attempt: boolean;
+        binding_sha256: string | null;
+        amount: string | null;
       }>(
-        `SELECT j.job_id, j.node_id, j.status, j.error_code,
+        `SELECT j.job_id, j.node_id, j.status, j.error_code, reservation.binding_sha256, reservation.amount,
            (r.project_id <> $3 OR r.canvas_id <> $4 OR j.amr_workspace_member_id <> $5 OR
              (o.pending AND (o.project_id <> $3 OR o.canvas_id <> $4 OR o.node_id <> j.node_id OR
                o.quote_id IS DISTINCT FROM $6 OR o.execution_id IS DISTINCT FROM $2))) AS binding_mismatch,
@@ -2490,6 +2493,7 @@ export function internalSuperAgentRoutes(
                AND prior.job_id = j.job_id AND prior.order_seq < o.order_seq
            )) AS prior_attempt
          FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+         LEFT JOIN tv_retake_reservations reservation USING (workspace_id, run_id)
          LEFT JOIN LATERAL (
            SELECT v.*, ((j.status = 'queued' AND v.status = 'queued') OR
              (j.status = 'failed' AND v.status = 'failed'
@@ -2609,7 +2613,8 @@ export function internalSuperAgentRoutes(
         const intact = [...snapshot.byNode.values()].every(group => group.every(job => {
           if (!job.pending_hash) return true;
           const step = saved.get(job.node_id);
-          return job.status === 'queued' && step && step.modality === job.modality && digest(step.body) === job.pending_hash;
+          return job.status === 'queued' && step && step.modality === job.modality && digest(step.body) === job.pending_hash &&
+            (!job.binding_sha256 || retakeBinding(step) === job.binding_sha256);
         }));
         if (intact) return { status: 202 as const, body: snapshot.response };
       }
@@ -2635,7 +2640,7 @@ export function internalSuperAgentRoutes(
       let retakeCost = 0n;
       const confirmedSnapshot: ConfirmedQuoteSnapshot | undefined = snapshot.confirmedSnapshot;
       const stepsToVerify = confirmedSnapshot
-        ? steps.filter(step => !(snapshot.byNode.get(step.nodeId)?.some(job => job.has_order)))
+        ? steps.filter(step => isRetake || !(snapshot.byNode.get(step.nodeId)?.some(job => job.has_order)))
         : [];
       if (confirmedSnapshot && stepsToVerify.length > 0) {
         const pricedNodesToVerify = executionGraph.nodes.filter(
@@ -2757,7 +2762,11 @@ export function internalSuperAgentRoutes(
           const confNode = confirmedSnapshot.nodes[unit.id];
           if (confNode) retakeCost = BigInt(confNode.unitCredits);
         }
-      } else if (unit && !snapshot.byNode.size) {
+      } else if (unit) {
+        // A legacy reservation can prove a reference-free plan and its price, but not asset contents.
+        if (snapshot.byNode.size && steps.some(s => s.staticAssets?.length || s.mediaInputs?.length)) {
+          throw new Denied(409, 'QUOTE_CHANGED');
+        }
         if (options.media) {
           const estimator = { ...options.media, catalog: async () => [...catalog] };
           retakeCost = (await priceSelectedCanvasNodes(graph, [unit], estimator, actor)).baseline;
@@ -2789,7 +2798,12 @@ export function internalSuperAgentRoutes(
           const invalid = cached && pending.some(job => job.status === 'failed' &&
             job.error_code === 'INVALID_GENERATION_PLAN' && job.pending_hash !== digest(cached.body));
           const original = invalid ? undefined : cached;
-          const candidate = original ?? step;
+          // A retake repair must restore the verified bindings, including fields outside the body hash.
+          const candidate = target ? step : original ?? step;
+          if (target && pending.some(job => job.binding_sha256 !== retakeBinding(candidate) ||
+              job.amount !== (confirmedSnapshot?.nodes[step.nodeId]?.unitCredits ?? String(retakeCost)))) {
+            throw new Denied(409, 'QUOTE_CHANGED');
+          }
           const bodyHash = digest(candidate.body);
           if (candidate.modality !== step.modality ||
               pending.some(job => job.pending_hash !== bodyHash || job.modality !== candidate.modality ||
@@ -2802,6 +2816,7 @@ export function internalSuperAgentRoutes(
         for (const group of byNode.values()) {
           for (const job of group) {
             if (!job.pending_hash || job.status !== 'failed') continue;
+            if (target) await reacquireRetake(client, input.workspaceId, dbQuoteId, runId);
             const restored = await client.query(
               `UPDATE tv_video_orders SET status = 'queued', inspect_at = now()
                WHERE workspace_id = $1 AND job_id = $2 AND order_seq = $3 AND status = 'failed'
@@ -2856,6 +2871,7 @@ export function internalSuperAgentRoutes(
                  VALUES ($1, $2, $3, $4, $5, $6)`,
                 [input.workspaceId, jobId, runId, step.nodeId, input.memberId, actor.role],
               );
+              if (target) await recordRetake(client, input.workspaceId, dbQuoteId, runId, retakeCost, jobId, step);
               response.jobIds.push(jobId);
             }
             const orderSeq = String(++seq);
@@ -5140,22 +5156,9 @@ export function internalSuperAgentRoutes(
       const access = await checkInternalProjectAccess(db, scope, jobMeta.project_id, 'write');
       if (!access.ok) return c.json(access.body, access.status);
     }
-    const { rows } = await db.query<{
-      job_id: string;
-      run_id: string;
-      project_id: string;
-      canvas_id: string;
-      node_id: string;
-      status: string;
-    }>(
-      `UPDATE tv_jobs j SET status = 'cancelled' FROM tv_dag_runs r
-       WHERE j.workspace_id = r.workspace_id AND j.run_id = r.run_id
-         AND r.workspace_id = $1 AND j.job_id = $2 AND j.status = 'queued'
-       RETURNING j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status`,
-      [scope.workspaceId, jobId],
-    );
-    if (!rows.length) return c.json({ error: 'JOB_NOT_QUEUED' }, 409);
-    const row = rows[0];
+    const row = await transaction(db, client => cancelQueuedJob(client, scope.workspaceId, jobId, jobMeta.project_id));
+    if (!row) return c.json({ error: 'JOB_NOT_QUEUED' }, 409);
+    await releaseRetake(db, scope.workspaceId, row.run_id);
     return c.json({
       jobId: row.job_id,
       runId: row.run_id,

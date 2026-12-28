@@ -1139,7 +1139,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
             };
           }
           if (sql.includes('SELECT status FROM tv_jobs')) {
-            return { rows: [{ status: 'submitting' }], rowCount: 1 };
+            return { rows: [{ status: orderRow.status }], rowCount: 1 };
           }
           if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4')) {
             recordedFailures.push({ code: String(params[3]), message: String(params[4]) });
@@ -1294,6 +1294,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
     const migDir = join(import.meta.dirname, '../../db/migrations');
     for (const file of readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort()) {
       await admin.query(readFileSync(join(migDir, file), 'utf8'));
+      if (file.endsWith('_retake_reservations.sql') || file.endsWith('_retake_job_binding.sql')) await admin.query(readFileSync(join(migDir, file), 'utf8'));
     }
 
     const anchorSha = sha256Hex('real-pg-anchor-v1');
@@ -1352,6 +1353,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
           data: {
             model: 'opendesign:nano-banana-3',
             prompt: 'PG keyframe',
+            inputAssets: [makeAsset('asset-anchor-pg')],
             batchCount: 2,
           },
         },
@@ -1530,7 +1532,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
     assert.equal(pilotRetakeRes.status, 200);
     assert.equal(await ordersCount(), beforeRetakes + 1);
 
-    const internalRetakeRes = await internalApp.request('http://opentv.test/projects/p1/produce', {
+    const retake = () => internalApp.request('http://opentv.test/projects/p1/produce', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-internal-service-token': INTERNAL_TOKEN },
       body: JSON.stringify({
@@ -1547,6 +1549,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
         requestId: 'pg-req-internal-ok',
       }),
     });
+    const internalRetakeRes = await retake();
     assert.equal(internalRetakeRes.status, 202);
     assert.equal(await ordersCount(), beforeRetakes + 2);
 
@@ -1555,6 +1558,39 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
       [ACTOR.workspaceId, card.quoteId],
     );
     assert.equal(budgetRow!.reserved_cost, '20');
+    const reservations = await pool.query('SELECT run_id, amount, state FROM tv_retake_reservations');
+    assert.equal(reservations.rowCount, 2);
+    const { executedRunId } = await pilotRetakeRes.json() as { executedRunId:string };
+    assert.ok(reservations.rows.every(r => r.state === 'reserved' && r.amount === '10'));
+    savedPlans.delete(executedRunId);
+    const { advance } = await import('../workers/gen/queue.ts');
+    await advance(pool, bus, ACTOR.workspaceId, executedRunId);
+    assert.equal((await pool.query('SELECT reserved_cost FROM tv_quote_confirmations')).rows[0].reserved_cost, '10');
+    const { executedRunId: run } = await internalRetakeRes.json() as { executedRunId: string };
+    catalog[0].capabilities!.edits = false;
+    assert.equal((await retake()).status, 202, 'intact replay does not reprice');
+    savedPlans.get(run)!.steps[0].staticAssets = [];
+    assert.equal((await retake()).status, 409, 'a stripped binding cannot qualify for intact replay');
+    savedPlans.delete(run);
+    await advance(pool, bus, ACTOR.workspaceId, run);
+    const rejectRepair = async () => {
+      const res = await retake();
+      assert.equal(res.status, 409);
+      assert.equal((await res.json() as { error: string }).error, 'QUOTE_CHANGED');
+      assert.equal((await pool.query('SELECT reserved_cost FROM tv_quote_confirmations')).rows[0].reserved_cost, '0');
+      assert.equal(savedPlans.has(run), false);
+    };
+    await rejectRepair();
+    delete catalog[0].capabilities!.edits;
+    await pool.query('UPDATE tv_project_assets SET blob_sha256=$1', [tamperedSha]);
+    await rejectRepair();
+    await pool.query('UPDATE tv_project_assets SET blob_sha256=$1', [anchorSha]);
+    media.estimateUnit = async () => 11n;
+    await rejectRepair();
+    media.estimateUnit = async () => 10n;
+    assert.equal((await retake()).status, 202);
+    assert.equal(savedPlans.get(run)!.steps[0].staticAssets![0].expectedSha256, anchorSha);
+    assert.equal((await pool.query('SELECT reserved_cost FROM tv_quote_confirmations')).rows[0].reserved_cost, '10');
   });
 
   it('loads live catalog upfront during quote preview/confirm so catalog-default models match /models/estimate and never fail retakes with unit price drift', async () => {

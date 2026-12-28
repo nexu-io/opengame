@@ -8,6 +8,7 @@ import { getActiveTraceCarrier, type OpenTvTraceCarrier } from '../../metrics.ts
 import { redis } from '../../runtime.ts';
 import { digest } from '../../auth/amr.ts';
 import type { MediaJob } from '../media/jobs.ts';
+import { releaseRetake } from '../../pilot/retake-budget.ts';
 import { transaction, type Plan } from './plan.ts';
 
 export interface Ticket {
@@ -448,6 +449,9 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     await cx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, run, status]);
     return rows;
   });
+  if (jobs.some(j => ['cancelled','skipped_upstream_failed','failed'].includes(j.status))) {
+    await releaseRetake(db, ws, run);
+  }
   let readyIdx = 0;
   const shouldStagger = ready.size > 2;
   const waveSize = Math.max(2, Number(process.env.OPENTV_VIDEO_CONCURRENCY || 4));

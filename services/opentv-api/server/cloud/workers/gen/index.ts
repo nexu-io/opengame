@@ -1,6 +1,7 @@
 import { DelayedError, Worker } from 'bullmq';
 import { Pool } from 'pg';
 import { amr } from '../../auth/amr.ts';
+import { reconcileRetakes } from '../../pilot/retake-budget.ts';
 import { metrics } from '../../metrics.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { storage } from '../../storage/index.ts';
@@ -55,6 +56,7 @@ export function startWorker({ env, connectionString }: ReturnType<typeof runtime
   async function reconcile() {
     await inspectDue(db, api, services);
     await recoverStaleEditorHandoffs(db);
+    await reconcileRetakes(db);
     // Repair a crash between the PG commit and BullMQ enqueue (including fan-in).
     const { rows } = await db.query(`SELECT DISTINCT j.workspace_id,j.run_id FROM tv_jobs j
       JOIN tv_video_orders o USING (workspace_id,job_id)

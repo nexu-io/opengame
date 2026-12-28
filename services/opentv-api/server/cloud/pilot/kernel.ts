@@ -13,6 +13,7 @@ import { readCanvas } from '../db/index.ts';
 import { Denied, id, revision, type Subject } from './access.ts';
 import { fenced, writeGraph } from './fence.ts';
 import { edge, graphSchema, node, type Media } from './media.ts';
+import { cancelQueuedJob, releaseRetake } from './retake-budget.ts';
 import { batch, fingerprint } from './quotes.ts';
 
 const canvas = z.strictObject({ canvasId: id });
@@ -153,15 +154,13 @@ export function kernel(db: Pool, media: Media, actor: Subject, checkGrant = () =
           return job;
         }
         const cancel = write.extend({ jobId: id, cancel: z.literal(true) }).parse(input);
+        let runId: string | undefined;
         await fenced(db, actor, name, cancel, checkGrant, async (client) => {
-          const result = await client.query(
-            `UPDATE tv_jobs j SET status='cancelled' FROM tv_dag_runs r
-            WHERE j.workspace_id=r.workspace_id AND j.run_id=r.run_id AND r.workspace_id=$1 AND r.project_id=$2
-              AND r.canvas_id=$3 AND j.job_id=$4 AND j.status='queued'`,
-            params,
-          );
-          if (!result.rowCount) throw new Denied(409, 'JOB_NOT_QUEUED');
+          const row = await cancelQueuedJob(client, actor.workspaceId, input.jobId, actor.projectId, input.canvasId);
+          if (!row) throw new Denied(409, 'JOB_NOT_QUEUED');
+          runId = row.run_id;
         });
+        if (runId) await releaseRetake(db, actor.workspaceId, runId);
         return { status: 'cancelled' };
       }
       default: {
