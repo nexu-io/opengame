@@ -12,7 +12,11 @@ import type { Database } from '../../db/client.ts';
 import { asInsert, asUpdate } from '../../db/helpers.ts';
 import { workspaces } from '../../db/schema/auth.ts';
 import { channelMessages, channelPairings, channels, channelSessions } from '../../db/schema/channels.ts';
-import { deriveChannelBotMatchKeys } from '../bot-identity-key.ts';
+import {
+  deriveChannelBotMatchKeys,
+  deriveChannelBotUniqueKey,
+  isPgBotUniqueViolation,
+} from '../bot-identity-key.ts';
 import type { ChannelCredentialCipher } from '../crypto.ts';
 import type {
   ChannelOwner,
@@ -316,9 +320,37 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
       if (patch.lastEventAt !== undefined) {
         updates.lastEventAt = patch.lastEventAt ? new Date(patch.lastEventAt) : null;
       }
-      if (patch.botIdentity !== undefined) updates.botIdentityJson = patch.botIdentity;
+      if (patch.botIdentity !== undefined) {
+        updates.botIdentityJson = patch.botIdentity;
+        if (patch.botIdentity) {
+          const [existingRow] = await db.select().from(channels).where(eq(channels.id, id)).limit(1);
+          if (existingRow) {
+            try {
+              const hydrated = hydrateChannel(existingRow, cipher, null);
+              const nextKey = deriveChannelBotUniqueKey(hydrated.platform, hydrated.credentials, patch.botIdentity);
+              if (nextKey && nextKey !== existingRow.botUniqueKey) {
+                updates.botUniqueKey = nextKey;
+              }
+            } catch {
+              // fail-open: runtime heartbeat still updates botIdentityJson if decryption fails.
+            }
+          }
+        }
+      }
       if (Object.keys(updates).length === 0) return;
-      await db.update(channels).set(asUpdate(channels, updates)).where(eq(channels.id, id));
+      try {
+        await db.update(channels).set(asUpdate(channels, updates)).where(eq(channels.id, id));
+      } catch (error) {
+        if (updates.botUniqueKey !== undefined && isPgBotUniqueViolation(error)) {
+          // fail-open: legacy duplicate runtime status update must not crash gateway heartbeat.
+          const { botUniqueKey: _ignored, ...rest } = updates;
+          if (Object.keys(rest).length > 0) {
+            await db.update(channels).set(asUpdate(channels, rest)).where(eq(channels.id, id));
+          }
+          return;
+        }
+        throw error;
+      }
     },
 
     async delete(owner: ChannelOwner, id: string) {
@@ -467,13 +499,17 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
     },
 
     async updatePairingStatus(channelId: string, pairingId: string, status) {
+      const conditions = [
+        eq(channelPairings.channelId, channelId),
+        eq(channelPairings.id, pairingId),
+      ];
+      if (status !== 'pending') {
+        conditions.push(eq(channelPairings.status, 'pending'));
+      }
       const [row] = await db
         .update(channelPairings)
         .set(asUpdate(channelPairings, { status, updatedAt: new Date() }))
-        .where(and(
-          eq(channelPairings.channelId, channelId),
-          eq(channelPairings.id, pairingId),
-        ))
+        .where(and(...conditions))
         .returning();
       return row ? toPairingRecord(row) : null;
     },

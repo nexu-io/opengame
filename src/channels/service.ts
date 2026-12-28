@@ -517,9 +517,18 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const nextName = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 80) : undefined;
       const nextEnabled = typeof input.enabled === 'boolean' ? input.enabled : current.enabled;
       const effectiveCreds = mergedCreds ?? current.credentials;
+      const nextBotIdentity = mergedCreds
+        ? await probeInitialBotIdentity({
+            ...current,
+            transport: nextTransport,
+            config: nextConfig,
+            credentials: effectiveCreds,
+            botIdentity: null,
+          })
+        : current.botIdentity;
       const shouldCheckUniqueness = Boolean(mergedCreds) || (nextEnabled && !current.enabled);
       const nextBotUniqueKey = shouldCheckUniqueness
-        ? await assertBotAvailableForOwner(owner, current.platform, effectiveCreds, current.botIdentity, id)
+        ? await assertBotAvailableForOwner(owner, current.platform, effectiveCreds, nextBotIdentity, id)
         : undefined;
       const shouldResetRuntimeError = Boolean(mergedCreds)
         || nextTransport !== current.transport
@@ -531,14 +540,14 @@ export function createChannelService(deps: ChannelServiceDeps) {
           ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
           transport: nextTransport,
           config: nextConfig,
-          ...(mergedCreds ? { credentials: mergedCreds } : {}),
+          ...(mergedCreds ? { credentials: mergedCreds, botIdentity: nextBotIdentity } : {}),
           ...(nextBotUniqueKey !== undefined ? { botUniqueKey: nextBotUniqueKey } : {}),
           ...(shouldResetRuntimeError
             ? { lastError: null, status: nextEnabled ? 'connecting' : 'disconnected' }
             : {}),
         });
       } catch (error) {
-        await handleUniqueBotRaceError(error, owner, current.platform, effectiveCreds, current.botIdentity, id);
+        await handleUniqueBotRaceError(error, owner, current.platform, effectiveCreds, nextBotIdentity, id);
         throw error;
       }
       if (!updated) throw new CloudError('NOT_FOUND', 'Channel not found.', { status: 404 });

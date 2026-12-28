@@ -486,25 +486,23 @@ export async function handlePairingApprovalInteraction(params: {
     return emitChannelReplies(deps, fetchImpl, latestChannel, event, [terminalCard], dryRun, adapter);
   };
 
-  const isExpired = Date.parse(pairing.expiresAt) <= Date.now();
-  if (pairing.status !== 'pending' || isExpired) {
-    if (pairing.status === 'pending' && isExpired && !dryRun) {
-      await deps.store.updatePairingStatus(latestChannel.id, pairing.id, 'expired').catch(() => {
-        // fail-open: terminal expiry state still displayed below.
-      });
-    }
-    const existingOutcome: 'approved' | 'rejected' | 'expired' =
-      pairing.status === 'approved' || pairing.status === 'used'
-        ? 'approved'
-        : pairing.status === 'rejected'
-          ? 'rejected'
-          : 'expired';
-    const replies = await publishTerminalCard(existingOutcome);
+  const outcomeForStatus = (status: ChannelPairingRecord['status']): 'approved' | 'rejected' | 'expired' =>
+    status === 'approved' || status === 'used'
+      ? 'approved'
+      : status === 'rejected'
+        ? 'rejected'
+        : 'expired';
+
+  if (pairing.status !== 'pending') {
+    const replies = await publishTerminalCard(outcomeForStatus(pairing.status));
     return { handled: true, command: action.kind, replies };
   }
 
+  const isExpired = Date.parse(pairing.expiresAt) <= Date.now();
   if (dryRun) {
-    const replies = await publishTerminalCard(action.kind === 'pairing_approve' ? 'approved' : 'rejected');
+    const replies = await publishTerminalCard(
+      isExpired ? 'expired' : (action.kind === 'pairing_approve' ? 'approved' : 'rejected'),
+    );
     return { handled: true, command: action.kind, replies };
   }
 
@@ -524,8 +522,37 @@ export async function handlePairingApprovalInteraction(params: {
     return { handled: true, command: action.kind, replies };
   }
 
+  if (isExpired) {
+    const expiredRow = await deps.store.updatePairingStatus(latestChannel.id, pairing.id, 'expired').catch(() => {
+      // fail-open: terminal expiry state still displayed below.
+      return null;
+    });
+    if (!expiredRow) {
+      const latest = await deps.store.findPairingById(latestChannel.id, pairing.id).catch(() => {
+        // fail-open: fall back to expired display when reload fails.
+        return null;
+      });
+      const replies = await publishTerminalCard(latest ? outcomeForStatus(latest.status) : 'expired');
+      return { handled: true, command: action.kind, replies };
+    }
+    const replies = await publishTerminalCard('expired');
+    return { handled: true, command: action.kind, replies };
+  }
+
   const approved = action.kind === 'pairing_approve';
-  await deps.store.updatePairingStatus(latestChannel.id, pairing.id, approved ? 'approved' : 'rejected');
+  const transitioned = await deps.store.updatePairingStatus(
+    latestChannel.id,
+    pairing.id,
+    approved ? 'approved' : 'rejected',
+  );
+  if (!transitioned) {
+    const latest = await deps.store.findPairingById(latestChannel.id, pairing.id).catch(() => {
+      // fail-open: render already-processed state when concurrent transition won.
+      return null;
+    });
+    const replies = await publishTerminalCard(latest ? outcomeForStatus(latest.status) : (approved ? 'approved' : 'rejected'));
+    return { handled: true, command: action.kind, replies };
+  }
   if (approved && pairing.externalSenderId) {
     const refreshed = (await deps.store.getByIdPublic(latestChannel.id).catch(() => {
       // fail-open: fall back to latestChannel snapshot if reload fails before merge.

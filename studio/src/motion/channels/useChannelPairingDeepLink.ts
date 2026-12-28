@@ -40,13 +40,35 @@ export function useChannelPairingDeepLink(params: {
   loading: boolean;
   authRequired: boolean;
   view: 'channels' | 'personal-agent';
+  activeWorkspaceId?: string | null;
   onAutoOpenPairings: (channelId: string) => void;
 }) {
-  const { channels, loading, authRequired, view, onAutoOpenPairings } = params;
+  const { channels, loading, authRequired, view, activeWorkspaceId, onAutoOpenPairings } = params;
   const [deepLink, setDeepLink] = useState<PairingDeepLink>(() => readPairingDeepLinkFromLocation());
   const autoOpenedChannelRef = useRef<string | null>(null);
   const onAutoOpenRef = useRef(onAutoOpenPairings);
   onAutoOpenRef.current = onAutoOpenPairings;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncFromLocation = () => {
+      const next = readPairingDeepLinkFromLocation();
+      autoOpenedChannelRef.current = null;
+      setDeepLink((prev) =>
+        prev.channelId === next.channelId && prev.pairingCode === next.pairingCode ? prev : next,
+      );
+    };
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, []);
+
+  useEffect(() => {
+    autoOpenedChannelRef.current = null;
+    const next = readPairingDeepLinkFromLocation();
+    setDeepLink((prev) =>
+      prev.channelId === next.channelId && prev.pairingCode === next.pairingCode ? prev : next,
+    );
+  }, [activeWorkspaceId]);
 
   const hasDeepLink = Boolean(deepLink.channelId || deepLink.pairingCode);
   const matchedChannel = deepLink.channelId

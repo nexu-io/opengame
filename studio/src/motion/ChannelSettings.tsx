@@ -96,6 +96,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   const { mountedRef, abortInflightLoad, beginLoad } = useSequencedLoadAbort();
   const editingIdRef = useRef<string | null>(form.editingId);
   editingIdRef.current = form.editingId;
+  const pairingsSeqRef = useRef(0);
   const resetFormState = useCallback(() => {
     setFormOpen(false);
     setForm(createEmptyForm('feishu'));
@@ -114,6 +115,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setReloadSeq((seq) => seq + 1);
   }, []);
   const resetWorkspaceScopedState = useCallback(() => {
+    pairingsSeqRef.current += 1;
     setChannels([]);
     setLoadError(null);
     setFormError(null);
@@ -263,6 +265,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     immediate: false,
   });
   const loadPairings = useCallback(async (channelId: string): Promise<ChannelPairingRecord[]> => {
+    const reqSeq = ++pairingsSeqRef.current;
     setPairingsLoading(true);
     setPairingsError(null);
     try {
@@ -272,12 +275,12 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
         undefined,
         { suppressAuthRecovery: true },
       );
-      if (!mountedRef.current) return [];
+      if (!mountedRef.current || reqSeq !== pairingsSeqRef.current) return [];
       const next = Array.isArray(res?.pairings) ? res.pairings : [];
       setPairings(next);
       return next;
     } catch (err) {
-      if (!mountedRef.current) return [];
+      if (!mountedRef.current || reqSeq !== pairingsSeqRef.current) return [];
       if (isChannelAuthRequiredError(err)) {
         handleAuthRequired();
         return [];
@@ -285,7 +288,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       setPairingsError(err instanceof Error ? err.message : t('Could not load pairing requests.'));
       return [];
     } finally {
-      if (mountedRef.current) setPairingsLoading(false);
+      if (mountedRef.current && reqSeq === pairingsSeqRef.current) setPairingsLoading(false);
     }
   }, [handleAuthRequired, mountedRef, t]);
   const openCreateForm = useCallback((platform: ChannelPlatform): boolean => {
@@ -557,6 +560,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     loading,
     authRequired,
     view,
+    activeWorkspaceId,
     onAutoOpenPairings: openPairingsForChannel,
   });
   const handleTogglePairings = async (channelId: string) => {

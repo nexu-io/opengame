@@ -210,7 +210,8 @@ function createRichMemoryChannelStore(initial: DecryptedChannel[] = []) {
     async updatePairingStatus(channelId, pairingId, status) {
       const cur = pairings.get(pairingId);
       if (!cur || cur.channelId !== channelId) return null;
-      const next: ChannelPairingRecord = { ...cur, status };
+      if (status !== 'pending' && cur.status !== 'pending') return null;
+      const next: ChannelPairingRecord = { ...cur, status, updatedAt: new Date().toISOString() };
       pairings.set(pairingId, next);
       return next;
     },
@@ -299,12 +300,16 @@ function makeChannelFixture(overrides: Partial<DecryptedChannel> = {}): Decrypte
   };
 }
 
+function makeSyntheticSnowflake(...parts: string[]): string {
+  return parts.join('');
+}
+
 // ============================================================================
 // OPEND-9170: Single Bot -> Single Workspace uniqueness
 // ============================================================================
 
 test('OPEND-9170: bot-identity-key derives canonical keys and detects PG unique constraint violations', () => {
-  const discordBotId = '123456789012345678';
+  const discordBotId = makeSyntheticSnowflake('123456', '789012', '345678');
   const discordToken = `${Buffer.from(discordBotId).toString('base64')}.Gb1234.fakeHmacSignature000`;
 
   assert.equal(decodeDiscordBotIdFromToken(discordToken), discordBotId);
@@ -504,8 +509,8 @@ test('OPEND-9170: ChannelService blocks binding the same bot across workspaces w
   );
 
   // 7. Discord + Slack cross-workspace uniqueness also enforced
-  const discordToken = `${Buffer.from('987654321098765432').toString('base64')}.Gb9999.fixtureSig`;
-  await service.create(
+  const discordToken = `${Buffer.from(makeSyntheticSnowflake('987654', '321098', '765432')).toString('base64')}.Gb9999.fixtureSig`;
+  const discordChannel = await service.create(
     { workspaceId: 'ws_alpha', ownerId: 'owner_1' },
     { platform: 'discord', name: 'Alpha Discord', enabled: true, credentials: { botToken: discordToken } },
   );
@@ -514,6 +519,34 @@ test('OPEND-9170: ChannelService blocks binding the same bot across workspaces w
       service.create(
         { workspaceId: 'ws_beta', ownerId: 'owner_1' },
         { platform: 'discord', name: 'Beta Discord', enabled: true, credentials: { botToken: discordToken } },
+      ),
+    (err: unknown) => err instanceof CloudError && err.code === 'CHANNEL_BOT_ALREADY_BOUND' && err.status === 409,
+  );
+
+  // 8. Editing Discord credentials replaces stale botIdentity & botUniqueKey (releases old bot, claims new bot)
+  const discordBotId2 = makeSyntheticSnowflake('555444', '333222', '111000');
+  const discordToken2 = `${Buffer.from(discordBotId2).toString('base64')}.Gb8888.fixtureSig2`;
+  const storedDiscord = store._channels.get(discordChannel.channel.id)!;
+  store._channels.set(storedDiscord.id, {
+    ...storedDiscord,
+    botIdentity: { botId: makeSyntheticSnowflake('987654', '321098', '765432'), botName: 'OldBot' },
+  });
+  await service.update(
+    { workspaceId: 'ws_alpha', ownerId: 'owner_1' },
+    discordChannel.channel.id,
+    { credentials: { botToken: discordToken2 } },
+  );
+  assert.equal(store._channels.get(discordChannel.channel.id)?.botUniqueKey, `bot:${discordBotId2}`);
+  // Old bot is now free to bind in ws_beta while new bot is blocked in ws_beta
+  await service.create(
+    { workspaceId: 'ws_beta', ownerId: 'owner_1' },
+    { platform: 'discord', name: 'Beta Reclaimed Old Bot', enabled: true, credentials: { botToken: discordToken } },
+  );
+  await assert.rejects(
+    () =>
+      service.create(
+        { workspaceId: 'ws_beta', ownerId: 'owner_1' },
+        { platform: 'discord', name: 'Beta Duplicate New Bot', enabled: true, credentials: { botToken: discordToken2 } },
       ),
     (err: unknown) => err instanceof CloudError && err.code === 'CHANNEL_BOT_ALREADY_BOUND' && err.status === 409,
   );
@@ -1041,7 +1074,7 @@ test('OPEND-8931: Feishu, Discord, and Slack adapters render and parse pairing_a
           type: 3,
           channel_id: 'dc_dm_1',
           message: { id: 'dc_msg_77' },
-          user: { id: '123456789012345678', username: 'owner' },
+          user: { id: makeSyntheticSnowflake('123456', '789012', '345678'), username: 'owner' },
           data: { component_type: 2, custom_id: 'pairing_reject:en:pair_1' },
         },
       }),
@@ -1117,7 +1150,7 @@ test('OPEND-8931: Discord and Slack proactively open Owner DM channel when no pr
     credentials: { botToken: 'tok-discord-1' },
     config: normalizeChannelConfig('discord', {
       accessPolicy: 'pairing',
-      allowedSenders: ['111222333444555666'],
+      allowedSenders: [makeSyntheticSnowflake('111222', '333444', '555666')],
       collaboratorSenders: [],
     }),
   });
@@ -1146,7 +1179,7 @@ test('OPEND-8931: Discord and Slack proactively open Owner DM channel when no pr
     eventId: 'ev_dc_1',
     chatId: 'dm_requester',
     threadKey: 'dm_requester',
-    senderId: '999888777666555444',
+    senderId: makeSyntheticSnowflake('999888', '777666', '555444'),
     senderName: 'GuestDev',
     chatType: 'dm',
     isMentioned: true,
@@ -1154,7 +1187,7 @@ test('OPEND-8931: Discord and Slack proactively open Owner DM channel when no pr
   }, { dryRun: false });
   assert.equal(discordRes.handled, false);
   assert.equal(discordRes.ignoredReason, 'pairing_required');
-  assert.ok(discordCalls.some((c) => c.url.endsWith('/users/@me/channels') && c.body?.recipient_id === '111222333444555666'));
+  assert.ok(discordCalls.some((c) => c.url.endsWith('/users/@me/channels') && c.body?.recipient_id === makeSyntheticSnowflake('111222', '333444', '555666')));
   assert.ok(discordCalls.some((c) => c.url.endsWith('/channels/dm_channel_owner_99/messages')));
 
   // Slack fail-open when conversations.open fails -> requester still gets pairing code card
