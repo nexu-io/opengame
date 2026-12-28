@@ -83,7 +83,6 @@ import {
 } from './ConversationPromptEditor';
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
-  HOME_PLACEHOLDER_IDS,
   getDesignScenarioInspirations,
   getHomePlaceholderPrompts,
   getMotionPlaceholderPrompts,
@@ -122,6 +121,7 @@ import { AgentModelPicker } from './AgentModelPicker';
 import { isMotionMedia, MotionMediaPicker } from './MotionMediaPicker';
 import { PromptStarterCard } from './PromptStarterCard';
 import { designModuleExamplePrompt } from './DesignModuleDeck';
+import { resolveStarterPromptTabAttribution } from './starterPromptAttribution';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
 import { HostAppHandoff } from './HostAppHandoff';
 import { hostAppLabel } from '../../../shared/host-default-agent';
@@ -4503,11 +4503,11 @@ export function ConversationStream({
                     : undefined,
                   hint: (motionTabs || showDesignLandingTabs || showGameLandingTabs) ? t('Tab to fill in') : t('Press Tab to fill in'),
                   onAccept: () => {
-                    const placeholderIdx = motionTab ? motionTabIndex : starterPlaceholderIndex % placeholderPrompts.length;
-                    const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
-                    const optionValue = isHomeComposer
-                      ? HOME_PLACEHOLDER_IDS[placeholderIdx] ?? `home_placeholder_${placeholderIdx + 1}`
-                      : showGameLandingTabs && modeOptions.gameGenre ? `game_${sanitizeSnakeEnum(modeOptions.gameGenre) ?? 'other'}` : `${defaultMotionPrompt ? 'motion_default' : studioKey}_${placeholderIdx + 1}`;
+                    const { optionValue, position } = resolveStarterPromptTabAttribution({
+                      isHomeComposer, showDesignLandingTabs, showGameLandingTabs, defaultMotionPrompt: Boolean(defaultMotionPrompt),
+                      hasMotionTab: Boolean(motionTab), motionTabIndex, starterPlaceholderIndex, placeholderCount: placeholderPrompts.length,
+                      studioId: starterStudio ?? activeMode?.id ?? 'agent', designFormat: modeOptions.designFormat, designScenario: modeOptions.designScenario, gameGenre: modeOptions.gameGenre,
+                    });
                     trackV2ElementClicked(
                       {
                         page: isHomeComposer ? 'home' : routeCtx.page,
@@ -4515,7 +4515,7 @@ export function ConversationStream({
                         area: 'composer',
                         element: 'starter_prompt',
                         option_value: optionValue,
-                        position: placeholderIdx + 1,
+                        position,
                       },
                       { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
                     );

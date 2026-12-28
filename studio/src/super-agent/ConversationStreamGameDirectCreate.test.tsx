@@ -11,6 +11,7 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { bundledCommunityItems } from '../motion/game/gameCommunityFeedData';
+import * as trackingV2 from '../motion/trackingV2';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { ConversationStream } from './ConversationStream';
@@ -389,6 +390,32 @@ it('uses an inline Tab-to-fill prompt on Game Studio landing without bottom star
   });
   expect(editor.textContent?.trim()).toBeTruthy();
   expect(harness.sends).toHaveLength(0);
+});
+
+it('emits valid OpenDesign 2.0 starter_prompt attribution on Design Studio Tab-to-fill', async () => {
+  const clickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  try {
+    renderStream([], false, 'design');
+    await flush();
+    const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+    expect(editor.textContent).toBe('');
+    await act(async () => {
+      editor.focus();
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(editor.textContent?.trim()).toBeTruthy();
+    expect(clickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        area: 'composer',
+        element: 'starter_prompt',
+        option_value: 'design_image',
+        position: 2,
+      }),
+      expect.any(Object),
+    );
+  } finally {
+    clickSpy.mockRestore();
+  }
 });
 
 it('places random inspiration after Motion cards and replaces the selected suggestion without sending', async () => {

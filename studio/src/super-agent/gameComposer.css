@@ -610,7 +610,7 @@
 }
 
 /* Smooth left/right sliding active pill indicator across template filter tabs (Design, Motion, Game Studio). */
-.om-sa-showcase-tabs[data-glide-ready='true'] {
+.om-sa-showcase-tabs {
   position: relative;
   isolation: isolate;
 }

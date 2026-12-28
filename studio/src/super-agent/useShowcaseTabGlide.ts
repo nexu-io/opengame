@@ -33,8 +33,17 @@ export function useShowcaseTabGlide(
       setPill(null);
       return;
     }
-    const x = target.offsetLeft;
-    const y = target.offsetTop;
+    let x: number;
+    let y: number;
+    if (target.offsetParent === track) {
+      x = target.offsetLeft;
+      y = target.offsetTop;
+    } else {
+      const trackRect = track.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      x = Math.round(targetRect.left - trackRect.left + track.scrollLeft - track.clientLeft);
+      y = Math.round(targetRect.top - trackRect.top + track.scrollTop - track.clientTop);
+    }
     const width = target.offsetWidth;
     const height = target.offsetHeight;
     const featured = target.hasAttribute('data-featured');
