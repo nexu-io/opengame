@@ -8,26 +8,26 @@ type HomePlaceholderMode = NonNullable<SuperAgentHandoffPayload['mode']>;
  * Kept free of media asset imports so lightweight shells (like HomeLanding) can share it directly.
  */
 export const HOME_PLACEHOLDER_PROMPTS: readonly string[] = [
-  'What can you build? Suggest a 2-minute starter idea',
-  'Which casual games are earning the most right now?',
-  'What can Motion Studio make? Show 3 standout examples',
-  'Give me 3 quick viral ideas and let me pick one',
-  'Make a quick arrow-key star-catching mini-game demo',
-  'Build a snappy 10-second tap-to-pop mini-game demo',
-  'Make a 5-second seamless planet-orbit title loop demo',
-  'Build a minimalist bio card webpage with theme toggle',
-  'Create an interactive 3-slide product highlight demo',
+  'Build an 8-slide Demo Day pitch deck with key metrics (PPTX exportable)',
+  'Build an interactive dark SaaS team & revenue dashboard with charts',
+  'Design a 4:5 editorial social carousel: 5 practical AI tips to use today',
+  'Make a 12s sleek product highlight motion video for flagship headphones',
+  'Make a 12s 9:16 vertical product promo reel with punchy kinetic captions',
+  'Build a playable Gold Miner arcade game with claw physics and combo scores',
+  'Design an interactive minimalist brand website with scroll storytelling',
+  'Make a 15s editorial animated data story video with smooth chart reveals',
+  'Not sure what to make? Give me 3 quick, high-impact starter ideas to pick from',
 ];
 
 /** Mode hints paired 1:1 with HOME_PLACEHOLDER_PROMPTS for Explore handoffs. */
 export const HOME_PLACEHOLDER_MODES: readonly (HomePlaceholderMode | undefined)[] = [
-  undefined,
-  'game',
-  'motion',
-  undefined,
-  'game',
-  'game',
-  'motion',
-  'website',
   'deck',
+  'design',
+  'design',
+  'motion',
+  'motion',
+  'game',
+  'website',
+  'motion',
+  undefined,
 ];
