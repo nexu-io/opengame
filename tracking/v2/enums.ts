@@ -440,6 +440,7 @@ export const V2_ELEMENTS = [
   'manage_api_tokens',
   'cursor_deeplink',
   'card', 'open_external', 'install_plugin', 'design_module_select', 'design_format_select', 'image_scene_select', 'open_history', 'slide_select', 'detail_previous', 'detail_next',
+  'wait_upsell', 'returning_upsell', 'annual_switch_nudge', 'tier_upgrade_bar', 'balance_card', 'low_balance_upgrade', 'low_balance_recharge',
   'invite_teammates', 'manage_members', 'create_workspace',
 ] as const;
 export type V2Element = string;
@@ -501,6 +502,7 @@ export const V2_OPTION_VALUES = [
   'explainers',
   'product_ads',
   'brand_covers', 'motion_techniques', 'mcp', 'prev', 'next', 'preview_new_tab', 'use_with_agent', 'expand_marketing_kit', 'product_photo', 'style_template', 'quick_hero', 'short_video', 'social_seed', 'storefront', 'all_channel', 'launch_x', 'auto', 'style_studio', 'style_luxury', 'style_bold', 'style_lifestyle', 'marketing_campaign', '2k', '4k', '8k', '1440p', '2160p',
+  'wait_upsell', 'wait_upsell_plus', 'wait_upsell_pro', 'wait_upsell_max', 'returning_upsell', 'returning_upsell_plus', 'annual_switch_nudge', 'annual_switch_go', 'annual_switch_plus', 'annual_switch_pro', 'annual_switch_max', 'annual_switch_ultra', 'tier_upgrade_bar', 'tier_upgrade_pro', 'tier_upgrade_max', 'tier_upgrade_ultra', 'healthy', 'low', 'depleted', 'year_end_promo', 'low_balance_upgrade_plus', 'low_balance_upgrade_pro', 'low_balance_upgrade_max', 'low_balance_upgrade_ultra', 'low_balance_recharge_ultra',
   'invite_teammates', 'invite_teammates_header', 'invite_teammates_presence', 'invite_teammates_publish', 'invite_teammates_publish_copied', 'invite_teammates_export', 'invite_teammates_comments', 'invite_teammates_assets', 'invite_teammates_card', 'manage_members', 'create_workspace',
 ] as const;
 export type V2OptionValue = string;

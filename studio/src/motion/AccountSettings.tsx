@@ -53,6 +53,7 @@ import { UserAvatar } from './UserAvatar';
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, peekPendingAttribution, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
 import { McpAccountRecoveryBanner } from './McpAccountRecoveryBanner';
+import { AccountTierUpgradeBar } from './monetization/AccountTierUpgradeBar';
 import { setMotionSignedIn } from './trackingContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
@@ -1217,7 +1218,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
           </div>}
           {signedIn && account.billingUnavailable && <div className="om-settings-row"><p className="om-muted">{t(account.billingError?.status === 403 ? "The billing service declined this request. Open Manage subscription to check your plan in OpenDesign." : "Couldn't load your plan and balance. Account models are unaffected and can be used as usual.")}</p><Button size="sm" variant="ghost" className="om-button h-auto" disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()}>{refreshing ? <RiLoader4Line size={15} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiRefreshLine size={15} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />}{t('Refresh')}</Button></div>}
           {signedIn && !billingRestricted && plan !== 'free' && <>{subscriptionOpener.button('manage_subscription')}{!plan && subscriptionOpener.link}</>}
-        </section>
+        </section><AccountTierUpgradeBar account={account} />
       </> : <>
         {modelProvidersEnabled && (
           <section className="om-card om-settings-row">

@@ -8,6 +8,8 @@ import { useI18n } from '../../i18n/I18n';
 import { currentReturnToPath } from '../../motion/authRecoveryStore';
 import { isCloudWebMode, openEntitlementModal, type EntitlementGateReason } from '../../motion/entitlementModalBus';
 import { ExploreShelf } from '../../motion/ExploreShelf';
+import { TemplateUsageBadge } from '../../motion/TemplateUsageBadge';
+import { recordTemplateUsage } from '../../motion/templateUsageCount';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import { optionId, send } from '../../motion/reporting';
 import { trackV2ElementClicked } from '../../motion/trackingV2';
@@ -127,6 +129,7 @@ export function HomeDesignCards({ active, items, onOpenProject, onSelectDesignSc
   const [remixing, setRemixing] = useState(false);
   const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const openPreview = (index: number, trigger: HTMLButtonElement, template: DesignTemplateSummary) => {
+    recordTemplateUsage(template.id);
     previewTrigger.current = trigger;
     setPreviewIdx(index);
     onPreview?.(template, index);
@@ -210,7 +213,10 @@ export function HomeDesignCards({ active, items, onOpenProject, onSelectDesignSc
           <Button variant="plain" type="button" className="om-home-design-open" aria-label={template.title}
             onClick={event => openPreview(index, event.currentTarget, template)} />
         </div>
-        <strong className="om-home-design-title">{template.title}</strong>
+        <div className="om-template-card-meta">
+          <strong className="om-home-design-title om-template-card-meta-title" title={template.title}>{template.title}</strong>
+          <TemplateUsageBadge templateId={template.id} />
+        </div>
         {scene && <div className="om-motion-template-tags"><span className="om-badge">{t(scene.label)}</span></div>}
       </article>;
     })}

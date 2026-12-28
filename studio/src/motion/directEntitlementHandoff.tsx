@@ -58,6 +58,7 @@ export function delegateUpgradeToMonetizationGate(
     ...(attribution?.hubId ? { hubId: attribution.hubId } : {}),
     ...(attribution?.skillId ? { skillId: attribution.skillId } : {}),
     ...(attribution?.subGate ? { subGate: attribution.subGate } : {}),
+    ...(attribution?.placementId ? { placementId: attribution.placementId } : {}),
   };
 
   if (

@@ -5,6 +5,7 @@ import type { GenerationJob } from '../../../shared/gateway';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { AssetGenerationCard, CreationEmblem, WorkingIndicator, creationKinds } from './AssetCreationVisuals';
+import { GenerationWaitUpsellBar } from './monetization/GenerationWaitUpsellBar';
 import type { AssetReference } from '../../../shared/asset-library';
 import { gatewayRequest } from './gatewayClient';
 import { useLocalAgents, openAgentSettings } from './useLocalAgents';
@@ -70,6 +71,7 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
       {chat?.messages.map(message => message.role === 'tool' ? <details className="om-creation-tool" key={message.id}><summary><span className="om-creation-icon" data-tone="agent"><RiStackLine size={14} /></span><span>{t(toolLabel(message.text))}</span><RiArrowDownSLine size={14} /></summary><pre className="om-code-block">{message.text}</pre></details>
         : <div className="om-asset-chat-message om-creation-message" data-role={message.role} key={message.id}>{message.role === 'assistant' && <span className="om-creation-message-avatar om-creation-icon" data-tone="agent"><RiSparklingFill size={17} /></span>}<div><span className="om-eyebrow">{t(message.role === 'user' ? 'You' : 'Creative Agent')}</span><p>{message.text}</p></div></div>)}
       {conversationJobs.map(job => <AssetGenerationCard key={job.id} job={job} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} />)}
+      {active && conversationJobs.length > 0 && <GenerationWaitUpsellBar jobs={conversationJobs} pageName="assets" />}
       {busy && !chat?.approvals.length && <div className="om-creation-thinking" role="status"><WorkingIndicator /><span>{t('Agent is working…')}</span><span className="om-eyebrow">{t('Exploring the possibilities')}</span></div>}
       {chat?.error && <div className="om-card om-asset-chat-message" role="status"><RiErrorWarningLine size={20} /><p>{chat.error}</p><span className="om-muted">{t('Send a new message to continue. Generation jobs keep their own status.')}</span></div>}
       {chat?.approvals.map(approval => <section className="om-creation-approval" key={approval.id}><div className="om-creation-row"><span className="om-creation-icon" data-tone="audio"><RiShieldCheckLine size={20} /></span><div><h3 className="om-subtitle">{t(approval.title)}</h3><p className="om-muted">{t('Review the plan before it runs.')}</p></div></div><ApprovalDetail detail={approval.detail} generation={approval.kind === 'generation'} /><div className="om-asset-actions"><Button size="sm" variant="ghost" className="om-button h-auto" disabled={sending} onClick={() => void action('approve', { approvalId: approval.id, accepted: false })}>{t('Decline')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={sending} onClick={() => void action('approve', { approvalId: approval.id, accepted: true })}><RiCheckLine size={16} />{t('Approve')}</Button></div></section>)}
