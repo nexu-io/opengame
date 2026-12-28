@@ -26,15 +26,13 @@ import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
 import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import {
-  armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
-  hasPendingGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
-import { startAccountLogin, startSignupGrantLogin } from './accountLogin';
+import { useGuestStudioAutoSubmit, useGuestStudioSignIn } from './useGuestStudioSignIn';
+import { startSignupGrantLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
 import { isResolutionLockedForComposer } from './ResolutionLockBadge';
 import { AssetConversation } from './AssetConversation';
@@ -74,7 +72,7 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { generationSource, reportSeedanceRequests, type RemixSource } from './seedanceTracking';
-import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewed, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
@@ -586,110 +584,29 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   submitRef.current = submit;
   const autoSubmitDraftKey = studio?.draftKey ?? (cloudWeb ? 'assets/create' : undefined);
-  const signInInFlightRef = useRef(false);
-  const signInUnlockTimerRef = useRef<number | null>(null);
-  const armedSignInRef = useRef<{ draftKey: string; returnTo: string } | null>(null);
-  const hostedGuestRef = useRef(hostedGuest);
-  hostedGuestRef.current = hostedGuest;
-  const clearSignInUnlockTimer = () => {
-    if (signInUnlockTimerRef.current !== null) {
-      window.clearTimeout(signInUnlockTimerRef.current);
-      signInUnlockTimerRef.current = null;
-    }
-  };
-  useEffect(() => () => {
-    clearSignInUnlockTimer();
-    const armed = armedSignInRef.current;
-    if (armed && hostedGuestRef.current && currentReturnToPath() !== armed.returnTo) {
-      clearGuestStudioAutoSubmit(armed.draftKey);
-    }
-  }, []);
-  useEffect(() => {
-    const armed = armedSignInRef.current;
-    if (armed && hostedGuest && (!active || armed.draftKey !== autoSubmitDraftKey)) {
-      clearSignInUnlockTimer();
-      clearGuestStudioAutoSubmit(armed.draftKey);
-      armedSignInRef.current = null;
-      signInInFlightRef.current = false;
-      setBusy(false);
-      return;
-    }
-    if (!hostedGuest || !autoSubmitDraftKey || signInInFlightRef.current) return;
-    clearGuestStudioAutoSubmit(autoSubmitDraftKey);
-  }, [active, hostedGuest, autoSubmitDraftKey]);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onPageHide = () => {
-      clearSignInUnlockTimer();
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      clearSignInUnlockTimer();
-      signInInFlightRef.current = false;
-      if (mounted.current) setBusy(false);
-      if (hostedGuestRef.current) {
-        const keyToClear = armedSignInRef.current?.draftKey ?? autoSubmitDraftKey;
-        if (keyToClear) clearGuestStudioAutoSubmit(keyToClear);
-        armedSignInRef.current = null;
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
-    return () => {
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
-    };
-  }, [autoSubmitDraftKey]);
+  const { signInInFlightRef, runGuestSignIn } = useGuestStudioSignIn({
+    active, isGuest: hostedGuest, draftKey: autoSubmitDraftKey, cloudWeb, mountedRef: mounted,
+    setBusy, onError, errorMessage: t('Could not update account'),
+  });
   const signInToGenerate = async () => {
     if (signInInFlightRef.current || busy) return;
     const draftKey = !draft.target ? autoSubmitDraftKey : undefined;
     if (draftKey) {
-      const draftToPersist: AssetDraft = {
+      savePersistedStudioDraft(draftKey, {
         ...draft,
         batchCount: showStudioBatch && batchCount > 1 ? batchCount : undefined,
-      };
-      savePersistedStudioDraft(draftKey, draftToPersist);
-      if (promptReady && draft.references.length >= minimumReferences) {
-        armGuestStudioAutoSubmit(draftKey, modelId || parameterModel?.id);
-        armedSignInRef.current = { draftKey, returnTo: currentReturnToPath() };
-      } else {
-        clearGuestStudioAutoSubmit(draftKey);
-        armedSignInRef.current = null;
-      }
+      });
     }
     const hookId = 'studio_generate';
     const entryId = signInGateEntryIdRef.current ?? tracking.newTrackingId();
     const workType = draft.modality === 'video' ? 'motion' : draft.modality === 'image' ? 'design' : 'none';
     send('ui_click', { page_name: trackingPage, area: 'asset_create', element: 'sign_in', hook_id: hookId, entry_id: entryId, studio_id: effectiveStudioId, modality: draft.modality });
     trackV2ElementClicked({ page: v2Page, scene: v2Scene, area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId }, { studio: effectiveStudioId, workType });
-    let keepLocked = false;
-    signInInFlightRef.current = true;
-    setBusy(true);
-    try {
-      await startAccountLogin({ hookId, entryId, studioId: effectiveStudioId, modality: draft.modality, workType });
-      keepLocked = cloudWeb && !isDesktopApp();
-      if (keepLocked && typeof window !== 'undefined') {
-        clearSignInUnlockTimer();
-        // Unlock the CTA if the user aborts a slow navigation (e.g. Esc) while keeping
-        // auto-submit armed for legitimate redirects that simply take >8s.
-        signInUnlockTimerRef.current = window.setTimeout(() => {
-          signInUnlockTimerRef.current = null;
-          signInInFlightRef.current = false;
-          if (mounted.current) setBusy(false);
-        }, 8000);
-      }
-    } catch {
-      clearSignInUnlockTimer();
-      armedSignInRef.current = null;
-      if (draftKey) clearGuestStudioAutoSubmit(draftKey);
-      if (mounted.current) onError(t('Could not update account'));
-    } finally {
-      if (!keepLocked) {
-        clearSignInUnlockTimer();
-        signInInFlightRef.current = false;
-        if (mounted.current) setBusy(false);
-      }
-    }
+    await runGuestSignIn({
+      draftKey, shouldArm: promptReady && draft.references.length >= minimumReferences,
+      armModelId: modelId || parameterModel?.id, hookId, entryId,
+      studioId: effectiveStudioId, modality: draft.modality, workType,
+    });
   };
   useEffect(() => {
     // A different model or uncertain gift funding requires explicit confirmation.
@@ -702,11 +619,24 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         && (nb3FlagshipLocked || giftDoesNotCoverLite || grantState === 'none' || grantState === 'expired' || grantState === 'exhausted')) {
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     }
-    if (!autoSubmitDraftKey || !active || hostedGuest || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked) return;
-    if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey, Date.now(), selected.id)) return;
-    clearGuestStudioAutoSubmit(autoSubmitDraftKey);
-    void submitRef.current();
-  }, [gateway, failed, modelId, active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
+  }, [gateway, failed, modelId, active, hostedGuest, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
+  const assetAutoSubmitReady = Boolean(
+    active && !hostedGuest && !busy && !uploadingReferences && selected && !accountNotIncluded
+    && promptReady && !invalidReferences && !capabilityBlocked && !nb3WithoutGiftStatus && !failed
+    && !(modelId && gateway && !gateway.models.some(model => model.id === modelId)),
+  );
+  useGuestStudioAutoSubmit({
+    draftKey: autoSubmitDraftKey,
+    ready: assetAutoSubmitReady,
+    modelId: selected?.id,
+    onTrack: (key, selectedId) => {
+      if (routeCtx.suppressed) return;
+      trackV2ElementViewed({
+        page: v2Page, scene: v2Scene, area: 'onboarding', element: 'handoff', hook_id: 'onboarding_signin',
+      }, { ...v2StudioCtx, viewKey: `guest_studio_autosubmit:${key}:${selectedId}` });
+    },
+    onSubmit: () => submitRef.current(),
+  });
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RiAddLine size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RiImageLine size={14} /><span>{item.name}</span><RiCloseLine size={14} /></Button>)}</div>;
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
 

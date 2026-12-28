@@ -15,7 +15,7 @@ import { createPortal } from 'react-dom';
 import { useGameDraftGuard, useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
-import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
+import { captureStorageScope } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiArrowRightUpLine, RiArrowUpLine, RiCheckboxBlankFill, RiClapperboardLine, RiCloseLine, RiDeleteBinLine, RiEditLine, RiErrorWarningLine, RiEyeLine, RiFileCopyLine, RiFolderLine, RiGitForkLine, RiLayoutColumnLine, RiLayoutLine, RiLoader4Line, RiLockLine, RiMovieLine, RiPlugLine, RiRefreshLine, RiRobotLine, RiShieldCheckLine, RiSideBarLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -58,7 +58,7 @@ import type { TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
 import { ComposerSurface } from './ComposerSurface';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
@@ -113,6 +113,7 @@ import { prepareRemixTemplate } from '../motion/game/prepareRemixTemplate';
 import { reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { openGameShareFromRemix } from './GameShareGuide';
 import { gatewayRequest } from '../motion/gatewayClient';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRuntimes';
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
@@ -175,7 +176,15 @@ import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
-import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
+import { currentReturnToPath } from '../motion/authRecoveryStore';
+import {
+  buildGuestSendDraftSnapshot,
+  clearMatchingGuestSendDraft,
+  consumeGuestSendDraft,
+  saveGuestSendDraft,
+  useGuestSendDraftLifecycle,
+  type GuestSendDraft,
+} from './useGuestSendDraft';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
 import {
@@ -196,21 +205,6 @@ import {
 } from './followUpPlaceholders';
 import { appendFreeAssetPromptToSnapshot, removeFreeAssetPromptFromSnapshot } from './freeAssetPrompt';
 export { selectPrimaryDeliverableArtifact };
-
-// A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
-const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
-type GuestSendDraft = {
-  text: string;
-  example: boolean;
-  gameTemplate: GameCard | null;
-  projectStarterId?: string;
-  motionGallery?: MotionGallerySelection;
-  modeId?: SuperAgentCreationModeId | null;
-  modeOptions?: ModeComposerOptions;
-  appliedMoneyDefaultPortrait?: boolean;
-  returnTo?: string;
-  savedAt?: number;
-};
 
 const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio', 'media'] satisfies SuperAgentCreationModeId[])
   .map(findSuperAgentMode)
@@ -1459,6 +1453,18 @@ export function ConversationStream({
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
+  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
+  const buildGuestDraftSnapshot = (options?: { autoSend?: boolean; idempotencyKey?: string }) => buildGuestSendDraftSnapshot({
+    text, exampleText: exampleDraftRef.current?.text, gameTemplate, projectStarterId: projectStarter?.id,
+    motionGallery, modeId: activeMode?.id ?? null, modeOptions,
+    appliedMoneyDefaultPortrait: appliedMoneyDefaultPortraitRef.current, cloneUrl, ...options,
+  });
+  const { armPendingAutoSend, clearPendingAutoSend, onGuestDraftRestored } = useGuestSendDraftLifecycle({
+    active, cloudGuest, awaitingCloudIdentity, hasMessages: Boolean(chat?.messages.length),
+    canSubmit, submittingRef, activeModeId: activeMode?.id, gameTemplateId: modeOptionsRef.current.gameTemplate?.id,
+    routeCtx, getPageHideSnapshot: () => buildGuestDraftSnapshot({ autoSend: false }),
+    onAutoSubmit: () => handleSubmitRef.current(),
+  });
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
   async function startSignInToSend(pickerEntryId?: string) {
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
@@ -1481,49 +1487,36 @@ export function ConversationStream({
         area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
-    const draft: GuestSendDraft = {
-      text,
-      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
-      gameTemplate,
-      projectStarterId: projectStarter?.id,
-      motionGallery: motionGallery ?? undefined,
-      modeId: activeMode?.id ?? null,
-      ...(activeMode || gameTemplate ? { modeOptions } : {}),
-      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
-      returnTo: currentReturnToPath(),
-      savedAt: Date.now(),
-    };
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || draft.projectStarterId || cloneUrl);
-    const serializedDraft = JSON.stringify(draft);
-    const saveRedirectDraft = () => {
-      try {
-        if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
-      } catch { /* storage unavailable: sign in without keeping the draft */ }
-    };
+    const shouldAutoSend = !pickerEntryId && hasDraft;
+    const { hasSavedDraft, serializedDraft } = buildGuestDraftSnapshot({ autoSend: shouldAutoSend, idempotencyKey: entryId });
+    const saveRedirectDraft = () => saveGuestSendDraft(hasSavedDraft, serializedDraft);
+    // Persist immediately when login opens so refreshing while the modal/popup is open never loses input (OPEND-9112).
+    saveRedirectDraft();
     if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
         && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
       openEntitlementModal({
-        mode: 'guest',
-        hookId,
-        entryId,
+        mode: 'guest', hookId, entryId, returnTo: currentReturnToPath(),
         ...(pickerEntryId ? { signInClickTracked: true, preferPopup: true } : mediaDraft ? { preferPopup: true } : {}),
-        returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
-        onBeforeAuthRedirect: () => {
-          if (isCurrentDraft()) saveRedirectDraft();
-        },
+        onBeforeAuthRedirect: () => { if (isCurrentDraft()) saveRedirectDraft(); },
+        ...(shouldAutoSend ? {
+          onAuthSuccess: () => {
+            if (!isCurrentDraft()) return;
+            guestSignInIntentRef.current = null;
+            clearMatchingGuestSendDraft(serializedDraft);
+            armPendingAutoSend(entryId);
+          },
+        } : {}),
         onAuthCancel: () => {
           if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
-          try {
-            if (readStorage('session', GUEST_SEND_DRAFT_KEY) === serializedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-          } catch { /* ignore */ }
+          clearPendingAutoSend(entryId);
+          clearMatchingGuestSendDraft(serializedDraft);
         },
       });
       return;
     }
-    saveRedirectDraft();
     setStartingSignIn(true);
     try {
       await startAccountLogin({ hookId, entryId, ...(studioId ? { studioId } : {}) });
@@ -1735,26 +1728,15 @@ export function ConversationStream({
     restoredStudioRef.current = false;
   });
 
-  // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
-  // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
-  // Authentication only restores the draft. The next Send must be an explicit user action.
-  // A hosted redirect can mount before the account summary arrives. Wait for the owner
-  // reset before consuming the draft. A confirmed guest can also return after cancellation.
-  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
+  // Back from sign-in or after refreshing while the login modal was open:
+  // - Still guest: restore draft without arming auto-send (OPEND-9112).
+  // - Signed in after explicit Send: consume atomically, restore draft, and arm one-shot auto-send.
   useEffect(() => {
     if (!active || awaitingCloudIdentity) return;
-    let saved: GuestSendDraft | null = null;
-    try {
-      const raw = readStorage('session', GUEST_SEND_DRAFT_KEY);
-      if (raw === null) return;
-      saved = JSON.parse(raw) as GuestSendDraft;
-      if (!saved || (saved.returnTo && !matchesAuthReturnPath(saved.returnTo))) return;
-      writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-      if (!saved || typeof saved.text !== 'string') return;
-    } catch { return; }
-    // A prompt or template handed to this composer now is newer than the one saved before signing in.
-    // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
-    // overwriting it with the plain-text redirect backup.
+    if (cloudGuest && guestSignInIntentRef.current) return;
+    const saved = consumeGuestSendDraft();
+    if (!saved) return;
+    // Preserve live editor on in-place sign-in.
     const liveSnap = composerRef.current?.getSnapshot();
     const hasLiveDraft = Boolean(
       liveSnap?.text.trim()
@@ -1764,7 +1746,7 @@ export function ConversationStream({
       || selectedStarterId
       || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
     );
-    if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
+    if (chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1783,7 +1765,6 @@ export function ConversationStream({
       setSelectedStarter(saved.projectStarterId);
     }
     if (saved.example) {
-      // Still the prefilled example (template or genre): restore it as one, so a later pick replaces it.
       fillExampleDraft(
         picked && !homeRemix ? getGameRemixPrompt(picked) : saved.text,
         (picked && !homeRemix) || saved.modeId === 'game' ? 'game' : 'suggestion',
@@ -1792,16 +1773,7 @@ export function ConversationStream({
       setText(saved.text);
       composerRef.current?.setPlainText(saved.text);
     }
-    const restoredWorkId = picked ? sanitizeV2EntityId(picked.id) : undefined;
-    if (!routeCtx.suppressed) {
-      trackV2ElementViewed({
-        page: routeCtx.page,
-        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'onboarding',
-        element: 'handoff',
-        ...(restoredWorkId ? { work_id: restoredWorkId } : {}),
-      }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : routeCtx.studio });
-    }
+    onGuestDraftRestored(saved);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
   }, [active, cloudGuest, awaitingCloudIdentity, gameDraftReady]);
 

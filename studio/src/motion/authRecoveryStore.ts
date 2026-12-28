@@ -5,6 +5,7 @@ import { studioPathname, studioHref } from '../utils/publicBase';
 
 export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const AUTH_RETURN_EXPECTATION_KEY = 'opendesign.auth.return-expectation.v1';
+export const SA_GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
@@ -63,6 +64,7 @@ export interface AuthPendingDraft {
     | 'save_edit'
     | 'game_reaction'
     | 'game_favorite'
+    | 'remix_game'
     | 'generic';
   readonly idempotencyKey: string;
   readonly templateId?: string;
@@ -404,6 +406,24 @@ export function consumeAuthCancelledFromUrl(): boolean {
 }
 
 /**
+ * Strip `autoSend` from any pending Super Agent guest draft while keeping the user's
+ * typed prompt/template/options intact for manual recovery.
+ */
+export function disarmGuestSendDraftAutoSend(): void {
+  const storage = safeSessionStorage();
+  if (!storage) return;
+  try {
+    const raw = storage.getItem(SA_GUEST_SEND_DRAFT_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object' || parsed.autoSend !== true) return;
+    storage.setItem(SA_GUEST_SEND_DRAFT_KEY, JSON.stringify({ ...parsed, autoSend: false }));
+  } catch {
+    // fail-open: ignore malformed or restricted session storage.
+  }
+}
+
+/**
  * The user declined to sign in (cancelled the OIDC page or dismissed the sign-in prompt).
  * A later, unrelated sign-in must never auto-submit or auto-create a project, while
  * user-entered drafts stay available for a manual resume.
@@ -411,6 +431,7 @@ export function consumeAuthCancelledFromUrl(): boolean {
 export function cancelAuthPendingIntent(): void {
   clearAuthReturnExpectation();
   clearGuestStudioAutoSubmit();
+  disarmGuestSendDraftAutoSend();
   const existing = readAuthPendingDraft();
   if (!existing) return;
   if (existing.instruction?.trim() || existing.homeDraftSnapshot?.trim()) {
@@ -490,7 +511,7 @@ export function saveAuthPendingDraft(
     ...(input.reactionValue !== undefined ? { reactionValue: input.reactionValue } : {}),
     ...(input.favoriteValue !== undefined ? { favoriteValue: input.favoriteValue } : {}),
     ...(homeDraftSnapshot !== undefined ? { homeDraftSnapshot } : {}),
-    ...(input.autoResume && !isHomeBriefDraftAction(input.action) ? { autoResume: true } : {}),
+    ...(input.autoResume && input.action !== 'create_game' ? { autoResume: true } : {}),
     savedAt: Date.now(),
   };
   if (typeof window !== 'undefined') {
@@ -536,7 +557,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
       ...(typeof parsed.favoriteValue === 'boolean' ? { favoriteValue: parsed.favoriteValue } : {}),
       ...(typeof parsed.homeDraftSnapshot === 'string' || parsed.homeDraftSnapshot === null
         ? { homeDraftSnapshot: parsed.homeDraftSnapshot } : {}),
-      ...(parsed.autoResume === true && !isHomeBriefDraftAction(parsed.action) ? { autoResume: true } : {}),
+      ...(parsed.autoResume === true && parsed.action !== 'create_game' ? { autoResume: true } : {}),
       savedAt: parsed.savedAt,
     };
   } catch {
@@ -563,6 +584,46 @@ export function clearAuthPendingDraft(): void {
     // Ignore storage failures.
   }
   notifyAuthPendingDraftChanged();
+}
+
+const consumedAutoResumeKeys = new Set<string>();
+
+/**
+ * Atomically claim a matching pending draft that was explicitly armed with `autoResume: true`.
+ * Deletes the storage entry before returning and deduplicates by `idempotencyKey` so a page
+ * refresh or dual in-place/effect callback can never double-submit.
+ */
+export function claimAutoResumePendingDraft(
+  predicate: (draft: AuthPendingDraft) => boolean,
+): AuthPendingDraft | null {
+  if (typeof window === 'undefined') return null;
+  if (new URLSearchParams(window.location.search).get('auth_cancelled') === '1') {
+    cancelAuthPendingIntent();
+    return null;
+  }
+  const pending = readAuthPendingDraft();
+  if (!pending?.autoResume) return null;
+  if (!matchesAuthReturnPath(pending.returnTo)) return null;
+  if (!predicate(pending)) return null;
+  if (consumedAutoResumeKeys.has(pending.idempotencyKey)) {
+    clearAuthPendingDraft();
+    return null;
+  }
+  consumedAutoResumeKeys.add(pending.idempotencyKey);
+  clearAuthPendingDraft();
+  return pending;
+}
+
+/**
+ * Disarm `autoResume` on a matching pending draft while keeping its text so refreshing
+ * while still signed out preserves the user's input without arming a later unrelated login.
+ */
+export function disarmAutoResumePendingDraft(
+  predicate: (draft: AuthPendingDraft) => boolean,
+): void {
+  const pending = readAuthPendingDraft();
+  if (!pending?.autoResume || !matchesAuthReturnPath(pending.returnTo) || !predicate(pending)) return;
+  saveAuthPendingDraft({ ...pending, autoResume: false });
 }
 
 interface GuestStudioAutoSubmitEntry {

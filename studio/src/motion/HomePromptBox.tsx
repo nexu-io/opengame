@@ -1,20 +1,21 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { useI18n } from '../i18n/I18n';
-import { isKnownCloudGuest, useCloudAccountEpoch, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import {
-  AUTH_PENDING_DRAFT_CHANGED_EVENT,
+  claimAutoResumePendingDraft,
   clearAuthPendingDraft,
   currentReturnToPath,
   matchesAuthReturnPath,
   readAuthPendingDraft,
   saveAuthPendingDraft,
 } from './authRecoveryStore';
+import { readInitialPendingBrief, usePendingBriefAutoResume } from './usePendingBriefAutoResume';
 import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
-import { trackV2ElementClicked } from './trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './homeLanding.css';
@@ -44,28 +45,36 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const cloudGuest = useIsKnownCloudGuest();
-  const accountEpoch = useCloudAccountEpoch();
-  const [draft, setDraft] = useState(() => {
-    const pending = readAuthPendingDraft();
-    if (pending?.action === 'create_brief' && pending.instruction && matchesAuthReturnPath(pending.returnTo)) {
-      return pending.instruction;
-    }
-    return '';
+  const [draft, setDraft] = useState(() => readInitialPendingBrief(true, false));
+  const dispatchBrief = useCallback((prompt: string) => {
+    const allowCreativeAlign =
+      mode === 'game'
+      || mode === 'design'
+      || mode === 'website'
+      || mode === 'deck'
+      || mode === 'motion';
+    queueSuperAgentHandoff({
+      prompt,
+      mode,
+      newChat: true,
+      autoSend: true,
+      interactionTrack: allowCreativeAlign ? 'creative-align' : 'direct',
+      supportsChoiceCard: allowCreativeAlign,
+    });
+    setDraft('');
+    onOpenAgent();
+  }, [mode, onOpenAgent]);
+  const dispatchBriefRef = useRef(dispatchBrief);
+  dispatchBriefRef.current = dispatchBrief;
+  usePendingBriefAutoResume({
+    enabled: true,
+    chrome,
+    requireCloudMode: false,
+    page: 'studio',
+    studio: mode === 'motion' || mode === 'game' || mode === 'design' ? mode : 'super_agent',
+    viewKeyPrefix: 'studio_brief_autosend',
+    onResume: prompt => dispatchBriefRef.current(prompt),
   });
-  useEffect(() => {
-    const syncPendingDraft = () => {
-      if (cloudGuest || chrome?.guestMode || isKnownCloudGuest()) return;
-      const pending = readAuthPendingDraft();
-      if (pending?.action === 'create_brief' && pending.instruction && matchesAuthReturnPath(pending.returnTo)) {
-        const restored = pending.instruction;
-        setDraft(prev => (prev.trim() ? prev : restored));
-        clearAuthPendingDraft();
-      }
-    };
-    syncPendingDraft();
-    window.addEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, syncPendingDraft);
-    return () => window.removeEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, syncPendingDraft);
-  }, [cloudGuest, chrome?.guestMode, accountEpoch]);
   const hint = hints[useRotatingIndex(hints.length)];
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -83,10 +92,11 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
     );
     if (prompt && (cloudGuest || chrome?.guestMode || isKnownCloudGuest())) {
       const returnTo = currentReturnToPath();
+      const pendingRedirectDraft = { action: 'create_brief' as const, instruction: prompt };
       const persistDraft = () => saveAuthPendingDraft({
-        action: 'create_brief',
-        instruction: prompt,
+        ...pendingRedirectDraft,
         returnTo,
+        autoResume: true,
       });
       if (hasEntitlementModalListeners()) {
         persistDraft();
@@ -95,8 +105,27 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
           hookId: 'studio_generate',
           returnTo,
           preferPopup: true,
+          pendingRedirectDraft,
           ...(mode === 'motion' || mode === 'game' || mode === 'design' ? { attribution: { studioId: mode } } : {}),
           onBeforeAuthRedirect: persistDraft,
+          onAuthSuccess: () => {
+            const claimed = claimAutoResumePendingDraft(
+              item => item.action === 'create_brief' && Boolean(item.instruction?.trim()),
+            );
+            if (claimed?.instruction?.trim()) {
+              trackV2ElementViewed({
+                page: 'studio',
+                area: 'onboarding',
+                element: 'handoff',
+                hook_id: 'onboarding_signin',
+                entry_id: claimed.idempotencyKey,
+              }, {
+                studio: mode === 'motion' || mode === 'game' || mode === 'design' ? mode : 'super_agent',
+                viewKey: `studio_brief_autosend:${claimed.idempotencyKey}`,
+              });
+              dispatchBriefRef.current(claimed.instruction.trim());
+            }
+          },
         });
         return;
       }
@@ -114,6 +143,7 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
         hookId: 'studio_generate',
         returnTo,
         preferPopup: true,
+        pendingRedirectDraft,
         ...(mode === 'motion' || mode === 'game' || mode === 'design' ? { attribution: { studioId: mode } } : {}),
         onBeforeAuthRedirect: persistDraft,
       });
@@ -123,24 +153,13 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
     if (pendingBrief?.action === 'create_brief' && matchesAuthReturnPath(pendingBrief.returnTo)) {
       clearAuthPendingDraft();
     }
-    const allowCreativeAlign =
-      mode === 'game'
-      || mode === 'design'
-      || mode === 'website'
-      || mode === 'deck'
-      || mode === 'motion';
-    queueSuperAgentHandoff(prompt
-      ? {
-          prompt,
-          mode,
-          newChat: true,
-          autoSend: true,
-          interactionTrack: allowCreativeAlign ? 'creative-align' : 'direct',
-          supportsChoiceCard: allowCreativeAlign,
-        }
-      : { prompt: t(hint), mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
-    setDraft('');
-    onOpenAgent();
+    if (prompt) {
+      dispatchBrief(prompt);
+    } else {
+      queueSuperAgentHandoff({ prompt: t(hint), mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
+      setDraft('');
+      onOpenAgent();
+    }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;

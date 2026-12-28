@@ -132,7 +132,7 @@ async function assertLoading(cdp, selector, phase) {
   assert.equal(loading.text, '', phase + ': only the brand mark appears on return');
 }
 
-test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns both tabs to the guest landing', { timeout: 120_000 }, async () => {
+test('Home and Game Studio auto-send explicit Sign in to send drafts once and confirmed sign-out returns both tabs to the guest landing', { timeout: 120_000 }, async () => {
   const html = await readFile(new URL('index.html', build), 'utf8');
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
@@ -253,12 +253,17 @@ test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns
         returnAssets.resolve();
         await input.waitFor({ state: 'visible' });
         await page.waitForFunction(expected => document.querySelector('.om-sa-composer-editor')?.textContent === expected, prompt);
+        // Wait briefly for the one-shot post-sign-in auto-send to fire and settle.
+        const sendDeadline = Date.now() + 5_000;
+        while (writes.length === 0 && Date.now() < sendDeadline) {
+          await page.waitForTimeout(50);
+        }
         await assertNotBlank(cdp, routePath + ' restored');
         assert.notEqual(await page.evaluate(() => window.__documentMarker), documentMarker);
         assert.equal(page.url(), origin + returnTo);
         assert.equal(fullNavigations, 2, 'one committed document in each direction');
         assert.ok(mainNavigations <= 3, 'no additional navigation except initial router history bookkeeping');
-        assert.equal(writes.length, 0, 'authentication is not permission to send a generation');
+        assert.equal(writes.length, 1, 'explicit Sign in to send auto-submits once after sign-in return');
         if (home) {
           await page.goto(origin + '/settings/account');
           const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
