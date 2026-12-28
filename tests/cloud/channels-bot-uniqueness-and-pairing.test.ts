@@ -6,6 +6,7 @@ import {
   type ChannelPairingRecord,
   type ChannelSessionRecord,
 } from '../../shared/channels.ts';
+import { classifyChannelError } from '../../shared/channel-error-catalog/classifier.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
 import {
   decodeDiscordBotIdFromToken,
@@ -1247,4 +1248,179 @@ test('OPEND-8931: Discord and Slack proactively open Owner DM channel when no pr
   assert.equal(slackRes.ignoredReason, 'pairing_required');
   assert.equal(slackRes.replies.length, 1);
   assert.ok(slackRes.replies[0]?.links?.some((l) => l.url.includes('/settings/channels?channelId=ch_slack_bound&pairingCode=')));
+});
+
+test('OPEND-8931 & OPEND-9170 review regressions: Discord never posts approval cards to guild sessions, failed DM push releases dedup, same-bot Feishu secret edit keeps botIdentity, and generic 409 is not misclassified', async () => {
+  // 1. Discord owner has an existing guild session with threadKey === chatId -> MUST open private DM via /users/@me/channels, never post to guild
+  const ownerId = makeSyntheticSnowflake('111222', '333444', '555666');
+  const discordChannel = makeChannelFixture({
+    id: 'ch_discord_guild_guard',
+    platform: 'discord',
+    workspaceName: 'Team Basic',
+    credentials: { botToken: 'tok-discord-guild-guard' },
+    config: normalizeChannelConfig('discord', {
+      accessPolicy: 'pairing',
+      allowedSenders: [ownerId],
+      collaboratorSenders: [],
+    }),
+  });
+  const discordStore = createRichMemoryChannelStore([discordChannel]);
+  await discordStore.upsertSession({
+    channelId: discordChannel.id,
+    externalThreadKey: 'guild_chan_public',
+    externalChatId: 'guild_chan_public',
+    externalSenderId: ownerId,
+    externalSenderName: 'Owner',
+    superAgentChatId: 'chat_guild_1',
+    contextMeta: {},
+  });
+  const discordCalls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+  const discordRouter = createChannelRouter({
+    store: discordStore,
+    coordinator: createLocalChannelCoordinator(),
+    runner: makeStubRunner(),
+    publicOrigin: 'https://cloud.example.test',
+    fetchImpl: async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const body = typeof init?.body === 'string' && init.body.trim()
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+      discordCalls.push({ method, url, body });
+      if (url.endsWith('/users/@me/channels')) {
+        return Response.json({ id: 'dm_private_owner_only' });
+      }
+      return Response.json({ id: 'msg_dm_1' });
+    },
+  });
+  const res = await discordRouter.handleInbound(discordChannel, {
+    channelId: discordChannel.id,
+    platform: 'discord',
+    eventId: 'ev_dc_guild_guard_1',
+    chatId: 'dm_requester_2',
+    threadKey: 'dm_requester_2',
+    senderId: makeSyntheticSnowflake('999888', '777666', '555444'),
+    senderName: 'NewCollab',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'pair me',
+  }, { dryRun: false });
+  assert.equal(res.ignoredReason, 'pairing_required');
+  assert.ok(discordCalls.some((c) => c.url.endsWith('/users/@me/channels') && c.body?.recipient_id === ownerId));
+  assert.ok(discordCalls.some((c) => c.url.endsWith('/channels/dm_private_owner_only/messages')));
+  assert.ok(!discordCalls.some((c) => c.url.includes('guild_chan_public')), 'must never leak pairing card into guild channel');
+
+  // 2. Failed owner DM delivery releases dedup so a subsequent retry actually delivers when DM recovers
+  const slackChannel = makeChannelFixture({
+    id: 'ch_slack_retry',
+    platform: 'slack',
+    workspaceName: 'Team Basic',
+    credentials: { botToken: 'xoxb-retry', appToken: 'xapp-retry' },
+    config: normalizeChannelConfig('slack', {
+      accessPolicy: 'pairing',
+      allowedSenders: ['U_OWNER_RETRY'],
+      collaboratorSenders: [],
+    }),
+  });
+  let allowOpen = false;
+  let ownerDmPostCount = 0;
+  const slackRouter = createChannelRouter({
+    store: createRichMemoryChannelStore([slackChannel]),
+    coordinator: createLocalChannelCoordinator(),
+    runner: makeStubRunner(),
+    publicOrigin: 'https://cloud.example.test',
+    fetchImpl: async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/conversations.open')) {
+        return allowOpen
+          ? Response.json({ ok: true, channel: { id: 'D_OWNER_RETRY' } })
+          : Response.json({ ok: false, error: 'temporary_error' });
+      }
+      if (url.endsWith('/chat.postMessage')) {
+        const parsed = typeof init?.body === 'string' ? (JSON.parse(init.body) as { channel?: string }) : {};
+        if (parsed.channel === 'D_OWNER_RETRY') ownerDmPostCount += 1;
+      }
+      return Response.json({ ok: true, ts: '1700000001.000200' });
+    },
+  });
+  const firstAttempt = await slackRouter.handleInbound(slackChannel, {
+    channelId: slackChannel.id,
+    platform: 'slack',
+    eventId: 'ev_sl_retry_1',
+    chatId: 'D_REQ_1',
+    threadKey: 'D_REQ_1',
+    senderId: 'U_REQ_1',
+    senderName: 'RetryGuest',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'first try',
+  }, { dryRun: false });
+  assert.equal(ownerDmPostCount, 0);
+  assert.ok(!firstAttempt.replies[0]?.text.includes('notified the workspace owner'));
+
+  allowOpen = true;
+  await slackRouter.handleInbound(slackChannel, {
+    channelId: slackChannel.id,
+    platform: 'slack',
+    eventId: 'ev_sl_retry_2',
+    chatId: 'D_REQ_1',
+    threadKey: 'D_REQ_1',
+    senderId: 'U_REQ_1',
+    senderName: 'RetryGuest',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'second try',
+  }, { dryRun: false });
+  assert.equal(ownerDmPostCount, 1, 'retry after failed owner notification must deliver card');
+
+  // 3. Rotating Feishu appSecret for same appId preserves botIdentity; changing appId clears stale botIdentity
+  const feishuChannel = makeChannelFixture({
+    id: 'ch_feishu_identity_keep',
+    platform: 'feishu',
+    workspaceId: 'ws_keep',
+    ownerId: 'u_keep',
+    credentials: { appId: 'cli_keep_1', appSecret: 'sec_old' },
+    botIdentity: { botId: 'cli_keep_1', botName: 'Existing Bot Name' },
+    botUniqueKey: 'app:cli_keep_1',
+  });
+  const feishuStore = createRichMemoryChannelStore([feishuChannel]);
+  const feishuCoord = createLocalChannelCoordinator();
+  const feishuRouter = createChannelRouter({
+    store: feishuStore,
+    coordinator: feishuCoord,
+    runner: makeStubRunner(),
+    publicOrigin: 'https://cloud.example.test',
+  });
+  const feishuService = createChannelService({
+    store: feishuStore,
+    coordinator: feishuCoord,
+    router: feishuRouter,
+    publicOrigin: 'https://cloud.example.test',
+  });
+  const rotated = await feishuService.update(
+    { workspaceId: 'ws_keep', ownerId: 'u_keep' },
+    feishuChannel.id,
+    { credentials: { appSecret: 'sec_new' } },
+  );
+  assert.equal(rotated.channel.botIdentity?.botName, 'Existing Bot Name');
+
+  const swapped = await feishuService.update(
+    { workspaceId: 'ws_keep', ownerId: 'u_keep' },
+    feishuChannel.id,
+    { credentials: { appId: 'cli_swapped_2', appSecret: 'sec_new' } },
+  );
+  assert.equal(swapped.channel.botIdentity, null);
+
+  // 4. Generic HTTP 409 (e.g. VERSION_CONFLICT) must NOT be misclassified as CHANNEL_BOT_ALREADY_BOUND
+  const generic409 = classifyChannelError({
+    httpStatus: 409,
+    rawMessage: 'Revision conflict while updating project export',
+  });
+  assert.notEqual(generic409.code, 'CHANNEL_BOT_ALREADY_BOUND');
+  const explicit409 = classifyChannelError({
+    httpStatus: 409,
+    code: 'CHANNEL_BOT_ALREADY_BOUND',
+    rawMessage: 'Conflict',
+  });
+  assert.equal(explicit409.code, 'CHANNEL_BOT_ALREADY_BOUND');
 });

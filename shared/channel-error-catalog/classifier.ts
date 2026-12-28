@@ -295,7 +295,13 @@ function classifyByHttpStatus(
   rawMessage: string | undefined,
 ): ChannelErrorCode | undefined {
   if (httpStatus === 402) return 'BILLING_INSUFFICIENT_CREDITS';
-  if (httpStatus === 409) return 'CHANNEL_BOT_ALREADY_BOUND';
+  if (
+    httpStatus === 409
+    && rawMessage
+    && /already\s+(?:bound|connected)|workspace|bot_already_bound|other\s+workspace/i.test(rawMessage)
+  ) {
+    return 'CHANNEL_BOT_ALREADY_BOUND';
+  }
   if (httpStatus === 422) return 'BILLING_DAILY_LIMIT_EXCEEDED';
   if (httpStatus === 429) return 'RATE_LIMITED';
   if (httpStatus === 408 || httpStatus === 504) return 'TURN_TIMEOUT';

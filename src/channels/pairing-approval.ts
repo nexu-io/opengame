@@ -82,6 +82,11 @@ async function resolveOwnerDmTarget(
     if (channel.platform === 'slack') {
       return session.externalChatId.startsWith('D');
     }
+    if (channel.platform === 'discord') {
+      // Discord guild messages also set threadKey === chatId; only reuse an explicit DM session
+      // and otherwise fall through to POST /users/@me/channels so cards never leak into guilds.
+      return session.contextMeta?.chatType === 'dm';
+    }
     return session.externalThreadKey === session.externalChatId || session.contextMeta?.chatType === 'dm';
   });
   if (dmSession?.externalChatId) {
@@ -163,8 +168,9 @@ async function notifyOwnersOfPairingRequest(params: {
     .slice(0, 3);
   if (ownerSenderIds.length === 0) return false;
 
+  const notifyDedupKey = `pairing_notify:${pairing.id}`;
   const shouldNotify = await deps.coordinator
-    .claimEventDedup(channel.id, `pairing_notify:${pairing.id}`, PAIRING_NOTIFY_DEDUP_TTL_SEC)
+    .claimEventDedup(channel.id, notifyDedupKey, PAIRING_NOTIFY_DEDUP_TTL_SEC)
     .catch(() => {
       // fail-open: allow notification if coordinator dedup is temporarily unavailable.
       return true;
@@ -238,6 +244,11 @@ async function notifyOwnersOfPairingRequest(params: {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+  if (!delivered) {
+    await deps.coordinator.releaseEventDedup?.(channel.id, notifyDedupKey).catch(() => {
+      // fail-open: dedup key expires automatically if release fails.
+    });
   }
   return delivered;
 }

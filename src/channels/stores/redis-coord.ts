@@ -63,6 +63,12 @@ export function createRedisChannelCoordinator(
       return result === 'OK';
     },
 
+    async releaseEventDedup(channelId: string, eventId: string): Promise<void> {
+      await redis.del(dedupKey(channelId, eventId)).catch(() => {
+        // fail-open: dedup key expires automatically via TTL if delete fails.
+      });
+    },
+
     async publishSync(msg: ChannelSyncMessage): Promise<void> {
       await eventBus.publish(SYNC_CHANNEL, msg).catch(() => {
         // fail-open: periodic reconcile loop converges even if a sync broadcast drops.
@@ -130,6 +136,10 @@ export function createLocalChannelCoordinator(instanceId = `local-${randomUUID()
       if (existing && existing > now) return false;
       dedup.set(key, now + ttlSec * 1000);
       return true;
+    },
+
+    async releaseEventDedup(channelId: string, eventId: string) {
+      dedup.delete(`${channelId}:${eventId}`);
     },
 
     async publishSync(msg: ChannelSyncMessage) {

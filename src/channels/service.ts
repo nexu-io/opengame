@@ -530,6 +530,15 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const nextBotUniqueKey = shouldCheckUniqueness
         ? await assertBotAvailableForOwner(owner, current.platform, effectiveCreds, nextBotIdentity, id)
         : undefined;
+      const previousBotUniqueKey = current.botUniqueKey
+        ?? deriveChannelBotUniqueKey(current.platform, current.credentials, current.botIdentity);
+      const resolvedBotIdentity = !mergedCreds
+        ? current.botIdentity
+        : nextBotIdentity !== null
+          ? nextBotIdentity
+          : nextBotUniqueKey && previousBotUniqueKey && nextBotUniqueKey === previousBotUniqueKey
+            ? current.botIdentity
+            : null;
       const shouldResetRuntimeError = Boolean(mergedCreds)
         || nextTransport !== current.transport
         || nextEnabled !== current.enabled;
@@ -540,7 +549,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
           ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
           transport: nextTransport,
           config: nextConfig,
-          ...(mergedCreds ? { credentials: mergedCreds, botIdentity: nextBotIdentity } : {}),
+          ...(mergedCreds ? { credentials: mergedCreds, botIdentity: resolvedBotIdentity } : {}),
           ...(nextBotUniqueKey !== undefined ? { botUniqueKey: nextBotUniqueKey } : {}),
           ...(shouldResetRuntimeError
             ? { lastError: null, status: nextEnabled ? 'connecting' : 'disconnected' }

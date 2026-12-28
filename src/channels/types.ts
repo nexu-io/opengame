@@ -343,6 +343,7 @@ export type ChannelCoordinatorPort = {
   renewLease: (channelId: string, ttlMs?: number) => Promise<boolean>;
   releaseLease: (channelId: string) => Promise<void>;
   claimEventDedup: (channelId: string, eventId: string, ttlSec?: number) => Promise<boolean>;
+  releaseEventDedup?: (channelId: string, eventId: string) => Promise<void>;
   publishSync: (msg: ChannelSyncMessage) => Promise<void>;
   subscribeSync: (handler: (msg: ChannelSyncMessage) => void) => Promise<() => Promise<void>>;
 };
