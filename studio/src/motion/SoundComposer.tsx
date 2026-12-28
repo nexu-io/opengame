@@ -333,10 +333,9 @@ export function SoundComposer({
     }
   };
   submitRef.current = submit;
-
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
   useGuestStudioAutoSubmit({
-    draftKey: soundDraftKey,
+    draftKey: soundDraftKey, snapshot: JSON.stringify([draft, effectiveTab, modelId]),
     ready: Boolean(active && !cloudGuestSubmit && !cloudFreeUpgradeSubmit && canSubmit && selected),
     modelId: selected?.id,
     onTrack: (key, selectedId) => {
@@ -397,6 +396,7 @@ export function SoundComposer({
     promptRef.current?.focus();
   };
   const handleParamChange = (model: Model, value: ParameterDraft) => {
+    clearGuestStudioAutoSubmit(soundDraftKey);
     setParameterDrafts(current => ({ ...current, [model.id]: value }));
     try {
       const parsed = requestParameters(value, model, false);

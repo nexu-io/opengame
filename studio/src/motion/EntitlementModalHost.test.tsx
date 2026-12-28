@@ -328,7 +328,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     }
   });
 
-  it('keeps create_brief autoResume armed until onAuthSuccess claims it after direct popup sign-in', async () => {
+  it.each(['callback', 'close probe'])('only resumes create_brief from a matching popup callback (%s)', async outcome => {
     const mockPopup = { closed: false, close: vi.fn(), focus: vi.fn() };
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(mockPopup as unknown as Window);
     setPrivateSwrIdentity(null);
@@ -364,6 +364,15 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
       const openedUrl = new URL(String(openSpy.mock.calls[0]?.[0]), 'https://studio.test');
       const attemptId = openedUrl.searchParams.get('popup_id');
       expect(attemptId).toBeTruthy();
+      if (outcome === 'close probe') {
+        mockPopup.closed = true;
+        await act(async () => {
+          await vi.waitFor(() => expect(mocks.gatewayRequest).toHaveBeenCalled(), { timeout: 2_000 });
+        });
+        expect(isEntitlementModalOpen()).toBe(false);
+        expect(claimedPrompts).toEqual([]);
+        return;
+      }
 
       await act(async () => {
         fireWindowEvent(new MessageEvent('message', {

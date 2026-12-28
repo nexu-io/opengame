@@ -626,7 +626,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     && !(modelId && gateway && !gateway.models.some(model => model.id === modelId)),
   );
   useGuestStudioAutoSubmit({
-    draftKey: autoSubmitDraftKey,
+    draftKey: autoSubmitDraftKey, snapshot: JSON.stringify([draft.target ? null : draft, mode, scene?.id, modelId, batchCount, parameterDrafts, videoMediaMode]),
     ready: assetAutoSubmitReady,
     modelId: selected?.id,
     onTrack: (key, selectedId) => {

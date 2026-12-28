@@ -18,6 +18,7 @@ import { isBrowserTrackingSuppressed } from './tracking';
 import { appendV2AuthHandoffParams } from './trackingV2';
 import { hostedPopupApi } from '../utils/hostedPopup';
 import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
+import { guestLoginFragment } from './guestAction';
 import { publicUrl } from '../utils/publicBase';
 
 export function buildLoginUrl(
@@ -51,7 +52,7 @@ export function buildLoginUrl(
     workType: attribution?.workType,
   });
   // Under the merged-site prefix the sign-in route lives below the auth prefix; returnTo stays an internal path.
-  return publicUrl(`/auth/login?${params.toString()}`);
+  return publicUrl(`/auth/login?${params.toString()}`) + (attribution?.popup ? '' : guestLoginFragment(attribution?.entryId));
 }
 
 export function navigateToHostedLogin(
@@ -102,7 +103,7 @@ export function navigateToHostedLogin(
   }
 }
 
-export async function startAccountLogin(attribution: EntryAttribution & { workType?: string; onAuthCancel?: () => void }): Promise<AccountSummary | undefined> {
+export async function startAccountLogin(attribution: EntryAttribution & { workType?: string; onAuthCancel?: () => void; onAuthSuccess?: () => void }): Promise<AccountSummary | undefined> {
   if (attribution.hookId !== 'studio_generate') clearGuestStudioAutoSubmit();
   const returnTo = currentReturnToPath();
   if (!await resolvePendingCloudDisklessMode()) {
@@ -123,6 +124,7 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
       mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook',
       entryId: attribution.entryId, returnTo,
       attribution: { studioId: attribution.studioId, workType: attribution.workType },
+      ...(attribution.onAuthSuccess ? { onAuthSuccess: attribution.onAuthSuccess } : {}),
       ...(attribution.onAuthCancel ? { onAuthCancel: attribution.onAuthCancel } : {}),
     }, { signInClickReported: true });
     return;

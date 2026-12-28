@@ -1,6 +1,8 @@
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { captureReturnFocusTarget, focusReturnTarget, type ReturnFocusTarget } from './exploreViewState';
-import { useStudioDraftBoundary } from './useStudioDraftBoundary';
+import { RouteLoadingFallback } from '../router/RouteViewportSettings';
+import { beginGuestAction, verifyGuestLoginReturn } from './guestAction';
+import { useGuestLoginReturn, useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -123,14 +125,8 @@ type WorkspaceFrameProps = {
 
 export function WorkspaceFrame(props: WorkspaceFrameProps) {
   const inRouter = useInRouterContext();
-  if (!inRouter) {
-    return (
-      <StudioRouterProvider>
-        <WorkspaceFrameInner {...props} />
-      </StudioRouterProvider>
-    );
-  }
-  return <WorkspaceFrameInner {...props} />;
+  const frame = <WorkspaceFrameInner {...props} />;
+  return inRouter ? frame : <StudioRouterProvider>{frame}</StudioRouterProvider>;
 }
 
 function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
@@ -494,7 +490,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, update);
   }, []);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
-  const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
+  const checkingLogin = useGuestLoginReturn();
+  const { account: hostedAccount, error: accountError, refresh: refreshHostedAccount } = useAccountSummary({ eager: checkingLogin });
+  useEffect(() => {
+    if (checkingLogin && (hostedAccount || accountError)) void verifyGuestLoginReturn(accountError ? null : hostedAccount);
+  }, [checkingLogin, hostedAccount, accountError]);
   useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
   const guestMode = cloudWeb && Boolean(workspace.authRequired);
   useEffect(() => {
@@ -555,12 +555,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       });
       return;
     }
-    persistDraft();
-    const loginUrl = buildLoginUrl(returnTo, intent.signInClickTracked && intent.entryId ? { hookId, entryId: intent.entryId } : reportSignInClick(hookId, 'entitlement_gate'));
+    const saved = persistDraft();
+    const attribution = intent.signInClickTracked && intent.entryId ? { hookId, entryId: intent.entryId } : reportSignInClick(hookId, 'entitlement_gate');
+    if (saved.action === 'create_brief') beginGuestAction(saved.idempotencyKey, attribution.entryId);
+    const loginUrl = buildLoginUrl(returnTo, attribution);
     void navigateToHostedLogin(loginUrl, { returnTo, hookId, action: intent.action });
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
-    // Home drafts are restored by the original composer, never replayed.
     if (isHomeBriefDraftAction(draft.action)) return false;
     if (draft.action === 'game_reaction' || draft.action === 'game_favorite') {
       const GAME_INTERACTION_RESUME_TTL_MS = 5 * 60_000;
@@ -641,7 +642,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     const pending = readAuthPendingDraft();
     if (!pending?.autoResume) return;
-    // Home brief composers and GameStudio remix consume their own pending drafts once mounted & signed in.
     if (isHomeBriefDraftAction(pending.action) || pending.action === 'remix_game') return;
     const isGameDraft = pending.action === 'game_reaction' || pending.action === 'game_favorite';
     const hostedSignedOut =
@@ -1533,7 +1533,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         </div>
       ) : null}>
       <MediaTabsHost.Provider value={mediaTabsHost}>
-      <RouteViewport
+      {checkingLogin ? <RouteLoadingFallback /> : <RouteViewport
         page={page}
         projectId={projectId}
         source={source}
@@ -1578,7 +1578,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         returnToExplore={returnToExplore}
         returnToSuperAgent={returnToSuperAgent}
         selectAssetRoute={selectAssetRoute}
-      />
+      />}
       </MediaTabsHost.Provider>
       </SessionActionsContext.Provider>
       <OverlayLayer {...overlaySharedProps} placement="in-workspace" />

@@ -16,6 +16,7 @@ import { apiUrl } from '../../../shared/api-paths';
 import { collectDraftCarry, decodeDraftCarry, draftCarryFragment } from '../../../shared/draft-carry';
 import { safeSessionStorage } from '../utils/safeStorage';
 import { applyDraftCarry } from '../utils/draftCarry';
+import { completeRedirect } from '../../tests/guestLoginTestHarness';
 import { legacyDraftHandoff } from '../../tests/legacyDraftTestHarness';
 import { MotionApp } from './MotionApp';
 import { setPrivateSwrIdentity } from './swrCache';
@@ -189,13 +190,13 @@ function stubGameApi(failFirstChat = false) {
   return writes;
 }
 
-it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot as general Super Agent without forcing game mode after %s', async entry => {
+it.each(['signed in', 'guest sign-in', 'other tab', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot as general Super Agent without forcing game mode after %s', async entry => {
   // Exercise the standard Home brief outside the year-end models-first layout.
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
-  const guest = entry === 'guest sign-in' || entry === 'cancelled sign-in';
+  const guest = entry === 'other tab' || entry === 'guest sign-in' || entry === 'cancelled sign-in';
   setCloudAuthHint(guest ? 'guest' : 'authenticated');
   let writes: Call[] = [];
   if (guest) stubGuestApi();
@@ -232,7 +233,14 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     resetAccountSummaryCacheForTest();
     setCloudAuthHint('authenticated');
     writes = stubGameApi();
+    if (entry === 'guest sign-in') await completeRedirect();
     await mountApp();
+    if (entry === 'other tab') {
+      expect(writes).toEqual([]);
+      expect(findHomePromptInput()?.value).toBe(prompt);
+      expect(location.pathname).toBe('/explore');
+      return;
+    }
     if (entry === 'cancelled sign-in') {
       expect(writes).toEqual([]);
       expect(location.pathname).toBe('/explore');

@@ -4,7 +4,6 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { useI18n } from '../i18n/I18n';
 import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import {
-  claimAutoResumePendingDraft,
   clearAuthPendingDraft,
   currentReturnToPath,
   matchesAuthReturnPath,
@@ -15,7 +14,7 @@ import { readInitialPendingBrief, usePendingBriefAutoResume } from './usePending
 import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
-import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { trackV2ElementClicked } from './trackingV2';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './homeLanding.css';
@@ -67,7 +66,7 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
   const dispatchBriefRef = useRef(dispatchBrief);
   dispatchBriefRef.current = dispatchBrief;
   usePendingBriefAutoResume({
-    enabled: true,
+    enabled: true, draft,
     chrome,
     requireCloudMode: false,
     page: 'studio',
@@ -108,24 +107,6 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
           pendingRedirectDraft,
           ...(mode === 'motion' || mode === 'game' || mode === 'design' ? { attribution: { studioId: mode } } : {}),
           onBeforeAuthRedirect: persistDraft,
-          onAuthSuccess: () => {
-            const claimed = claimAutoResumePendingDraft(
-              item => item.action === 'create_brief' && Boolean(item.instruction?.trim()),
-            );
-            if (claimed?.instruction?.trim()) {
-              trackV2ElementViewed({
-                page: 'studio',
-                area: 'onboarding',
-                element: 'handoff',
-                hook_id: 'onboarding_signin',
-                entry_id: claimed.idempotencyKey,
-              }, {
-                studio: mode === 'motion' || mode === 'game' || mode === 'design' ? mode : 'super_agent',
-                viewKey: `studio_brief_autosend:${claimed.idempotencyKey}`,
-              });
-              dispatchBriefRef.current(claimed.instruction.trim());
-            }
-          },
         });
         return;
       }

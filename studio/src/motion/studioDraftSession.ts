@@ -64,11 +64,17 @@ export function bindStudioStorage(storage: Storage, shared: Storage | null, scop
   const binding = JSON.stringify([scope, shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY), revision]);
   const owner = storage.getItem(ownerKey);
   if (owner === binding) return;
-  if (owner !== guest) discardSession(storage);
+  if (owner !== guest) {
+    discardSession(storage);
+    if (owner) {
+      removeStoredValue(storage, CARRY_GUEST_SEND_DRAFT_KEY);
+      removeStoredValue(storage, CARRY_PENDING_DRAFT_KEY);
+    }
+  }
   storage.setItem(ownerKey, binding);
 }
 
-function retireStudioDrafts() {
+export function retireStudioDrafts() {
   try {
     const storage = safeSessionStorage();
     if (storage) {

@@ -8,6 +8,7 @@ import {
   matchesAuthReturnPath,
   readAuthPendingDraft,
 } from './authRecoveryStore';
+import { useGuestAction } from './useStudioDraftBoundary';
 import { getPrivateSwrIdentity } from './swrCache';
 import { trackV2ElementViewed } from './trackingV2';
 import type { WorkspaceChrome } from './WorkspaceChromeContext';
@@ -23,6 +24,7 @@ export function readInitialPendingBrief(enabled: boolean, homeBriefOnly = true):
 export function usePendingBriefAutoResume(params: {
   enabled: boolean;
   chrome: WorkspaceChrome | null;
+  draft: string;
   requireCloudMode?: boolean;
   page: V2Page;
   studio: V2Studio;
@@ -30,6 +32,13 @@ export function usePendingBriefAutoResume(params: {
   onResume: (prompt: string, idempotencyKey: string) => void;
 }) {
   const { enabled, chrome, requireCloudMode = true, page, studio, viewKeyPrefix, onResume } = params;
+  const approved = useGuestAction();
+  const previousDraft = useRef(params.draft);
+  useEffect(() => {
+    if (previousDraft.current === params.draft) return;
+    previousDraft.current = params.draft;
+    disarmAutoResumePendingDraft(item => item.action === 'create_brief' && item.instruction !== params.draft);
+  }, [params.draft]);
   const cloudGuest = useIsKnownCloudGuest();
   const isGuest = Boolean(chrome?.guestMode || cloudGuest);
   const confirmedSignedIn = enabled && !isGuest
@@ -50,7 +59,7 @@ export function usePendingBriefAutoResume(params: {
 
   // Returned signed in after clicking Send: consume once and hand off automatically.
   useEffect(() => {
-    if (!confirmedSignedIn) return;
+    if (!approved || !confirmedSignedIn) return;
     const claimed = claimAutoResumePendingDraft(
       item => item.action === 'create_brief' && Boolean(item.instruction?.trim()),
     );
@@ -63,5 +72,5 @@ export function usePendingBriefAutoResume(params: {
       entry_id: claimed.idempotencyKey,
     }, { studio, viewKey: `${viewKeyPrefix}:${claimed.idempotencyKey}` });
     onResumeRef.current(claimed.instruction.trim(), claimed.idempotencyKey);
-  }, [confirmedSignedIn, page, studio, viewKeyPrefix]);
+  }, [approved, confirmedSignedIn, page, studio, viewKeyPrefix]);
 }

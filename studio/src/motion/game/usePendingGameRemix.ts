@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import { sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import {
   claimAutoResumePendingDraft,
-  clearAuthPendingDraft,
   currentReturnToPath,
   disarmAutoResumePendingDraft,
   readAuthPendingDraft,
   saveAuthPendingDraft,
 } from '../authRecoveryStore';
 import { openEntitlementModal, type EntitlementHookId } from '../entitlementModalBus';
+import { useGuestAction } from '../useStudioDraftBoundary';
 import { trackV2ElementViewed } from '../trackingV2';
 import { gameStudioAttribution } from './gameAttribution';
 
@@ -43,7 +43,7 @@ export function usePendingGameRemix(params: {
     studioMountedRef,
     remix,
   } = params;
-  const [pendingInPlaceRemixId, setPendingInPlaceRemixId] = useState<string | null>(null);
+  const approved = useGuestAction();
   const mountedPendingRemixRef = useRef<boolean>((() => {
     const pending = readAuthPendingDraft();
     return Boolean(pending?.autoResume && pending.action === 'remix_game' && pending.gameId);
@@ -66,16 +66,9 @@ export function usePendingGameRemix(params: {
       preferPopup: true,
       attribution: gameStudioAttribution(request.safeGameId),
       ...(pendingRedirectDraft ? { pendingRedirectDraft } : {}),
-      ...(request.action === 'remix' && request.gameId
-        ? {
-            onAuthSuccess: () => {
-              clearAuthPendingDraft();
-              if (studioMountedRef.current) setPendingInPlaceRemixId(request.gameId!);
-            },
-          }
-        : request.onSignedIn
-          ? { onAuthSuccess: async () => { if (studioMountedRef.current) await request.onSignedIn?.(); } }
-          : {}),
+      ...(!pendingRedirectDraft && request.onSignedIn
+        ? { onAuthSuccess: async () => { if (studioMountedRef.current) await request.onSignedIn?.(); } }
+        : {}),
     });
   }, [studioMountedRef]);
 
@@ -86,29 +79,18 @@ export function usePendingGameRemix(params: {
   }, [cloud, guestNeedsSignIn]);
 
   useEffect(() => {
-    if (!cloud || deferred || guestNeedsSignIn || !signedIn) return;
+    if (!cloud) return;
     const findGame = (id: string) =>
       (opened?.id === id ? opened : undefined)
       ?? all.find(item => item.id === id)
       ?? externalPlayableGames.find(item => item.id === id);
-    if (pendingInPlaceRemixId) {
-      const target = findGame(pendingInPlaceRemixId);
-      if (!target) return;
-      setPendingInPlaceRemixId(null);
-      const safeWorkId = sanitizeV2EntityId(target.id);
-      trackV2ElementViewed({
-        page: 'studio',
-        scene: 'game',
-        area: 'onboarding',
-        element: 'handoff',
-        hook_id: 'onboarding_signin',
-        ...(safeWorkId ? { work_id: safeWorkId } : {}),
-      }, { studio: 'game', workType: 'game', viewKey: `game_remix_autosend_inplace:${target.id}` });
-      void remixRef.current(target);
-      return;
-    }
     const pending = readAuthPendingDraft();
     if (!pending?.autoResume || pending.action !== 'remix_game' || !pending.gameId) return;
+    if (opened && opened.id !== pending.gameId) {
+      disarmAutoResumePendingDraft(item => item.action === 'remix_game');
+      return;
+    }
+    if (!approved || deferred || guestNeedsSignIn || !signedIn) return;
     const target = findGame(pending.gameId);
     if (!target) return;
     const claimed = claimAutoResumePendingDraft(item => item.action === 'remix_game' && item.gameId === target.id);
@@ -124,7 +106,7 @@ export function usePendingGameRemix(params: {
       ...(safeWorkId ? { work_id: safeWorkId } : {}),
     }, { studio: 'game', workType: 'game', viewKey: `game_remix_autosend:${claimed.idempotencyKey}` });
     void remixRef.current(target);
-  }, [cloud, deferred, guestNeedsSignIn, signedIn, pendingInPlaceRemixId, opened, all, externalPlayableGames]);
+  }, [cloud, deferred, guestNeedsSignIn, signedIn, approved, opened, all, externalPlayableGames]);
 
   return { openCloudGameSignInModal };
 }

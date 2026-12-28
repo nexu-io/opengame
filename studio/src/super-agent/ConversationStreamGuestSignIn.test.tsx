@@ -13,6 +13,10 @@ import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes
 import type { GameCard } from '../../../shared/game-contract';
 import { ConversationStream, type AgentSelection } from './ConversationStream';
 import { subscribeEntitlementModal, type EntitlementModalRequest } from '../motion/entitlementModalBus';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { completeRedirect, startRedirect } from '../../tests/guestLoginTestHarness';
+import { safeLocalStorage } from '../utils/safeStorage';
 
 const cloudState = vi.hoisted(() => ({ guest: true }));
 vi.mock('../utils/cloudRuntime', async importOriginal => ({
@@ -45,6 +49,8 @@ beforeEach(() => {
   cloudState.guest = true;
   startAccountLogin.mockClear();
   trackV2ElementClicked.mockClear();
+  setPrivateSwrIdentity(null);
+  safeLocalStorage()?.clear();
   sessionStorage.clear();
   container = document.body.appendChild(document.createElement('div'));
   root = createRoot(container);
@@ -68,7 +74,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | 'motion' | null },
+  overrides?: { attachments?: SuperAgentResourceAttachment[]; runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | 'motion' | null },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -87,7 +93,7 @@ function render(
           sidebarOpen={false}
           viewerOpen={false}
           counts={null}
-          attachments={[]}
+          attachments={overrides?.attachments ?? []}
           {...(promptText !== undefined ? { draftSeed: { id, text: promptText } } : {})}
           {...(gameTemplate ? { gameTemplateSeed: { id, game: gameTemplate } } : {})}
           agents={[]}
@@ -349,6 +355,42 @@ it('opens the guest onboarding modal instead of redirecting directly when the mo
   }
 });
 
+const readyRuntime: AgentRuntimeInfo = {
+  id: PILOT_RUNTIME_ID,
+  kind: 'remote-service',
+  name: 'Cloud',
+  status: 'online',
+  agents: [{
+    id: PILOT_AGENT_ID,
+    label: 'Cloud',
+    bin: PILOT_AGENT_ID,
+    icon: 'cloud',
+    website: '',
+    installed: true,
+    auth: 'signed-in',
+    models: [{ id: 'vela/claude-haiku-5.5', label: 'Claude Haiku 5.5', source: 'cli', default: true }],
+  }],
+  runnableAgentIds: [PILOT_AGENT_ID],
+};
+
+it.each(['first login', 'logout', 'back', 'forged URL'])('restores safely without a matching login after %s', async scenario => {
+  const text = 'A guest prompt';
+  render(text);
+  await act(async () => sendButton()!.click());
+  if (scenario === 'logout') safeLocalStorage()?.setItem('om:studio-logout-revision', 'after-A');
+  if (scenario === 'back') vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: 'back_forward' } as PerformanceNavigationTiming]);
+  if (scenario === 'forged URL') history.replaceState(null, '', '/?studio_resume=forged&success=1');
+  setPrivateSwrIdentity({ userId: 'B', workspaceId: 'team' });
+  cloudState.guest = false;
+  const { onSend } = render(undefined, undefined, { runtimes: [readyRuntime] });
+  await flush();
+  expect(onSend).not.toHaveBeenCalled();
+  if (scenario === 'first login') expect(container!.textContent).toContain(text);
+  if (scenario === 'logout') expect(container!.textContent).not.toContain(text);
+  vi.restoreAllMocks();
+  history.replaceState(null, '', '/');
+});
+
 it('auto-sends the saved prompt exactly once on signed-in return and never double-sends on refresh', async () => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
     text: 'Make a retro arcade shooter',
@@ -359,26 +401,11 @@ it('auto-sends the saved prompt exactly once on signed-in return and never doubl
     idempotencyKey: 'auto-send-once-1',
     savedAt: Date.now(),
   }));
-  const cloudRuntime: AgentRuntimeInfo = {
-    id: PILOT_RUNTIME_ID,
-    kind: 'remote-service',
-    name: 'Cloud',
-    status: 'online',
-    agents: [{
-      id: PILOT_AGENT_ID,
-      label: 'Cloud',
-      bin: PILOT_AGENT_ID,
-      icon: 'cloud',
-      website: '',
-      installed: true,
-      auth: 'signed-in',
-      models: [{ id: 'vela/claude-haiku-5.5', label: 'Claude Haiku 5.5', source: 'cli', default: true }],
-    }],
-    runnableAgentIds: [PILOT_AGENT_ID],
-  };
+  startRedirect('auto-send-once-1');
+  await completeRedirect();
   cloudState.guest = false;
   const { onSend } = render(undefined, undefined, {
-    runtimes: [cloudRuntime],
+    runtimes: [readyRuntime],
     selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
   });
   await flush();
@@ -394,7 +421,7 @@ it('auto-sends the saved prompt exactly once on signed-in return and never doubl
   act(() => { root!.unmount(); });
   root = createRoot(container!);
   const second = render(undefined, undefined, {
-    runtimes: [cloudRuntime],
+    runtimes: [readyRuntime],
     selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
   });
   await flush();
@@ -488,6 +515,7 @@ it('auto-sends exactly once after in-place embedded/popup sign-in succeeds', asy
     expect(modalRequests).toHaveLength(1);
 
     cloudState.guest = false;
+    setPrivateSwrIdentity({ userId: 'A', workspaceId: 'team' });
     const signedIn = render(undefined, undefined, {
       key: 7,
       runtimes: [cloudRuntime],
@@ -658,6 +686,32 @@ it('opens media sign-in in place and immediately persists the template model so 
       modeOptions: { designFormat: 'image', imageModelId: 'gpt-image-2.6-flare' },
       autoSend: true,
     });
+  } finally {
+    unsubscribe();
+  }
+});
+
+it.each(['text', 'mode', 'attachment', 'template', 'unchanged'])('checks %s while waiting for an Agent runtime after in-place login', async change => {
+  const requests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => requests.push(request));
+  try {
+    render('Send this', undefined, { key: 94 });
+    await act(async () => sendButton()!.click());
+    cloudState.guest = false;
+    setPrivateSwrIdentity({ userId: 'A', workspaceId: 'team' });
+    render(undefined, undefined, { key: 94 });
+    await act(async () => requests[0].onAuthSuccess?.());
+    if (change === 'text') {
+      render('Private edit', undefined, { key: 94 });
+      expect(container!.textContent).toContain('Private edit');
+    }
+    if (change === 'mode') render(undefined, undefined, { key: 94, mode: 'motion' });
+    if (change === 'attachment') render(undefined, undefined, { key: 94, attachments: [{ id: 'added', title: 'Extra', kind: 'asset' }] });
+    if (change === 'template') render(undefined, template('new', 'Changed'), { key: 94 });
+    const { onSend } = render(undefined, undefined, { key: 94, runtimes: [readyRuntime] });
+    await flush();
+    if (change === 'unchanged') expect(onSend).toHaveBeenCalledOnce();
+    else expect(onSend).not.toHaveBeenCalled();
   } finally {
     unsubscribe();
   }

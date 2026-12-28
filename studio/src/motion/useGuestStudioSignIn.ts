@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
+import { beginGuestAction, claimGuestAction } from './guestAction';
+import { useGuestAction } from './useStudioDraftBoundary';
 import { startAccountLogin } from './accountLogin';
 import type { EntitlementHookId } from './entitlementModalBus';
 import {
@@ -109,9 +111,11 @@ export function useGuestStudioSignIn({
 
   const runGuestSignIn = async (request: StartGuestStudioSignInRequest) => {
     if (signInInFlightRef.current) return;
+    let onAuthSuccess: (() => void) | undefined;
     if (request.draftKey) {
       if (request.shouldArm) {
         armGuestStudioAutoSubmit(request.draftKey, request.armModelId);
+        onAuthSuccess = beginGuestAction(request.draftKey, request.entryId);
         armedSignInRef.current = { draftKey: request.draftKey, returnTo: currentReturnToPath() };
       } else {
         clearGuestStudioAutoSubmit(request.draftKey);
@@ -128,6 +132,7 @@ export function useGuestStudioSignIn({
         studioId: request.studioId,
         modality: request.modality,
         workType: request.workType,
+        onAuthSuccess,
         onAuthCancel: () => {
           clearSignInUnlockTimer();
           armedSignInRef.current = null;
@@ -166,21 +171,31 @@ export function useGuestStudioSignIn({
 
 export function useGuestStudioAutoSubmit(params: {
   draftKey: string | undefined;
+  snapshot: string;
   ready: boolean;
   modelId: string | undefined;
   onTrack: (draftKey: string, modelId: string) => void;
   onSubmit: () => void | Promise<unknown>;
 }) {
+  const approved = useGuestAction();
+  const previous = useRef({ key: params.draftKey, snapshot: params.snapshot });
   const onTrackRef = useRef(params.onTrack);
   onTrackRef.current = params.onTrack;
   const onSubmitRef = useRef(params.onSubmit);
   onSubmitRef.current = params.onSubmit;
 
   useEffect(() => {
-    if (!params.draftKey || !params.ready || !params.modelId) return;
+    const last = previous.current;
+    previous.current = { key: params.draftKey, snapshot: params.snapshot };
+    if (last.key && (last.key !== params.draftKey || last.snapshot !== params.snapshot)) {
+      clearGuestStudioAutoSubmit(last.key);
+      return;
+    }
+    if (!params.draftKey || approved !== params.draftKey || !params.ready || !params.modelId) return;
     if (!hasPendingGuestStudioAutoSubmit(params.draftKey, Date.now(), params.modelId)) return;
+    if (!claimGuestAction(params.draftKey)) return;
     clearGuestStudioAutoSubmit(params.draftKey);
     onTrackRef.current(params.draftKey, params.modelId);
     void onSubmitRef.current();
-  }, [params.draftKey, params.ready, params.modelId]);
+  }, [approved, params.draftKey, params.ready, params.modelId, params.snapshot]);
 }

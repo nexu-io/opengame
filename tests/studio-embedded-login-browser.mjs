@@ -1,5 +1,6 @@
 // Run after build:studio with node --test tests/studio-embedded-login-browser.mjs.
 import assert from 'node:assert/strict';
+import { redirectWithAccountSwitch, studioLoginScript } from '../src/auth/browser-handoff.ts';
 import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
 import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
@@ -85,7 +86,11 @@ test('Embedded email sign-in and registration preserve the document and auto-sen
             res.end(body);
           };
           const json = (value, status = 200) => send(JSON.stringify(value), 'application/json', status);
-          const redirect = location => { res.writeHead(302, { location }); res.end(); };
+          const redirect = async (location, scope) => {
+            const response = redirectWithAccountSwitch(new Headers(), location, studioLoginScript('studio.fixture', scope));
+            res.writeHead(response.status, Object.fromEntries(response.headers));
+            res.end(await response.text());
+          };
           if (pathname === '/explore' || pathname === '/agent' || pathname === '/studios/game' || pathname === '/') {
             return send(html.replace('</head>',
               runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
@@ -131,7 +136,7 @@ test('Embedded email sign-in and registration preserve the document and auto-sen
             assert.equal(url.searchParams.has('popup'), false);
             return redirect(idp + '/login');
           }
-          if (pathname === '/auth/callback') { signedIn = true; return redirect(origin + returnTo); }
+          if (pathname === '/auth/callback') { signedIn = true; return redirect(origin + returnTo, 'fixture-user:fixture-workspace'); }
           if (pathname === '/auth/session') return json({ authenticated: signedIn });
           if (pathname.includes('/template-catalog')) return json({ items: [], total: 0, next: null, catalogVersion: 'fixture' });
           if (req.method === 'POST' && /\/(?:games|super-agent\/chats)(?:\/.*)?$/.test(pathname)) {
@@ -384,7 +389,7 @@ test('Embedded email sign-in and registration preserve the document and auto-sen
           await page.waitForURL(idp + '/login');
           await page.getByRole('link', { name: 'Complete fixture login' }).click();
           await page.waitForURL(origin + returnTo);
-          assert.equal(navigations, 2);
+          assert.equal(navigations, 4, 'start, identity provider, callback and Studio');
         } else {
           await modal.getByLabel('Email address', { exact: true }).fill('fixture@example.test');
           const challenge = modal.getByRole('button', { name: 'Complete fixture security check' });
@@ -489,7 +494,7 @@ test('Embedded email sign-in and registration preserve the document and auto-sen
           }
           await modal.waitFor({ state: 'hidden' });
           if (protectedEmail) assert.equal(seenChallenges.size, registration ? 1 : 3);
-          if (method === 'switch') assert.equal(navigations, 2);
+          if (method === 'switch') assert.equal(navigations, 4, 'start, identity provider, callback and Studio');
           else {
             assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
             assert.equal(navigations, 0);

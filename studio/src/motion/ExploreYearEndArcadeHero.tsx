@@ -464,7 +464,7 @@ export function ExploreYearEndArcadeHero({
   const [promptFocused, setPromptFocused] = useState(false);
   const [promptValue, setPromptValue] = useState(() => readInitialPendingBrief(cloud));
   usePendingBriefAutoResume({
-    enabled: cloud, chrome, page: 'explore', studio: 'super_agent', viewKeyPrefix: 'explore_brief_autosend',
+    enabled: cloud, chrome, draft: promptValue, page: 'explore', studio: 'super_agent', viewKeyPrefix: 'explore_brief_autosend',
     onResume: (trimmed, key) => { setPromptValue(''); if (onSubmitCloudBrief) onSubmitCloudBrief(homeBriefHandoff(trimmed, key)); else onStartGame?.(trimmed); },
   });
   const [ideasOpen, setIdeasOpen] = useState(false);
