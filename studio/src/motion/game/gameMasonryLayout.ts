@@ -31,12 +31,14 @@ export interface MasonryColumnWindow {
   readonly paddingBottom: number;
 }
 
-/** Places each cover in the shortest column using its declared game orientation and exact aspect-ratio geometry. */
+/** Places each cover in the shortest column using its declared game orientation (or a uniform aspect ratio) and exact geometry. */
 export function computeMasonryLayout(
   games: readonly GameCard[],
   width: number,
   minColumn: number,
   gap: number,
+  fixedAspectRatio?: number,
+  extraCardHeight = 0,
 ): MasonryLayout {
   const count = Math.max(1, Math.floor(((width || minColumn * 2) + gap) / (minColumn + gap)));
   const columnWidth = width > 0 ? (width - gap * (count - 1)) / count : minColumn;
@@ -49,8 +51,8 @@ export function computeMasonryLayout(
     for (let c = 1; c < count; c += 1) {
       if (nextTops[c] < nextTops[shortest]) shortest = c;
     }
-    const aspectRatio = getCoverAspectRatio(game);
-    const height = columnWidth / aspectRatio;
+    const aspectRatio = fixedAspectRatio ?? getCoverAspectRatio(game);
+    const height = columnWidth / aspectRatio + extraCardHeight;
     const top = nextTops[shortest];
     const bottom = top + height;
     lists[shortest].push({ game, index, aspectRatio, top, height, bottom });

@@ -2637,7 +2637,7 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(page().specialty?.id).toBe('game');
   expect(location.pathname).toBe('/studios/game');
   const gameComposer = container.querySelector('.om-sa-stream[data-mode="game"] .om-sa-composer')!;
-  expect(gameComposer.querySelector('.om-sa-composer-top-bar')).not.toBeNull();
+  expect(gameComposer.querySelector('.om-sa-game-footer-controls')).not.toBeNull();
   expect(gameComposer.querySelector('.om-sa-active-mode-pill')).toBeNull();
 
   await visitExplore();
@@ -2683,7 +2683,7 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
 
 const creationBreadcrumb = () => container.querySelector('.om-sa-mode-hero .om-breadcrumb');
 const creationExit = () => container.querySelector<HTMLButtonElement>('.om-sa-mode-hero button[aria-label="Back to home"]');
-const selectedDesignModule = () => container.querySelector('.om-sa-design-deck-card[aria-pressed="true"]')?.textContent?.trim();
+const selectedDesignModule = () => container.querySelector('.om-sa-design-deck-card[aria-pressed="true"]')?.textContent?.trim() ?? container.querySelector('.om-sa-showcase-tab[aria-selected="true"] > span:first-child')?.textContent?.trim();
 
 const openNewTaskFromSidebar = async () => {
   expect(creationBreadcrumb()).toBeNull();
@@ -2839,7 +2839,7 @@ it('returns home from Design Studio selected inside Create and reflects module c
   await openCreationStarter('design');
   const expectGeneralDesign = () => {
     expect(container.querySelector('.om-sa-design-footer-controls')?.textContent).toContain('Text to image');
-    expect(selectedDesignModule()).toBeUndefined();
+    expect(selectedDesignModule()).toBe('Image design');
   };
   expectGeneralDesign();
   for (const label of ['Image design', 'Slide deck']) {
@@ -3131,17 +3131,16 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
     expect(editor().textContent).toBeTruthy();
     return editor().textContent;
   };
+  const tabFill = async () => { await act(async () => { editor().focus(); editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); }); const v = editor().textContent; expect(v).toBeTruthy(); return v; };
   const home = await fill(1);
-  await click('Game Studio');
-  const game = await fill(0);
+  await click('Game Studio'); expect(editor().textContent).toBe('');
+  const game = await tabFill();
   await click('Motion Studio');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
   const motion = await fill(0);
-  await click('Design Studio');
-  expect(editor().textContent).toBe('');
-  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
-    .find(card => card.textContent?.trim() === 'Slide deck')!.click());
-  const design = await fill(0);
+  await click('Design Studio'); expect(editor().textContent).toBe('');
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')].find(card => card.textContent?.trim() === 'Slide deck')!.click());
+  const design = await tabFill();
   expect(new Set([home, game, motion, design]).size).toBe(4);
   await visitPath('/studios/ads');
   const brief = () => container.querySelector<HTMLTextAreaElement>('.om-fr-hero-command-bar textarea')!;

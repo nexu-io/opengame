@@ -67,6 +67,8 @@ export const GameMasonry = memo(function GameMasonry({
   onPreloadGameFeed,
   minColumn = 260,
   gap = 12,
+  fixedAspectRatio,
+  extraCardHeight = 0,
   className = 'om-game-masonry',
   columnClassName = 'om-game-masonry-column',
   virtualize = true,
@@ -79,6 +81,8 @@ export const GameMasonry = memo(function GameMasonry({
   onPreloadGameFeed?: () => void;
   minColumn?: number;
   gap?: number;
+  fixedAspectRatio?: number;
+  extraCardHeight?: number;
   className?: string;
   columnClassName?: string;
   virtualize?: boolean;
@@ -290,8 +294,8 @@ export const GameMasonry = memo(function GameMasonry({
   }, []);
 
   const layout = useMemo(
-    () => computeMasonryLayout(games, metrics.width, minColumn, gap),
-    [games, metrics.width, minColumn, gap],
+    () => computeMasonryLayout(games, metrics.width, minColumn, gap, fixedAspectRatio, extraCardHeight),
+    [games, metrics.width, minColumn, gap, fixedAspectRatio, extraCardHeight],
   );
 
   // Defer mounting cards past the threshold until useLayoutEffect measures real column/viewport geometry

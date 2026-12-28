@@ -470,7 +470,7 @@
   font-weight: var(--motion-weight-medium);
 }
 
-.om-sa-design-footer-controls .om-sa-composer-top-pill:hover:not(:disabled) {
+.om-sa-design-footer-controls .om-sa-composer-top-pill:not([data-style-trigger]):hover:not(:disabled) {
   background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   border-color: transparent;
   color: var(--motion-strong);
@@ -482,6 +482,46 @@
   background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-chrome-active));
   border-color: color-mix(in srgb, var(--motion-border-subtle) 85%, transparent);
   color: var(--motion-strong);
+  box-shadow: none;
+  font-weight: var(--motion-weight-medium);
+}
+
+/* Match Marketing Studio's borderless ghost select for Design Studio's Style & Theme trigger. */
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger] {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 var(--motion-space-8);
+  gap: var(--motion-space-4);
+  border: 0;
+  border-radius: var(--motion-radius-sm);
+  background: transparent;
+  color: var(--motion-muted);
+  box-shadow: none;
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger] > svg {
+  color: currentColor;
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger] .om-sa-pill-chevron {
+  opacity: 0.6;
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger]:hover:not(:disabled) {
+  background: transparent;
+  border: 0;
+  color: var(--motion-muted);
+  box-shadow: none;
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger]:is([data-active], [data-open]),
+.om-sa-design-footer-controls .om-sa-composer-top-pill[data-style-trigger]:is([data-active], [data-open]):hover:not(:disabled) {
+  background: transparent;
+  border: 0;
+  color: var(--motion-strong);
+  box-shadow: none;
   font-weight: var(--motion-weight-medium);
 }
 

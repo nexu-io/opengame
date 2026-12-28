@@ -14,10 +14,9 @@ const creditedFigures = new Set(["horror", "platformer", "racing", "strategy"].m
   mediaDigest(readFileSync(resolve(root, art, `genre-figure-${genre}.webp`)))));
 const sources = [
   "packages/design-system/{providers,providers/models,platforms,brand}/*.svg",
-  "studio/src/motion/game/{art,community,hero-art}/*.webp",
+  "studio/src/motion/game/{art,community}/*.webp",
   "studio/src/super-agent/art/{brass-screw,pegboard,wooden-plank}.webp",
   "studio/src/super-agent/starter-thumbs/{apex-drift-3d,archero-bow-legend,ninja-parkour-run,watermelon-merge-3d}.webp",
-  "templates/games/{catch-fish,catch-piggy,snow-dash-runner,ball-match}/cover.webp",
 ];
 const videoTypes = { webm: "video/webm", mp4: "video/mp4" };
 
@@ -41,7 +40,6 @@ function licenseSource(path, sha256) {
     const creator = creators.get(basename(path, ".webp"));
     return creator ? "Creator credit only: " + creator.author + " " + creator.postUrl : null;
   }
-  if (path.includes("/hero-art/")) return "Game showcase artwork, no separate license recorded";
   if (path.startsWith(art + "/") && creditedFigures.has(sha256)) {
     return "LICENSE and " + art + "/SOURCES.md";
   }
@@ -52,7 +50,6 @@ const output = process.argv[2];
 const files = [];
 for (const path of globSync(sources, { cwd: root }).map(normalizePath).sort()) {
   if (inlineArtwork.has(path)) continue;
-  if (/\/money-(ball-match|catch-piggy)\.webp$/.test(path)) continue;
   const data = readFileSync(resolve(root, path));
   const sha256 = mediaDigest(data);
   const license = licenseSource(path, sha256);

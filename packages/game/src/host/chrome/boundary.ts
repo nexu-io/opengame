@@ -48,7 +48,3 @@ export function notifyGameBuild(title: string, body: string, getChatId: () => st
   // fail-open: A missed background notice must not interrupt build completion.
   void host.notifyBuild(chatId, [title, body].filter(Boolean).join(" · ")).catch(() => false);
 }
-
-export function gameKeyframe(name: string): string {
-  return "game-" + name;
-}
