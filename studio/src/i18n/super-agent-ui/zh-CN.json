@@ -1978,5 +1978,21 @@
   "Turn-1 ideation is free. Sign in for free starter credits to build your pick.": "首轮点子 0 消耗；登录即可领新手体验额度，立刻把选中方向做成成品。",
   "Recommended starting direction": "推荐起步方向",
   "Drafting high-impact starter directions…": "正在整理低门槛高转化起步方向…",
-  "Curating 3 quick, high-impact starter ideas…": "正在整理 3 个 2 分钟就能出成品的低门槛方向…"
+  "Curating 3 quick, high-impact starter ideas…": "正在整理 3 个 2 分钟就能出成品的低门槛方向…",
+  "Interactive Mobile App Prototype": "交互式移动应用原型",
+  "Loading interactive mobile app prototype template…": "正在加载交互式移动应用原型模板…",
+  "Your **Interactive Mobile App Prototype** is live on the right. Explore the screens and micro-interactions, then tailor the flows and brand styling to your product.": "右侧已为你打开**交互式移动应用原型**。可直接体验界面与微交互，随时替换为你的业务流程与品牌风格。",
+  "Customize this mobile app prototype with my app flows, copy, and brand palette.": "基于这份移动应用原型模板，替换为我的应用流程、文案和品牌配色。",
+  "Responsive Interactive Web Prototype": "响应式交互网页原型",
+  "Loading responsive web prototype template…": "正在加载响应式网页原型模板…",
+  "Opened a **Responsive Web Prototype** on the right with editable layout sections and interactive controls. Swap in your brand copy and visuals to make it yours.": "已在右侧打开**响应式交互网页原型**，含可编辑分区与交互组件，随时替换为你的品牌文案与视觉素材。",
+  "Customize this web prototype with my product sections, brand copy, and color theme.": "基于这份网页原型模板，替换为我的产品模块、品牌文案与配色主题。",
+  "Print-Ready Editorial Document": "可打印排版文档",
+  "Loading print-ready editorial document template…": "正在加载可打印排版文档模板…",
+  "Your **Editorial Document** is ready in the preview pane on the right. Review the typography and section hierarchy, then replace it with your own content.": "右侧预览区已打开**可打印排版文档**，可直接检查层级与版式，并一键替换为你自己的内容。",
+  "Customize this editorial document template with my own content, metrics, and styling.": "基于这份排版文档模板，替换为我自己的内容、数据指标与视觉风格。",
+  "Interactive 3D WebGL Hero Canvas": "交互式 3D WebGL 首屏画布",
+  "Loading interactive 3D WebGL hero template…": "正在加载交互式 3D WebGL 首屏模板…",
+  "Your **Interactive 3D WebGL Canvas** is live on the right—move your pointer across the stage to test the real-time shader response, then tune colors and motion for your brand.": "右侧已为你实时渲染**交互式 3D WebGL 首屏画布**——移动鼠标即可体验着色器联动，随时微调配色与动效。",
+  "Customize this interactive 3D WebGL scene with my brand colors, headline, and motion feel.": "基于这份交互式 3D WebGL 场景，调整为我的品牌配色、主标题与动效节奏。"
 }

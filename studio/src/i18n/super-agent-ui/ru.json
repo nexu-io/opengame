@@ -1983,5 +1983,21 @@
   "Turn-1 ideation is free. Sign in for free starter credits to build your pick.": "Первый этап идей бесплатен. Войдите, чтобы получить стартовые кредиты и собрать выбранный вариант.",
   "Recommended starting direction": "Рекомендуемое направление старта",
   "Drafting high-impact starter directions…": "Подбираем сильные стартовые направления…",
-  "Curating 3 quick, high-impact starter ideas…": "Подбираем 3 быстрых и эффектных стартовых идеи…"
+  "Curating 3 quick, high-impact starter ideas…": "Подбираем 3 быстрых и эффектных стартовых идеи…",
+  "Interactive Mobile App Prototype": "Интерактивный прототип мобильного приложения",
+  "Loading interactive mobile app prototype template…": "Загрузка шаблона интерактивного мобильного прототипа…",
+  "Your **Interactive Mobile App Prototype** is live on the right. Explore the screens and micro-interactions, then tailor the flows and brand styling to your product.": "Справа открыт **интерактивный прототип мобильного приложения**. Изучите экраны и микровзаимодействия и адаптируйте сценарии под свой продукт.",
+  "Customize this mobile app prototype with my app flows, copy, and brand palette.": "Адаптируй этот прототип мобильного приложения под мои сценарии, тексты и палитру бренда.",
+  "Responsive Interactive Web Prototype": "Адаптивный интерактивный веб-прототип",
+  "Loading responsive web prototype template…": "Загрузка шаблона адаптивного веб-прототипа…",
+  "Opened a **Responsive Web Prototype** on the right with editable layout sections and interactive controls. Swap in your brand copy and visuals to make it yours.": "Справа открыт **адаптивный веб-прототип** с редактируемыми секциями и интерактивными элементами. Замените тексты и визуалы на свой бренд.",
+  "Customize this web prototype with my product sections, brand copy, and color theme.": "Адаптируй этот веб-прототип под разделы моего продукта, тексты бренда и цветовую тему.",
+  "Print-Ready Editorial Document": "Документ для печати с редакторской вёрсткой",
+  "Loading print-ready editorial document template…": "Загрузка шаблона документа для печати…",
+  "Your **Editorial Document** is ready in the preview pane on the right. Review the typography and section hierarchy, then replace it with your own content.": "Ваш **документ** готов в окне предпросмотра справа. Оцените типографику и иерархию разделов, а затем замените на свой контент.",
+  "Customize this editorial document template with my own content, metrics, and styling.": "Адаптируй этот шаблон документа под мой контент, показатели и стиль.",
+  "Interactive 3D WebGL Hero Canvas": "Интерактивный 3D WebGL hero-холст",
+  "Loading interactive 3D WebGL hero template…": "Загрузка интерактивного 3D WebGL hero-шаблона…",
+  "Your **Interactive 3D WebGL Canvas** is live on the right—move your pointer across the stage to test the real-time shader response, then tune colors and motion for your brand.": "Справа запущен **интерактивный 3D WebGL-холст** — проведите курсором по сцене, чтобы проверить реакцию шейдера, и настройте цвета и движение под бренд.",
+  "Customize this interactive 3D WebGL scene with my brand colors, headline, and motion feel.": "Адаптируй эту интерактивную 3D WebGL-сцену под цвета моего бренда, заголовок и характер анимации."
 }

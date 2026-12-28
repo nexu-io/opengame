@@ -902,7 +902,7 @@ export function getStudioPromptStarters(
   });
 }
 
-const DESIGN_SCENARIO_INSPIRATIONS: Record<string, LocalizedInspirationPool> = {
+export const DESIGN_SCENARIO_INSPIRATIONS: Record<string, LocalizedInspirationPool> = {
   general: {
     zh: [
       '设计一个 AI 产品的极简交互官网首屏，含 Bento 特性网格、实时定价滑块与深浅主题切换。',

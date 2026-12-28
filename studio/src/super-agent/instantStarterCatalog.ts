@@ -2,12 +2,14 @@ import type { DesignScenarioId } from '../../../shared/design-project';
 import type { SuperAgentIntent } from '../../../shared/super-agent';
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
+  DESIGN_SCENARIO_INSPIRATIONS,
   HOME_PLACEHOLDER_IDS,
   HOME_PLACEHOLDER_PROMPTS,
   MOTION_PLACEHOLDER_PROMPTS,
   RANDOM_INSPIRATIONS,
   type PromptStarterStudio,
 } from './studioPromptStarters';
+import { DESIGN_MODULE_EXAMPLE_PROMPTS, type DesignDeckModuleId } from './DesignModuleDeck';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 
 export type InstantStarterDeliverable =
@@ -167,6 +169,134 @@ const DESIGN_POSTER_HERO: InstantStarterDeliverable = {
   replyEn: 'Your **Vertical 3:4 Launch Poster** is live on the right. Every headline and layout block can be tailored to your campaign or event.',
   customizePromptEn: 'Customize this vertical 3:4 launch poster with my event headline, dates, and visual theme.',
 };
+
+const DESIGN_MOBILE_APP: InstantStarterDeliverable = {
+  kind: 'design',
+  templateId: 'mobile-app',
+  scenario: 'mobile-app',
+  titleEn: 'Interactive Mobile App Prototype',
+  modeId: 'design',
+  intent: 'website',
+  stepEn: 'Loading interactive mobile app prototype template…',
+  replyEn: 'Your **Interactive Mobile App Prototype** is live on the right. Explore the screens and micro-interactions, then tailor the flows and brand styling to your product.',
+  customizePromptEn: 'Customize this mobile app prototype with my app flows, copy, and brand palette.',
+};
+
+const DESIGN_WEB_PROTOTYPE: InstantStarterDeliverable = {
+  kind: 'design',
+  templateId: 'web-prototype',
+  scenario: 'web-clone',
+  titleEn: 'Responsive Interactive Web Prototype',
+  modeId: 'design',
+  intent: 'website',
+  stepEn: 'Loading responsive web prototype template…',
+  replyEn: 'Opened a **Responsive Web Prototype** on the right with editable layout sections and interactive controls. Swap in your brand copy and visuals to make it yours.',
+  customizePromptEn: 'Customize this web prototype with my product sections, brand copy, and color theme.',
+};
+
+const DESIGN_DOCUMENT: InstantStarterDeliverable = {
+  kind: 'design',
+  templateId: 'resume-modern',
+  scenario: 'document',
+  titleEn: 'Print-Ready Editorial Document',
+  modeId: 'design',
+  intent: 'website',
+  stepEn: 'Loading print-ready editorial document template…',
+  replyEn: 'Your **Editorial Document** is ready in the preview pane on the right. Review the typography and section hierarchy, then replace it with your own content.',
+  customizePromptEn: 'Customize this editorial document template with my own content, metrics, and styling.',
+};
+
+const DESIGN_WEBGL: InstantStarterDeliverable = {
+  kind: 'design',
+  templateId: 'webgl-particle-galaxy',
+  scenario: 'webgl',
+  titleEn: 'Interactive 3D WebGL Hero Canvas',
+  modeId: 'design',
+  intent: 'website',
+  stepEn: 'Loading interactive 3D WebGL hero template…',
+  replyEn: 'Your **Interactive 3D WebGL Canvas** is live on the right—move your pointer across the stage to test the real-time shader response, then tune colors and motion for your brand.',
+  customizePromptEn: 'Customize this interactive 3D WebGL scene with my brand colors, headline, and motion feel.',
+};
+
+type DesignDeliverable = Extract<InstantStarterDeliverable, { kind: 'design' }>;
+function designTemplate(base: DesignDeliverable, templateId: string, scenario: DesignScenarioId = base.scenario): DesignDeliverable {
+  return { ...base, templateId, scenario };
+}
+
+const DESIGN_MODULE_DELIVERABLES: Record<DesignDeckModuleId, DesignDeliverable> = {
+  prototype: DESIGN_SAAS_LANDING,
+  image: DESIGN_POSTER_HERO,
+  'mobile-app': DESIGN_MOBILE_APP,
+  deck: DESIGN_PITCH_DECK,
+  poster: DESIGN_POSTER_HERO,
+  'web-clone': DESIGN_WEB_PROTOTYPE,
+  'live-artifact': DESIGN_LIVE_DASHBOARD,
+  webgl: DESIGN_WEBGL,
+  document: DESIGN_DOCUMENT,
+};
+
+const DESIGN_SCENARIO_DELIVERABLES: Record<string, readonly DesignDeliverable[]> = {
+  general: [DESIGN_SAAS_LANDING, DESIGN_PITCH_DECK, DESIGN_MOBILE_APP, DESIGN_LIVE_DASHBOARD, DESIGN_POSTER_HERO, DESIGN_WEBGL],
+  prototype: [
+    DESIGN_BRAND_SITE,
+    designTemplate(DESIGN_SAAS_LANDING, 'pricing-page', 'prototype'),
+    DESIGN_SAAS_LANDING,
+    designTemplate(DESIGN_WEB_PROTOTYPE, 'kanban-board', 'prototype'),
+  ],
+  image: [
+    designTemplate(DESIGN_POSTER_HERO, 'hps-bauhaus', 'poster'),
+    DESIGN_POSTER_HERO,
+    designTemplate(DESIGN_POSTER_HERO, 'magazine-poster', 'poster'),
+    DESIGN_POSTER_HERO,
+  ],
+  'mobile-app': [DESIGN_MOBILE_APP, DESIGN_MOBILE_APP, DESIGN_MOBILE_APP, DESIGN_MOBILE_APP],
+  deck: [DESIGN_PITCH_DECK, DESIGN_SWISS_DECK, DESIGN_PITCH_DECK, DESIGN_SWISS_DECK],
+  'web-clone': [
+    DESIGN_SAAS_LANDING,
+    DESIGN_WEB_PROTOTYPE,
+    designTemplate(DESIGN_WEB_PROTOTYPE, 'docs-page', 'web-clone'),
+    DESIGN_WEB_PROTOTYPE,
+  ],
+  'live-artifact': [DESIGN_LIVE_DASHBOARD, DESIGN_LIVE_DASHBOARD, DESIGN_SOCIAL_ANALYTICS, DESIGN_LIVE_DASHBOARD],
+  document: [
+    DESIGN_DOCUMENT,
+    designTemplate(DESIGN_DOCUMENT, 'finance-report', 'document'),
+    designTemplate(DESIGN_DOCUMENT, 'hr-onboarding', 'document'),
+    designTemplate(DESIGN_DOCUMENT, 'docs-page', 'document'),
+  ],
+  poster: [
+    DESIGN_POSTER_HERO,
+    designTemplate(DESIGN_POSTER_HERO, 'magazine-poster', 'poster'),
+    designTemplate(DESIGN_POSTER_HERO, 'magazine-poster', 'poster'),
+    DESIGN_POSTER_HERO,
+  ],
+  webgl: [
+    DESIGN_WEBGL,
+    designTemplate(DESIGN_WEBGL, 'webgl-liquid-metal', 'webgl'),
+    designTemplate(DESIGN_WEBGL, 'webgl-aurora-veil', 'webgl'),
+    DESIGN_WEBGL,
+  ],
+};
+
+const DESIGN_UI_BINDINGS: readonly StarterBindingSpec[] = [
+  ...(Object.entries(DESIGN_MODULE_EXAMPLE_PROMPTS) as [DesignDeckModuleId, string][]).map(([moduleId, canonicalEn]) => ({
+    id: `design_${moduleId.replace(/-/g, '_')}`,
+    studio: 'design' as const,
+    canonicalEn,
+    deliverable: DESIGN_MODULE_DELIVERABLES[moduleId],
+  })),
+  ...Object.entries(DESIGN_SCENARIO_INSPIRATIONS).flatMap(([scenarioKey, pool]) => {
+    const deliverables = DESIGN_SCENARIO_DELIVERABLES[scenarioKey] ?? [DESIGN_SAAS_LANDING];
+    const cleanKey = scenarioKey.replace(/-/g, '_');
+    return pool.en.map((canonicalEn, idx) => ({
+      id: `design_sc_${cleanKey}_${idx + 1}`,
+      studio: 'design' as const,
+      canonicalEn,
+      canonicalZh: pool.zh[idx],
+      deliverable: deliverables[idx] ?? deliverables[0],
+    }));
+  }),
+];
 
 const MOTION_AUDIO: InstantStarterDeliverable = {
   kind: 'motion',
@@ -368,7 +498,8 @@ export const INSTANT_BINDINGS: readonly StarterBindingSpec[] = [
   { id: 'motion_ri_wallet', studio: 'motion', canonicalEn: RANDOM_INSPIRATIONS.motion.en[6], canonicalZh: RANDOM_INSPIRATIONS.motion.zh[6], deliverable: MOTION_WALLET },
   { id: 'motion_ri_nyt', studio: 'motion', canonicalEn: RANDOM_INSPIRATIONS.motion.en[7], canonicalZh: RANDOM_INSPIRATIONS.motion.zh[7], deliverable: MOTION_NYT_GRAPH },
 
-  // ── Design Studio (top 9 inspirations bound 1:1 to bundled Design HTML templates) ──
+  // ── Design Studio (UI module examples + all scenario inspiration pools + fallback random inspirations) ──
+  ...DESIGN_UI_BINDINGS,
   { id: 'design_ri_swiss_deck', studio: 'design', canonicalEn: RANDOM_INSPIRATIONS.design.en[0], canonicalZh: RANDOM_INSPIRATIONS.design.zh[0], deliverable: DESIGN_SWISS_DECK },
   { id: 'design_ri_live_dashboard', studio: 'design', canonicalEn: RANDOM_INSPIRATIONS.design.en[1], canonicalZh: RANDOM_INSPIRATIONS.design.zh[1], deliverable: DESIGN_LIVE_DASHBOARD },
   { id: 'design_ri_xhs_carousel', studio: 'design', canonicalEn: RANDOM_INSPIRATIONS.design.en[2], canonicalZh: RANDOM_INSPIRATIONS.design.zh[2], deliverable: DESIGN_XHS_CAROUSEL },

@@ -32,7 +32,7 @@ export const DESIGN_DECK_ITEMS = DESIGN_DECK_ORDER.map(id => {
 const DESIGN_PRIMARY_DECK_ITEMS = DESIGN_DECK_ITEMS.slice(0, DESIGN_PRIMARY_DECK_COUNT);
 
 /** Localized Tab-to-fill placeholder prompts shown directly inside the Design Studio composer per module. */
-const DESIGN_MODULE_EXAMPLE_PROMPTS: Record<DesignDeckModuleId, string> = {
+export const DESIGN_MODULE_EXAMPLE_PROMPTS: Record<DesignDeckModuleId, string> = {
   prototype: 'Build a responsive AI product landing page with interactive feature switcher, pricing toggle, and customer proof.',
   image: 'Generate a studio-lit matte ceramic wireless speaker hero visual with warm rim lighting on a dark slate surface.',
   'mobile-app': 'Prototype a mobile fitness coaching app covering goal setup, weekly plans, workout check-ins and progress review.',

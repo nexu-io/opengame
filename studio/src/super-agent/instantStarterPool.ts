@@ -83,17 +83,16 @@ export function resolveInstantStarterMatch(input: {
   const supported = input.studio === 'default' || input.studio === 'game' || input.studio === 'motion' || input.studio === 'design';
   if (!supported) return null;
 
-  const tr = input.translateFn;
+  const tr = makeStarterTr(input.locale, input.translateFn);
   // Also precompute localized home/motion/default arrays so every non-English locale matches seamlessly.
   const homeLocalized = getHomePlaceholderPrompts(input.locale, tr);
   const defaultInspLocalized = getStudioRandomInspirations('default', input.locale, tr);
-  const motionPhLocalized = tr ? getMotionPlaceholderPrompts(tr) : MOTION_PLACEHOLDER_PROMPTS;
+  const motionPhLocalized = getMotionPlaceholderPrompts(tr);
 
   for (const spec of INSTANT_BINDINGS) {
     if (spec.studio !== input.studio && !(input.studio === 'default' && spec.studio === 'default')) continue;
-    const candidates = new Set<string>([normPrompt(spec.canonicalEn)]);
+    const candidates = new Set<string>([normPrompt(spec.canonicalEn), normPrompt(tr(spec.canonicalEn))]);
     if (spec.canonicalZh) candidates.add(normPrompt(spec.canonicalZh));
-    if (tr) candidates.add(normPrompt(tr(spec.canonicalEn)));
 
     const homeIdx = HOME_PLACEHOLDER_PROMPTS.indexOf(spec.canonicalEn);
     if (homeIdx >= 0 && homeLocalized[homeIdx]) candidates.add(normPrompt(homeLocalized[homeIdx]));

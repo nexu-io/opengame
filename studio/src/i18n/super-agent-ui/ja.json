@@ -1978,5 +1978,21 @@
   "Turn-1 ideation is free. Sign in for free starter credits to build your pick.": "初回のアイデア出しは無料です。ログインして初回無料クレジットを受け取り、選んだ案を形にしましょう。",
   "Recommended starting direction": "おすすめのスタート方向",
   "Drafting high-impact starter directions…": "成果につながりやすいスタート方向を作成中…",
-  "Curating 3 quick, high-impact starter ideas…": "すぐ形になる注目アイデア 3 選をピックアップ中…"
+  "Curating 3 quick, high-impact starter ideas…": "すぐ形になる注目アイデア 3 選をピックアップ中…",
+  "Interactive Mobile App Prototype": "インタラクティブなモバイルアプリプロトタイプ",
+  "Loading interactive mobile app prototype template…": "モバイルアプリプロトタイプテンプレートを読み込んでいます…",
+  "Your **Interactive Mobile App Prototype** is live on the right. Explore the screens and micro-interactions, then tailor the flows and brand styling to your product.": "右側に**インタラクティブなモバイルアプリプロトタイプ**を表示しました。画面やマイクロインタラクションを確認し、プロダクトに合わせてカスタマイズできます。",
+  "Customize this mobile app prototype with my app flows, copy, and brand palette.": "このモバイルアプリプロトタイプを自分のアプリフロー・コピー・ブランドカラーに合わせてカスタマイズしてください。",
+  "Responsive Interactive Web Prototype": "レスポンシブWebプロトタイプ",
+  "Loading responsive web prototype template…": "レスポンシブWebプロトタイプテンプレートを読み込んでいます…",
+  "Opened a **Responsive Web Prototype** on the right with editable layout sections and interactive controls. Swap in your brand copy and visuals to make it yours.": "右側に編集可能なセクションとインタラクションを備えた**レスポンシブWebプロトタイプ**を開きました。ブランドコピーやビジュアルに差し替えられます。",
+  "Customize this web prototype with my product sections, brand copy, and color theme.": "このWebプロトタイプを自分のプロダクト構成・ブランドコピー・カラーテーマに合わせてカスタマイズしてください。",
+  "Print-Ready Editorial Document": "印刷対応エディトリアルドキュメント",
+  "Loading print-ready editorial document template…": "エディトリアルドキュメントテンプレートを読み込んでいます…",
+  "Your **Editorial Document** is ready in the preview pane on the right. Review the typography and section hierarchy, then replace it with your own content.": "右側のプレビューに**エディトリアルドキュメント**を用意しました。タイポグラフィと構成を確認し、ご自身のコンテンツに置き換えられます。",
+  "Customize this editorial document template with my own content, metrics, and styling.": "このエディトリアルドキュメントテンプレートを自分の内容・指標・スタイルに合わせてカスタマイズしてください。",
+  "Interactive 3D WebGL Hero Canvas": "インタラクティブ3D WebGLヒーローキャンバス",
+  "Loading interactive 3D WebGL hero template…": "3D WebGLヒーローテンプレートを読み込んでいます…",
+  "Your **Interactive 3D WebGL Canvas** is live on the right—move your pointer across the stage to test the real-time shader response, then tune colors and motion for your brand.": "右側に**インタラクティブ3D WebGLキャンバス**を表示しました。ポインターを動かしてリアルタイムのシェーダー反応を試し、ブランドに合わせて色と動きを調整できます。",
+  "Customize this interactive 3D WebGL scene with my brand colors, headline, and motion feel.": "このインタラクティブ3D WebGLシーンを自分のブランドカラー・見出し・モーション感に合わせてカスタマイズしてください。"
 }

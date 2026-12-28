@@ -8,6 +8,7 @@ import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRunt
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
+import { HOME_PLACEHOLDER_PROMPTS } from '../../../shared/home-placeholder-prompts';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
@@ -357,16 +358,19 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   await mountApp();
   const input = host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')!;
   const first = input.placeholder;
-  expect(first).toBe('What can you build? Suggest a 2-minute starter idea');
+  expect(first).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
   await act(async () => { vi.advanceTimersByTime(2800); });
   const second = input.placeholder;
-  expect(second).toBe('Which casual games are earning the most right now?');
+  expect(second).toBe(HOME_PLACEHOLDER_PROMPTS[1]);
   await act(async () => { vi.advanceTimersByTime(2800); });
   const third = input.placeholder;
-  expect(third).toBe('What can Motion Studio make? Show 3 standout examples');
+  expect(third).toBe(HOME_PLACEHOLDER_PROMPTS[2]);
+  await act(async () => { vi.advanceTimersByTime(2800); });
+  const fourth = input.placeholder;
+  expect(fourth).toBe(HOME_PLACEHOLDER_PROMPTS[3]);
   await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
   await settle(() => Boolean(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent));
-  expect(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent).toBe(third);
+  expect(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent).toBe(fourth);
   expect(writes).toEqual([]);
 });
 

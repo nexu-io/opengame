@@ -21,11 +21,14 @@ import {
 } from './instantStarterPool';
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
+  DESIGN_SCENARIO_INSPIRATIONS,
   HOME_PLACEHOLDER_IDS,
+  getDesignScenarioInspirations,
   getHomePlaceholderPrompts,
   getMotionPlaceholderPrompts,
   getStudioRandomInspirations,
 } from './studioPromptStarters';
+import { DESIGN_DECK_ITEMS, designModuleExamplePrompt } from './DesignModuleDeck';
 
 describe('instantStarterPool', () => {
   it('resolves all 9 Creation Home placeholders across English and all non-English locales', () => {
@@ -268,6 +271,48 @@ describe('instantStarterPool', () => {
       expect(card, id).toBeDefined();
       expect(card?.id).toBe(id);
       expect(card?.multiplayer).toBeFalsy();
+    }
+  });
+
+  it('resolves every Design Studio UI module example and scenario inspiration across all locales', () => {
+    const studios = new Set<string>(V2_STUDIOS);
+    const workTypes = new Set<string>(V2_WORK_TYPES);
+    const snakeRe = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
+
+    for (const locale of ['en', ...NON_ENGLISH_LOCALES]) {
+      const tr = (key: string) => translate(locale, key);
+
+      for (const item of DESIGN_DECK_ITEMS) {
+        const raw = designModuleExamplePrompt(
+          item.id === 'image' ? 'image' : undefined,
+          item.id === 'image' ? 'prototype' : item.id,
+        );
+        const prompt = tr(raw);
+        const match = resolveInstantStarterMatch({ text: prompt, studio: 'design', locale, translateFn: tr });
+        expect(match, `module ${item.id} (${locale}): ${prompt}`).not.toBeNull();
+        expect(match?.deliverable.kind).toBe('design');
+        const meta = resolveInstantStarterTrackingMeta(match!);
+        expect(meta.starterId).toBe(`design_${item.id.replace(/-/g, '_')}`);
+        expect(meta.starterId).toMatch(snakeRe);
+        expect(studios.has(meta.studio)).toBe(true);
+        expect(workTypes.has(meta.workType)).toBe(true);
+        expect(meta.templateId).toBeTruthy();
+      }
+
+      for (const scenarioKey of Object.keys(DESIGN_SCENARIO_INSPIRATIONS)) {
+        const prompts = getDesignScenarioInspirations(scenarioKey, locale, tr);
+        expect(prompts.length, `scenario ${scenarioKey}`).toBeGreaterThan(0);
+        for (const prompt of prompts) {
+          const match = resolveInstantStarterMatch({ text: prompt, studio: 'design', locale, translateFn: tr });
+          expect(match, `scenario ${scenarioKey} (${locale}): ${prompt}`).not.toBeNull();
+          expect(match?.deliverable.kind).toBe('design');
+          const meta = resolveInstantStarterTrackingMeta(match!);
+          expect(meta.starterId).toMatch(snakeRe);
+          expect(studios.has(meta.studio)).toBe(true);
+          expect(workTypes.has(meta.workType)).toBe(true);
+          expect(meta.templateId).toBeTruthy();
+        }
+      }
     }
   });
 });

@@ -1978,5 +1978,21 @@
   "Turn-1 ideation is free. Sign in for free starter credits to build your pick.": "첫 턴 아이디어 탐색은 무료입니다. 로그인해 무료 스타터 크레딧을 받고 선택한 방향을 실제 결과물로 만들어 보세요.",
   "Recommended starting direction": "추천 시작 방향",
   "Drafting high-impact starter directions…": "효과적인 시작 방향을 정리하는 중…",
-  "Curating 3 quick, high-impact starter ideas…": "빠르게 완성할 수 있는 3가지 핵심 아이디어를 엄선하는 중…"
+  "Curating 3 quick, high-impact starter ideas…": "빠르게 완성할 수 있는 3가지 핵심 아이디어를 엄선하는 중…",
+  "Interactive Mobile App Prototype": "인터랙티브 모바일 앱 프로토타입",
+  "Loading interactive mobile app prototype template…": "모바일 앱 프로토타입 템플릿을 불러오는 중…",
+  "Your **Interactive Mobile App Prototype** is live on the right. Explore the screens and micro-interactions, then tailor the flows and brand styling to your product.": "오른쪽에 **인터랙티브 모바일 앱 프로토타입**이 열렸습니다. 화면과 마이크로 인터랙션을 확인한 뒤 제품 흐름과 브랜드 스타일에 맞게 조정해 보세요.",
+  "Customize this mobile app prototype with my app flows, copy, and brand palette.": "이 모바일 앱 프로토타입 템플릿을 내 앱 흐름, 카피, 브랜드 팔레트에 맞게 커스터마이즈해 주세요.",
+  "Responsive Interactive Web Prototype": "반응형 인터랙티브 웹 프로토타입",
+  "Loading responsive web prototype template…": "반응형 웹 프로토타입 템플릿을 불러오는 중…",
+  "Opened a **Responsive Web Prototype** on the right with editable layout sections and interactive controls. Swap in your brand copy and visuals to make it yours.": "오른쪽에 편집 가능한 섹션과 인터랙션이 포함된 **반응형 웹 프로토타입**을 열었습니다. 브랜드 카피와 비주얼로 교체해 보세요.",
+  "Customize this web prototype with my product sections, brand copy, and color theme.": "이 웹 프로토타입을 내 제품 섹션, 브랜드 카피, 컬러 테마에 맞게 커스터마이즈해 주세요.",
+  "Print-Ready Editorial Document": "인쇄용 에디토리얼 문서",
+  "Loading print-ready editorial document template…": "에디토리얼 문서 템플릿을 불러오는 중…",
+  "Your **Editorial Document** is ready in the preview pane on the right. Review the typography and section hierarchy, then replace it with your own content.": "오른쪽 미리보기에 **에디토리얼 문서**가 준비되었습니다. 타이포그래피와 섹션 구성을 확인한 뒤 내 콘텐츠로 교체해 보세요.",
+  "Customize this editorial document template with my own content, metrics, and styling.": "이 에디토리얼 문서 템플릿을 내 콘텐츠, 지표, 스타일에 맞게 커스터마이즈해 주세요.",
+  "Interactive 3D WebGL Hero Canvas": "인터랙티브 3D WebGL 히어로 캔버스",
+  "Loading interactive 3D WebGL hero template…": "3D WebGL 히어로 템플릿을 불러오는 중…",
+  "Your **Interactive 3D WebGL Canvas** is live on the right—move your pointer across the stage to test the real-time shader response, then tune colors and motion for your brand.": "오른쪽에 **인터랙티브 3D WebGL 캔버스**가 실행 중입니다. 포인터를 움직여 실시간 셰이더 반응을 확인하고 브랜드에 맞게 색상과 모션을 조정해 보세요.",
+  "Customize this interactive 3D WebGL scene with my brand colors, headline, and motion feel.": "이 인터랙티브 3D WebGL 장면을 내 브랜드 컬러, 헤드라인, 모션 감각에 맞게 커스터마이즈해 주세요."
 }

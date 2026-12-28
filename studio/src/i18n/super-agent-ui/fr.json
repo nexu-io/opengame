@@ -1984,5 +1984,21 @@
   "Turn-1 ideation is free. Sign in for free starter credits to build your pick.": "La phase d'idéation est gratuite. Connectez-vous pour obtenir des crédits offerts et créer votre choix.",
   "Recommended starting direction": "Piste de départ recommandée",
   "Drafting high-impact starter directions…": "Préparation de pistes de départ à fort impact…",
-  "Curating 3 quick, high-impact starter ideas…": "Sélection de 3 idées rapides à fort impact…"
+  "Curating 3 quick, high-impact starter ideas…": "Sélection de 3 idées rapides à fort impact…",
+  "Interactive Mobile App Prototype": "Prototype d’application mobile interactif",
+  "Loading interactive mobile app prototype template…": "Chargement du modèle de prototype mobile interactif…",
+  "Your **Interactive Mobile App Prototype** is live on the right. Explore the screens and micro-interactions, then tailor the flows and brand styling to your product.": "Votre **Prototype d’application mobile interactif** est affiché à droite. Explorez les écrans et micro-interactions, puis adaptez les parcours à votre produit.",
+  "Customize this mobile app prototype with my app flows, copy, and brand palette.": "Personnalise ce prototype d’application mobile avec mes parcours, textes et palette de marque.",
+  "Responsive Interactive Web Prototype": "Prototype web interactif responsive",
+  "Loading responsive web prototype template…": "Chargement du modèle de prototype web responsive…",
+  "Opened a **Responsive Web Prototype** on the right with editable layout sections and interactive controls. Swap in your brand copy and visuals to make it yours.": "Un **Prototype Web Responsive** est ouvert à droite avec des sections modifiables et des contrôles interactifs. Remplacez les textes et visuels par ceux de votre marque.",
+  "Customize this web prototype with my product sections, brand copy, and color theme.": "Personnalise ce prototype web avec les sections de mon produit, mon texte de marque et mon thème de couleurs.",
+  "Print-Ready Editorial Document": "Document éditorial prêt à imprimer",
+  "Loading print-ready editorial document template…": "Chargement du modèle de document éditorial…",
+  "Your **Editorial Document** is ready in the preview pane on the right. Review the typography and section hierarchy, then replace it with your own content.": "Votre **Document Éditorial** est prêt dans l’aperçu à droite. Vérifiez la typographie et la hiérarchie, puis remplacez-le par votre contenu.",
+  "Customize this editorial document template with my own content, metrics, and styling.": "Personnalise ce modèle de document éditorial avec mon contenu, mes indicateurs et mon style.",
+  "Interactive 3D WebGL Hero Canvas": "Scène hero 3D WebGL interactive",
+  "Loading interactive 3D WebGL hero template…": "Chargement du modèle hero 3D WebGL interactif…",
+  "Your **Interactive 3D WebGL Canvas** is live on the right—move your pointer across the stage to test the real-time shader response, then tune colors and motion for your brand.": "Votre **Scène 3D WebGL Interactive** est en ligne à droite — déplacez le curseur pour tester le shader en temps réel, puis ajustez couleurs et mouvement.",
+  "Customize this interactive 3D WebGL scene with my brand colors, headline, and motion feel.": "Personnalise cette scène 3D WebGL interactive avec les couleurs de ma marque, mon titre et mon rythme d’animation."
 }

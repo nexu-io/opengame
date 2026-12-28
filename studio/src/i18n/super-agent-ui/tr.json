@@ -1978,5 +1978,21 @@
   "Turn-1 ideation is free. Sign in for free starter credits to build your pick.": "İlk tur fikir üretimi ücretsizdir. Seçiminizi oluşturmak için ücretsiz başlangıç kredisiyle giriş yapın.",
   "Recommended starting direction": "Önerilen başlangıç yönü",
   "Drafting high-impact starter directions…": "Yüksek etkili başlangıç yönleri hazırlanıyor…",
-  "Curating 3 quick, high-impact starter ideas…": "3 hızlı ve yüksek etkili başlangıç fikri seçiliyor…"
+  "Curating 3 quick, high-impact starter ideas…": "3 hızlı ve yüksek etkili başlangıç fikri seçiliyor…",
+  "Interactive Mobile App Prototype": "Etkileşimli Mobil Uygulama Prototipi",
+  "Loading interactive mobile app prototype template…": "Etkileşimli mobil uygulama prototipi şablonu yükleniyor…",
+  "Your **Interactive Mobile App Prototype** is live on the right. Explore the screens and micro-interactions, then tailor the flows and brand styling to your product.": "**Etkileşimli Mobil Uygulama Prototipi** sağda yayında. Ekranları ve mikro etkileşimleri inceleyip akışları ve marka stilini ürününüze göre uyarlayın.",
+  "Customize this mobile app prototype with my app flows, copy, and brand palette.": "Bu mobil uygulama prototipi şablonunu kendi uygulama akışlarım, metinlerim ve marka paletimle özelleştir.",
+  "Responsive Interactive Web Prototype": "Duyarlı Etkileşimli Web Prototipi",
+  "Loading responsive web prototype template…": "Duyarlı web prototipi şablonu yükleniyor…",
+  "Opened a **Responsive Web Prototype** on the right with editable layout sections and interactive controls. Swap in your brand copy and visuals to make it yours.": "Sağda düzenlenebilir bölümler ve etkileşimli kontrollerle **Duyarlı Web Prototipi** açıldı. Marka metinlerinizi ve görsellerinizi yerleştirin.",
+  "Customize this web prototype with my product sections, brand copy, and color theme.": "Bu web prototipini ürün bölümlerim, marka metinlerim ve renk temamla özelleştir.",
+  "Print-Ready Editorial Document": "Baskıya Hazır Editoryal Belge",
+  "Loading print-ready editorial document template…": "Baskıya hazır editoryal belge şablonu yükleniyor…",
+  "Your **Editorial Document** is ready in the preview pane on the right. Review the typography and section hierarchy, then replace it with your own content.": "**Editoryal Belgeniz** sağdaki önizleme panelinde hazır. Tipografi ve bölüm hiyerarşisini inceleyip kendi içeriğinizle değiştirin.",
+  "Customize this editorial document template with my own content, metrics, and styling.": "Bu editoryal belge şablonunu kendi içeriğim, metriklerim ve stilimle özelleştir.",
+  "Interactive 3D WebGL Hero Canvas": "Etkileşimli 3D WebGL Hero Tuvali",
+  "Loading interactive 3D WebGL hero template…": "Etkileşimli 3D WebGL hero şablonu yükleniyor…",
+  "Your **Interactive 3D WebGL Canvas** is live on the right—move your pointer across the stage to test the real-time shader response, then tune colors and motion for your brand.": "**Etkileşimli 3D WebGL Tuvaliniz** sağda yayında — gerçek zamanlı gölgelendirici tepkisini test etmek için imleci gezdirin, ardından renk ve hareketi markanıza göre ayarlayın.",
+  "Customize this interactive 3D WebGL scene with my brand colors, headline, and motion feel.": "Bu etkileşimli 3D WebGL sahnesini marka renklerim, başlığım ve hareket hissimle özelleştir."
 }
