@@ -1549,30 +1549,30 @@ it('brings the manual instruction into view when the pinned copy action fails', 
   expect(events('template_instruction_copy_result').map(item => item.copy_status)).toEqual(['manual_fallback_shown']);
 });
 
-
 it('retries opening the exact prepared project without creating another one after a real callback failure', async () => {
   sessionStorage.setItem('motion.template-handoff.preview', '1');
-  const prepare = vi.fn(async (template, requestId: string) => ({ projectId: 'bd951eb6-bbbc-4942-9507-8f2856ec7d3b', sessionId: requestId,
-    title: 'My new project', templateId: template.id, originalProjectId: 'original-A', requestId }));
-  const open = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const projectId = 'bd951eb6-bbbc-4942-9507-8f2856ec7d3b';
+  const prepare = vi.fn(async (template, requestId: string) => ({ projectId, sessionId: requestId, title: 'My new project', templateId: template.id, originalProjectId: 'original-A', requestId }));
+  const open = vi.fn().mockResolvedValue(true).mockResolvedValueOnce(false);
   await act(async () => root.render(<I18nProvider initialLocale="en"><TemplateLibraryDialog open busy={false} error="" projectId="original-A"
     onClose={() => {}} onOpen={() => {}} onPrepareTemplate={prepare} onOpenProject={open} /></I18nProvider>));
   await act(async () => preview('First'));
-  await act(async () => button('Open and edit').click());
-  expect(prepare).toHaveBeenCalledTimes(1);
-  expect(open).toHaveBeenLastCalledWith('bd951eb6-bbbc-4942-9507-8f2856ec7d3b');
+  const click = async (label: string, count: number) => {
+    await act(async () => button(label).click());
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls).toEqual(Array(count).fill([projectId]));
+  };
+  await click('Open and edit', 1);
   expect(host.textContent).toContain('Project created, preview not opened');
-  await act(async () => button('Retry opening this project').click());
-  expect(prepare).toHaveBeenCalledTimes(1);
-  expect(open.mock.calls).toEqual([['bd951eb6-bbbc-4942-9507-8f2856ec7d3b'], ['bd951eb6-bbbc-4942-9507-8f2856ec7d3b']]);
+  await click('Retry opening this project', 2);
   expect(host.textContent).toContain('This project is ready');
   expect(events('ui_click', { template_action: 'open_edit' })).toHaveLength(1);
   const results = events('template_project_result');
   expect(results.map(item => [item.stage, item.outcome])).toEqual([['create', 'success'], ['open', 'failure'], ['open', 'success']]);
-  expect(new Set(results.map(item => item.operation_id)).size).toBe(1);
-  expect(events('ui_click', { template_action: 'open_edit' })[0].operation_id).toBe(results[0].operation_id);
+  expect(results.every(item => item.operation_id === results[0].operation_id && item.project_id === projectId)).toBe(true);
   expect(new Set(results.map(item => item.handoff_attempt_id)).size).toBe(3);
-  expect(results.every(item => item.project_id === 'bd951eb6-bbbc-4942-9507-8f2856ec7d3b')).toBe(true);
+  await click('Continue editing this project', 3);
+  expect(events('ui_click', { element: 'start_use', template_action: 'open_edit' }).map(item => item.operation_id)).toEqual(Array(2).fill(results[0].operation_id));
 });
 
 it('keeps an uncertain real creation result separate from failure and prevents a second creation', async () => {

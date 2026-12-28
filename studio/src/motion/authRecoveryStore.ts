@@ -31,6 +31,7 @@ export interface AuthPendingDraft {
     | 'create_game'
     | 'start_session'
     | 'use_template'
+    | 'open_template_project'
     | 'open_editor'
     | 'save_edit'
     | 'game_reaction'
@@ -317,7 +318,8 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuthPendingDraft>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.idempotencyKey !== 'string') return null;
-    if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
+    const invalidOpen = parsed.action === 'open_template_project' && (typeof parsed.projectId !== 'string' || !parsed.projectId.trim());
+    if (invalidOpen || typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
       window.sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
       return null;
     }

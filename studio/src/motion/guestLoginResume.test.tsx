@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
@@ -16,8 +16,9 @@ import { collectDraftCarry, decodeDraftCarry, draftCarryFragment } from '../../.
 import { safeSessionStorage } from '../utils/safeStorage';
 import { applyDraftCarry } from '../utils/draftCarry';
 import { legacyDraftHandoff } from '../../tests/legacyDraftTestHarness';
+import { clearActiveTemplateAttribution, readActiveTemplateAttribution, syncTemplateAttributionForProject } from './entitlementAttribution';
 import { MotionApp } from './MotionApp';
-import { setPrivateSwrIdentity } from './swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: { projectId: string } }) => <div data-viewer-project={artifact.projectId} /> }));
@@ -53,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearActiveTemplateAttribution();
   act(() => root?.unmount());
   host?.remove();
   assign.mockRestore();
@@ -89,8 +91,12 @@ function stubGuestApi() {
   }));
 }
 
+function openedProjectId(path: string) {
+  return /^\/motion-api\/projects\/([^/]+)\/open$/.exec(path)?.[1];
+}
+
 /** Signed-in API for an existing account that owns only the sample project; the first `failures` creation calls answer 503. */
-function stubSignedInApi({ failures = 1 } = {}) {
+function stubSignedInApi({ failures = 1, openErrors = [] as number[] } = {}) {
   const calls: Call[] = [];
   const catalog = {
     activeId: SAMPLE,
@@ -146,7 +152,13 @@ function stubSignedInApi({ failures = 1 } = {}) {
     const session = /^\/motion-api\/sessions\/([^/]+)$/.exec(parsed.pathname);
     if (session) return Response.json(sessionsById.get(session[1]!) ?? { id: session[1], artifacts: [] });
     if (parsed.pathname.endsWith('/open')) {
-      const projectId = parsed.searchParams.get('projectId') ?? CREATED;
+      const status = openErrors.shift();
+      if (status === 0) throw new TypeError('Offline');
+      if (status) return Response.json(status === 401
+        ? { code: 'UNAUTHORIZED', errorCode: 'auth_required', sessionExpired: true, error: 'Expired' }
+        : { error: 'Unavailable' }, { status });
+      const projectId = openedProjectId(parsed.pathname)
+        ?? parsed.searchParams.get('projectId') ?? CREATED;
       return Response.json({ projectId, revision: 'r2' });
     }
     return Response.json({});
@@ -489,6 +501,183 @@ it('creates exactly one template project after a guest signs in from Open and ed
   expect(location.pathname).toBe(`/editor/${CREATED}`);
 });
 
+function seedPreparedTemplate() {
+  const prepared = { templateId: TEMPLATE.id, projectId: SAMPLE, sessionId: SAMPLE_SESSION, requestId: SAMPLE_SESSION, title: TEMPLATE.title };
+  safeSessionStorage()!.setItem('motion.template-handoff.results', JSON.stringify([prepared]));
+}
+
+it('signs in from the prepared template recovery button and opens the same project without creating another', async () => {
+  history.replaceState(null, '', '/explore?template=custom-agents');
+  seedPreparedTemplate();
+  stubGuestApi();
+  await mountApp();
+  const guestApi = vi.mocked(fetch);
+
+  const returnTo = await signInFrom(() =>
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Open this project'));
+  expect(returnTo).toBe('/explore?template=custom-agents');
+  expect(readAuthPendingDraft()).toMatchObject({
+    action: 'open_template_project', projectId: SAMPLE, templateId: TEMPLATE.id, idempotencyKey: SAMPLE_SESSION, autoResume: true,
+  });
+  expect(guestApi.mock.calls.some(([url]) => String(url).endsWith('/open'))).toBe(false);
+
+  const api = await returnFromLogin(returnTo);
+  await settle(() => location.pathname === `/editor/${SAMPLE}`);
+  expect(location.pathname).toBe(`/editor/${SAMPLE}`);
+  const projectActions = api.calls.filter(call => call.method === 'POST' && /^\/motion-api\/(projects|sessions)(\/|$)/.test(call.path));
+  expect(projectActions.map(call => openedProjectId(call.path))).toEqual([SAMPLE]);
+  expect(api.createdProjects()).toEqual([]);
+  expect(readAuthPendingDraft()).toBeNull();
+});
+
+const preparedIntent = {
+  action: 'open_template_project' as const, projectId: SAMPLE, templateId: TEMPLATE.id,
+  idempotencyKey: SAMPLE_SESSION, returnTo: '/explore?template=custom-agents',
+};
+
+function projectPosts(calls: Call[]) {
+  return calls.filter(call => call.method === 'POST' && /^\/motion-api\/(projects|sessions)(\/|$)/.test(call.path))
+    .map(call => openedProjectId(call.path));
+}
+
+function enableEmbeddedLogin() {
+  const meta = document.createElement('meta');
+  meta.name = 'openmotion-auth';
+  meta.dataset.embeddedAuth = '1';
+  document.head.prepend(meta);
+  return () => meta.remove();
+}
+
+it.each(['Dismiss', 'Continue', 'switch account'])('protects the Home brief on prepared popup login then %s', async choice => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCloudFeatureOverridesForTest({ gameStudio: true });
+  setCloudAuthHint('guest');
+  const popup = await import('../utils/hostedPopup');
+  const hosted = vi.spyOn(popup, 'hostedPopupApi', 'get').mockReturnValue('https://accounts.example.test');
+  const bus = await import('./entitlementModalBus');
+  const modal = vi.spyOn(bus, 'openEntitlementModal').mockImplementation(() => {});
+  onTestFinished(() => { hosted.mockRestore(); modal.mockRestore(); });
+  history.replaceState(null, '', preparedIntent.returnTo);
+  seedPreparedTemplate();
+  stubGuestApi();
+  const prompt = 'Race gliders through a canyon.';
+  saveAuthPendingDraft({ action: 'create_brief', instruction: prompt, returnTo: '/explore' });
+  await mountApp();
+  const entry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Open this project');
+  await act(async () => entry!.click());
+  const offer = modal.mock.calls.at(-1)![0].onOfferContinue!;
+  const api = stubSignedInApi();
+  setCloudAuthHint('authenticated');
+  await act(async () => dispatchPrivateAccountChanged(false));
+  await settle();
+  await act(async () => { await offer(); });
+  await settle();
+  const banner = () => host.querySelector('[data-kind="pending_draft"]');
+  expect(banner()).toBeTruthy();
+  expect(readAuthPendingDraft()).toMatchObject({ action: 'create_brief', instruction: prompt });
+  expect(projectPosts(api.calls)).toEqual([]);
+  if (choice === 'switch account') {
+    act(() => { setPrivateSwrIdentity({ userId: 'user-2', workspaceId: 'ws-2' }); });
+    expect(banner()).toBeNull();
+    expect(projectPosts(api.calls)).toEqual([]);
+    return;
+  }
+  const button = [...banner()!.querySelectorAll('button')].find(item => item.textContent === choice);
+  await act(async () => button!.click());
+  await settle();
+  if (choice === 'Continue') {
+    expect(projectPosts(api.calls)).toEqual([SAMPLE]);
+    expect(location.pathname).toBe('/editor/' + SAMPLE);
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_brief', instruction: prompt });
+  } else {
+    expect(projectPosts(api.calls)).toEqual([]);
+    await returnFromLogin('/explore');
+    expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+  }
+});
+
+it('does not submit a prepared project when another account signs in before confirmation', async () => {
+  onTestFinished(enableEmbeddedLogin());
+  history.replaceState(null, '', preparedIntent.returnTo);
+  seedPreparedTemplate();
+  stubGuestApi();
+  await mountApp();
+  const entry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Open this project');
+  await act(async () => entry!.click());
+  await settle();
+  expect(document.querySelector('.om-embedded-auth-close')).not.toBeNull();
+  const api = await returnFromLogin(preparedIntent.returnTo);
+  expect(projectPosts(api.calls)).toEqual([]);
+});
+
+it.each([200, 403])('leaves existing attribution untouched on prepared open (%i)', async status => {
+  history.replaceState(null, '', '/explore');
+  saveAuthPendingDraft({ ...preparedIntent, returnTo: '/explore', autoResume: true });
+  const api = stubSignedInApi({ openErrors: status === 200 ? [] : [status] });
+  Object.assign(api.catalog.projects[0]!, { templateId: 'catalog-template' });
+  syncTemplateAttributionForProject({ templateId: 'prior-active' });
+  await mountApp();
+  expect(projectPosts(api.calls)).toEqual([SAMPLE]);
+  expect(location.pathname).toBe(status === 200 ? '/editor/' + SAMPLE : '/explore');
+  expect(readActiveTemplateAttribution()?.templateId).toBe('prior-active');
+});
+
+it('checks the current workspace before opening a prepared project', async () => {
+  history.replaceState(null, '', preparedIntent.returnTo);
+  saveAuthPendingDraft({ ...preparedIntent, autoResume: true });
+  const api = stubSignedInApi();
+  api.catalog.projects[0]!.id = CREATED;
+  api.catalog.activeId = CREATED;
+  api.catalog.sessions = [];
+  await mountApp();
+  expect(projectPosts(api.calls)).toEqual([]);
+  expect(readAuthPendingDraft()).toBeNull();
+});
+
+it.each([403, 404, 503, 0])('only retries transient prepared project failures (%i)', async status => {
+  history.replaceState(null, '', preparedIntent.returnTo);
+  saveAuthPendingDraft({ ...preparedIntent, autoResume: true });
+  const api = stubSignedInApi({ openErrors: [status] });
+  await mountApp();
+  await settle(() => location.pathname.startsWith('/editor/'), 1800);
+  const permanent = status === 403 || status === 404;
+  expect(projectPosts(api.calls)).toEqual(permanent ? [SAMPLE] : [SAMPLE, SAMPLE]);
+  expect(readAuthPendingDraft()).toBeNull();
+  expect(location.pathname).toBe(permanent ? '/explore' : '/editor/' + SAMPLE);
+});
+
+it('keeps the original open intent on 401 and only opens that project on Continue after reload', async () => {
+  history.replaceState(null, '', preparedIntent.returnTo);
+  saveAuthPendingDraft({ ...preparedIntent, autoResume: true });
+  const api = stubSignedInApi({ openErrors: [401] });
+  await mountApp();
+  expect(projectPosts(api.calls)).toEqual([SAMPLE]);
+  const pending = readAuthPendingDraft();
+  expect(pending).toMatchObject({ ...preparedIntent, returnTo: '/explore' });
+  expect(pending?.autoResume).toBeFalsy();
+  const next = await returnFromLogin(location.pathname + location.search);
+  expect(projectPosts(next.calls)).toEqual([]);
+  expect(document.querySelector('dialog[aria-label="Template preview"][open]')).toBeNull();
+  const button = host.querySelector<HTMLButtonElement>('[data-kind="pending_draft"] button');
+  await act(async () => button!.click());
+  await settle(() => location.pathname === '/editor/' + SAMPLE);
+  expect(projectPosts(next.calls)).toEqual([SAMPLE]);
+  expect(readAuthPendingDraft()).toBeNull();
+  const refreshed = await returnFromLogin(location.pathname + location.search);
+  expect(projectPosts(refreshed.calls)).toEqual([]);
+});
+
+it.each([undefined, '', '  '])('discards a pending open without a project ID (%j)', async projectId => {
+  history.replaceState(null, '', preparedIntent.returnTo);
+  saveAuthPendingDraft({ ...preparedIntent, projectId, autoResume: true });
+  const api = stubSignedInApi();
+  await mountApp();
+  expect(readAuthPendingDraft()).toBeNull();
+  expect(projectPosts(api.calls)).toEqual([]);
+});
+
 it('creates exactly one blank project after a guest signs in from New project, retrying a transient 503', async () => {
   history.replaceState(null, '', '/motion');
   stubGuestApi();
@@ -608,16 +797,24 @@ it('resumes again when a later sign-in in the same page re-saves the same intent
   expect(readAuthPendingDraft()).toBeNull();
 });
 
-it('treats dismissing the guest sign-in prompt as cancel, so a later sign-in creates nothing', async () => {
+it.each([
+  ['Open and edit', 'use_template'],
+  ['Continue editing this project', 'open_template_project'],
+] as const)('cancels guest sign-in from %s without replaying the action on a later login', async (label, action) => {
   history.replaceState(null, '', '/explore?template=custom-agents');
+  if (action === 'open_template_project') {
+    onTestFinished(enableEmbeddedLogin());
+    seedPreparedTemplate();
+  }
   stubGuestApi();
   await mountApp();
 
-  const entry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Open and edit'));
+  const entry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes(label));
   await act(async () => entry!.click());
   await settle();
-  expect(readAuthPendingDraft()).toMatchObject({ action: 'use_template', autoResume: true });
-  const close = document.querySelector<HTMLButtonElement>('.motion-loading button');
+  if (action === 'open_template_project') expect(readAuthPendingDraft()).toBeNull();
+  else expect(readAuthPendingDraft()).toMatchObject({ action, autoResume: true });
+  const close = document.querySelector<HTMLButtonElement>(action === 'open_template_project' ? '.om-embedded-auth-close' : '.motion-loading button');
   expect(close).not.toBeNull();
   await act(async () => close!.click());
   await settle();

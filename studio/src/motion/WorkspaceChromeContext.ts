@@ -9,8 +9,9 @@ import type { McpEntry } from './pageTracking';
 import type { EntitlementHookId } from '../../../shared/entitlement-hooks';
 
 export type GuestSignInIntent = {
-  action: 'use_template' | 'create_project' | 'create_brief' | 'create_game' | 'open_editor';
+  action: 'use_template' | 'open_template_project' | 'create_project' | 'create_brief' | 'create_game' | 'open_editor';
   templateId?: string;
+  projectId?: string;
   instruction?: string;
   idempotencyKey?: string;
   /** The button that started sign-in. Without one, templates report `template_use`, creation `studio_generate`. */

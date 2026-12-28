@@ -150,15 +150,16 @@ describe('Guest creation entry points (OPEND-5648)', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('keeps Open and edit enabled on editable templates for guests and triggers guest login with an idempotency key', async () => {
+  it.each([
+    { guestMode: true, callback: true },
+    { guestMode: false, callback: true },
+    { guestMode: false, callback: false },
+  ])('requires login before preparing a signed-out template (guestMode=$guestMode, callback=$callback)', async ({ guestMode, callback }) => {
     const onGuestTemplateSignIn = vi.fn();
     const onPrepareTemplate = vi.fn();
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ items: [editableTemplate], total: 1 }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
+    const prompt = vi.fn();
+    onTestFinished(subscribeEntitlementModal(prompt));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ state: 'signed-out' }));
 
     await act(async () => {
       root.render(
@@ -170,8 +171,8 @@ describe('Guest creation entry points (OPEND-5648)', () => {
             templateId={editableTemplate.id}
             busy={false}
             openingDisabled={false}
-            guestMode
-            onGuestTemplateSignIn={onGuestTemplateSignIn}
+            guestMode={guestMode}
+            onGuestTemplateSignIn={callback ? onGuestTemplateSignIn : undefined}
             onPrepareTemplate={onPrepareTemplate}
             error=""
             onClose={() => {}}
@@ -191,12 +192,16 @@ describe('Guest creation entry points (OPEND-5648)', () => {
       openEditBtn!.click();
     });
 
+    expect(onPrepareTemplate).not.toHaveBeenCalled();
+    if (!callback) {
+      expect(prompt).toHaveBeenCalledWith({ mode: 'guest', hookId: 'template_use' });
+      return;
+    }
     expect(onGuestTemplateSignIn).toHaveBeenCalledTimes(1);
     const [templateId, requestId] = onGuestTemplateSignIn.mock.calls[0] as [string, string];
     expect(templateId).toBe('custom-agents');
     expect(typeof requestId).toBe('string');
     expect(requestId.length).toBeGreaterThan(8);
-    expect(onPrepareTemplate).not.toHaveBeenCalled();
   });
 
   it('retains a single idempotencyKey for login resume and clears autoResume if login is cancelled', () => {

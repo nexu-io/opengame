@@ -1,4 +1,5 @@
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { motionApi, type ProjectCatalog, type WorkspaceStatus } from './useWorkspace';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { formatLocalizedTemplateHandoff } from '../../../shared/template-prompts';
@@ -68,12 +69,19 @@ export function preparedTemplateProjects(): PreparedTemplateProject[] {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(resultKey) || '[]');
     if (!Array.isArray(value)) return [];
-    return value.filter((item): item is PreparedTemplateProject => item && typeof item === 'object'
-      && ['projectId', 'sessionId', 'templateId', 'requestId', 'title'].every(key => typeof item[key] === 'string')
+    const valid = value.filter((item): item is PreparedTemplateProject => item && typeof item === 'object'
+      && typeof item.projectId === 'string' && item.projectId.trim()
+      && ['sessionId', 'templateId', 'requestId', 'title'].every(key => typeof item[key] === 'string')
       && (item.originalProjectId === undefined || typeof item.originalProjectId === 'string')).slice(-20);
+    if (valid.length !== value.length) {
+      try { safeSessionStorage()?.setItem(resultKey, JSON.stringify(valid)); }
+      catch { console.warn('Could not remove invalid prepared template records'); }
+    }
+    return valid;
   } catch { return []; }
 }
 function remember(result: PreparedTemplateProject) {
+  if (!result.projectId?.trim()) throw new Error('Missing prepared project ID');
   forgetTemplateRequest(result.requestId);
   try {
     const records = preparedTemplateProjects().filter(item => item.requestId !== result.requestId);
