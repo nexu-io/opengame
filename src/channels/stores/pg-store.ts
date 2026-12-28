@@ -1,15 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, inArray } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
 import type {
   ChannelBotIdentity,
   ChannelMessageRecord,
   ChannelPairingRecord,
+  ChannelPlatform,
   ChannelSessionRecord,
   ChannelStatus,
 } from '../../../shared/channels.ts';
 import type { Database } from '../../db/client.ts';
 import { asInsert, asUpdate } from '../../db/helpers.ts';
+import { workspaces } from '../../db/schema/auth.ts';
 import { channelMessages, channelPairings, channels, channelSessions } from '../../db/schema/channels.ts';
+import {
+  deriveChannelBotMatchKeys,
+  deriveChannelBotUniqueKey,
+  isPgBotUniqueViolation,
+} from '../bot-identity-key.ts';
 import type { ChannelCredentialCipher } from '../crypto.ts';
 import type {
   ChannelOwner,
@@ -27,6 +34,7 @@ function iso(date: Date | string | null | undefined): string | null {
 function hydrateChannel(
   row: typeof channels.$inferSelect,
   cipher: ChannelCredentialCipher,
+  workspaceName?: string | null,
 ): DecryptedChannel {
   const credentials = cipher.open(
     { workspaceId: row.workspaceId, ownerId: row.ownerId, channelId: row.id },
@@ -35,6 +43,7 @@ function hydrateChannel(
   return {
     id: row.id,
     workspaceId: row.workspaceId,
+    ...(workspaceName !== undefined ? { workspaceName } : {}),
     ownerId: row.ownerId,
     platform: row.platform,
     name: row.name,
@@ -45,6 +54,7 @@ function hydrateChannel(
     credentialsEncrypted: row.credentialsEncrypted,
     webhookSecretHash: row.webhookSecretHash,
     botIdentity: row.botIdentityJson ?? null,
+    botUniqueKey: row.botUniqueKey ?? null,
     status: row.status,
     lastError: row.lastError ?? null,
     lastConnectedAt: iso(row.lastConnectedAt),
@@ -103,50 +113,121 @@ function toMessageRecord(row: typeof channelMessages.$inferSelect): ChannelMessa
 }
 
 export function createPgChannelStore(db: Database, cipher: ChannelCredentialCipher): ChannelStorePort {
+  async function lookupWorkspaceName(workspaceId: string): Promise<string | null> {
+    const [ws] = await db
+      .select({ name: workspaces.name })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    return ws?.name ?? null;
+  }
+
   return {
     async listByOwner(owner: ChannelOwner) {
       const rows = await db
-        .select()
+        .select({ channel: channels, workspaceName: workspaces.name })
         .from(channels)
+        .leftJoin(workspaces, eq(channels.workspaceId, workspaces.id))
         .where(and(eq(channels.workspaceId, owner.workspaceId), eq(channels.ownerId, owner.ownerId)))
         .orderBy(desc(channels.createdAt))
         .limit(100);
-      return rows.map((row) => hydrateChannel(row, cipher));
+      return rows.map((row) => hydrateChannel(row.channel, cipher, row.workspaceName ?? null));
     },
 
     async getByOwner(owner: ChannelOwner, id: string) {
       const [row] = await db
-        .select()
+        .select({ channel: channels, workspaceName: workspaces.name })
         .from(channels)
+        .leftJoin(workspaces, eq(channels.workspaceId, workspaces.id))
         .where(and(
           eq(channels.id, id),
           eq(channels.workspaceId, owner.workspaceId),
           eq(channels.ownerId, owner.ownerId),
         ))
         .limit(1);
-      return row ? hydrateChannel(row, cipher) : null;
+      return row ? hydrateChannel(row.channel, cipher, row.workspaceName ?? null) : null;
     },
 
     async getByIdPublic(id: string) {
       const [row] = await db
-        .select()
+        .select({ channel: channels, workspaceName: workspaces.name })
         .from(channels)
+        .leftJoin(workspaces, eq(channels.workspaceId, workspaces.id))
         .where(eq(channels.id, id))
         .limit(1);
-      return row ? hydrateChannel(row, cipher) : null;
+      return row ? hydrateChannel(row.channel, cipher, row.workspaceName ?? null) : null;
     },
 
     async listEnabledPersistent() {
       const rows = await db
-        .select()
+        .select({ channel: channels, workspaceName: workspaces.name })
         .from(channels)
+        .leftJoin(workspaces, eq(channels.workspaceId, workspaces.id))
         .where(and(
           eq(channels.enabled, true),
           inArray(channels.transport, ['feishu_ws', 'discord_gateway', 'slack_socket_mode']),
         ))
         .orderBy(desc(channels.updatedAt))
         .limit(200);
-      return rows.map((row) => hydrateChannel(row, cipher));
+      return rows.map((row) => hydrateChannel(row.channel, cipher, row.workspaceName ?? null));
+    },
+
+    async findConflictingBot(
+      platform: ChannelPlatform,
+      candidateKeys: readonly string[],
+      options?: { excludeChannelId?: string },
+    ) {
+      const normalizedKeys = [...new Set(candidateKeys.map((k) => k.trim()).filter(Boolean))];
+      if (normalizedKeys.length === 0) return null;
+      const excludeCond = options?.excludeChannelId ? ne(channels.id, options.excludeChannelId) : undefined;
+
+      const indexedConditions = [
+        eq(channels.platform, platform),
+        inArray(channels.botUniqueKey, normalizedKeys),
+        ...(excludeCond ? [excludeCond] : []),
+      ];
+      const [indexedHit] = await db
+        .select({ channel: channels, workspaceName: workspaces.name })
+        .from(channels)
+        .leftJoin(workspaces, eq(channels.workspaceId, workspaces.id))
+        .where(and(...indexedConditions))
+        .limit(1);
+      if (indexedHit) {
+        return {
+          channel: hydrateChannel(indexedHit.channel, cipher, indexedHit.workspaceName ?? null),
+          workspaceName: indexedHit.workspaceName ?? null,
+        };
+      }
+
+      // Fallback scan for legacy pre-migration rows whose bot_unique_key is NULL.
+      const legacyConditions = [
+        eq(channels.platform, platform),
+        isNull(channels.botUniqueKey),
+        ...(excludeCond ? [excludeCond] : []),
+      ];
+      const legacyRows = await db
+        .select({ channel: channels, workspaceName: workspaces.name })
+        .from(channels)
+        .leftJoin(workspaces, eq(channels.workspaceId, workspaces.id))
+        .where(and(...legacyConditions))
+        .orderBy(desc(channels.updatedAt))
+        .limit(500);
+      const needle = new Set(normalizedKeys);
+      for (const entry of legacyRows) {
+        try {
+          const hydrated = hydrateChannel(entry.channel, cipher, entry.workspaceName ?? null);
+          const rowKeys = deriveChannelBotMatchKeys(hydrated.platform, hydrated.credentials, hydrated.botIdentity);
+          if (rowKeys.some((k) => needle.has(k))) {
+            return {
+              channel: hydrated,
+              workspaceName: entry.workspaceName ?? null,
+            };
+          }
+        } catch {
+          // fail-open: skip legacy rows that cannot be decrypted with the current keyring.
+        }
+      }
+      return null;
     },
 
     async create(input: CreateChannelRecordInput) {
@@ -171,12 +252,14 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
           credentialsEncrypted: sealed.encrypted,
           webhookSecretHash: input.webhookSecretHash ?? null,
           botIdentityJson: input.botIdentity ?? null,
+          botUniqueKey: input.botUniqueKey ?? null,
           status: 'disconnected',
           createdAt: now,
           updatedAt: now,
         }))
         .returning();
-      return hydrateChannel(row!, cipher);
+      const wsName = await lookupWorkspaceName(row!.workspaceId);
+      return hydrateChannel(row!, cipher, wsName);
     },
 
     async update(owner: ChannelOwner, id: string, patch: UpdateChannelRecordPatch) {
@@ -187,6 +270,7 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
       if (patch.config !== undefined) updates.configJson = patch.config;
       if (patch.webhookSecretHash !== undefined) updates.webhookSecretHash = patch.webhookSecretHash;
       if (patch.botIdentity !== undefined) updates.botIdentityJson = patch.botIdentity;
+      if (patch.botUniqueKey !== undefined) updates.botUniqueKey = patch.botUniqueKey;
       if (patch.status !== undefined) updates.status = patch.status;
       if (patch.lastError !== undefined) updates.lastError = patch.lastError;
       if (patch.lastConnectedAt !== undefined) {
@@ -212,7 +296,9 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
           eq(channels.ownerId, owner.ownerId),
         ))
         .returning();
-      return row ? hydrateChannel(row, cipher) : null;
+      if (!row) return null;
+      const wsName = await lookupWorkspaceName(row.workspaceId);
+      return hydrateChannel(row, cipher, wsName);
     },
 
     async updateRuntimeState(
@@ -234,9 +320,37 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
       if (patch.lastEventAt !== undefined) {
         updates.lastEventAt = patch.lastEventAt ? new Date(patch.lastEventAt) : null;
       }
-      if (patch.botIdentity !== undefined) updates.botIdentityJson = patch.botIdentity;
+      if (patch.botIdentity !== undefined) {
+        updates.botIdentityJson = patch.botIdentity;
+        if (patch.botIdentity) {
+          const [existingRow] = await db.select().from(channels).where(eq(channels.id, id)).limit(1);
+          if (existingRow) {
+            try {
+              const hydrated = hydrateChannel(existingRow, cipher, null);
+              const nextKey = deriveChannelBotUniqueKey(hydrated.platform, hydrated.credentials, patch.botIdentity);
+              if (nextKey && nextKey !== existingRow.botUniqueKey) {
+                updates.botUniqueKey = nextKey;
+              }
+            } catch {
+              // fail-open: runtime heartbeat still updates botIdentityJson if decryption fails.
+            }
+          }
+        }
+      }
       if (Object.keys(updates).length === 0) return;
-      await db.update(channels).set(asUpdate(channels, updates)).where(eq(channels.id, id));
+      try {
+        await db.update(channels).set(asUpdate(channels, updates)).where(eq(channels.id, id));
+      } catch (error) {
+        if (updates.botUniqueKey !== undefined && isPgBotUniqueViolation(error)) {
+          // fail-open: legacy duplicate runtime status update must not crash gateway heartbeat.
+          const { botUniqueKey: _ignored, ...rest } = updates;
+          if (Object.keys(rest).length > 0) {
+            await db.update(channels).set(asUpdate(channels, rest)).where(eq(channels.id, id));
+          }
+          return;
+        }
+        throw error;
+      }
     },
 
     async delete(owner: ChannelOwner, id: string) {
@@ -385,13 +499,17 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
     },
 
     async updatePairingStatus(channelId: string, pairingId: string, status) {
+      const conditions = [
+        eq(channelPairings.channelId, channelId),
+        eq(channelPairings.id, pairingId),
+      ];
+      if (status !== 'pending') {
+        conditions.push(eq(channelPairings.status, 'pending'));
+      }
       const [row] = await db
         .update(channelPairings)
         .set(asUpdate(channelPairings, { status, updatedAt: new Date() }))
-        .where(and(
-          eq(channelPairings.channelId, channelId),
-          eq(channelPairings.id, pairingId),
-        ))
+        .where(and(...conditions))
         .returning();
       return row ? toPairingRecord(row) : null;
     },

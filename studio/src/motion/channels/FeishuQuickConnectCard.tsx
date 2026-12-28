@@ -11,8 +11,18 @@ import type {
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { gatewayRequest } from '../gatewayClient';
-import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from '../swrCache';
-import { isChannelAuthRequiredError, startChannelSignIn } from './channelSettingsConfig';
+import {
+  isPrivateAccountSignOutDispatch,
+  subscribePrivateAccountChanged,
+  subscribePrivateSwrIdentity,
+} from '../swrCache';
+import { ChannelErrorAlert } from './ChannelErrorAlert';
+import {
+  extractChannelErrorMeta,
+  isChannelAuthRequiredError,
+  startChannelSignIn,
+  type ChannelErrorMeta,
+} from './channelSettingsConfig';
 import { FeishuVisibilityPopover } from './FeishuVisibilityPopover';
 
 export type FeishuQuickConnectCardProps = {
@@ -59,6 +69,7 @@ export function FeishuQuickConnectCard({
   const [phase, setPhase] = useState<QuickConnectPhase>('idle');
   const [session, setSession] = useState<FeishuRegistrationBeginResult | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMeta, setErrorMeta] = useState<ChannelErrorMeta | null>(null);
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -90,6 +101,7 @@ export function FeishuQuickConnectCard({
     transientErrorsRef.current = 0;
     setSession(null);
     setErrorMessage(null);
+    setErrorMeta(null);
     setPhase('auth-required');
     onAuthRequired?.();
   }, [onAuthRequired, stopPolling]);
@@ -116,28 +128,37 @@ export function FeishuQuickConnectCard({
   }, [authRequired, stopPolling]);
 
   useEffect(() => {
-    return subscribePrivateAccountChanged(() => {
+    const handleAccountOrWorkspaceSwitch = () => {
       if (!mountedRef.current) return;
       if (isPrivateAccountSignOutDispatch()) {
         stopPolling();
         setSession(null);
         setErrorMessage(null);
+        setErrorMeta(null);
         setPhase('auth-required');
         return;
       }
-      // Always abort any active QR registration started under a previous account on in-place account switches.
-      if (phaseRef.current === 'starting' || phaseRef.current === 'pending') {
+      // Always abort any active QR registration started under a previous account/workspace.
+      if (phaseRef.current === 'starting' || phaseRef.current === 'pending' || phaseRef.current === 'error') {
         stopPolling();
         setSession(null);
         setErrorMessage(null);
+        setErrorMeta(null);
         setPhase(authRequired ? 'auth-required' : 'idle');
         return;
       }
       if (!authRequired) {
         setErrorMessage(null);
+        setErrorMeta(null);
         setPhase((prev) => (prev === 'auth-required' ? 'idle' : prev));
       }
-    });
+    };
+    const unsubAccount = subscribePrivateAccountChanged(handleAccountOrWorkspaceSwitch);
+    const unsubIdentity = subscribePrivateSwrIdentity(handleAccountOrWorkspaceSwitch);
+    return () => {
+      unsubAccount();
+      unsubIdentity();
+    };
   }, [authRequired, stopPolling]);
 
   const schedulePoll = useCallback((registrationId: string, delaySec: number) => {
@@ -219,6 +240,8 @@ export function FeishuQuickConnectCard({
             schedulePoll(registrationId, retryDelay);
             return;
           }
+          stopPolling();
+          setErrorMeta(extractChannelErrorMeta(err));
           setErrorMessage(
             err instanceof Error
               ? err.message
@@ -241,6 +264,7 @@ export function FeishuQuickConnectCard({
     transientErrorsRef.current = 0;
     setPhase('starting');
     setErrorMessage(null);
+    setErrorMeta(null);
     setSession(null);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -412,16 +436,17 @@ export function FeishuQuickConnectCard({
       )}
 
       {!needsSignIn && (phase === 'expired' || phase === 'denied' || phase === 'error') && (
-        <div className="om-channel-feedback" role="alert" data-tone="error">
-          <RemixIcon name="error-warning-line" size={15} />
+        errorMeta?.code === 'CHANNEL_BOT_ALREADY_BOUND' && phase === 'error' ? (
           <div className="om-channel-quick-error-body">
-            <p>
-              {phase === 'expired'
-                ? t('QR code expired. Refresh to try again.')
-                : phase === 'denied'
-                  ? (errorMessage || t('Authorization cancelled.'))
-                  : (errorMessage || (isLark ? t('Could not complete Lark 1-click connect.') : t('Could not complete Feishu 1-click connect.')))}
-            </p>
+            <ChannelErrorAlert
+              platform="feishu"
+              rawMessage={errorMessage}
+              code={errorMeta.code}
+              httpStatus={errorMeta.httpStatus}
+              workspaceName={errorMeta.workspaceName}
+              sameWorkspace={errorMeta.sameWorkspace}
+              compact
+            />
             <Button
               variant="ghost"
               type="button"
@@ -432,7 +457,29 @@ export function FeishuQuickConnectCard({
               <span>{t('Try again')}</span>
             </Button>
           </div>
-        </div>
+        ) : (
+          <div className="om-channel-feedback" role="alert" data-tone="error">
+            <RemixIcon name="error-warning-line" size={15} />
+            <div className="om-channel-quick-error-body">
+              <p>
+                {phase === 'expired'
+                  ? t('QR code expired. Refresh to try again.')
+                  : phase === 'denied'
+                    ? (errorMessage || t('Authorization cancelled.'))
+                    : (errorMessage || (isLark ? t('Could not complete Lark 1-click connect.') : t('Could not complete Feishu 1-click connect.')))}
+              </p>
+              <Button
+                variant="ghost"
+                type="button"
+                className="om-button"
+                onClick={() => void handleStart()}
+              >
+                <RemixIcon name="refresh-line" size={14} />
+                <span>{t('Try again')}</span>
+              </Button>
+            </div>
+          </div>
+        )
       )}
     </div>
   );

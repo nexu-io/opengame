@@ -281,15 +281,38 @@ export function formatChannelTestSuccessMessage(
   return t('Connection verified');
 }
 
-export type ChannelErrorMeta = { code?: string; httpStatus?: number };
+export type ChannelErrorMeta = {
+  code?: string;
+  httpStatus?: number;
+  workspaceName?: string;
+  sameWorkspace?: boolean;
+};
 
 export function extractChannelErrorMeta(err: unknown): ChannelErrorMeta | null {
   if (!err || typeof err !== 'object') return null;
-  const apiErr = err as { errorCode?: string; code?: string; status?: number };
-  const code = apiErr.errorCode ?? apiErr.code;
+  const apiErr = err as {
+    errorCode?: string;
+    code?: string;
+    status?: number;
+    details?: Record<string, unknown>;
+  };
+  const code = (typeof apiErr.details?.errorCode === 'string' && apiErr.details.errorCode.trim()
+    ? apiErr.details.errorCode.trim()
+    : undefined) ?? apiErr.errorCode ?? apiErr.code;
   const httpStatus = typeof apiErr.status === 'number' ? apiErr.status : undefined;
-  if (!code && httpStatus === undefined) return null;
-  return { ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) };
+  const workspaceName = typeof apiErr.details?.workspaceName === 'string' && apiErr.details.workspaceName.trim()
+    ? apiErr.details.workspaceName.trim()
+    : undefined;
+  const sameWorkspace = typeof apiErr.details?.sameWorkspace === 'boolean'
+    ? apiErr.details.sameWorkspace
+    : undefined;
+  if (!code && httpStatus === undefined && !workspaceName && sameWorkspace === undefined) return null;
+  return {
+    ...(code ? { code } : {}),
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
+    ...(workspaceName ? { workspaceName } : {}),
+    ...(sameWorkspace !== undefined ? { sameWorkspace } : {}),
+  };
 }
 
 export function formatChannelErrorToastMessage(params: {

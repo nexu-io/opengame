@@ -3,7 +3,7 @@ import { tvRoute } from '../../../shared/tv-route';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
 import { skillCategories, type SkillCategory } from './skillCategories';
-import { isDesignScenario, normalizeDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
+import { normalizeDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
 import { isSuperAgentDesignModule, type SuperAgentDesignModuleId } from '../../../shared/super-agent-shell';
 import { editorProjectIdFromPath, gameBookmarkRedirect, isNotFoundSpaPath, isStandaloneSpaPath, isSpaRoutePath, spaPathnameToSearch } from '../../../shared/spa-routes';
 import { workspacePageName, type ProviderSetupEntry } from '../../../shared/workspace-url';
@@ -296,6 +296,10 @@ export function workspacePageHref(
   }
   if (realCommunityCounts) url.searchParams.set('community', 'real');
   if (current.settings === 'mcp' || page.settings === 'mcp') url.searchParams.delete('example');
+  if (current.settings === 'channels' && page.settings !== 'channels') {
+    url.searchParams.delete('channelId');
+    url.searchParams.delete('pairingCode');
+  }
   if (currentSearchPage === 'api') url.searchParams.delete('tool');
   if (current.creators || page.creators) { url.searchParams.delete('view'); url.searchParams.delete('creator'); }
   if (current.assets || page.assets) { url.searchParams.delete('asset'); url.searchParams.delete('version'); }

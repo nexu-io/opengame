@@ -110,6 +110,7 @@ export function buildSlackBlocks(message: OutboundChannelMessage): Array<Record<
   });
 
   const actionElements: Array<Record<string, unknown>> = [];
+  const blockLocale = typeof message.contextMeta?.locale === 'string' ? message.contextMeta.locale : undefined;
   for (const act of (message.actions ?? []).slice(0, 3)) {
     actionElements.push({
       type: 'button',
@@ -119,8 +120,9 @@ export function buildSlackBlocks(message: OutboundChannelMessage): Array<Record<
         kind: act.kind,
         targetId: act.id,
         ...(act.sessionId ? { sessionId: act.sessionId } : {}),
+        ...(blockLocale ? { locale: blockLocale } : {}),
       }),
-      style: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
+      style: act.kind === 'approve' || act.kind === 'deploy' || act.kind === 'pairing_approve' ? 'primary' : 'danger',
     });
   }
   for (const link of (message.links ?? []).filter((l) => /^https?:\/\//i.test(l.url)).slice(0, 4)) {
@@ -394,8 +396,15 @@ export const slackAdapter: ChannelAdapter = {
             const msg = env.payload.message as { ts?: string; thread_ts?: string } | undefined;
             if (firstVal && ch?.id) {
               try {
-                const parsed = JSON.parse(firstVal) as { kind?: string; targetId?: string; sessionId?: string };
-                if (parsed.kind === 'approve' || parsed.kind === 'reject' || parsed.kind === 'deploy') {
+                const parsed = JSON.parse(firstVal) as { kind?: string; targetId?: string; sessionId?: string; locale?: string };
+                if (
+                  parsed.kind === 'approve'
+                  || parsed.kind === 'reject'
+                  || parsed.kind === 'deploy'
+                  || parsed.kind === 'pairing_approve'
+                  || parsed.kind === 'pairing_reject'
+                ) {
+                  const isPairingAction = parsed.kind === 'pairing_approve' || parsed.kind === 'pairing_reject';
                   const inbound: InboundChannelEvent = {
                     channelId: channel.id,
                     platform: 'slack',
@@ -403,11 +412,13 @@ export const slackAdapter: ChannelAdapter = {
                     chatId: ch.id,
                     threadKey: msg?.thread_ts ? `${ch.id}:${msg.thread_ts}` : ch.id,
                     threadId: msg?.thread_ts ?? msg?.ts,
+                    ...(msg?.ts ? { messageId: msg.ts } : {}),
                     senderId: user?.id ?? 'unknown',
                     senderName: user?.username,
                     chatType: ch.id.startsWith('D') ? 'dm' : 'group',
                     isMentioned: true,
-                    text: parsed.targetId ? `/${parsed.kind} ${parsed.targetId}` : `/${parsed.kind}`,
+                    text: isPairingAction ? '' : (parsed.targetId ? `/${parsed.kind} ${parsed.targetId}` : `/${parsed.kind}`),
+                    ...(parsed.locale ? { contextMeta: { locale: parsed.locale } } : {}),
                     interactionAction: {
                       kind: parsed.kind,
                       targetId: parsed.targetId,

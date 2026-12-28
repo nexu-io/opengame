@@ -275,15 +275,22 @@ export function PersonalAgentPanel({
       setArchivedHasMore(null);
       setReplyTarget(null);
       setAttachedTarget(null);
+      setError(null);
+      setDrawerOpen(false);
+      setAlertsOpen(false);
+      setChannelMenuOpen(false);
+      setScheduleComposerOpen(false);
+      setBusySessionId(null);
+      setNameDraft(DEFAULT_PERSONAL_AGENT_NAME);
       if (signedOut) {
         setState(null);
         setAuthRequired(true);
-        setError(null);
         setLoading(false);
         return;
       }
       setState(null);
       setAuthRequired(false);
+      setLoading(true);
       void loadState(false);
     };
 

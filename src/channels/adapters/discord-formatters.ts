@@ -152,7 +152,7 @@ export function buildDiscordMessagePayload(message: OutboundChannelMessage): {
       type: 1,
       components: message.actions.slice(0, 5).map((act) => ({
         type: 2,
-        style: act.kind === 'approve' || act.kind === 'deploy' ? 3 : 4,
+        style: act.kind === 'approve' || act.kind === 'deploy' || act.kind === 'pairing_approve' ? 3 : 4,
         label: act.label.slice(0, 80),
         custom_id: (act.sessionId ? `${act.kind}:${act.sessionId}:${act.id}` : `${act.kind}:${act.id}`).slice(0, 100),
       })),

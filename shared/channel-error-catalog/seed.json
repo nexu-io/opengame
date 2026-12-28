@@ -824,6 +824,37 @@
         }
       }
     },
+    "CHANNEL_BOT_ALREADY_BOUND": {
+      "code": "CHANNEL_BOT_ALREADY_BOUND",
+      "severity": "warning",
+      "retryable": false,
+      "defaultHttpStatus": 409,
+      "locales": {
+        "zh-CN": {
+          "title": "该机器人已绑定其他工作区",
+          "summary": "同一机器人仅支持绑定单个工作区，请先在原工作区解绑后再重新连接。",
+          "bullets": [
+            "切换到原工作区，在「设置 → 聊天软件」中移除该机器人",
+            "解绑完成后返回当前工作区重新保存连接",
+            "单工作区绑定可避免消息随机路由与扣费错乱"
+          ],
+          "hint": "如需在多个工作区同时使用 Odi，请分别为每个工作区创建独立机器人。"
+        },
+        "en-US": {
+          "title": "Bot already connected to another workspace",
+          "summary": "Each bot can only be linked to one workspace at a time. Disconnect it from its existing workspace before connecting it here.",
+          "bullets": [
+            "Switch to the existing workspace and remove this bot in Settings → Channels",
+            "Return to this workspace and save the connection again",
+            "Single-workspace binding prevents split message routing and mixed billing"
+          ],
+          "hint": "Create a separate bot if you need Odi active in multiple workspaces at the same time."
+        },
+        "zh-TW": { "title": "該機器人已綁定其他工作區" },
+        "ja": { "title": "このボットは別のワークスペースに連携済みです" },
+        "ko": { "title": "이 봇은 이미 다른 워크스페이스에 연결되어 있습니다" }
+      }
+    },
     "TURN_EXECUTION_FAILED": {
       "code": "TURN_EXECUTION_FAILED",
       "severity": "error",

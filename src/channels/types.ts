@@ -79,6 +79,7 @@ export type ChannelOwner = {
 export type StoredChannelRecord = {
   id: string;
   workspaceId: string;
+  workspaceName?: string | null;
   ownerId: string;
   platform: ChannelPlatform;
   name: string;
@@ -89,6 +90,7 @@ export type StoredChannelRecord = {
   credentialsEncrypted: string;
   webhookSecretHash: string | null;
   botIdentity: ChannelBotIdentity | null;
+  botUniqueKey?: string | null;
   status: ChannelStatus;
   lastError: string | null;
   lastConnectedAt: string | null;
@@ -109,7 +111,7 @@ export type InboundAttachment = {
 };
 
 export type InboundInteractionAction = {
-  kind: 'approve' | 'reject' | 'deploy';
+  kind: 'approve' | 'reject' | 'deploy' | 'pairing_approve' | 'pairing_reject';
   targetId?: string;
   sessionId?: string;
 };
@@ -143,7 +145,7 @@ export type OutboundMediaItem = {
 export type OutboundActionItem = {
   id: string;
   label: string;
-  kind: 'approve' | 'reject' | 'deploy';
+  kind: 'approve' | 'reject' | 'deploy' | 'pairing_approve' | 'pairing_reject';
   sessionId?: string;
 };
 
@@ -243,6 +245,7 @@ export type CreateChannelRecordInput = {
   config: ChannelConfig;
   credentials: ChannelCredentialsInput;
   botIdentity: ChannelBotIdentity | null;
+  botUniqueKey?: string | null;
   webhookSecretHash: string | null;
 };
 
@@ -253,6 +256,7 @@ export type UpdateChannelRecordPatch = {
   config?: ChannelConfig;
   credentials?: ChannelCredentialsInput;
   botIdentity?: ChannelBotIdentity | null;
+  botUniqueKey?: string | null;
   webhookSecretHash?: string | null;
   status?: ChannelStatus;
   lastError?: string | null;
@@ -260,11 +264,21 @@ export type UpdateChannelRecordPatch = {
   lastEventAt?: string | null;
 };
 
+export type ConflictingBotBinding = {
+  channel: DecryptedChannel;
+  workspaceName?: string | null;
+};
+
 export type ChannelStorePort = {
   listByOwner: (owner: ChannelOwner) => Promise<DecryptedChannel[]>;
   getByOwner: (owner: ChannelOwner, id: string) => Promise<DecryptedChannel | null>;
   getByIdPublic: (id: string) => Promise<DecryptedChannel | null>;
   listEnabledPersistent: () => Promise<DecryptedChannel[]>;
+  findConflictingBot?: (
+    platform: ChannelPlatform,
+    candidateKeys: readonly string[],
+    options?: { excludeChannelId?: string },
+  ) => Promise<ConflictingBotBinding | null>;
   create: (input: CreateChannelRecordInput) => Promise<DecryptedChannel>;
   update: (owner: ChannelOwner, id: string, patch: UpdateChannelRecordPatch) => Promise<DecryptedChannel | null>;
   updateRuntimeState: (

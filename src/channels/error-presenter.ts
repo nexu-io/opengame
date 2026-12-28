@@ -17,8 +17,8 @@ import {
   type ChannelErrorSeverity,
   type ResolvedChannelError,
 } from '../../shared/channel-error-catalog/index.ts';
-import { channelMessages } from './i18n.ts';
-import type { OutboundChannelMessage, OutboundLinkItem } from './types.ts';
+import { channelMessages, formatChannelTemplate } from './i18n.ts';
+import type { ChannelStorePort, OutboundChannelMessage, OutboundLinkItem } from './types.ts';
 
 export type BuildChannelErrorOutboundInput = {
   platform: ChannelPlatform;
@@ -28,6 +28,7 @@ export type BuildChannelErrorOutboundInput = {
   isZh?: boolean;
   locale?: string;
   publicOrigin?: string;
+  workspaceName?: string | null;
   code?: string | null;
   httpStatus?: number | null;
   rawMessage?: string | null;
@@ -35,6 +36,14 @@ export type BuildChannelErrorOutboundInput = {
   contextMeta?: Record<string, unknown>;
   catalog?: ChannelErrorCatalogDocument;
 };
+
+const WORKSPACE_SCOPED_ERROR_CODES: ReadonlySet<ChannelErrorCode> = new Set([
+  'BILLING_INSUFFICIENT_CREDITS',
+  'BILLING_DAILY_LIMIT_EXCEEDED',
+  'BILLING_WORKSPACE_FORBIDDEN',
+  'WORKSPACE_WRITE_FORBIDDEN',
+  'DEPLOY_OWNER_ONLY',
+]);
 
 type ExtractedErrorMeta = { code?: string; httpStatus?: number; rawMessage?: string };
 
@@ -156,13 +165,21 @@ export function buildChannelErrorOutbound(input: BuildChannelErrorOutboundInput)
 
   const rendered = renderPlatformText(input.platform, resolved);
   const links = buildLinks(resolved, safeOrigin, isZh);
+  const workspaceName = input.workspaceName?.trim() || '';
+  const workspaceSubtitle = workspaceName
+    ? formatChannelTemplate(copy.inviteWorkspaceLine, { workspaceName })
+    : undefined;
+  const textWithWorkspace = workspaceName && WORKSPACE_SCOPED_ERROR_CODES.has(resolved.code)
+    ? `${formatChannelTemplate(copy.workspaceMarkdownLine, { workspaceName })}\n\n${rendered.text}`
+    : rendered.text;
   return {
     chatId: input.chatId,
     ...(input.threadId ? { threadId: input.threadId } : {}),
     ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
     title: rendered.title,
+    ...(workspaceSubtitle ? { subtitle: workspaceSubtitle } : {}),
     statusLabel: resolved.severity === 'info' ? copy.statusInfo : copy.statusAttention,
-    text: rendered.text,
+    text: textWithWorkspace,
     footer: rendered.footer,
     cardTone: severityToCardTone(resolved.severity),
     forceCard: true,
@@ -170,8 +187,23 @@ export function buildChannelErrorOutbound(input: BuildChannelErrorOutboundInput)
     contextMeta: {
       ...input.contextMeta,
       errorCode: resolved.code satisfies ChannelErrorCode,
+      ...(workspaceName ? { workspaceName } : {}),
     },
   };
+}
+
+export async function resolveChannelWorkspaceName(
+  store: Pick<ChannelStorePort, 'getByIdPublic'> | undefined,
+  channelId: string,
+): Promise<string | null> {
+  if (typeof store?.getByIdPublic !== 'function') return null;
+  try {
+    const ch = await store.getByIdPublic(channelId);
+    return ch?.workspaceName?.trim() || null;
+  } catch {
+    // fail-open: workspace name enrichment on error cards is best-effort.
+    return null;
+  }
 }
 
 export function toChannelErrorSimulateReply(outbound: OutboundChannelMessage): {

@@ -193,6 +193,7 @@ export type ChannelOwnerClaimCode = {
 export type ChannelSummary = {
   id: string;
   workspaceId: string;
+  workspaceName?: string | null;
   ownerId: string;
   platform: ChannelPlatform;
   name: string;
@@ -413,7 +414,7 @@ export type ChannelSimulateReplyLink = {
 export type ChannelSimulateReplyAction = {
   id: string;
   label: string;
-  kind: 'approve' | 'reject' | 'deploy';
+  kind: 'approve' | 'reject' | 'deploy' | 'pairing_approve' | 'pairing_reject';
 };
 
 export type ChannelSimulateResult = {

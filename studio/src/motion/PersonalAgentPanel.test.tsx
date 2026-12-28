@@ -10,6 +10,7 @@ import {
 import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -950,4 +951,65 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(resumePatch?.body).toMatchObject({ paused: false });
   });
 
+  it('clears stale Odi state and reloads fresh workspace data immediately on workspace switch (OPEND-9153)', async () => {
+    let activeWorkspaceId = 'ws_alpha';
+    const snapAlpha = makeSnapshot();
+    snapAlpha.profile.name = 'Alpha Odi';
+    snapAlpha.messages = [
+      {
+        id: 'm_alpha_1',
+        role: 'assistant',
+        text: 'Alpha workspace greeting from Odi.',
+        source: 'web',
+        createdAt: '2026-04-01T10:00:00.000Z',
+      },
+    ];
+    const snapBeta = makeSnapshot();
+    snapBeta.profile.name = 'Beta Odi';
+    snapBeta.messages = [
+      {
+        id: 'm_beta_1',
+        role: 'assistant',
+        text: 'Beta workspace clean slate.',
+        source: 'web',
+        createdAt: '2026-04-01T10:05:00.000Z',
+      },
+    ];
+
+    setPrivateSwrIdentity({ userId: 'user_1', workspaceId: 'ws_alpha' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(activeWorkspaceId === 'ws_alpha' ? snapAlpha : snapBeta)),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <PersonalAgentPanel />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+    expect(container.textContent).toContain('Alpha workspace greeting from Odi.');
+
+    // Open drawer in ws_alpha, then switch workspace -> drawer closes and Beta Odi loads cleanly
+    const drawerTrigger = container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button');
+    await act(async () => {
+      drawerTrigger?.click();
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('.om-pa-drawer-tab')).not.toBeNull();
+
+    activeWorkspaceId = 'ws_beta';
+    await act(async () => {
+      setPrivateSwrIdentity({ userId: 'user_1', workspaceId: 'ws_beta' });
+      dispatchPrivateAccountChanged(false);
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('Beta workspace clean slate.');
+    expect(container.textContent).not.toContain('Alpha workspace greeting from Odi.');
+    expect(container.querySelector('.om-pa-drawer-tab')).toBeNull();
+    setPrivateSwrIdentity(null);
+  });
 });

@@ -369,7 +369,7 @@ export function buildFeishuCardPayload(
           {
             tag: 'button',
             text: { tag: 'plain_text', content: act.label.slice(0, 30) },
-            type: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
+            type: act.kind === 'approve' || act.kind === 'deploy' || act.kind === 'pairing_approve' ? 'primary' : 'danger',
             behaviors: [
               {
                 type: 'callback',
@@ -379,6 +379,7 @@ export function buildFeishuCardPayload(
                   ...(act.sessionId ? { sessionId: act.sessionId } : {}),
                   chatId: message.chatId,
                   ...(message.threadId ? { threadId: message.threadId } : {}),
+                  locale: copy.localeCode,
                 },
               },
             ],

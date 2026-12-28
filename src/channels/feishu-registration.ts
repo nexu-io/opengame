@@ -235,7 +235,25 @@ export type FeishuRegistrationServiceDeps = {
   channelStore: ChannelStorePort;
   coordinator: ChannelCoordinatorPort;
   fetchImpl: typeof fetch;
-  summarizeChannel: (channel: DecryptedChannel, ownerClaimCode?: ChannelOwnerClaimCode | null) => ChannelSummary;
+  summarizeChannel: (
+    channel: DecryptedChannel,
+    ownerClaimCode?: ChannelOwnerClaimCode | null,
+    workspaceNameOverride?: string | null,
+  ) => ChannelSummary;
+  resolveWorkspaceLabel?: (workspaceId: string, existing?: string | null) => Promise<string | null>;
+  assertBotAvailable?: (
+    owner: ChannelOwner,
+    platform: DecryptedChannel['platform'],
+    credentials: DecryptedChannel['credentials'],
+    botIdentity?: DecryptedChannel['botIdentity'],
+  ) => Promise<string | null>;
+  handleUniqueBotRaceError?: (
+    error: unknown,
+    owner: ChannelOwner,
+    platform: DecryptedChannel['platform'],
+    credentials: DecryptedChannel['credentials'],
+    botIdentity?: DecryptedChannel['botIdentity'],
+  ) => Promise<never>;
   findActiveOwnerClaimCode: (channel: DecryptedChannel) => Promise<ChannelOwnerClaimCode | null>;
   ensureOwnerClaimCode: (channel: DecryptedChannel) => Promise<ChannelOwnerClaimCode | null>;
 };
@@ -507,22 +525,46 @@ export async function pollFeishuAppRegistration(
       // fail-open: bot identity probe is optional and populated by the gateway on connect.
     }
 
+    const feishuCredentials = { appId: clientId, appSecret: clientSecret };
+    let botUniqueKey: string | null = null;
+    try {
+      botUniqueKey = deps.assertBotAvailable
+        ? await deps.assertBotAvailable(owner, 'feishu', feishuCredentials, botIdentity)
+        : `app:${clientId}`;
+    } catch (error) {
+      await deps.registrationStore.delete(registrationId);
+      throw error;
+    }
+
     const channelName = (session.name || botIdentity?.botName || spec.name).slice(0, 80);
-    const created = await deps.channelStore.create({
-      id: channelId,
-      workspaceId: owner.workspaceId,
-      ownerId: owner.ownerId,
-      platform: 'feishu',
-      name: channelName,
-      enabled: true,
-      transport: 'feishu_ws',
-      config,
-      credentials: { appId: clientId, appSecret: clientSecret },
-      webhookSecretHash: null,
-      botIdentity,
-    });
+    let created: DecryptedChannel;
+    try {
+      created = await deps.channelStore.create({
+        id: channelId,
+        workspaceId: owner.workspaceId,
+        ownerId: owner.ownerId,
+        platform: 'feishu',
+        name: channelName,
+        enabled: true,
+        transport: 'feishu_ws',
+        config,
+        credentials: feishuCredentials,
+        webhookSecretHash: null,
+        botIdentity,
+        botUniqueKey,
+      });
+    } catch (error) {
+      await deps.registrationStore.delete(registrationId);
+      if (deps.handleUniqueBotRaceError) {
+        await deps.handleUniqueBotRaceError(error, owner, 'feishu', feishuCredentials, botIdentity);
+      }
+      throw error;
+    }
 
     const ownerClaimCode = openId ? null : await deps.ensureOwnerClaimCode(created);
+    const wsName = deps.resolveWorkspaceLabel
+      ? await deps.resolveWorkspaceLabel(created.workspaceId, created.workspaceName)
+      : (created.workspaceName ?? null);
 
     // Scrub deviceCode and retain completedChannelId briefly for idempotent poll retries.
     await deps.registrationStore.save(
@@ -539,7 +581,7 @@ export async function pollFeishuAppRegistration(
 
     return {
       status: 'completed',
-      channel: deps.summarizeChannel(created, ownerClaimCode),
+      channel: deps.summarizeChannel(created, ownerClaimCode, wsName),
       autoBoundOwner: Boolean(openId),
     };
   } finally {

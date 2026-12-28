@@ -17,6 +17,11 @@ import {
 } from '../../shared/channels.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { getChannelAdapter } from './adapters/index.ts';
+import {
+  deriveChannelBotMatchKeys,
+  deriveChannelBotUniqueKey,
+  isPgBotUniqueViolation,
+} from './bot-identity-key.ts';
 import { generatePairingCode, maskChannelCredentials } from './crypto.ts';
 import { enrichChannelTestFailure } from './error-presenter.ts';
 import {
@@ -38,6 +43,7 @@ import {
   type ChannelCoordinatorPort,
   type ChannelOwner,
   type ChannelStorePort,
+  type ConflictingBotBinding,
   type DecryptedChannel,
 } from './types.ts';
 
@@ -68,10 +74,13 @@ function sanitizeCredentials(input: unknown): ChannelCredentialsInput {
 function summarizeChannel(
   channel: DecryptedChannel,
   ownerClaimCode?: ChannelOwnerClaimCode | null,
+  workspaceNameOverride?: string | null,
 ): ChannelSummary {
+  const workspaceName = channel.workspaceName?.trim() || workspaceNameOverride?.trim() || null;
   return {
     id: channel.id,
     workspaceId: channel.workspaceId,
+    ...(workspaceName ? { workspaceName } : {}),
     ownerId: channel.ownerId,
     platform: channel.platform,
     name: channel.name,
@@ -105,6 +114,10 @@ export type ChannelServiceDeps = {
   cloudMode?: boolean;
   /** Optional fail-closed guard invoked on credential read/write endpoints when KEK is absent. */
   assertEncryptionReady?: () => void;
+  /** Optional workspace name lookup for channel cards and duplicate-bot conflict hints. */
+  resolveWorkspaceName?: (workspaceId: string) => Promise<string | null>;
+  /** Optional membership check ensuring conflict hints only disclose workspace names the caller belongs to. */
+  hasWorkspaceMembership?: (workspaceId: string, userId: string) => Promise<boolean>;
 };
 
 export function createChannelService(deps: ChannelServiceDeps) {
@@ -224,12 +237,138 @@ export function createChannelService(deps: ChannelServiceDeps) {
     }
   }
 
+  const resolveWorkspaceLabel = async (workspaceId: string, existing?: string | null): Promise<string | null> => {
+    const trimmed = existing?.trim();
+    if (trimmed) return trimmed;
+    if (!deps.resolveWorkspaceName) return null;
+    try {
+      const resolved = await deps.resolveWorkspaceName(workspaceId);
+      return resolved?.trim() || null;
+    } catch {
+      // fail-open: workspace name enrichment is purely informational.
+      return null;
+    }
+  };
+
+  async function findConflictingBotBinding(
+    owner: ChannelOwner,
+    platform: DecryptedChannel['platform'],
+    credentials: ChannelCredentialsInput,
+    botIdentity?: DecryptedChannel['botIdentity'],
+    excludeChannelId?: string,
+  ): Promise<ConflictingBotBinding | null> {
+    const candidateKeys = deriveChannelBotMatchKeys(platform, credentials, botIdentity);
+    if (candidateKeys.length === 0) return null;
+    if (typeof store.findConflictingBot === 'function') {
+      return store.findConflictingBot(platform, candidateKeys, { excludeChannelId });
+    }
+    const needle = new Set(candidateKeys);
+    const seen = new Set<string>();
+    const [enabledRows, ownerRows] = await Promise.all([
+      typeof store.listEnabledPersistent === 'function'
+        ? store.listEnabledPersistent().catch(() => {
+            // fail-open: partial mock stores or transient reads fall back to DB unique index enforcement.
+            return [] as DecryptedChannel[];
+          })
+        : Promise.resolve([] as DecryptedChannel[]),
+      typeof store.listByOwner === 'function'
+        ? store.listByOwner(owner).catch(() => {
+            // fail-open: partial mock stores or transient reads fall back to DB unique index enforcement.
+            return [] as DecryptedChannel[];
+          })
+        : Promise.resolve([] as DecryptedChannel[]),
+    ]);
+    for (const row of [...enabledRows, ...ownerRows]) {
+      if (seen.has(row.id) || row.id === excludeChannelId || row.platform !== platform) continue;
+      seen.add(row.id);
+      const rowKeys = deriveChannelBotMatchKeys(row.platform, row.credentials, row.botIdentity);
+      if (rowKeys.some((key) => needle.has(key))) {
+        return { channel: row, workspaceName: row.workspaceName ?? null };
+      }
+    }
+    return null;
+  }
+
+  async function buildBotAlreadyBoundError(
+    owner: ChannelOwner,
+    conflict: ConflictingBotBinding | null,
+  ): Promise<CloudError> {
+    const sameWorkspace = Boolean(conflict && conflict.channel.workspaceId === owner.workspaceId);
+    let visibleWorkspaceName: string | null = null;
+    if (conflict) {
+      const isCallerAuthorizedForConflictWorkspace = sameWorkspace
+        || conflict.channel.ownerId === owner.ownerId
+        || (deps.hasWorkspaceMembership
+          ? await deps.hasWorkspaceMembership(conflict.channel.workspaceId, owner.ownerId).catch(() => {
+              // fail-open: deny cross-tenant workspace name disclosure when membership check fails.
+              return false;
+            })
+          : false);
+      if (isCallerAuthorizedForConflictWorkspace) {
+        visibleWorkspaceName = await resolveWorkspaceLabel(
+          conflict.channel.workspaceId,
+          conflict.workspaceName ?? conflict.channel.workspaceName,
+        );
+      }
+    }
+    const message = sameWorkspace && visibleWorkspaceName
+      ? `This bot is already connected in workspace "${visibleWorkspaceName}". Remove the existing channel before reconnecting.`
+      : visibleWorkspaceName
+        ? `This bot is already connected to workspace "${visibleWorkspaceName}". Disconnect it there before connecting here.`
+        : 'This bot is already connected to another workspace. Disconnect it there before connecting here.';
+    return new CloudError('CHANNEL_BOT_ALREADY_BOUND', message, {
+      status: 409,
+      details: {
+        errorCode: 'CHANNEL_BOT_ALREADY_BOUND',
+        ...(visibleWorkspaceName ? { workspaceName: visibleWorkspaceName } : {}),
+        sameWorkspace,
+      },
+    });
+  }
+
+  async function assertBotAvailableForOwner(
+    owner: ChannelOwner,
+    platform: DecryptedChannel['platform'],
+    credentials: ChannelCredentialsInput,
+    botIdentity?: DecryptedChannel['botIdentity'],
+    excludeChannelId?: string,
+  ): Promise<string | null> {
+    const conflict = await findConflictingBotBinding(owner, platform, credentials, botIdentity, excludeChannelId);
+    if (conflict) {
+      throw await buildBotAlreadyBoundError(owner, conflict);
+    }
+    return deriveChannelBotUniqueKey(platform, credentials, botIdentity);
+  }
+
+  async function handleUniqueBotRaceError(
+    error: unknown,
+    owner: ChannelOwner,
+    platform: DecryptedChannel['platform'],
+    credentials: ChannelCredentialsInput,
+    botIdentity?: DecryptedChannel['botIdentity'],
+    excludeChannelId?: string,
+  ): Promise<never> {
+    if (isPgBotUniqueViolation(error)) {
+      const conflict = await findConflictingBotBinding(owner, platform, credentials, botIdentity, excludeChannelId)
+        .catch(() => {
+          // fail-open: still surface 409 CHANNEL_BOT_ALREADY_BOUND without workspace metadata on lookup error.
+          return null;
+        });
+      throw await buildBotAlreadyBoundError(owner, conflict);
+    }
+    throw error;
+  }
+
   const feishuRegDeps = {
     registrationStore: feishuRegistrationStore,
     channelStore: store,
     coordinator,
     fetchImpl,
-    summarizeChannel,
+    summarizeChannel: (channel: DecryptedChannel, ownerClaimCode?: ChannelOwnerClaimCode | null) =>
+      summarizeChannel(channel, ownerClaimCode),
+    resolveWorkspaceLabel,
+    assertBotAvailable: assertBotAvailableForOwner,
+    handleUniqueBotRaceError,
     findActiveOwnerClaimCode,
     ensureOwnerClaimCode,
   };
@@ -247,8 +386,11 @@ export function createChannelService(deps: ChannelServiceDeps) {
     async list(owner: ChannelOwner) {
       assertEncryptionReady?.();
       const rows = await store.listByOwner(owner);
+      const fallbackWorkspaceName = rows.some((row) => !row.workspaceName)
+        ? await resolveWorkspaceLabel(owner.workspaceId)
+        : null;
       const channels = await Promise.all(
-        rows.map(async (row) => summarizeChannel(row, await findActiveOwnerClaimCode(row))),
+        rows.map(async (row) => summarizeChannel(row, await findActiveOwnerClaimCode(row), fallbackWorkspaceName)),
       );
       return {
         channels,
@@ -259,7 +401,8 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
     async get(owner: ChannelOwner, id: string): Promise<{ channel: ChannelSummary }> {
       const channel = await requireOwned(owner, id);
-      return { channel: summarizeChannel(channel, await findActiveOwnerClaimCode(channel)) };
+      const wsName = await resolveWorkspaceLabel(channel.workspaceId, channel.workspaceName);
+      return { channel: summarizeChannel(channel, await findActiveOwnerClaimCode(channel), wsName) };
     },
 
     async beginFeishuRegistration(
@@ -323,24 +466,34 @@ export function createChannelService(deps: ChannelServiceDeps) {
         credentials,
       });
 
-      const created = await store.create({
-        id: channelId,
-        workspaceId: owner.workspaceId,
-        ownerId: owner.ownerId,
-        platform: input.platform,
-        name,
-        enabled,
-        transport,
-        config,
-        credentials,
-        webhookSecretHash: null,
-        botIdentity: initialBotIdentity,
-      });
+      const botUniqueKey = await assertBotAvailableForOwner(owner, input.platform, credentials, initialBotIdentity);
+
+      let created: DecryptedChannel;
+      try {
+        created = await store.create({
+          id: channelId,
+          workspaceId: owner.workspaceId,
+          ownerId: owner.ownerId,
+          platform: input.platform,
+          name,
+          enabled,
+          transport,
+          config,
+          credentials,
+          webhookSecretHash: null,
+          botIdentity: initialBotIdentity,
+          botUniqueKey,
+        });
+      } catch (error) {
+        await handleUniqueBotRaceError(error, owner, input.platform, credentials, initialBotIdentity);
+        throw error;
+      }
 
       const ownerClaim = await ensureOwnerClaimCode(created);
+      const wsName = await resolveWorkspaceLabel(created.workspaceId, created.workspaceName);
       await coordinator.publishSync({ channelId: created.id, action: enabled ? 'reload' : 'stop' });
       return {
-        channel: summarizeChannel(created, ownerClaim),
+        channel: summarizeChannel(created, ownerClaim, wsName),
         ...(ownerClaim ? { ownerClaimCode: ownerClaim.code, ownerClaimExpiresAt: ownerClaim.expiresAt } : {}),
       };
     },
@@ -363,19 +516,40 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
       const nextName = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 80) : undefined;
       const nextEnabled = typeof input.enabled === 'boolean' ? input.enabled : current.enabled;
+      const effectiveCreds = mergedCreds ?? current.credentials;
+      const nextBotIdentity = mergedCreds
+        ? await probeInitialBotIdentity({
+            ...current,
+            transport: nextTransport,
+            config: nextConfig,
+            credentials: effectiveCreds,
+            botIdentity: null,
+          })
+        : current.botIdentity;
+      const shouldCheckUniqueness = Boolean(mergedCreds) || (nextEnabled && !current.enabled);
+      const nextBotUniqueKey = shouldCheckUniqueness
+        ? await assertBotAvailableForOwner(owner, current.platform, effectiveCreds, nextBotIdentity, id)
+        : undefined;
       const shouldResetRuntimeError = Boolean(mergedCreds)
         || nextTransport !== current.transport
         || nextEnabled !== current.enabled;
-      const updated = await store.update(owner, id, {
-        ...(nextName !== undefined ? { name: nextName } : {}),
-        ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
-        transport: nextTransport,
-        config: nextConfig,
-        ...(mergedCreds ? { credentials: mergedCreds } : {}),
-        ...(shouldResetRuntimeError
-          ? { lastError: null, status: nextEnabled ? 'connecting' : 'disconnected' }
-          : {}),
-      });
+      let updated: DecryptedChannel | null;
+      try {
+        updated = await store.update(owner, id, {
+          ...(nextName !== undefined ? { name: nextName } : {}),
+          ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
+          transport: nextTransport,
+          config: nextConfig,
+          ...(mergedCreds ? { credentials: mergedCreds, botIdentity: nextBotIdentity } : {}),
+          ...(nextBotUniqueKey !== undefined ? { botUniqueKey: nextBotUniqueKey } : {}),
+          ...(shouldResetRuntimeError
+            ? { lastError: null, status: nextEnabled ? 'connecting' : 'disconnected' }
+            : {}),
+        });
+      } catch (error) {
+        await handleUniqueBotRaceError(error, owner, current.platform, effectiveCreds, nextBotIdentity, id);
+        throw error;
+      }
       if (!updated) throw new CloudError('NOT_FOUND', 'Channel not found.', { status: 404 });
 
       if (updated.config.accessPolicy !== 'pairing' || hasBoundChannelOwner(updated.config)) {
@@ -392,9 +566,10 @@ export function createChannelService(deps: ChannelServiceDeps) {
         ownerClaim = await ensureOwnerClaimCode(updated);
       }
 
+      const wsName = await resolveWorkspaceLabel(updated.workspaceId, updated.workspaceName);
       await coordinator.publishSync({ channelId: updated.id, action: updated.enabled ? 'reload' : 'stop' });
       return {
-        channel: summarizeChannel(updated, ownerClaim),
+        channel: summarizeChannel(updated, ownerClaim, wsName),
       };
     },
 
@@ -533,6 +708,15 @@ export function createChannelService(deps: ChannelServiceDeps) {
       }
       const nextStatus = approved ? 'approved' : 'rejected';
       const updatedPairing = await store.updatePairingStatus(id, pairingId, nextStatus);
+      if (!updatedPairing) {
+        const latestPairing = (await store.findPairingById(id, pairingId)) ?? pairing;
+        const ownerClaim = await findActiveOwnerClaimCode(channel);
+        const wsName = await resolveWorkspaceLabel(channel.workspaceId, channel.workspaceName);
+        return {
+          pairing: latestPairing,
+          channel: summarizeChannel(channel, ownerClaim, wsName),
+        };
+      }
       let updatedChannel = channel;
       if (approved && pairing.externalSenderId) {
         const currentCollaborators = channel.config.collaboratorSenders ?? [];
@@ -557,9 +741,10 @@ export function createChannelService(deps: ChannelServiceDeps) {
         }
       }
       const ownerClaim = await findActiveOwnerClaimCode(updatedChannel);
+      const wsName = await resolveWorkspaceLabel(updatedChannel.workspaceId, updatedChannel.workspaceName);
       return {
-        pairing: updatedPairing ?? { ...pairing, status: nextStatus },
-        channel: summarizeChannel(updatedChannel, ownerClaim),
+        pairing: updatedPairing,
+        channel: summarizeChannel(updatedChannel, ownerClaim, wsName),
       };
     },
   };
