@@ -45,6 +45,7 @@ export const channels = pgTable(
     credentialsEncrypted: text('credentials_encrypted').notNull(),
     webhookSecretHash: text('webhook_secret_hash'),
     botIdentityJson: jsonb('bot_identity_json').$type<ChannelBotIdentity | null>(),
+    botUniqueKey: text('bot_unique_key'),
     status: text('status').$type<ChannelStatus>().default('disconnected').notNull(),
     lastError: text('last_error'),
     lastConnectedAt: timestamp('last_connected_at', { withTimezone: true }),
@@ -55,6 +56,9 @@ export const channels = pgTable(
   (t) => [
     index('idx_channels_workspace_owner').on(t.workspaceId, t.ownerId),
     index('idx_channels_enabled_transport').on(t.enabled, t.transport),
+    uniqueIndex('idx_channels_platform_bot_unique_key')
+      .on(t.platform, t.botUniqueKey)
+      .where(sql`${t.botUniqueKey} IS NOT NULL`),
   ],
 );
 

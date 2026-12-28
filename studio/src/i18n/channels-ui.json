@@ -700,7 +700,15 @@
     "Bot permissions JSON": "机器人权限配置（JSON）",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "在开放平台「权限管理 → 批量导入权限」中粘贴，可一键开通 Odi 所需的消息权限。",
     "Only App ID and App Secret are required; the rest is optional.": "只填 App ID 和 App Secret 即可，其余可选。",
-    "Try: {prompt} (Enter to fill)": "例如：{prompt}（回车填入）"
+    "Try: {prompt} (Enter to fill)": "例如：{prompt}（回车填入）",
+    "Workspace: {name}": "工作区：{name}",
+    "Matched code": "已匹配配对码",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "该机器人已绑定到当前工作区“{workspace}”，请先移除已有渠道后再重新连接。",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "该机器人已绑定到工作区“{workspace}”，请先在该工作区解绑后再连接到此处。",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "请在下方「{name}」中核对配对码 {code}，然后点击通过或拒绝。",
+    "Review pending pairing requests under \"{name}\" below.": "请在下方「{name}」中查看并处理待审批的配对请求。",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "配对码 {code} 对应的机器人归属其他工作区或由管理员维护，请联系该机器人绑定人审批，或在下方连接你自己的机器人。",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "该机器人未连接到你当前所在的工作区。请切换工作区，或在下方连接你自己的机器人。"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1403,7 +1411,15 @@
     "Bot permissions JSON": "ボット権限設定（JSON）",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "コンソールの「権限管理 → 一括インポート」に貼り付けると、必要なボット権限をまとめて付与できます。",
     "Only App ID and App Secret are required; the rest is optional.": "App ID と App Secret のみ必須、その他は任意です。",
-    "Try: {prompt} (Enter to fill)": "例：{prompt}（Enter で入力）"
+    "Try: {prompt} (Enter to fill)": "例：{prompt}（Enter で入力）",
+    "Workspace: {name}": "ワークスペース：{name}",
+    "Matched code": "一致したコード",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "このボットはすでにワークスペース「{workspace}」に接続されています。再接続する前に既存のチャネルを削除してください。",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "このボットはすでにワークスペース「{workspace}」に接続されています。ここで接続する前にそちらの接続を解除してください。",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "下の「{name}」でペアリングコード {code} を確認し、承認または拒否をクリックしてください。",
+    "Review pending pairing requests under \"{name}\" below.": "下の「{name}」で保留中のペアリングリクエストを確認してください。",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "ペアリングコード {code} は別のワークスペースまたは管理者が所有するボットのものです。ボットの所有者に承認を依頼するか、下で自分のボットを接続してください。",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "このボットは現在のワークスペースに接続されていません。ワークスペースを切り替えるか、下で自分のボットを接続してください。"
   },
   "ko": {
     "Channels": "채널",
@@ -2106,7 +2122,15 @@
     "Bot permissions JSON": "봇 권한 설정(JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "콘솔의 「권한 관리 → 일괄 가져오기」에 붙여넣으면 필요한 봇 권한을 한 번에 부여할 수 있습니다.",
     "Only App ID and App Secret are required; the rest is optional.": "App ID와 App Secret만 필수이며 나머지는 선택입니다.",
-    "Try: {prompt} (Enter to fill)": "예: {prompt} (Enter로 입력)"
+    "Try: {prompt} (Enter to fill)": "예: {prompt} (Enter로 입력)",
+    "Workspace: {name}": "워크스페이스: {name}",
+    "Matched code": "일치하는 코드",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "이 봇은 이미 워크스페이스 \"{workspace}\"에 연결되어 있습니다. 다시 연결하기 전에 기존 채널을 제거하세요.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "이 봇은 이미 워크스페이스 \"{workspace}\"에 연결되어 있습니다. 여기에 연결하기 전에 해당 워크스페이스에서 연결을 해제하세요.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "아래 \"{name}\"에서 페어링 코드 {code}를 확인한 후 승인 또는 거절을 클릭하세요.",
+    "Review pending pairing requests under \"{name}\" below.": "아래 \"{name}\"에서 대기 중인 페어링 요청을 확인하세요.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "페어링 코드 {code}는 다른 워크스페이스나 관리자가 소유한 봇에 속합니다. 해당 봇 소유자에게 승인을 요청하거나 아래에서 내 봇을 연결하세요.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "이 봇은 현재 워크스페이스에 연결되어 있지 않습니다. 워크스페이스를 전환하거나 아래에서 내 봇을 연결하세요."
   },
   "de": {
     "Channels": "Kanäle",
@@ -2809,7 +2833,15 @@
     "Bot permissions JSON": "Bot-Berechtigungen (JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "In der Konsole unter Berechtigungen → Massenimport einfügen, um alle erforderlichen Bot-Rechte auf einmal zu vergeben.",
     "Only App ID and App Secret are required; the rest is optional.": "Nur App ID und App Secret erforderlich, Rest optional.",
-    "Try: {prompt} (Enter to fill)": "Z. B.: {prompt} (Enter zum Übernehmen)"
+    "Try: {prompt} (Enter to fill)": "Z. B.: {prompt} (Enter zum Übernehmen)",
+    "Workspace: {name}": "Workspace: {name}",
+    "Matched code": "Passender Code",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "Dieser Bot ist bereits im Workspace „{workspace}“ verbunden. Entferne den vorhandenen Kanal, bevor du ihn erneut verbindest.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "Dieser Bot ist bereits mit dem Workspace „{workspace}“ verbunden. Trenne ihn dort, bevor du ihn hier verbindest.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "Prüfe unten unter „{name}“ den Kopplungscode {code} und klicke auf Genehmigen oder Ablehnen.",
+    "Review pending pairing requests under \"{name}\" below.": "Prüfe unten unter „{name}“ ausstehende Kopplungsanfragen.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "Der Kopplungscode {code} gehört zu einem Bot in einem anderen Workspace oder eines Admins. Bitte den Bot-Besitzer um Genehmigung oder verbinde unten deinen eigenen Bot.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "Dieser Bot ist in deinem aktuellen Workspace nicht verbunden. Wechsle den Workspace oder verbinde unten deinen eigenen Bot."
   },
   "fr": {
     "Channels": "Canaux",
@@ -3512,7 +3544,15 @@
     "Bot permissions JSON": "Droits du bot (JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "À coller dans Permissions → Import groupé dans la console pour accorder d’un coup les droits requis au bot.",
     "Only App ID and App Secret are required; the rest is optional.": "Seuls App ID et App Secret sont requis, le reste est facultatif.",
-    "Try: {prompt} (Enter to fill)": "Ex. : {prompt} (Entrée pour insérer)"
+    "Try: {prompt} (Enter to fill)": "Ex. : {prompt} (Entrée pour insérer)",
+    "Workspace: {name}": "Espace de travail : {name}",
+    "Matched code": "Code correspondant",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "Ce bot est déjà connecté dans l’espace de travail « {workspace} ». Supprimez le canal existant avant de le reconnecter.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "Ce bot est déjà connecté à l’espace de travail « {workspace} ». Déconnectez-le là-bas avant de le connecter ici.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "Vérifiez le code d’appairage {code} sous « {name} » ci-dessous, puis cliquez sur Approuver ou Refuser.",
+    "Review pending pairing requests under \"{name}\" below.": "Consultez les demandes d’appairage en attente sous « {name} » ci-dessous.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "Le code d’appairage {code} appartient à un bot d’un autre espace de travail ou détenu par un administrateur. Demandez au propriétaire du bot de l’approuver ou connectez votre propre bot ci-dessous.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "Ce bot n’est pas connecté dans votre espace de travail actuel. Changez d’espace de travail ou connectez votre propre bot ci-dessous."
   },
   "ru": {
     "Channels": "Каналы",
@@ -4215,7 +4255,15 @@
     "Bot permissions JSON": "Права бота (JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "Вставьте в разделе «Права → Пакетный импорт» в консоли, чтобы выдать боту все нужные права сразу.",
     "Only App ID and App Secret are required; the rest is optional.": "Нужны только App ID и App Secret, остальное необязательно.",
-    "Try: {prompt} (Enter to fill)": "Например: {prompt} (Enter — вставить)"
+    "Try: {prompt} (Enter to fill)": "Например: {prompt} (Enter — вставить)",
+    "Workspace: {name}": "Рабочее пространство: {name}",
+    "Matched code": "Совпавший код",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "Этот бот уже подключён в рабочем пространстве «{workspace}». Удалите существующий канал перед повторным подключением.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "Этот бот уже подключён к рабочему пространству «{workspace}». Отключите его там перед подключением здесь.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "Проверьте код привязки {code} в разделе «{name}» ниже и нажмите «Одобрить» или «Отклонить».",
+    "Review pending pairing requests under \"{name}\" below.": "Проверьте ожидающие запросы на привязку в разделе «{name}» ниже.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "Код привязки {code} относится к боту в другом рабочем пространстве или под управлением администратора. Попросите владельца бота одобрить его или подключите своего бота ниже.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "Этот бот не подключён в вашем текущем рабочем пространстве. Переключите рабочее пространство или подключите своего бота ниже."
   },
   "es": {
     "Channels": "Canales",
@@ -4918,7 +4966,15 @@
     "Bot permissions JSON": "Permisos del bot (JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "Pégalo en Permisos → Importación masiva en la consola para conceder de una vez los permisos necesarios del bot.",
     "Only App ID and App Secret are required; the rest is optional.": "Solo App ID y App Secret son obligatorios; el resto es opcional.",
-    "Try: {prompt} (Enter to fill)": "Ej.: {prompt} (Enter para rellenar)"
+    "Try: {prompt} (Enter to fill)": "Ej.: {prompt} (Enter para rellenar)",
+    "Workspace: {name}": "Espacio de trabajo: {name}",
+    "Matched code": "Código coincidente",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "Este bot ya está conectado en el espacio de trabajo «{workspace}». Elimina el canal existente antes de volver a conectarlo.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "Este bot ya está conectado al espacio de trabajo «{workspace}». Desconéctalo allí antes de conectarlo aquí.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "Revisa el código de vinculación {code} en «{name}» más abajo y haz clic en Aprobar o Rechazar.",
+    "Review pending pairing requests under \"{name}\" below.": "Revisa las solicitudes de vinculación pendientes en «{name}» más abajo.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "El código de vinculación {code} pertenece a un bot de otro espacio de trabajo o gestionado por un administrador. Pide al propietario del bot que lo apruebe o conecta tu propio bot abajo.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "Este bot no está conectado en tu espacio de trabajo actual. Cambia de espacio de trabajo o conecta tu propio bot abajo."
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -5621,7 +5677,15 @@
     "Bot permissions JSON": "Permissões do bot (JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "Cole em Permissões → Importação em lote no console para conceder de uma vez os escopos necessários do bot.",
     "Only App ID and App Secret are required; the rest is optional.": "Apenas App ID e App Secret são obrigatórios; o restante é opcional.",
-    "Try: {prompt} (Enter to fill)": "Ex.: {prompt} (Enter para preencher)"
+    "Try: {prompt} (Enter to fill)": "Ex.: {prompt} (Enter para preencher)",
+    "Workspace: {name}": "Espaço de trabalho: {name}",
+    "Matched code": "Código correspondente",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "Este bot já está conectado no espaço de trabalho \"{workspace}\". Remova o canal existente antes de reconectar.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "Este bot já está conectado ao espaço de trabalho \"{workspace}\". Desconecte-o lá antes de conectar aqui.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "Verifique o código de pareamento {code} em \"{name}\" abaixo e clique em Aprovar ou Rejeitar.",
+    "Review pending pairing requests under \"{name}\" below.": "Verifique as solicitações de pareamento pendentes em \"{name}\" abaixo.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "O código de pareamento {code} pertence a um bot de outro espaço de trabalho ou de um administrador. Peça ao proprietário do bot para aprovar ou conecte seu próprio bot abaixo.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "Este bot não está conectado no seu espaço de trabalho atual. Troque de espaço de trabalho ou conecte seu próprio bot abaixo."
   },
   "it": {
     "Channels": "Canali",
@@ -6324,7 +6388,15 @@
     "Bot permissions JSON": "Permessi del bot (JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "Incolla in Permessi → Importazione batch nella console per concedere in una volta gli scope richiesti dal bot.",
     "Only App ID and App Secret are required; the rest is optional.": "Servono solo App ID e App Secret; il resto è facoltativo.",
-    "Try: {prompt} (Enter to fill)": "Es.: {prompt} (Invio per inserire)"
+    "Try: {prompt} (Enter to fill)": "Es.: {prompt} (Invio per inserire)",
+    "Workspace: {name}": "Area di lavoro: {name}",
+    "Matched code": "Codice corrispondente",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "Questo bot è già connesso nell’area di lavoro \"{workspace}\". Rimuovi il canale esistente prima di riconnetterlo.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "Questo bot è già connesso all’area di lavoro \"{workspace}\". Disconnettilo lì prima di connetterlo qui.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "Controlla il codice di abbinamento {code} sotto \"{name}\" qui sotto e fai clic su Approva o Rifiuta.",
+    "Review pending pairing requests under \"{name}\" below.": "Controlla le richieste di abbinamento in sospeso sotto \"{name}\" qui sotto.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "Il codice di abbinamento {code} appartiene a un bot di un’altra area di lavoro o gestito da un amministratore. Chiedi al proprietario del bot di approvarlo oppure collega il tuo bot qui sotto.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "Questo bot non è connesso nella tua area di lavoro attuale. Cambia area di lavoro o collega il tuo bot qui sotto."
   },
   "tr": {
     "Channels": "Kanallar",
@@ -7027,6 +7099,14 @@
     "Bot permissions JSON": "Bot izinleri (JSON)",
     "Paste into Permissions → Batch import in Console to grant required bot scopes at once.": "Gerekli bot izinlerini tek seferde vermek için konsolda İzinler → Toplu içe aktarma alanına yapıştırın.",
     "Only App ID and App Secret are required; the rest is optional.": "Yalnızca App ID ve App Secret gereklidir; gerisi isteğe bağlıdır.",
-    "Try: {prompt} (Enter to fill)": "Örn.: {prompt} (Doldurmak için Enter)"
+    "Try: {prompt} (Enter to fill)": "Örn.: {prompt} (Doldurmak için Enter)",
+    "Workspace: {name}": "Çalışma alanı: {name}",
+    "Matched code": "Eşleşen kod",
+    "This bot is already connected in workspace \"{workspace}\". Remove the existing channel before reconnecting.": "Bu bot zaten \"{workspace}\" çalışma alanına bağlı. Yeniden bağlamadan önce mevcut kanalı kaldırın.",
+    "This bot is already connected to workspace \"{workspace}\". Disconnect it there before connecting here.": "Bu bot zaten \"{workspace}\" çalışma alanına bağlı. Buraya bağlamadan önce oradaki bağlantıyı kesin.",
+    "Review pairing code {code} under \"{name}\" below and click Approve or Reject.": "Aşağıdaki \"{name}\" altında {code} eşleştirme kodunu kontrol edin ve Onayla veya Reddet seçeneğine tıklayın.",
+    "Review pending pairing requests under \"{name}\" below.": "Aşağıdaki \"{name}\" altında bekleyen eşleştirme isteklerini inceleyin.",
+    "Pairing code {code} belongs to a bot in another workspace or owned by an admin. Ask that bot owner to approve it, or connect your own bot below.": "{code} eşleştirme kodu başka bir çalışma alanındaki veya bir yöneticinin sahip olduğu bota ait. Bot sahibinden onaylamasını isteyin veya aşağıdan kendi botunuzu bağlayın.",
+    "This bot is not connected in your current workspace. Switch workspaces or connect your own bot below.": "Bu bot mevcut çalışma alanınızda bağlı değil. Çalışma alanını değiştirin veya aşağıdan kendi botunuzu bağlayın."
   }
 }

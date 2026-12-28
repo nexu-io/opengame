@@ -145,7 +145,14 @@ export function parseFeishuEventPayload(
     const threadId = (typeof val.threadId === 'string' && val.threadId.trim())
       || (typeof context?.open_thread_id === 'string' && context.open_thread_id.trim())
       || undefined;
-    const kind = val.kind === 'approve' || val.kind === 'reject' || val.kind === 'deploy' ? val.kind : undefined;
+    const kind = val.kind === 'approve'
+      || val.kind === 'reject'
+      || val.kind === 'deploy'
+      || val.kind === 'pairing_approve'
+      || val.kind === 'pairing_reject'
+      ? val.kind
+      : undefined;
+    const callbackLocale = typeof val.locale === 'string' && val.locale.trim() ? val.locale.trim() : undefined;
     return {
       channelId: channel.id,
       platform: 'feishu',
@@ -158,6 +165,7 @@ export function parseFeishuEventPayload(
       chatType: 'dm',
       isMentioned: true,
       text: kind === 'approve' ? '/approve' : kind === 'reject' ? '/reject' : kind === 'deploy' ? '/deploy' : '',
+      ...(callbackLocale ? { contextMeta: { locale: callbackLocale } } : {}),
       ...(kind
         ? {
             interactionAction: {
@@ -461,9 +469,10 @@ export const feishuAdapter: ChannelAdapter = {
     const base = feishuBaseUrl(channel.config.domain);
     const useReply = Boolean(message.replyToMessageId);
     const replyInThread = useReply && Boolean(message.threadId?.startsWith('omt_'));
+    const receiveIdType = message.contextMeta?.receiveIdType === 'open_id' ? 'open_id' : 'chat_id';
     const endpoint = useReply
       ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(message.replyToMessageId!)}/reply`
-      : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`;
+      : `${base}/open-apis/im/v1/messages?receive_id_type=${receiveIdType}`;
 
     const { uploadedImages, uploadedFiles } = await uploadFeishuMedia(channel, token, message, fetchImpl);
     let lastMessageId: string | undefined;

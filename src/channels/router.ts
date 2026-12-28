@@ -8,6 +8,7 @@ import { runWithChannelInboundContext } from './cloud-turn-job-bridge.ts';
 import { buildChannelErrorOutbound, toChannelErrorSimulateReply } from './error-presenter.ts';
 import { channelMessages, formatChannelTemplate } from './i18n.ts';
 import { createChannelInteraction, isChinesePrompt } from './interaction.ts';
+import { handlePairingApprovalInteraction, isPairingApprovalAction } from './pairing-approval.ts';
 import {
   enforceChannelAccessPolicy,
   handleChannelSlashCommand,
@@ -121,6 +122,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       replyToMessageId: event.messageId,
       isZh,
       publicOrigin: deps.publicOrigin,
+      workspaceName: channel.workspaceName,
       error,
       contextMeta: event.contextMeta,
     });
@@ -144,6 +146,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       replyToMessageId: event.messageId,
       isZh: isChinesePrompt(event.text),
       publicOrigin: deps.publicOrigin,
+      workspaceName: channel.workspaceName,
       code: 'CONCURRENCY_LIMITED',
       contextMeta: event.contextMeta,
     });
@@ -246,6 +249,10 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       void store.updateRuntimeState(channel.id, { lastEventAt: new Date().toISOString() }).catch(() => {
         /* fail-open: runtime timestamp heartbeat is non-critical */
       });
+    }
+
+    if (isPairingApprovalAction(event.interactionAction)) {
+      return handlePairingApprovalInteraction({ deps, fetchImpl, channel, event, dryRun, adapter });
     }
 
     const parsed = parseSlashCommand(event.text);
@@ -354,6 +361,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         replyToMessageId: event.messageId,
         isZh: isZhAttachment,
         publicOrigin: deps.publicOrigin,
+        workspaceName: channel.workspaceName,
         code: 'ATTACHMENT_UNSUPPORTED_IN_PHASE1',
         contextMeta: event.contextMeta,
       });

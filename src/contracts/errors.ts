@@ -1,5 +1,6 @@
 export const CLOUD_ERROR_CODES = [
   'CHANNEL_ENCRYPTION_UNAVAILABLE',
+  'CHANNEL_BOT_ALREADY_BOUND',
   'KEY_VERSION_UNAVAILABLE',
   'PAIRING_REQUIRED',
   'PAIRING_EXPIRED',
@@ -113,6 +114,7 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
       return 429;
     case 'FEATURE_DEFERRED_P2':
       return 501;
+    case 'CHANNEL_BOT_ALREADY_BOUND':
     case 'REVISION_CONFLICT':
     case 'VERSION_CONFLICT':
     case 'EXPORT_BUSY':

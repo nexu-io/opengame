@@ -15,9 +15,11 @@ import {
 
 export type ChannelSavedCardProps = {
   channel: ChannelSummary;
+  workspaceName?: string | null;
   busy: boolean;
-  savedTestError?: { message: string; code?: string; httpStatus?: number } | null;
+  savedTestError?: { message: string; code?: string; httpStatus?: number; workspaceName?: string; sameWorkspace?: boolean } | null;
   pairingsOpen: boolean;
+  highlightedPairingCode?: string | null;
   confirmingDelete: boolean;
   pairings: ChannelPairingRecord[];
   pairingsLoading: boolean;
@@ -45,9 +47,11 @@ const PAIRING_ROLE_LABELS: Record<string, string> = {
 
 export function ChannelSavedCard({
   channel,
+  workspaceName,
   busy,
   savedTestError,
   pairingsOpen,
+  highlightedPairingCode,
   confirmingDelete,
   pairings,
   pairingsLoading,
@@ -78,6 +82,7 @@ export function ChannelSavedCard({
     ? buildDiscordBotInviteUrl(channel.botIdentity?.botId)
     : null;
   const ownerClaimCode = channel.ownerClaimCode?.code ?? null;
+  const resolvedWorkspaceName = channel.workspaceName?.trim() || workspaceName?.trim() || null;
 
   return (
     <article className="om-channel-saved-card" data-platform={channel.platform}>
@@ -151,6 +156,12 @@ export function ChannelSavedCard({
       </div>
 
       <div className="om-channel-binding-summary">
+        {resolvedWorkspaceName && (
+          <span className="om-channel-workspace-chip" data-workspace-label="true">
+            <RemixIcon name="stack-line" size={13} />
+            {t('Workspace: {name}', { name: resolvedWorkspaceName })}
+          </span>
+        )}
         <span>
           <RemixIcon name="user-3-line" size={13} />
           {channel.config.accessPolicy === 'pairing'
@@ -308,6 +319,10 @@ export function ChannelSavedCard({
                 const canDecide = pairing.status === 'pending' && Boolean(pairing.externalSenderId);
                 const canCopyCode = pairing.status === 'pending' && !pairing.externalSenderId;
                 const isFresh = Boolean(lastInviteCode && pairing.code === lastInviteCode);
+                const isHighlighted = Boolean(
+                  highlightedPairingCode
+                  && pairing.code.toUpperCase() === highlightedPairingCode.toUpperCase(),
+                );
                 const badgeStatus = canCopyCode ? 'unused' : pairing.status;
                 const badgeLabel = canCopyCode
                   ? t('Unused', undefined, 'channel pairing')
@@ -328,10 +343,16 @@ export function ChannelSavedCard({
                     className="om-channel-pairing-row"
                     data-status={badgeStatus}
                     data-fresh={isFresh ? 'true' : undefined}
+                    data-highlighted={isHighlighted ? 'true' : undefined}
                   >
                     <div className="om-channel-pairing-copy">
                       <div className="om-channel-pairing-head">
                         <code>{pairing.code}</code>
+                        {isHighlighted && (
+                          <span className="om-channel-pairing-match-pill">
+                            {t('Matched code')}
+                          </span>
+                        )}
                         <span>
                           {pairing.externalSenderName
                             || pairing.externalSenderId

@@ -37,8 +37,8 @@ export type ChannelEditorFormProps = {
   setTestResult: Dispatch<SetStateAction<ChannelTestResult | null>>;
   saving: boolean;
   formError: string | null;
-  formErrorMeta?: { code?: string; httpStatus?: number } | null;
-  testErrorMeta?: { code?: string; httpStatus?: number } | null;
+  formErrorMeta?: { code?: string; httpStatus?: number; workspaceName?: string; sameWorkspace?: boolean } | null;
+  testErrorMeta?: { code?: string; httpStatus?: number; workspaceName?: string; sameWorkspace?: boolean } | null;
   setFormError: Dispatch<SetStateAction<string | null>>;
   authRequired?: boolean;
   onSignIn?: () => void;
@@ -479,6 +479,8 @@ export function ChannelEditorForm({
               rawMessage={formError}
               code={formErrorMeta?.code}
               httpStatus={formErrorMeta?.httpStatus}
+              workspaceName={formErrorMeta?.workspaceName}
+              sameWorkspace={formErrorMeta?.sameWorkspace}
               onOpenGuide={handleOpenGuide}
             />
           )}

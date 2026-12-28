@@ -260,6 +260,13 @@
       "when": 1798704000000,
       "tag": "0036_personal_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798790400000,
+      "tag": "0037_channels_bot_unique_key",
+      "breakpoints": true
     }
   ]
 }

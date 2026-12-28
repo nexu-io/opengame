@@ -15,6 +15,8 @@ export type ChannelErrorAlertProps = {
   rawMessage?: string | null;
   code?: string | null;
   httpStatus?: number | null;
+  workspaceName?: string | null;
+  sameWorkspace?: boolean;
   compact?: boolean;
   onOpenGuide?: (guideStepHint?: string) => void;
 };
@@ -51,6 +53,8 @@ export function ChannelErrorAlert({
   rawMessage,
   code,
   httpStatus,
+  workspaceName,
+  sameWorkspace,
   compact = false,
   onOpenGuide,
 }: ChannelErrorAlertProps) {
@@ -78,7 +82,13 @@ export function ChannelErrorAlert({
   }, [code, httpStatus, locale, platform, rawMessage]);
 
   const hasDetails = alert.bullets.length > 0 || Boolean(alert.hint);
-  const showRaw = Boolean(alert.rawMessage && alert.rawMessage.trim() && alert.rawMessage !== alert.summary);
+  const trimmedWorkspaceName = workspaceName?.trim() || '';
+  const summaryText = alert.code === 'CHANNEL_BOT_ALREADY_BOUND' && trimmedWorkspaceName
+    ? (sameWorkspace
+        ? t('This bot is already connected in workspace "{workspace}". Remove the existing channel before reconnecting.', { workspace: trimmedWorkspaceName })
+        : t('This bot is already connected to workspace "{workspace}". Disconnect it there before connecting here.', { workspace: trimmedWorkspaceName }))
+    : alert.summary;
+  const showRaw = Boolean(alert.rawMessage && alert.rawMessage.trim() && alert.rawMessage !== summaryText && alert.rawMessage !== alert.summary);
   const hasGuideAction = alert.actions.some((action) => action.kind === 'guide');
   const currentOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
   const onChannelsPage = typeof window !== 'undefined'
@@ -108,7 +118,7 @@ export function ChannelErrorAlert({
             <strong className="om-channel-error-alert-title">{alert.title}</strong>
             <code className="om-channel-error-alert-code">{alert.code}</code>
           </div>
-          <p className="om-channel-error-alert-summary">{alert.summary}</p>
+          <p className="om-channel-error-alert-summary">{summaryText}</p>
 
           {expanded && alert.bullets.length > 0 && (
             <ul className="om-channel-error-alert-bullets">

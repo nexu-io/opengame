@@ -73,6 +73,8 @@ const EXPLICIT_CODE_ALIASES: Readonly<Record<string, ChannelErrorCode>> = {
   too_many_requests: 'RATE_LIMITED',
   concurrency_limited: 'CONCURRENCY_LIMITED',
   busy: 'CONCURRENCY_LIMITED',
+  channel_bot_already_bound: 'CHANNEL_BOT_ALREADY_BOUND',
+  bot_already_bound: 'CHANNEL_BOT_ALREADY_BOUND',
   channel_encryption_unavailable: 'CHANNEL_ENCRYPTION_UNAVAILABLE',
   encryption_unavailable: 'CHANNEL_ENCRYPTION_UNAVAILABLE',
   turn_timeout: 'TURN_TIMEOUT',
@@ -223,6 +225,10 @@ const PATTERN_RULES: readonly PatternRule[] = [
     pattern: /concurrency\s+limit|too\s+many\s+(?:active|concurrent|running)\s+(?:turns?|jobs?|requests?)|worker\s+busy/i,
   },
   {
+    code: 'CHANNEL_BOT_ALREADY_BOUND',
+    pattern: /channel_bot_already_bound|bot\s+is\s+already\s+(?:connected|bound)\s+to|already\s+bound\s+to\s+(?:another\s+)?workspace|idx_channels_platform_bot_unique_key/i,
+  },
+  {
     code: 'CHANNEL_ENCRYPTION_UNAVAILABLE',
     pattern: /encryption\s+(?:is\s+)?unavailable|credential\s+encryption|master\s+key.*missing|decrypt(?:ion)?\s+(?:failed|error|unavailable)/i,
   },
@@ -289,6 +295,7 @@ function classifyByHttpStatus(
   rawMessage: string | undefined,
 ): ChannelErrorCode | undefined {
   if (httpStatus === 402) return 'BILLING_INSUFFICIENT_CREDITS';
+  if (httpStatus === 409) return 'CHANNEL_BOT_ALREADY_BOUND';
   if (httpStatus === 422) return 'BILLING_DAILY_LIMIT_EXCEEDED';
   if (httpStatus === 429) return 'RATE_LIMITED';
   if (httpStatus === 408 || httpStatus === 504) return 'TURN_TIMEOUT';

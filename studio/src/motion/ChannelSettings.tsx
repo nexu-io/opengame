@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from 'open-design-ui/button';
 import type {
   ChannelCreateInput,
   ChannelCredentialsInput,
@@ -11,21 +10,21 @@ import type {
 } from '../../../shared/channels';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { isOdSilentSignInPending } from './odSilentSignIn';
-import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from './swrCache';
+import { useAccountSummary } from './AccountSettings';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { ChannelSettingsLayout } from './ChannelSettingsLayout';
-import { ChannelPlatformIcon } from './ChannelPlatformIcon';
 import { ChannelEditorForm } from './channels/ChannelEditorForm';
 import { ChannelSavedCard } from './channels/ChannelSavedCard';
-import { readCloudAuthGate, useCloudAuthGate, useSequencedLoadAbort } from './channels/cloudAuthGate';
+import { ChannelPairingHandoffBanner, ChannelPlatformCatalogGrid } from './channels/ChannelSettingsExtras';
+import { useCloudAuthGate, useSequencedLoadAbort } from './channels/cloudAuthGate';
+import { useChannelPairingDeepLink } from './channels/useChannelPairingDeepLink';
+import { useChannelWorkspaceSync } from './channels/useChannelWorkspaceSync';
 import {
   CLOUD_PLATFORM_BY_ID,
-  CLOUD_PLATFORM_SPECS,
   createEmptyForm,
   extractChannelErrorMeta,
   formatChannelErrorToastMessage,
@@ -42,6 +41,7 @@ import {
   type SavedTestErrorEntry,
 } from './channels/channelSettingsConfig';
 import './channelSettings.css';
+import './channels/channelSettingsExtras.css';
 export type ChannelSettingsProps = {
   view?: 'channels' | 'personal-agent';
   onNavigateView?: (nextView: 'channels' | 'personal-agent') => void;
@@ -53,11 +53,17 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   tRef.current = t;
   const toast = useToast();
   const {
+    cloudDiskless,
     silentSignInPending,
     guest: cloudGuestBlocked,
     hydrating: cloudAuthHydrating,
     initialGuest,
   } = useCloudAuthGate();
+  const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
+  const activeWorkspaceId = hostedAccount?.state === 'signed-in' ? (hostedAccount.activeWorkspace?.id ?? null) : null;
+  const activeWorkspaceName = hostedAccount?.state === 'signed-in'
+    ? (hostedAccount.activeWorkspace?.name?.trim() || null)
+    : null;
   const [channelsModalOpen, setChannelsModalOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform>('feishu');
   const channelsModalRef = useRef<HTMLDivElement | null>(null);
@@ -88,8 +94,42 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [lastInviteCode, setLastInviteCode] = useState<string | null>(null);
   const { mountedRef, abortInflightLoad, beginLoad } = useSequencedLoadAbort();
-  const editingIdRef = useRef<string | undefined>(form.editingId);
+  const editingIdRef = useRef<string | null>(form.editingId);
   editingIdRef.current = form.editingId;
+  const resetFormState = useCallback(() => {
+    setFormOpen(false);
+    setForm(createEmptyForm('feishu'));
+    setRevealedSecrets({});
+  }, []);
+  const handleWorkspaceSignedOut = useCallback(() => {
+    setLoading(false);
+  }, []);
+  const handleWorkspaceReset = useCallback((blocked: boolean) => {
+    if (!blocked) {
+      setAuthRequired(false);
+      setLoading(true);
+    }
+  }, []);
+  const handleWorkspaceReload = useCallback(() => {
+    setReloadSeq((seq) => seq + 1);
+  }, []);
+  const resetWorkspaceScopedState = useCallback(() => {
+    setChannels([]);
+    setLoadError(null);
+    setFormError(null);
+    setFormErrorMeta(null);
+    setTestResult(null);
+    setTestErrorMeta(null);
+    setSavedTestErrors({});
+    setBusyChannelId(null);
+    setConfirmDeleteId(null);
+    setPairingsChannelId(null);
+    setPairings([]);
+    setPairingsError(null);
+    setDecidingPairingId(null);
+    setCreatingInvite(false);
+    setLastInviteCode(null);
+  }, []);
   const clearSavedTestError = useCallback((channelId: string) => {
     setSavedTestErrors((prev) => {
       if (!prev[channelId]) return prev;
@@ -127,22 +167,8 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   }, [onSignIn]);
   const handleAuthRequired = useCallback(() => {
     setAuthRequired(true);
-    setChannels([]);
-    setLoadError(null);
-    setFormError(null);
-    setFormErrorMeta(null);
-    setTestResult(null);
-    setTestErrorMeta(null);
-    setSavedTestErrors({});
-    setBusyChannelId(null);
-    setConfirmDeleteId(null);
-    setPairingsChannelId(null);
-    setPairings([]);
-    setPairingsError(null);
-    setDecidingPairingId(null);
-    setCreatingInvite(false);
-    setLastInviteCode(null);
-  }, []);
+    resetWorkspaceScopedState();
+  }, [resetWorkspaceScopedState]);
   const loadChannels = useCallback(
     async (opts?: { silent?: boolean; signal?: AbortSignal; throwOnError?: boolean }) => {
       const attempt = beginLoad(opts?.signal);
@@ -208,28 +234,23 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     }
     void loadChannels();
   }, [abortInflightLoad, cloudAuthHydrating, cloudGuestBlocked, handleAuthRequired, loadChannels, reloadSeq]);
-  useEffect(() => {
-    return subscribePrivateAccountChanged(() => {
-      if (!mountedRef.current) return;
-      const authGate = readCloudAuthGate();
-      if (isPrivateAccountSignOutDispatch() || authGate.guest) {
-        abortInflightLoad();
-        handleAuthRequired();
-        setFormOpen(false);
-        setForm(createEmptyForm('feishu'));
-        setRevealedSecrets({});
-        setLoading(false);
-        return;
-      }
-      if (authGate.blocked) return;
-      if (editingIdRef.current) {
-        setFormOpen(false);
-        setForm(createEmptyForm('feishu'));
-        setRevealedSecrets({});
-      }
-      setReloadSeq((seq) => seq + 1);
-    });
-  }, [abortInflightLoad, handleAuthRequired, mountedRef]);
+  useChannelWorkspaceSync({
+    mountedRef,
+    editingIdRef,
+    activeWorkspaceId,
+    cloudDiskless,
+    authRequired,
+    cloudGuestBlocked,
+    cloudAuthHydrating,
+    abortInflightLoad,
+    handleAuthRequired,
+    resetWorkspaceScopedState,
+    resetFormState,
+    onSignedOut: handleWorkspaceSignedOut,
+    onWorkspaceReset: handleWorkspaceReset,
+    onTriggerReload: handleWorkspaceReload,
+    refreshHostedAccount,
+  });
   const hasEnabledChannel = useMemo(() => channels.some((item) => item.enabled), [channels]);
   const initialAuthPending = (loading && channels.length === 0 && !authRequired) || cloudAuthHydrating;
   const pollChannels = useCallback(
@@ -520,6 +541,24 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setBusyChannelId(null);
     }
   };
+  const openPairingsForChannel = useCallback((channelId: string) => {
+    setPairingsChannelId(channelId);
+    setLastInviteCode(null);
+    void loadPairings(channelId);
+  }, [loadPairings]);
+  const {
+    deepLink: pairingDeepLink,
+    hasDeepLink: hasPairingDeepLink,
+    matchedChannel: matchedDeepLinkChannel,
+    dismissDeepLink,
+    clearIfMatched: clearMatchedPairingDeepLink,
+  } = useChannelPairingDeepLink({
+    channels,
+    loading,
+    authRequired,
+    view,
+    onAutoOpenPairings: openPairingsForChannel,
+  });
   const handleTogglePairings = async (channelId: string) => {
     if (pairingsChannelId === channelId) {
       setPairingsChannelId(null);
@@ -575,7 +614,9 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
         { suppressAuthRecovery: true },
       );
       if (!mountedRef.current) return;
+      const decidedCode = pairings.find((item) => item.id === pairingId)?.code ?? null;
       toast.showToast(approved ? t('Pairing approved') : t('Pairing rejected'), 'info');
+      clearMatchedPairingDeepLink(channelId, decidedCode);
       await Promise.all([loadPairings(channelId), loadChannels({ silent: true })]);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -650,53 +691,27 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     [channels, selectedPlatform],
   );
   const renderPlatformTiles = (mode: 'modal' | 'page') => (
-    <div className="om-channel-catalog-list">
-      {CLOUD_PLATFORM_SPECS.map((spec) => {
-        const existingCount = channels.filter((item) => item.platform === spec.id).length;
-        const isConnected = existingCount > 0;
-        const isSelected = mode === 'modal'
-          ? selectedPlatform === spec.id
-          : formOpen && !form.editingId && form.platform === spec.id;
-        return (
-          <article key={spec.id} className="om-channel-catalog-card" data-platform={spec.id}>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-card om-channel-catalog-tile"
-              data-interactive=""
-              data-selected={isSelected ? 'true' : undefined}
-              data-connected={isConnected ? 'true' : undefined}
-              disabled={initialAuthPending}
-              aria-label={t('Connect {name}', { name: t(spec.name) })}
-              onClick={() => (mode === 'modal' ? selectModalPlatform(spec.id) : openCreateForm(spec.id))}
-            >
-              <span className="om-channel-catalog-head">
-                <ChannelPlatformIcon platform={spec.id} size={18} badge badgeSize={32} />
-                <span className="om-channel-catalog-title">
-                  <span className="om-channel-catalog-name">{t(spec.name)}</span>
-                </span>
-              </span>
-              {isConnected ? (
-                <span className="om-channel-catalog-status" data-connected="true" aria-label={t('{count} connected', { count: existingCount })}>
-                  <RemixIcon name="check-line" size={14} />
-                  {existingCount > 1 && <span>{existingCount}</span>}
-                </span>
-              ) : (
-                <RemixIcon name="add-line" size={16} className="om-channel-catalog-plus" />
-              )}
-            </Button>
-          </article>
-        );
-      })}
-    </div>
+    <ChannelPlatformCatalogGrid
+      t={t}
+      mode={mode}
+      channels={channels}
+      selectedPlatform={selectedPlatform}
+      formOpen={formOpen}
+      editingId={form.editingId}
+      formPlatform={form.platform}
+      disabled={initialAuthPending}
+      onSelectPlatform={(platform) => (mode === 'modal' ? selectModalPlatform(platform) : openCreateForm(platform))}
+    />
   );
   const renderSavedCard = (channel: ChannelSummary) => (
     <ChannelSavedCard
       key={channel.id}
       channel={channel}
+      workspaceName={channel.workspaceName || activeWorkspaceName}
       busy={busyChannelId === channel.id}
       savedTestError={savedTestErrors[channel.id] ?? null}
       pairingsOpen={pairingsChannelId === channel.id}
+      highlightedPairingCode={pairingsChannelId === channel.id ? pairingDeepLink.pairingCode : null}
       confirmingDelete={confirmDeleteId === channel.id}
       pairings={pairings}
       pairingsLoading={pairingsLoading}
@@ -744,6 +759,14 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       />
     </div>
   );
+  const pairingHandoffBanner = hasPairingDeepLink && !authRequired && !loading && (
+    <ChannelPairingHandoffBanner
+      t={t}
+      deepLink={pairingDeepLink}
+      matchedChannel={matchedDeepLinkChannel}
+      onDismiss={dismissDeepLink}
+    />
+  );
   return <ChannelSettingsLayout
     t={t}
     view={view}
@@ -756,6 +779,8 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     authRequired={authRequired}
     loadError={loadError}
     formOpen={formOpen}
+    activeWorkspaceName={activeWorkspaceName}
+    pairingHandoffBanner={pairingHandoffBanner}
     toastViewport={<StudioToastViewport {...toast} />}
     renderPlatformTiles={renderPlatformTiles}
     renderSavedCard={renderSavedCard}

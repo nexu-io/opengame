@@ -316,16 +316,23 @@ export function PersonalAgentPanel({
       setArchivedHasMore(null);
       setReplyTarget(null);
       setAttachedTarget(null);
+      setError(null);
+      setDrawerOpen(false);
+      setAlertsOpen(false);
+      setChannelMenuOpen(false);
+      setScheduleComposerOpen(false);
+      setBusySessionId(null);
+      setNameDraft(DEFAULT_PERSONAL_AGENT_NAME);
       if (signedOut || authGate.guest) {
         setState(null);
         setAuthRequired(true);
-        setError(null);
         setLoading(false);
         return;
       }
       setState(null);
       setAuthRequired(false);
       if (!authGate.blocked) {
+        setLoading(true);
         setReloadSeq((seq) => seq + 1);
       }
     };
