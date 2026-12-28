@@ -972,7 +972,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
             rowCount: 1,
           };
         }
-        if (sql.includes('SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2')) {
+        if (sql.includes('array_agg(job_id) FILTER')) {
           const parentIds = (params[2] as string[]) ?? [];
           return { rows: parentIds.map(() => ({ '?column?': 1 })), rowCount: parentIds.length };
         }

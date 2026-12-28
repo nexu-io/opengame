@@ -844,7 +844,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         return [];
       },
       async catalog() {
-        return [];
+        return [{ id:'happywan', modality:'video' }] as import('../pilot/media.ts').CloudCatalogModelEntry[];
       },
       async estimate(_actor: WorkspaceActor, data: unknown) {
         const dur = Number((data as { durationSec?: number }).durationSec ?? 5);
@@ -962,7 +962,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const tpl = BUILTIN_WORKFLOW_TEMPLATES.find((t) => t.id === 'tpl-short-drama-9x16');
     assert.ok(tpl, 'tpl-short-drama-9x16 must exist');
     const adapted = adaptWorkflowTemplateForCloud(tpl, []);
-    const graphText = JSON.stringify({ nodes: adapted.nodes, edges: adapted.edges });
+    let graphText = JSON.stringify({ nodes: adapted.nodes, edges: adapted.edges });
     const queuedNodes: string[] = [];
     const stagedNodes: string[] = [];
 
@@ -1031,7 +1031,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       },
       async catalog() {
         return pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'tok' },
-          async () => Response.json({ models: [{ model: 'byteplus-tts-2', kind: 'audio_speech', voices: ['catalog-voice'] }] })
+          async () => Response.json({ models: adapted.nodes.filter(n => n.data.model).map(n => ({
+            model: String(n.data.model).replace(/^opendesign:/, ''), kind: n.type, voices: ['catalog-voice'],
+          })) })
         ).catalog(TEST_ACTOR);
       },
       async estimate() {
@@ -1085,6 +1087,10 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     };
     const firstVideoNode = adapted.nodes.find((n) => n.type === 'video' && typeof n.data.model === 'string')!;
     assert.ok(firstVideoNode, 'adapted template must contain a priced video node');
+    // A scoped rerun can reference the completed assets of the first run.
+    graphText = JSON.stringify({ edges: adapted.edges, nodes: adapted.nodes.map(n => ({
+      ...n, data: { ...n.data, outputAssets: [{ id: 'completed-' + n.id, kind: n.type }] },
+    })) });
     const scopedPreviewRes = await app.request('/projects/p1/quote-confirmations', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -1298,9 +1304,8 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       () => media500.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
       (err: unknown) =>
         err instanceof Denied
-        && err.status === 503
-        && err.message === 'MEDIA_UNAVAILABLE'
-        && String(err.detail ?? '').includes('MODEL_UNPRICED')
+        && err.status === 409
+        && err.message === 'MODEL_UNPRICED'
         && !String(err.detail ?? '').includes('amr.internal'),
     );
 

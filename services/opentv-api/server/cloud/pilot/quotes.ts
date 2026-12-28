@@ -21,7 +21,8 @@ import {
   type CloudAvailableModelsSummary,
   type GuardedMediaModality,
 } from './catalog-guard.ts';
-import { graphSchema, normalizeCloudMediaModel, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media, type PreparedMediaEstimateSpec } from './media.ts';
+import { graphSchema, type CloudCatalogModelEntry, type Media, type PreparedMediaEstimateSpec } from './media.ts';
+import { plannedEstimate, requireCatalogModels, speechEstimateFields } from './quote-plan.ts';
 import { findCatalogModel } from './model-capabilities.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
@@ -289,6 +290,7 @@ export function planQuotedSteps(
   graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
   quotedNodeIds: ReadonlySet<string>,
   catalog: readonly CloudCatalogModelEntry[] = [],
+  pricedSteps?: ReadonlyMap<string, Step>,
 ): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
     throw new InvalidGraph();
@@ -325,7 +327,7 @@ export function planQuotedSteps(
   const stepById = new Map<string, Step>();
   for (const node of graph.nodes) {
     if (!quotedNodeIds.has(node.id)) continue;
-    const [step] = planSteps(graph, node.id, catalog);
+    const step = pricedSteps?.get(node.id) ?? planSteps(graph, node.id, catalog)[0];
     if (!step) throw new InvalidGraph();
     stepById.set(node.id, step);
   }
@@ -629,6 +631,7 @@ export function signQuoteCard(
   actor: Pick<WorkspaceActor, 'workspaceId' | 'memberId'>,
   inputFingerprint: string,
   costs: ReadonlyMap<string, bigint>,
+  specs?: ReadonlyMap<string, PreparedMediaEstimateSpec>,
 ): string {
   return createHmac('sha256', secret)
     .update(
@@ -637,7 +640,7 @@ export function signQuoteCard(
         actor.workspaceId,
         actor.memberId,
         inputFingerprint,
-        [...costs].map(([key, v]) => [key, String(v)]),
+        [...costs].map(([key, v]) => [key, String(v), ...(specs?.get(key)?.planDigest ? [specs.get(key)!.planDigest] : [])]),
       ]),
     )
     .digest('hex');
@@ -716,6 +719,7 @@ export async function priceSelectedCanvasNodes<
   unitCosts: Map<string, bigint>;
   baseline: bigint;
   pricedSelected: T[];
+  steps: Map<string, Step>;
   specs: Map<string, PreparedMediaEstimateSpec>;
   catalog?: CloudCatalogModelEntry[];
 }> {
@@ -726,37 +730,10 @@ export async function priceSelectedCanvasNodes<
   // confirmation snapshots, retakes, and `/models/estimate` resolve identical catalog defaults
   // (e.g. defaultResolution / defaultDuration / capabilities.audio) instead of pricing against
   // un-cataloged fallbacks during quote preview and failing parity checks with 409 QUOTE_CHANGED.
-  const needsMediaCatalog = needsLegacyResolution || rawSelected.some(nodeNeedsMediaCatalog);
-  let liveCatalog: CloudCatalogModelEntry[] | undefined = options?.catalog ? [...options.catalog] : undefined;
-  let catalogLoaded = options?.catalog !== undefined;
-  let catalogAttempts = options?.catalog !== undefined ? 1 : 0;
-  let catalogInFlight: Promise<CloudCatalogModelEntry[] | undefined> | undefined;
-  const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
-    if (catalogLoaded) return liveCatalog;
-    if (catalogInFlight) return catalogInFlight;
-    // Allow one retry after a failed upfront load (e.g. transient catalog hiccup recovered
-    // by the time estimateUnit catches a validation error) while bounding total calls to 2.
-    if (catalogAttempts >= 2) return liveCatalog;
-    catalogAttempts += 1;
-    if (typeof media.catalog === 'function') {
-      catalogInFlight = media.catalog(actor)
-        .then((loaded) => {
-          liveCatalog = loaded;
-          catalogLoaded = true;
-          return loaded;
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          catalogInFlight = undefined;
-        });
-      return catalogInFlight;
-    }
-    catalogLoaded = true;
-    return liveCatalog;
-  };
-  if (needsMediaCatalog && !catalogLoaded) {
-    await loadLiveCatalog();
-  }
+  const needsMediaCatalog = rawSelected.some(nodeNeedsMediaCatalog);
+  const liveCatalog = options?.catalog ? [...options.catalog]
+    : needsMediaCatalog ? await media.catalog?.(actor).catch(() => undefined) : undefined;
+  if (needsMediaCatalog && !liveCatalog?.length) throw new Denied(503, 'CATALOG_UNAVAILABLE');
   const pricedSelected = needsLegacyResolution
     ? rawSelected.map((item) => {
         if (typeof item.data?.model !== 'string') return item;
@@ -764,81 +741,38 @@ export async function priceSelectedCanvasNodes<
         return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
       })
     : [...rawSelected];
-  const catalogForNode = (item: { type?: string; data?: Record<string, unknown> }) => {
-    const rawModel = typeof item.data?.model === 'string' ? item.data.model : '';
-    if (!rawModel || !liveCatalog?.length) return undefined;
-    const bare = normalizeCloudMediaModel(rawModel);
-    const rawKind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
-    const mod = rawKind === 'image' || rawKind === 'video' || rawKind === 'audio' ? rawKind : undefined;
-    return findCatalogModel(liveCatalog, bare, mod);
-  };
+  const nodes = new Map(graph.nodes.map(node => [node.id, node.data]));
+  const ids = new Set(pricedSelected.map(n => n.id));
+  let planned: Step[];
+  try {
+    planned = planQuotedSteps(graph as { nodes: CanvasNode[]; edges?: CanvasEdge[] }, ids, liveCatalog);
+  } catch (error) {
+    if (!(error instanceof InvalidGraph)) throw error;
+    throw new Denied(422, 'INVALID_GRAPH', { detail: 'Check node settings, broken connections and cycles before requesting a quote.' });
+  }
+  const steps = new Map(planned.map(step => [step.nodeId, step]));
   const specs = new Map<string, PreparedMediaEstimateSpec>();
+  const payloads = new Map<string, Record<string, unknown>>();
   const pricing = await priceNodesWithDedup(pricedSelected, {
     getCacheKey: (item) => {
-      const upstreamText = resolveAudioEstimateTextForGraph(graph, item);
-      const payload = {
-        ...item.data,
-        ...(item.type ? { nodeType: item.type } : {}),
-        ...(upstreamText ? { prompt: upstreamText } : {}),
-      };
-      const catalogEntry = catalogForNode(item);
-      const prepared =
-        typeof media.prepareEstimate === 'function'
-          ? media.prepareEstimate(payload, catalogEntry)
-          : prepareMediaEstimateSpec(payload, process.env, catalogEntry);
-      specs.set(item.id, prepared);
-      return {
-        key: prepared.cacheKey,
-        batchCount: prepared.batchCount,
-        zeroCost: prepared.modality === 'text',
-      };
+      const step = steps.get(item.id)!;
+      const { spec, payload } = plannedEstimate(step, steps, nodes, item.data);
+      if (spec.modality !== 'text' && !findCatalogModel(liveCatalog, spec.bareModel, spec.modality)) {
+        throw new Denied(403, 'MODEL_UNAVAILABLE', { detail: 'Select an available workspace model.' });
+      }
+      spec.batchCount = normalizeBatchCount(item.data.batchCount);
+      specs.set(item.id, spec);
+      payloads.set(item.id, payload);
+      return { key: spec.cacheKey, batchCount: spec.batchCount, zeroCost: spec.modality === 'text' };
     },
     estimateUnit: async (item) => {
-      const upstreamText = resolveAudioEstimateTextForGraph(graph, item);
-      const unitPayload = {
-        ...item.data,
-        ...(item.type ? { nodeType: item.type } : {}),
-        ...(upstreamText ? { prompt: upstreamText } : {}),
-        batchCount: 1,
-      };
-      const callEstimate = (entry?: CloudCatalogModelEntry) =>
-        typeof media.estimateUnit === 'function'
-          ? media.estimateUnit(actor, unitPayload, entry)
-          : media.estimate(actor, unitPayload, entry);
-      const initialEntry = catalogForNode(item);
-      try {
-        return await callEstimate(initialEntry);
-      } catch (err) {
-        if (
-          !initialEntry &&
-          typeof media.catalog === 'function' &&
-          err instanceof Denied &&
-          err.status !== 402 &&
-          err.status !== 403
-        ) {
-          await loadLiveCatalog();
-          const resolvedEntry = catalogForNode(item);
-          if (resolvedEntry?.capabilities) {
-            const refreshedSpec =
-              typeof media.prepareEstimate === 'function'
-                ? media.prepareEstimate(
-                    { ...item.data, ...(item.type ? { nodeType: item.type } : {}), ...(upstreamText ? { prompt: upstreamText } : {}) },
-                    resolvedEntry,
-                  )
-                : prepareMediaEstimateSpec(
-                    { ...item.data, ...(item.type ? { nodeType: item.type } : {}), ...(upstreamText ? { prompt: upstreamText } : {}) },
-                    process.env,
-                    resolvedEntry,
-                  );
-            specs.set(item.id, refreshedSpec);
-            return await callEstimate(resolvedEntry);
-          }
-        }
-        throw err;
-      }
+      const spec = specs.get(item.id)!;
+      const entry = findCatalogModel(liveCatalog, spec.bareModel, spec.modality);
+      const payload = { ...payloads.get(item.id), model: item.data.model, batchCount: 1 };
+      return media.estimateUnit ? media.estimateUnit(actor, payload, entry, spec) : media.estimate(actor, payload, entry);
     },
   });
-  return { ...pricing, pricedSelected, specs, catalog: liveCatalog };
+  return { ...pricing, pricedSelected, specs, steps, catalog: liveCatalog };
 }
 
 export interface DeferredQuoteMedia {
@@ -867,6 +801,10 @@ export async function resolveDeferredQuoteVerification(
   const catalog = options.needsCatalog && typeof media?.catalog === 'function'
     ? await media.catalog(actor)
     : [];
+  if (options.needsCatalog && !options.needsPricing) {
+    const steps = planQuotedSteps(graph as { nodes: CanvasNode[]; edges?: CanvasEdge[] }, new Set(pricedNodes.map(n => n.id)), catalog);
+    requireCatalogModels(steps, catalog);
+  }
   let unitCosts: ReadonlyMap<string, bigint> | undefined;
   let specs: ReadonlyMap<string, PreparedMediaEstimateSpec> | undefined;
   if (options.needsPricing && media && (typeof media.estimate === 'function' || typeof media.estimateUnit === 'function')) {
@@ -986,6 +924,7 @@ async function price(
         costs: new Map<string, bigint>(rawSelected.map((item) => [item.id, 0n])),
         unitCosts: new Map<string, bigint>(rawSelected.map((item) => [item.id, 0n])),
         baseline: 0n,
+        steps: new Map<string, Step>(),
         pricedSelected: [...rawSelected],
         specs: new Map<string, PreparedMediaEstimateSpec>(),
         catalog: undefined as CloudCatalogModelEntry[] | undefined,
@@ -1020,13 +959,14 @@ async function price(
     },
     canvas.graph,
   );
-  const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
+  const signature = signQuoteCard(secret, actor, inputFingerprint, costs, specs);
   const scopedIds = parseQuoteNodeScope(nodeScope);
   const displayMeta = buildQuoteDisplayMetadata(nodes, pricedSelected);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
     baselineCost: String(baseline),
+    ...speechEstimateFields(specs),
     retakeCap: String(baseline / 5n),
     canvasId: input.canvasId,
     expectedRevision: input.expectedRevision,
@@ -1040,7 +980,7 @@ async function price(
     ...(overlap.activeNodeIds.length > 0 ? { activeNodeIds: overlap.activeNodeIds } : {}),
     ...(overlap.completedNodeIds.length > 0 ? { completedNodeIds: overlap.completedNodeIds } : {}),
   };
-  return { card, costs, unitCosts, specs, pricingCatalog, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
+  return { card, costs, unitCosts, specs, pricedSteps: pricing.steps, pricingCatalog, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -1241,11 +1181,8 @@ export function quotes(
           if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
           await verifyWriter(amr, session.rows[0].auth_user_id, actor);
 
-          const needsSpeech = isSpeechNode(targetNode);
-          const needsMediaCatalog = nodeNeedsMediaCatalog(targetNode);
-          const catalog = needsMediaCatalog && media.catalog
-            ? (needsSpeech ? await media.catalog(actor) : await media.catalog(actor).catch(() => []))
-            : [];
+          const catalog = nodeNeedsMediaCatalog(targetNode) && media.catalog
+            ? await media.catalog(actor).catch(() => []) : [];
 
           const unitTargetNode = {
             ...targetNode,
@@ -1256,14 +1193,14 @@ export function quotes(
             nodes: liveGraph.nodes.map((n) => (n.id === targetNode.id ? (unitTargetNode as CanvasNode) : n)),
           };
           const livePricing = await priceSelectedCanvasNodes(
-            liveGraph,
+            unitGraph,
             [{ id: unitTargetNode.id, type: unitTargetNode.type, data: unitTargetNode.data }],
             media,
             actor,
             { catalog },
           );
           const effectiveCatalog = livePricing.catalog ?? catalog;
-          const liveRetakeSteps = planSteps(unitGraph, order.targetNodeId, effectiveCatalog);
+          const liveRetakeSteps = [...livePricing.steps.values()];
           // Compare planned step body against canonical pre-writeback inputs so completed intra-batch
           // upstream text outputs do not break stepBodySha256 while live specs/prices are checked strictly.
           const canonicalUnitGraph = canonicalizeGraphInputs(
@@ -1350,7 +1287,7 @@ export function quotes(
         }
       }
 
-      const { card, costs, unitCosts, specs, pricingCatalog, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
+      const { card, costs, unitCosts, specs, pricedSteps, pricingCatalog, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
       if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const session = await db.query(
         `SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1 AND app_user_id=$2 AND session_sha256=$3
@@ -1372,7 +1309,7 @@ export function quotes(
       let boundConfirmSteps: Step[] | undefined;
       if (!order) {
         try {
-          const plannedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
+          const plannedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog, pricedSteps);
           const assetDigests = await loadProjectAssetDigests(
             db,
             workspaceId,
@@ -1460,7 +1397,7 @@ export function quotes(
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const quotedSteps = boundConfirmSteps ?? planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
+          const quotedSteps = boundConfirmSteps ?? planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog, pricedSteps);
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }

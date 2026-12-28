@@ -8,7 +8,7 @@ import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
 import { CREDITS_PER_USD, type CloudCatalogModelEntry, type DetailedMediaEstimate, type Media } from '../pilot/media.ts';
-import { findCatalogModel } from '../pilot/model-capabilities.ts';
+import { findCatalogModel, matchesCloudResolution } from '../pilot/model-capabilities.ts';
 
 const MAX_CACHE_ENTRIES = 2_000;
 const DEFAULT_CACHE_TTL_MS = 60_000;
@@ -166,10 +166,15 @@ export function createCachedModelEstimator(
       && (initialPrepared.modality === 'image' || initialPrepared.modality === 'video' || initialPrepared.modality === 'audio')
       && mediaService.catalog
     ) {
-      catalog = await mediaService.catalog(actor).catch(() => undefined);
+      catalog = await mediaService.catalog(actor).catch(() => []);
     }
     const catalogEntry = findCatalogModel(catalog, initialPrepared.bareModel, initialPrepared.modality);
-    const prepared = catalogEntry ? mediaService.prepareEstimate(spec, catalogEntry) : initialPrepared;
+    if (!catalog?.length) throw new Denied(503, 'CATALOG_UNAVAILABLE');
+    if (!catalogEntry) throw new Denied(403, 'MODEL_UNAVAILABLE');
+    const prepared = mediaService.prepareEstimate(spec, catalogEntry);
+    if (!matchesCloudResolution(input.resolution, prepared.amrBody?.resolution, prepared.bareModel, prepared.modality)) {
+      throw new Denied(422, 'INVALID_RESOLUTION');
+    }
 
     const extraKey = JSON.stringify({
       inputImages: input.inputImages ?? 0,
@@ -264,7 +269,7 @@ export function modelEstimateRoutes(mediaService?: EstimateMediaService) {
     const actor = c.get('actor');
     const items = parsed.data.items;
     const preloadedCatalog = mediaService?.catalog
-      ? await mediaService.catalog(actor).catch(() => undefined)
+      ? await mediaService.catalog(actor).catch(() => [])
       : undefined;
     const results: ModelEstimateResponse[] = new Array(items.length);
     let cursor = 0;

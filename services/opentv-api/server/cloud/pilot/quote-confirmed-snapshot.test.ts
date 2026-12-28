@@ -23,7 +23,10 @@ import {
   verifyCanonicalCanvasUnchanged,
   type ConfirmedQuoteSnapshot,
 } from './quote-snapshot.ts';
-import { fingerprint, quotes, type QuoteMediaEstimator } from './quotes.ts';
+import { videoOptions } from '../routes/adapt/shots.ts';
+import { extractCloudModelCapabilities } from './model-capabilities.ts';
+import { media } from './media.ts';
+import { resolveDeferredQuoteVerification, priceSelectedCanvasNodes, planQuotedSteps, fingerprint, quotes, type QuoteMediaEstimator } from './quotes.ts';
 
 const ACTOR: WorkspaceActor = {
   appUserId: 'app-user-1',
@@ -219,7 +222,7 @@ function createQuoteFixture(initial: {
       for (const o of state.orders) {
         if (o.quoteId === qId) matchingJobIds.add(o.jobId);
       }
-      const rows = [...matchingJobIds].map((job_id) => ({ job_id }));
+      const rows = [...matchingJobIds].map((job_id) => ({ job_id, node_id: state.jobs.find(j => j.jobId === job_id)?.nodeId }));
       return { rows, rowCount: rows.length };
     }
     if (sql.includes('INSERT INTO tv_quote_confirmations')) {
@@ -770,16 +773,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
       graph: f.state.graph,
       steps: plannedDefSteps,
       unitCosts: new Map([['vid-1', 20n]]),
-      specs: new Map([
-        [
-          'vid-1',
-          prepareMediaEstimateSpec(
-            { ...(f.state.graph.nodes[1]!.data as Record<string, unknown>), nodeType: 'video' },
-            process.env,
-            f.state.catalog[1],
-          ),
-        ],
-      ]),
+      specs: (await priceSelectedCanvasNodes(f.state.graph, [f.state.graph.nodes[1]!], f.media, ACTOR)).specs,
       assetDigests: new Map([['asset-def-1', { blobSha256: anchorSha, remoteCdnUrl: null }]]),
     });
     f.state.confirmations.set('quote-def-1', {
@@ -871,16 +865,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
       graph: f.state.graph,
       steps: plannedSteps,
       unitCosts: new Map([['vid-1', 20n]]),
-      specs: new Map([
-        [
-          'vid-1',
-          prepareMediaEstimateSpec(
-            { ...(f.state.graph.nodes[1]!.data as Record<string, unknown>), nodeType: 'video' },
-            process.env,
-            f.state.catalog[0],
-          ),
-        ],
-      ]),
+      specs: (await priceSelectedCanvasNodes(f.state.graph, [f.state.graph.nodes[1]!], f.media, ACTOR)).specs,
       assetDigests: new Map([['asset-int-1', { blobSha256: anchorSha, remoteCdnUrl: null }]]),
     });
     f.state.confirmations.set('quote-ig-1', {
@@ -1720,14 +1705,189 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
     });
     assert.equal(retakeVidInternal.status, 202);
 
-    // 4. Fail-open: transient catalog outage does not block quoting.
+    // 4. A transient catalog outage must block fallback quotes.
     failCatalog = true;
     const failOpenRes = await specPilotApp.request('http://opentv.test/projects/p1/quote-confirmations', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b-cat-failopen', nodeId: 'img-nb2' }),
     });
-    assert.equal(failOpenRes.status, 200);
-    assert.equal(((await failOpenRes.json()) as { baselineCost: string }).baselineCost, '3200');
+    assert.equal(failOpenRes.status, 503);
+    assert.equal(((await failOpenRes.json()) as { error: string }).error, 'CATALOG_UNAVAILABLE');
+  });
+});
+
+describe('Plan-based estimates', () => {
+  const img = (id: string, data = {}) => makeNode(id, 'image', { model: 'nano-banana-3', prompt: id, ...data });
+  const vid = (id: string, data = {}) => makeNode(id, 'video', { model: 'kling-4.5-preview', prompt: id, ...data });
+  const video = makeCatalogEntry('kling-4.5-preview', 'video', { resolutions: ['1080p', '480p'] });
+  const edge = (source: string, target: string) => ({ id: source + target, source, target } as CanvasEdge);
+  async function price(nodes: CanvasNode[], catalog = [video], edges: CanvasEdge[] = [], selected = nodes) {
+    let calls = 0;
+    const graph = { nodes, edges };
+    const priced = await priceSelectedCanvasNodes(graph, selected, {
+      catalog: async () => catalog,
+      estimate: async () => { calls++; return 10n; },
+    }, ACTOR);
+    const plans = planQuotedSteps(graph, new Set(selected.map(n => n.id)), catalog);
+    return { calls, body: (id: string) => priced.specs.get(id)!.amrBody!,
+      step: (id: string) => JSON.parse(plans.find(s => s.nodeId === id)!.body) };
+  }
+  it('groups by image operation, edit profile and retained reference count before requesting prices', async () => {
+    const profile = (resolution: string) => ({ profiles: [{ aspect_ratio: '9:16', resolution }] });
+    const catalog = [makeCatalogEntry('nano-banana-3', 'image', { maxInputImages: 2,
+      outputProfiles: { generations: profile('1K'), edits: profile('2K') } })];
+    const { calls, body, step } = await price([img('a'), img('b', { inputAssets: ['xxxx','xxxx','yyyy','zzzz'].map(id => makeAsset(id)) }),
+      img('c')], catalog, [edge('a','c')]);
+    assert.equal(calls, 3);
+    for (const [id, count] of [['a', 0], ['b', 2], ['c', 1]] as const) {
+      assert.equal(body(id).operation, count ? 'edits' : 'generations');
+      assert.equal(body(id).input_images ?? 0, count);
+      assert.equal(body(id).resolution, count ? '2K' : '1K');
+      assert.equal(body(id).resolution, step(id).output.resolution);
+      assert.equal(body(id).ratio, step(id).output.aspect_ratio);
+    }
+  });
+  it('counts reference images and unique video seconds, ignores audio and manual counters, retains unknown video presence', async () => {
+    const clip = (id: string, durationSec?: number) => ({ ...makeAsset(id, 'video'), durationSec });
+    const { body, calls } = await price([
+      vid('plain', { inputImages: 9, inputVideoSeconds: 42 }),
+      vid('mixed', { inputAssets: [makeAsset('xxxx'), clip('vid1', 3), clip('vid1', 3), clip('vid2', 5), makeAsset('audio','audio')] }),
+      vid('unknown', { inputAssets: [clip('vid3'), clip('vid2', 5)] }),
+    ]);
+    assert.equal(calls, 3);
+    assert.equal(body('plain').input_images, undefined);
+    assert.equal(body('plain').has_video_input, undefined);
+    assert.equal(body('mixed').input_images, 1);
+    assert.equal(body('mixed').input_video_seconds, 8);
+    assert.equal(body('mixed').has_video_input, true);
+    assert.equal(body('unknown').has_video_input, true);
+    assert.equal(body('unknown').input_video_seconds, undefined);
+  });
+  it('uses planned seconds in-batch and the selected output elsewhere, without binding stale takes', async () => {
+    const nodes = [vid('src', { durationSec: 8, outputAssets: [{ ...makeAsset('old', 'video'), durationSec: 3 }] }), vid('dst')];
+    const edges = [edge('src','dst')];
+    assert.equal((await price(nodes, [video], edges)).body('dst').input_video_seconds, 8);
+    assert.equal((await price(nodes, [video], edges, [nodes[1]])).body('dst').input_video_seconds, 3);
+    const f = createQuoteFixture({ nodes, edges, catalog: [video], unitPrices: { [video.id]: 10n } });
+    const { confirmed } = await f.previewAndConfirm();
+    const dst = f.state.savedPlans.get(confirmed.executedRunId)!.steps.find(s => s.nodeId === 'dst')!;
+    assert.equal(dst.mediaInputs![0].expectedAssetId, undefined);
+  });
+  it('matches first-frame omission and catalog defaults and rejects unsupported explicit tiers', async () => {
+    const { body, step } = await price([vid('frame', { aspectRatio: '16:9', inputAssets: [makeAsset('frame')] })],
+      [makeCatalogEntry(video.id,'video',{})]);
+    for (const key of ['resolution','duration','ratio']) assert.equal(body('frame')[key], step('frame')[key]);
+    for (const [model, resolution] of [[video.id,'480p'], ['minimax-h3','768p'], ['seedance-2.6','1080p']]) {
+      const caps = extractCloudModelCapabilities({ capabilities: { resolutions: ['720p', resolution], default_resolution: resolution } });
+      const p = await price([vid('v', { model })], [makeCatalogEntry(model, 'video', caps)]);
+      assert.equal(p.body('v').resolution, resolution);
+      assert.equal(p.step('v').resolution, resolution);
+    }
+    const p = await price([vid('default'), vid('low', { resolution: '480p' })]);
+    assert.equal(p.body('default').resolution, p.step('default').resolution);
+    assert.equal(p.body('low').resolution, '480p');
+    await assert.rejects(price([vid('v',{ resolution: '4K' })]), /INVALID_RESOLUTION/);
+  });
+  it('uses catalog defaults and high resolution arrays for Adapt', () => {
+    for (const [resolutions, expected] of [[{ values: ['480p','1080p'], default: '480p' },'480p'], [['2K','4K'],'2K']] as const) {
+      assert.equal(videoOptions([{ model: video.id, kind: 'video', capabilities: {
+        resolutions, durations: { values: [5] }, ratios: { values: ['16:9'] },
+      } }])[0]?.resolution, expected);
+    }
+  });
+  it('maps legacy 720p values to the same supported H3 and image tiers as dispatch', async () => {
+    const high = await price([vid('v', { model: 'minimax-h3', resolution: '720p' })],
+      [makeCatalogEntry('minimax-h3', 'video', { resolutions: ['768p'] })]);
+    assert.equal(high.body('v').resolution, '768p');
+    assert.equal(high.step('v').resolution, '768p');
+    const picture = await price([img('i', { resolution: '720p' })],
+      [makeCatalogEntry('nano-banana-3', 'image', { resolutions: ['1K', '2K'] })]);
+    assert.equal(picture.body('i').resolution, '1K');
+    assert.equal(picture.step('i').output.resolution, '1K');
+  });
+  it('keeps upstream implementation details out of pricing errors', async () => {
+    for (const status of [400, 409, 422, 500]) {
+      const client = media({ AMR_API_INTERNAL_URL: 'http://localhost', AMR_INTERNAL_TOKEN: randomUUID() },
+        async () => Response.json({ error: { code: 'model_unpriced', message: 'pricing.internal table private_rates' } }, { status }));
+      await assert.rejects(client.estimateUnit(ACTOR, { model: video.id, nodeType: 'video' }), (e: Error & { detail?: string }) =>
+        e.message === 'MODEL_UNPRICED' && !/pricing.internal|private_rates/.test(e.detail ?? ''));
+    }
+  });
+  it('marks only in-batch speech as estimated and prices the planned characters', async () => {
+    const nodes = [makeNode('words', 'text', { model: 'writer', prompt: 'Hello' }),
+      makeNode('tts', 'audio', { model: 'elevenlabs-tts', voiceId: 'alex' })];
+    const f = createQuoteFixture({ nodes, edges: [edge('words', 'tts')],
+      catalog: [makeCatalogEntry('elevenlabs-tts', 'audio', {})], unitPrices: { 'elevenlabs-tts': 10n } });
+    const { card } = await f.previewAndConfirm();
+    assert.deepEqual((card as { estimatedNodeIds?: string[] }).estimatedNodeIds, ['tts']);
+    const speech = f.state.confirmations.get(card.quoteId)!.confirmedSnapshot!.nodes.tts;
+    assert.equal(speech.estimateBody?.input_characters, 5);
+    assert.equal(speech.estimated, true);
+    const single = await f.pilotApp.request('http://opentv.test/projects/p1/quote-confirmations', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'single', nodeId: 'tts' }),
+    });
+    assert.equal(single.status, 200);
+    assert.equal((await single.json() as { estimatedNodeIds?: string[] }).estimatedNodeIds, undefined);
+  });
+  it('uses shared audio pricing defaults for empty speech, music and sound effects', async () => {
+    for (const [model, mode] of [['elevenlabs-tts', 'tts'], ['elevenlabs-music', 'text-to-music'], ['audio-sfx', 'sfx']]) {
+      const entry = makeCatalogEntry(model, 'audio', {});
+      const node = makeNode('audio', 'audio', { model, mode, voiceId: 'alex' });
+      const { body } = await price([node], [entry]);
+      assert.deepEqual(body('audio'), prepareMediaEstimateSpec({ model, nodeType: 'audio', mode }, process.env, entry).amrBody);
+    }
+  });
+  it('charges for cleaned speech', async () => {
+    const { body, step } = await price([makeNode('tts','audio',{ model: 'elevenlabs-tts', prompt: '[quietly] Hello', voiceId: 'alex' })],
+      [makeCatalogEntry('elevenlabs-tts','audio',{})]);
+    assert.equal(step('tts').parameters.text, 'Hello');
+    assert.equal(body('tts').input_characters, 5);
+  });
+  it('rejects a same-price spec change between preview and confirm', async () => {
+    const f = createQuoteFixture({ nodes: [img('a')] });
+    const req = { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId:'c1', expectedRevision:'1', batchId:'change' }) };
+    const url = 'http://opentv.test/projects/p1/quote-confirmations';
+    const { quoteId } = await (await f.pilotApp.request(url, req)).json() as { quoteId: string };
+    f.state.catalog[0].capabilities!.defaultResolution = '2K';
+    assert.equal((await f.pilotApp.request(url + '/' + quoteId + '/confirm', req)).status, 409);
+    assert.equal(f.state.orders.length, 0);
+  });
+  it('requires a new quote for pre-digest snapshots and a live catalog for legacy deferred work', async () => {
+    const nodes = [img('a', { batchCount: 4 }), img('b')];
+    const f = createQuoteFixture({ nodes });
+    const { card } = await f.previewAndConfirm();
+    delete f.state.confirmations.get(card.quoteId)!.confirmedSnapshot!.nodes.a.planDigest;
+    const response = await f.pilotApp.request(`http://opentv.test/projects/p1/quote-confirmations/${card.quoteId}/retakes`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b1', targetNodeId: 'a', requestId: 'legacy' }),
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json() as { error: string }).error, 'QUOTE_CHANGED');
+    for (const entries of [[], [video]]) {
+      await assert.rejects(resolveDeferredQuoteVerification({ nodes }, nodes, { catalog: async () => entries },
+        ACTOR, { needsCatalog: true, needsPricing: false }), entries.length ? /MODEL_UNAVAILABLE/ : /CATALOG_UNAVAILABLE/);
+    }
+  });
+  it('rejects cycles, unavailable catalogs and missing external inputs at preview', async () => {
+    const nodes = [img('a'),img('b')];
+    await assert.rejects(price(nodes, []), /CATALOG_UNAVAILABLE/);
+    await assert.rejects(price(nodes, [video]), /MODEL_UNAVAILABLE/);
+    for (const cycle of [true,false]) {
+      const f = createQuoteFixture({ nodes, edges: cycle ? [edge('a','b'),edge('b','a')] : [edge('a','b')] });
+      const res = await f.pilotApp.request('http://opentv.test/projects/p1/quote-confirmations', {
+        method: 'POST', headers: { 'content-type':'application/json' },
+        body: JSON.stringify({canvasId:'c1',expectedRevision:'1',batchId:'bad',nodeId:'b'}),
+      });
+      assert.equal(res.status, cycle ? 422 : 400);
+      assert.equal((await res.json() as {error:string}).error, cycle ? 'INVALID_GRAPH' : 'MISSING_UPSTREAM_ASSET');
+    }
+  });
+  it('preserves model_unpriced across a server error', async () => {
+    const client = media({ AMR_API_INTERNAL_URL:'http://localhost', AMR_INTERNAL_TOKEN: randomUUID() },
+      async () => Response.json({ error: { code:'model_unpriced' } }, { status:500 }));
+    await assert.rejects(client.estimateUnit(ACTOR, { model:video.id, nodeType:'video' }), { status:409, message:'MODEL_UNPRICED' });
   });
 });

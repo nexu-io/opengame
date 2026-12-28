@@ -735,7 +735,7 @@ test('web quote estimates attribute caller_source=web while pilot turns attribut
       });
     }
     if (url.includes('/api/v1/media/models')) {
-      return new Response(JSON.stringify({ models: [] }), {
+      return new Response(JSON.stringify({ models: [{ model: 'happywan', kind: 'video' }] }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });

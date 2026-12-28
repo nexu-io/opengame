@@ -276,6 +276,7 @@ export interface TvInternalQuotePreviewRequest {
 }
 
 export interface TvInternalQuoteCard {
+  estimatedNodeIds?: string[];
   quoteId: string;
   inputFingerprint: string;
   baselineCost: string;

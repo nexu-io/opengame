@@ -1,3 +1,4 @@
+import { OPENTV_API_PREFIX } from '../../../packages/opentv-contracts';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { apiPath } from '../../../shared/public-base';
 /**
@@ -168,6 +169,7 @@ function extractClosedJsonString(raw: string, key: string): string | undefined {
     const parsed = JSON.parse(`"${match[1]}"`);
     return typeof parsed === 'string' ? parsed : undefined;
   } catch {
+    // fail-open: Incomplete quoted strings cannot identify a project.
     return undefined;
   }
 }
@@ -210,7 +212,7 @@ function extractProjectIdFromInput(inputPreview?: string): string | undefined {
       );
     }
   } catch {
-    // Fall through to closed-field regex extraction when inputPreview is truncated.
+    // fail-open: Truncated previews still support closed-field parsing.
   }
   return (
     readValidString(extractClosedJsonString(inputPreview, 'projectId'), TV_SAFE_ID_RE)
@@ -225,7 +227,7 @@ function extractStageFromInput(inputPreview?: string): string | undefined {
     const params = asRecord(parsed?.params);
     if (typeof params?.stage === 'string' && params.stage.trim()) return params.stage.trim();
   } catch {
-    // Fallback below.
+    // fail-open: Read the closed stage field from truncated previews.
   }
   const stage = extractClosedJsonString(inputPreview, 'stage')?.trim();
   return stage || undefined;
@@ -359,7 +361,7 @@ export function parseTvStageQuoteFromToolEvent(
     }
     return null;
   } catch {
-    // Continue to strict truncated fallback below.
+    // fail-open: Truncated previews use the strict fallback below.
   }
 
   // 2. Truncated outputPreview fallback (previewJson caps at 2,400 chars).
@@ -527,7 +529,7 @@ export function extractTurnTvStageQuotes(
             && quote && !quote.nodeId && !quote.nodeIds && cost && ids && new Set(ids).size === quote.totalCanvasNodeCount) {
             estimates.set(JSON.stringify([project, quote.canvasId, quote.expectedRevision]), { cost, ids: new Set(ids) });
           }
-        } catch { /* Clipped estimates are not reliable totals. */ }
+        } catch { /* fail-open: Clipped estimates cannot supply reliable totals. */ }
       }
       if (item.toolEvent && ['opendesign_studio_action', 'stage_produce', 'adapt_drama'].includes(normalizeToolName(item.toolEvent.tool))) {
         breakdown = [];
@@ -634,15 +636,16 @@ export async function inspectTvStageQuoteLiveState(
 
   const loadCanvas = async (): Promise<Record<string, unknown> | null> => {
     try {
-      const url = `/api/opentv/projects/${encodeURIComponent(card.projectId!)}/canvases/${encodeURIComponent(card.canvasId)}`;
+      const url = `${OPENTV_API_PREFIX}/projects/${encodeURIComponent(card.projectId!)}/canvases/${encodeURIComponent(card.canvasId)}`;
       const res = await fetchImpl(apiPath(url), {
         method: 'GET',
         credentials: 'include',
         headers: { [TV_WORKSPACE_HEADER]: validWorkspaceId },
       });
       if (!res.ok) return null;
-      return asRecord(await res.json().catch(() => null));
+      return asRecord(await res.json());
     } catch {
+      // fail-open: A failed live canvas probe leaves coverage unknown.
       return null;
     }
   };
@@ -732,8 +735,17 @@ export async function inspectTvStageQuoteLiveState(
     ...(Object.keys(labels).length ? { labels } : {}) };
 }
 
+async function readQuoteResponse(response: Response) {
+  try {
+    return asRecord(await response.json());
+  } catch {
+    // fail-open: The HTTP status remains authoritative without a readable response body.
+    return null;
+  }
+}
+
 function getQuote(id: string, workspace: string, request: typeof fetch, signal?: AbortSignal) {
-  return request(apiPath(`/api/opentv/quotes/${encodeURIComponent(id)}`), {
+  return request(apiPath(`${OPENTV_API_PREFIX}/quotes/${encodeURIComponent(id)}`), {
     method: 'GET', credentials: 'include', headers: { [TV_WORKSPACE_HEADER]: workspace },
     ...(signal ? { signal } : {}),
   });
@@ -750,14 +762,14 @@ export function rememberTvQuoteRefresh(workspace: string, original: TvStageQuote
   const { quoteId, batchId, retakeCap, remainingUnfinishedNodeCount } = confirmed;
   try {
     writeStorage('session', receiptKey(workspace, original), JSON.stringify({ quoteId, batchId, retakeCap, remainingUnfinishedNodeCount }));
-  } catch { /* A disabled storage area must not interrupt a successful confirmation. */ }
+  } catch { /* fail-open: Tab storage is optional after successful confirmation. */ }
 }
 
 export async function readTvQuoteRefresh(workspace: string, original: TvStageQuoteCardData) {
   let ref: Record<string, unknown> | null;
   try {
     ref = asRecord(JSON.parse(readStorage('session', receiptKey(workspace, original)) ?? 'null'));
-  } catch { return null; }
+  } catch { /* fail-open: A corrupt tab receipt cannot authorize a refresh. */ return null; }
   const id = readValidString(ref?.quoteId, TV_QUOTE_ID_RE);
   if (!id || !ref || !readValidTvWorkspaceId(workspace)) return null;
   try {
@@ -827,7 +839,7 @@ export async function confirmTvStageQuote(
     return { ok: false, kind: 'auth', status: 403, message: 'Workspace context is unavailable.' };
   }
   const url =
-    `/api/opentv/projects/${encodeURIComponent(card.projectId)}`
+    `${OPENTV_API_PREFIX}/projects/${encodeURIComponent(card.projectId)}`
     + `/quote-confirmations/${encodeURIComponent(card.quoteId)}/confirm`;
   try {
     const response = await fetchImpl(apiPath(url), {
@@ -839,15 +851,7 @@ export async function confirmTvStageQuote(
       },
       body: JSON.stringify(buildTvQuoteConfirmRequestBody(card)),
     });
-    const text = await response.text().catch(() => '');
-    let payload: Record<string, unknown> | null = null;
-    if (text) {
-      try {
-        payload = asRecord(JSON.parse(text));
-      } catch {
-        payload = null;
-      }
-    }
+    const payload = await readQuoteResponse(response);
     if (response.ok) {
       if (fetchImpl === fetch) {
         confirmedTvQuoteKeys.add(tvQuoteCacheKey(validWorkspaceId, card.quoteId));
@@ -916,7 +920,7 @@ export async function refreshTvStageQuote(
     return { ok: false, kind: 'auth', status: 403, message: 'Workspace context is unavailable.' };
   }
   try {
-    const canvasUrl = `/api/opentv/projects/${encodeURIComponent(card.projectId)}/canvases/${encodeURIComponent(card.canvasId)}`;
+    const canvasUrl = `${OPENTV_API_PREFIX}/projects/${encodeURIComponent(card.projectId)}/canvases/${encodeURIComponent(card.canvasId)}`;
     const canvasRes = await fetchImpl(apiPath(canvasUrl), {
       method: 'GET',
       credentials: 'include',
@@ -932,7 +936,7 @@ export async function refreshTvStageQuote(
         message: `Could not read latest canvas revision (HTTP ${canvasRes.status}).`,
       };
     }
-    const canvasData = asRecord(await canvasRes.json().catch(() => null));
+    const canvasData = asRecord(await canvasRes.json());
     const latestRevision = readValidRevision(canvasData?.revision);
     if (!latestRevision) {
       return { ok: false, kind: 'generic', status: 500, message: 'Canvas revision is missing from server response.' };
@@ -950,7 +954,7 @@ export async function refreshTvStageQuote(
           ? { nodeId: card.nodeId }
           : {}),
     };
-    const quoteUrl = `/api/opentv/projects/${encodeURIComponent(card.projectId)}/quote-confirmations`;
+    const quoteUrl = `${OPENTV_API_PREFIX}/projects/${encodeURIComponent(card.projectId)}/quote-confirmations`;
     const quoteRes = await fetchImpl(apiPath(quoteUrl), {
       method: 'POST',
       credentials: 'include',
@@ -960,15 +964,7 @@ export async function refreshTvStageQuote(
       },
       body: JSON.stringify(quoteBody),
     });
-    const text = await quoteRes.text().catch(() => '');
-    let payload: Record<string, unknown> | null = null;
-    if (text) {
-      try {
-        payload = asRecord(JSON.parse(text));
-      } catch {
-        payload = null;
-      }
-    }
+    const payload = await readQuoteResponse(quoteRes);
     if (!quoteRes.ok || !payload) {
       const rawCode =
         (typeof payload?.code === 'string' && payload.code)
@@ -987,7 +983,7 @@ export async function refreshTvStageQuote(
             ? 'auth'
             : quoteRes.status === 402
               ? 'balance'
-              : quoteRes.status === 409
+              : quoteRes.status === 409 && ['REVISION_CONFLICT', 'QUOTE_CHANGED', 'QUOTE_EXPIRED'].includes(upperCode)
                 ? 'expired_or_conflict'
                 : 'generic';
       return { ok: false, kind, status: quoteRes.status, code: rawCode || undefined, message: detail };

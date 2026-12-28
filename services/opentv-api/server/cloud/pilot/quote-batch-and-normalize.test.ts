@@ -281,7 +281,7 @@ test('OPEND-8595: durationSec float/string rounding and optional null cleanup st
     false,
   );
   assert.equal(videoBody.duration, 3);
-  assert.equal('resolution' in videoBody, false);
+  assert.equal(videoBody.resolution, estimated.amrBody?.resolution);
 });
 
 test('quotes resolves upstream text for empty TTS pricing and sets user_confirmed_regenerate on batchCount > 1 and overlapping re-runs', async () => {
@@ -371,7 +371,9 @@ test('quotes resolves upstream text for empty TTS pricing and sets user_confirme
         estimatePayloads.push(payload as Record<string, unknown>);
         return 10n;
       },
-      catalog: async () => [],
+      catalog: async () => [
+        { id: 'elevenlabs-v3', modality: 'audio' }, { id:'nano-banana-3', modality:'image' },
+      ] as import('./media.ts').CloudCatalogModelEntry[],
     },
     'test-secret-key',
     () => bus,

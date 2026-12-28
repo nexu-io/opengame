@@ -15,7 +15,7 @@ import {
   fingerprint as pilotQuoteFingerprint,
   signQuoteCard,
 } from '../pilot/quotes.ts';
-import { media as pilotMedia } from '../pilot/media.ts';
+import { media as pilotMedia, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
 import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
@@ -24,6 +24,8 @@ import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
 import { writeTake } from '../workers/gen/media.ts';
 import type { Amr } from '../auth/amr.ts';
 import { migrate } from '../../db/migrate.ts';
+
+const videoCatalog = (id: string) => [{ id, modality: 'video' } as CloudCatalogModelEntry];
 
 describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
   it('enforces auth, single-write canvas create, author normalization, quote/retake parity with 0 jobs on failure, honest sculta/adapt, canonical interactive stories, and legacy deprecation', async () => {
@@ -354,6 +356,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const app = internalSuperAgentRoutes(mockPool, token, {
       bus: mockBus,
       estimateNodeCredits: defaultEstimateNodeCredits,
+      listCloudModels: async () => videoCatalog('happywan'),
     });
 
     // 0. Production fail-closed pricing: omitting estimateNodeCredits MUST return 503 PRICING_UNAVAILABLE
@@ -1435,6 +1438,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     };
     const app = internalSuperAgentRoutes(mockPool, token, {
       estimateNodeCredits: defaultEstimateNodeCredits,
+      listCloudModels: async () => videoCatalog('happywan'),
       fetchTemplates: offlineTemplateFetch,
       bus: { save: async () => {}, load: async () => ({ steps: [] }), client: { publish: async () => 1 } } as unknown as Transport,
     });
@@ -1981,6 +1985,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     } as unknown as Transport;
     const workerApp = internalSuperAgentRoutes(workerPool, token, {
       bus: workerBus,
+      listCloudModels: async () => videoCatalog('happywan'),
     });
 
     const produceOkRes = await workerApp.request('/projects/p-w1/produce', {
@@ -3357,7 +3362,8 @@ describe('confirmed conversation production', () => {
       bus,
       listCloudModels: async () => {
         calls.push('catalog');
-        return [{ id: 'elevenlabs-v3', modality: 'audio', voices: [faults.voice] }] as import('../pilot/media.ts').CloudCatalogModelEntry[];
+        return [{ id: 'clip', modality: 'video' }, { id: 'picture', modality: 'image' },
+          { id: 'elevenlabs-v3', modality: 'audio', voices: [faults.voice] }] as import('../pilot/media.ts').CloudCatalogModelEntry[];
       },
       estimateNodeCredits: async node => {
         if (revokeDuringEstimate) confirmed = false;
@@ -3656,12 +3662,12 @@ async function postgresProduction(t: TestContext, options: {
   const bus = {
     save: async (_ws: string, _run: string, value: Plan) => { await options.beforeSave?.(); state.plan = value; },
     load: async () => state.plan,
-    enqueue: async (_ws: string, id: string) => { tickets.push(id); },
+    enqueue: async (_ws: string, id: string) => { tickets.push(id); }, queue: { remove: async () => {} },
     reserve: async () => true, release: async () => 1, client: { publish: async () => 1 },
   } as unknown as Transport;
   const token = randomUUID();
   const app = internalSuperAgentRoutes(pool, token, {
-    bus, listCloudModels: async () => { await options.beforeCatalog?.(); return options.catalog ?? []; },
+    bus, listCloudModels: async () => { await options.beforeCatalog?.(); return options.catalog ?? videoCatalog('clip'); },
     estimateNodeCredits: async () => 10n,
   });
   const produce = (extra = {}) => app.request('/projects/project/produce', {
@@ -3669,16 +3675,82 @@ async function postgresProduction(t: TestContext, options: {
     body: JSON.stringify({ ...request, ...extra }),
   });
   const submit = t.mock.fn(async () => Response.json({ task_id: 'paid-task', status: 'running' }));
-  const dispatch = (jobId: string) => dispatchVideoOrder(pool, {
+  const cancel = (jobId: string) => app.request(`/jobs/${jobId}/cancel`, {
+    method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+    body: JSON.stringify({ workspaceId: 'ws', memberId: 'member', workspaceType: 'personal' }),
+  });
+  const uploadMedia = t.mock.fn(async () => 'uploaded');
+  const dispatch = (jobId: string, readAsset?: () => Promise<unknown>) => dispatchVideoOrder(pool, {
+    uploadMedia,
     membership: async () => ({ ...request, appUserId: 'app', role: 'editor', writable: true }), submit,
-  } as unknown as Amr, { bus } as Parameters<typeof dispatchVideoOrder>[2], { workspaceId: 'ws', jobId });
+  } as unknown as Amr, { bus, media: { readAsset, cancel: async () => {}, save: async () => ({ sha:'a'.repeat(64), size: 1 }) } } as Parameters<typeof dispatchVideoOrder>[2], { workspaceId: 'ws', jobId });
   const ledger = async () => (await pool.query(`
     SELECT job_id, order_seq, idempotency_key, request_body_sha256, reserved_cost
     FROM tv_video_orders CROSS JOIN tv_quote_confirmations
     WHERE modality IS DISTINCT FROM 'editor' ORDER BY job_id, order_seq`)).rows;
   const retake = () => produce({ stage: 'retake', targetNodeId: 'shot' });
-  return { pool, request, bus, tickets, state, produce, retake, dispatch, submit, ledger };
+  return { pool, request, bus, tickets, state, produce, retake, dispatch, submit, ledger, cancel, uploadMedia };
 }
+
+it('rejects an in-batch asset from a different run before upload', { skip: !testDatabaseUrl }, async t => {
+  const f = await postgresProduction(t, { graph: { nodes: [
+    { id: 'src', type: 'video', data: { model: 'clip', prompt: 'A', outputAssets: [{ id: 'foreign', kind: 'video' }] } },
+    { id: 'shot', type: 'video', data: { model: 'clip', prompt: 'B' } },
+  ], edges: [{ source: 'src', target: 'shot' }] } });
+  assert.equal((await f.produce()).status, 202);
+  await f.pool.query("UPDATE tv_jobs SET status='succeeded' WHERE node_id='src'");
+  const job = (await f.pool.query("SELECT job_id FROM tv_jobs WHERE node_id='shot'")).rows[0];
+  await f.dispatch(job.job_id, async () => ({ bytes: Buffer.from('asset'), contentType: 'video/mp4' }));
+  assert.equal(f.uploadMedia.mock.callCount(), 0);
+  assert.equal(f.submit.mock.callCount(), 0);
+  assert.equal((await f.pool.query("SELECT error_code FROM tv_jobs WHERE node_id='shot'")).rows[0].error_code, 'UPSTREAM_ASSET_CHANGED');
+});
+
+it('dispatches generated in-batch speech using the actual cleaned text', { skip: !testDatabaseUrl }, async t => {
+  const f = await postgresProduction(t, { graph: { nodes: [
+    { id: 'words', type: 'text', data: { model: 'writer', prompt: 'Hello' } },
+    { id: 'speech', type: 'audio', data: { model: 'elevenlabs-v3', voiceId: 'alex' } },
+  ], edges: [{ source: 'words', target: 'speech' }] }, catalog: [{ id: 'elevenlabs-v3', modality: 'audio' } as CloudCatalogModelEntry] });
+  assert.equal((await f.produce()).status, 202);
+  await f.pool.query("UPDATE tv_jobs SET status='succeeded' WHERE node_id='words'");
+  await f.pool.query(`UPDATE tv_canvases SET graph=jsonb_set(jsonb_set(graph,'{nodes,0,data,outputText}','"[quietly] Hello everyone"'),
+    '{nodes,0,data,lastJobId}', (SELECT to_jsonb(job_id) FROM tv_jobs WHERE node_id='words'))`);
+  await f.dispatch((await f.pool.query("SELECT job_id FROM tv_jobs WHERE node_id='speech'")).rows[0].job_id);
+  assert.equal(f.submit.mock.callCount(), 1);
+  assert.equal(JSON.parse((f.submit.mock.calls[0].arguments as unknown as string[])[2]).parameters.text, 'Hello everyone');
+});
+
+for (const outputText of ['World', '   ']) {
+  it(`uses current in-batch speech after a later attempt when the canvas text is ${outputText.trim() ? 'present' : 'empty'}`,
+    { skip: !testDatabaseUrl }, async t => {
+      const f = await postgresProduction(t, { graph: { nodes: [
+        { id: 'words', type: 'text', data: { model: 'writer', prompt: 'Hello' } },
+        { id: 'speech', type: 'audio', data: { model: 'elevenlabs-v3', voiceId: 'alex' } },
+      ], edges: [{ source: 'words', target: 'speech' }] }, catalog: [{ id: 'elevenlabs-v3', modality: 'audio' } as CloudCatalogModelEntry] });
+      assert.equal((await f.produce()).status, 202);
+      await f.pool.query("UPDATE tv_jobs SET status='succeeded' WHERE node_id='words'");
+      await f.pool.query(`UPDATE tv_canvases SET graph=jsonb_set(jsonb_set(graph,'{nodes,0,data,outputText}',to_jsonb($1::text)),
+        '{nodes,0,data,lastJobId}', '"later-failed-attempt"')`, [outputText]);
+      await f.dispatch((await f.pool.query("SELECT job_id FROM tv_jobs WHERE node_id='speech'")).rows[0].job_id);
+      if (outputText.trim()) {
+        assert.equal(f.submit.mock.callCount(), 1);
+        assert.equal(JSON.parse((f.submit.mock.calls[0].arguments as unknown as string[])[2]).parameters.text, outputText);
+      } else {
+        assert.equal(f.submit.mock.callCount(), 0);
+        assert.equal((await f.pool.query("SELECT error_code FROM tv_jobs WHERE node_id='speech'")).rows[0].error_code, 'MISSING_UPSTREAM_ASSET');
+      }
+    });
+}
+
+it('blocks new PostgreSQL orders without the confirmed media model even for legacy quotes',
+  { skip: !testDatabaseUrl }, async t => {
+    for (const catalog of [[], videoCatalog('other')]) {
+      const f = await postgresProduction(t, { catalog });
+      assert.equal((await f.produce()).status, catalog.length ? 403 : 503);
+      assert.equal((await f.ledger()).length, 0);
+      assert.deepEqual(f.tickets, []);
+    }
+  });
 
 it('replays queued PostgreSQL orders with task_id or uncertain_since only while the original plan exists',
   { skip: !testDatabaseUrl }, async t => {

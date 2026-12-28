@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { TV_MAX_BATCH_COUNT } from '../../../../../packages/opentv-contracts/quote-scope.ts';
-import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import {
@@ -166,18 +165,15 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
     response.status === 404 && (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'NOT_FOUND')
       ? defaults.code
       : normalizedCode;
-  const detail = sanitizeSafeText(rawMessage) || defaults.fallbackMessage;
+  const detail = /unsupported resolution/i.test(rawMessage) ? 'Unsupported resolution.' : defaults.fallbackMessage;
   return new Denied(defaults.status, code, { detail });
 }
 
 async function parseUpstreamServerError(response: Response): Promise<Denied> {
-  const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
+  const { rawCode } = await parseUpstreamErrorBody(response);
   const safeCode = normalizeUpstreamCode(rawCode, '');
-  const safeMessage = sanitizeSafeText(rawMessage);
-  const detail = safeCode && safeMessage && !safeMessage.toUpperCase().includes(safeCode)
-    ? sanitizeSafeText(`${safeCode}: ${safeMessage}`)
-    : safeMessage || safeCode || undefined;
-  return new Denied(503, 'MEDIA_UNAVAILABLE', detail ? { detail } : undefined);
+  if (safeCode === 'MODEL_UNPRICED') return new Denied(409, safeCode);
+  return new Denied(503, 'MEDIA_UNAVAILABLE');
 }
 
 const VIDEO_MODEL_RE = /happywan|seedance|kling|minimax-h3|magi|pixverse|wan\d|wan-/i;
@@ -516,6 +512,8 @@ function resolveAmrRequestTimeoutMs(env: NodeJS.ProcessEnv): number {
 }
 
 export interface PreparedMediaEstimateSpec {
+  planDigest?: string;
+  estimated?: boolean;
   modality: 'image' | 'video' | 'audio' | 'text';
   bareModel: string;
   batchCount: number;
@@ -613,12 +611,8 @@ export function prepareMediaEstimateSpec(
     resolution = resolvedImage.resolution;
     if (effectiveRatioInput) effectiveRatio = resolvedImage.aspect_ratio;
   } else if (modality === 'video') {
-    const fallbackVideoRes = bareModel === 'minimax-h3' ? '768p' : '720p';
-    const requestedVideoRes =
-      bareModel === 'minimax-h3' && spec.resolution?.toLowerCase() === '720p' && !caps?.resolutions?.length
-        ? '768p'
-        : spec.resolution;
-    resolution = resolveCloudVideoResolution(requestedVideoRes, caps, fallbackVideoRes);
+    const legacyH3 = !caps && bareModel === 'minimax-h3';
+    resolution = resolveCloudVideoResolution(legacyH3 && spec.resolution === '720p' ? '768p' : spec.resolution, caps, legacyH3 ? '768p' : '720p');
   } else {
     resolution = spec.resolution;
   }
@@ -649,7 +643,7 @@ export function prepareMediaEstimateSpec(
       : undefined;
   const duration =
     modality === 'video'
-      ? resolveCloudVideoDuration(spec.durationSec ?? 5, caps)
+      ? resolveCloudVideoDuration(spec.durationSec ?? caps?.defaultDuration ?? 5, caps)
       : isMusicModel || isSfxModel
         ? (spec.durationSec ?? 5)
         : spec.durationSec;
@@ -788,11 +782,10 @@ export function mediaRequest(
           });
         }
         if (normalizedCode === 'INSUFFICIENT_BALANCE') {
-          const safeMsg = sanitizeSafeText(rawMessage);
-          throw new Denied(402, 'INSUFFICIENT_BALANCE', safeMsg ? { detail: safeMsg } : undefined);
+          const amount = /balance is (\$\d+\.\d{2})\b/i.exec(rawMessage)?.[1];
+          throw new Denied(402, 'INSUFFICIENT_BALANCE', amount ? { detail: `Workspace balance is ${amount}.` } : undefined);
         }
-        const safeMsg = sanitizeSafeText(rawMessage);
-        throw new Denied(503, 'MEDIA_UNAVAILABLE', safeMsg ? { detail: safeMsg } : undefined);
+        throw new Denied(503, 'MEDIA_UNAVAILABLE');
       }
       const denied =
         response.status >= 400 && response.status < 500
@@ -1003,9 +996,9 @@ export function media(
       actor: WorkspaceActor,
       data: unknown,
       catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+      planned?: PreparedMediaEstimateSpec,
     ) {
-      const prepared = prepareMediaEstimateSpec(data, env, catalogEntry);
-      return estimatePreparedUnit(actor, prepared);
+      return estimatePreparedUnit(actor, planned ?? prepareMediaEstimateSpec(data, env, catalogEntry));
     },
     async estimate(
       actor: WorkspaceActor,

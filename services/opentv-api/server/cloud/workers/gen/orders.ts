@@ -20,6 +20,7 @@ import {
 } from '../../metrics.ts';
 import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
+import { retainedReferences } from './references.ts';
 import { orderKey, sanitizeSpokenTtsText, transaction, type Step, type StepModality } from './plan.ts';
 import { confirmedSpecFailure } from './confirmed-spec.ts';
 import { advance, channel, publishJobSnapshots, type StoredPlan, type Ticket, type Transport } from './queue.ts';
@@ -43,6 +44,7 @@ interface Order extends Attribution {
   run_age_ms?: number | null;
   prior_error_code?: string | null;
   pendingReconciliation?: boolean;
+  parentOutputs?: ReadonlyMap<string, readonly string[]>;
 }
 
 const DEFAULT_MAX_ASYNC_TASK_RUNTIME_MS = 20 * 60_000;
@@ -71,6 +73,7 @@ const columns = `o.*, o.workspace_id AS "workspaceId", j.run_id, j.node_id,
   j.amr_workspace_member_id AS "memberId", j.amr_workspace_role AS role`;
 
 interface FinishArtifact {
+  durationSec?: number;
   modality?: StepModality;
   url?: string;
   bytes?: Uint8Array;
@@ -494,7 +497,7 @@ async function buildRuntimeMediaBody(
   const mediaAccessReady = isTextMultimodal ? canReadAsset : canUploadMedia;
   const needsMedia = (hasDynamicMedia || hasStaticMedia) && mediaAccessReady;
   const hasBoundRefs = hasQuotedPortraits(step) || hasBoundMediaInputs(step);
-  if (hasBoundRefs && !mediaAccessReady) {
+  if ((hasBoundRefs || (order.quote_id && hasDynamicMedia)) && !mediaAccessReady) {
     return {
       failure: {
         code: 'UPSTREAM_MEDIA_UPLOAD_FAILED',
@@ -510,7 +513,7 @@ async function buildRuntimeMediaBody(
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
-    if (hasBoundRefs || (hasDynamicMedia && mediaAccessReady)) {
+    if (hasBoundRefs || (hasDynamicMedia && mediaAccessReady) || (hasDynamicPrompt && step.modality === 'audio')) {
       return {
         failure: {
           code: 'MISSING_UPSTREAM_CANVAS',
@@ -532,7 +535,12 @@ async function buildRuntimeMediaBody(
       const liveOutput = typeof srcData?.outputText === 'string' && srcData.outputText.trim()
         ? srcData.outputText.trim()
         : undefined;
-      const piece = liveOutput ?? src.fallbackText;
+      const inBatch = step.parents.includes(src.sourceNodeId);
+      // A later failed attempt can change lastJobId without replacing the selected narration.
+      if (inBatch && typeof parsed.voice === 'string' && !liveOutput) {
+        return { failure: { code: 'MISSING_UPSTREAM_ASSET', message: 'Generate the missing narration before creating speech.' } };
+      }
+      const piece = (inBatch ? liveOutput : undefined) ?? src.fallbackText;
       if (piece) resolvedParts.push(piece);
     }
     if (step.promptSources.ownPrompt) resolvedParts.push(step.promptSources.ownPrompt);
@@ -545,7 +553,12 @@ async function buildRuntimeMediaBody(
         const params = parsed.parameters && typeof parsed.parameters === 'object'
           ? { ...(parsed.parameters as Record<string, unknown>) }
           : {};
+        const originalText = params.text;
         params.text = typeof parsed.voice === 'string' ? sanitizeSpokenTtsText(hydratedPrompt) : hydratedPrompt;
+        if (order.quote_id && typeof parsed.voice === 'string') {
+          console.info('OpenTV in-batch speech estimate', { jobId: order.job_id,
+            plannedCharacters: Array.from(String(originalText)).length, actualCharacters: Array.from(String(params.text)).length });
+        }
         parsed.parameters = params;
         bodyMutated = true;
       } else if (step.promptSources.targetField === 'audio_prompt') {
@@ -576,7 +589,6 @@ async function buildRuntimeMediaBody(
     expectedSha256?: string;
     isCastPortrait?: boolean;
   }> = [];
-  const seenKey = new Set<string>();
   const addRef = (
     assetId: string,
     role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref',
@@ -584,9 +596,6 @@ async function buildRuntimeMediaBody(
     expectedSha256?: string,
     isCastPortrait = false,
   ) => {
-    const key = `${role}:${assetId}`;
-    if (seenKey.has(key)) return;
-    seenKey.add(key);
     pendingAssets.push({
       assetId,
       role,
@@ -607,7 +616,9 @@ async function buildRuntimeMediaBody(
         },
       };
     }
-    if (input.expectedAssetId && resolved.assetId !== input.expectedAssetId) {
+    if ((input.expectedAssetId && resolved.assetId !== input.expectedAssetId) ||
+        (order.quote_id && step.parents.includes(input.sourceNodeId) &&
+          !order.parentOutputs?.get(input.sourceNodeId)?.includes(resolved.assetId))) {
       return {
         failure: {
           code: 'UPSTREAM_ASSET_CHANGED',
@@ -697,10 +708,7 @@ async function buildRuntimeMediaBody(
   const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
 
   // Respect dynamic catalog image edit limits before uploading unnecessary assets.
-  const effectivePending =
-    step.modality === 'image' && step.maxInputImages !== undefined
-      ? (step.maxInputImages <= 0 ? [] : pendingAssets.slice(0, step.maxInputImages))
-      : pendingAssets;
+  const effectivePending = retainedReferences(step, pendingAssets);
 
   // Verify every referenced asset exists and matches its confirmed digest BEFORE uploading any media.
   const verifiedAssets: Array<{
@@ -923,6 +931,12 @@ async function finish(
       throw new MediaTransferPersistError(code, transferError);
     }
   }
+  let duration = artifact?.durationSec;
+  if (state === 'succeeded' && modality === 'video' && !duration && services) {
+    const plan = await services.bus.load(ws, order.run_id).catch(() => null);
+    const step = plan?.steps.find(s => s.nodeId === order.node_id);
+    if (step && digest(step.body) === order.request_body_sha256) duration = JSON.parse(step.body).duration;
+  }
   const { code: errCode, message: errMsg } = state === 'failed'
     ? normalizeFailure(failure)
     : { code: null, message: null };
@@ -944,7 +958,7 @@ async function finish(
         updatedCanvas = await writeTextTake(cx, ws, job, seq, artifact.outputText);
       } else {
         const takeKind = modality === 'image' ? 'image' : modality === 'audio' ? 'audio' : 'video';
-        updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
+        updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind, duration);
       }
     } else if (state === 'failed') {
       updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg, seq);
@@ -1169,7 +1183,7 @@ async function persist(
     : Array.isArray(payload.data)
       ? (payload.data as Array<{ url?: string; b64_json?: string; content_type?: string }>)
       : [];
-  const firstAsset = assets[0] as { url?: string; b64_json?: string; content_type?: string } | undefined;
+  const firstAsset = assets[0] as { duration?: number; url?: string; b64_json?: string; content_type?: string } | undefined;
 
   // Immediate sync image/audio asset response without async task_id.
   if (!payload.task_id && !order.task_id && firstAsset && (typeof firstAsset.url === 'string' || typeof firstAsset.b64_json === 'string')) {
@@ -1222,6 +1236,7 @@ async function persist(
   if (['succeeded', 'failed', 'cancelled'].includes(state)) {
     const artifact: FinishArtifact = {
       modality,
+      durationSec: firstAsset?.duration ?? Number(payload.duration),
       ...(typeof firstAsset?.url === 'string' ? { url: firstAsset.url } : {}),
       ...(typeof firstAsset?.b64_json === 'string' ? { bytes: Uint8Array.from(Buffer.from(firstAsset.b64_json, 'base64')) } : {}),
       ...(typeof firstAsset?.content_type === 'string' ? { contentType: firstAsset.content_type } : {}),
@@ -1762,12 +1777,14 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     return;
   }
   if (step.parents.length > 0) {
-    const parents = await db.query(`SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2
+    const parents = await db.query(`SELECT node_id, array_agg(job_id) FILTER (WHERE status='succeeded') AS outputs
+      FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2
       AND node_id=ANY($3) GROUP BY node_id
       HAVING bool_or(status='succeeded')
         AND NOT bool_or(status IN ('queued','submitting','running','cancelling'))`,
       [ws, order.run_id, step.parents]);
     if (parents.rowCount !== step.parents.length) return;
+    order.parentOutputs = new Map(parents.rows.map(parent => [parent.node_id, parent.outputs]));
   }
 
   // Reserve a workspace concurrency slot BEFORE calling AMR identity/upload/submit (OPEND-8353).

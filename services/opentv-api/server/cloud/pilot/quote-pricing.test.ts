@@ -515,6 +515,7 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
     } as unknown as Amr;
 
     const fakeFetch: typeof fetch = async (_u, init) => {
+      if (!init?.body) return Response.json({ models: [{ model: 'happywan', kind: 'video' }, { model: 'nano-banana-3', kind: 'image' }] });
       const b = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
       return new Response(JSON.stringify({ exact: true, range: false, credits: b.model === 'happywan' ? 25 : 10 }), {
         status: 200,

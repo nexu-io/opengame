@@ -209,6 +209,10 @@ describe('OPEND-8408: Cloud real-time /models/estimate & /models/estimate-batch 
   it('caches repeated workspace estimates, scales batchCount, and deduplicates batch queries', async () => {
     let amrCalls = 0;
     const mockMedia: EstimateMediaService = {
+      catalog: async () => [
+        { id:'doubao-seedance-2-0-fast-260128', modality:'video' }, { id:'nano-banana-3', modality:'image' },
+        { id:'byteplus-tts-2', modality:'audio' },
+      ] as import('../../pilot/media.ts').CloudCatalogModelEntry[],
       prepareEstimate(data) {
         return prepareMediaEstimateSpec(data);
       },

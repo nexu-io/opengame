@@ -118,6 +118,7 @@ test('priceSelectedCanvasNodes resolves upstream audio text & legacy model parit
 
   const seenPrompts: string[] = [];
   const fakeMedia: QuoteMediaEstimator = {
+    catalog: async () => [{ id:'byteplus-tts', modality:'audio' } as import('./media.ts').CloudCatalogModelEntry],
     estimate: async (_actor, data) => {
       const rec = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
       const p = typeof rec.prompt === 'string' ? rec.prompt : '';

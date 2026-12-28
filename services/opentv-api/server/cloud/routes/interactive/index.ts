@@ -11,6 +11,7 @@ import {
   canvasLinkSchema, canvasSyncSchema, createSchema, importManifestSchema, importSchema, mediaSchema,
   simulationSchema, storySchema, validationSchema,
 } from './schema.ts';
+import { Denied } from '../../pilot/access.ts';
 import type { DeferredQuoteMedia } from '../../pilot/quotes.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
@@ -30,6 +31,7 @@ const node = z.strictObject({ nodeId: name });
 function createInteractiveBaseApp() {
   const app = new Hono<CloudEnv>();
   app.onError((error, c) => {
+    if (error instanceof Denied) return c.json({ error: error.message }, error.status);
     const detail = error as Error & { status?: number; code?: string };
     if (error instanceof z.ZodError || error instanceof SyntaxError || detail.status === 400)
       return c.json({ error: 'invalid_input' }, 400);

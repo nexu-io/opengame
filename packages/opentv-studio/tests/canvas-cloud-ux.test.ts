@@ -317,6 +317,8 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.match(summaryEn, /Retake cap: \$3\.63/);
 
     const fallback = { changed: 'changed', failed: 'failed' };
+    assert.match(formatCloudQuoteError(new ApiError('HTTP 409', 409, { error: 'MODEL_UNPRICED' }), 'en-US', fallback), /pricing is temporarily unavailable/i);
+    assert.equal(formatCloudQuoteError(new ApiError('HTTP 409', 409, { error: 'ORDER_CONFLICT' }), 'en-US', fallback), fallback.failed);
     assert.equal(
       formatCloudQuoteError(new ApiError('HTTP 400', 400, { detail: 'Private provider detail' }), 'en-US', fallback),
       fallback.failed,

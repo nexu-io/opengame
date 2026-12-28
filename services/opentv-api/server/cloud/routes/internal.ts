@@ -51,6 +51,7 @@ import {
   type CloudCatalogModelEntry,
   type PreparedMediaEstimateSpec,
 } from '../pilot/media.ts';
+import { requireCatalogModels, speechEstimateFields } from '../pilot/quote-plan.ts';
 import { findCatalogModel } from '../pilot/model-capabilities.ts';
 import {
   canonicalizeGraphInputs,
@@ -73,6 +74,7 @@ import {
   findAutoReadyEditorNodeIds,
   fingerprint,
   hasPricedModel,
+  nodeNeedsMediaCatalog,
   inspectUnpricedNodesAgainstCatalog,
   parseQuoteNodeScope,
   planQuotedSteps,
@@ -2154,6 +2156,7 @@ export function internalSuperAgentRoutes(
     }
 
     let costs: Map<string, bigint>;
+    let specs: Map<string, PreparedMediaEstimateSpec> | undefined;
     let baseline: bigint;
     try {
       if (options.media) {
@@ -2171,6 +2174,7 @@ export function internalSuperAgentRoutes(
         );
         costs = pricing.costs;
         baseline = pricing.baseline;
+        specs = pricing.specs;
       } else {
         const pricing = await priceNodesWithDedup(selected, {
           getCacheKey: (node) => {
@@ -2253,6 +2257,7 @@ export function internalSuperAgentRoutes(
       { workspaceId: input.workspaceId, memberId: input.memberId },
       inputFingerprint,
       costs,
+      specs,
     );
 
     const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
@@ -2282,6 +2287,7 @@ export function internalSuperAgentRoutes(
       quoteId: inputFingerprint + signature,
       inputFingerprint,
       baselineCost: String(baseline),
+      ...speechEstimateFields(specs),
       retakeCap: String(baseline / 5n),
       reservedCost: '0',
       confirmed: false,
@@ -2620,9 +2626,9 @@ export function internalSuperAgentRoutes(
         appUserId: c.req.header('x-od-app-user-id')?.trim() || '',
         writable: true,
       };
-      const needsCatalog = graph.nodes.some(node => ids.has(node.id) && hasPricedModel(node));
+      const needsCatalog = graph.nodes.some(node => ids.has(node.id) && nodeNeedsMediaCatalog(node));
       const loadCatalog = options.listCloudModels ?? options.media?.catalog;
-      const catalog = needsCatalog && loadCatalog ? await loadCatalog(actor) : [];
+      const catalog = needsCatalog && loadCatalog ? await loadCatalog(actor).catch(() => undefined) : [];
       if (!catalog) throw new Denied(503, 'CATALOG_UNAVAILABLE');
       // A retake reuses the full graph for references, but authorizes only one output.
       const unit = target && { ...target, data: { ...target.data, batchCount: 1 } };
@@ -2630,6 +2636,7 @@ export function internalSuperAgentRoutes(
         ? { ...fullGraph, nodes: fullGraph.nodes.map(node => node.id === unit.id ? unit as unknown as CanvasNode : node) }
         : fullGraph;
       let steps = planQuotedSteps(executionGraph, ids, catalog);
+      if (needsCatalog) requireCatalogModels(steps, catalog);
       if (steps.length !== ids.size || steps.some(step => !step.modality)) throw new InvalidGraph();
 
       let retakeCost = 0n;
@@ -2760,7 +2767,7 @@ export function internalSuperAgentRoutes(
       } else if (unit && !snapshot.byNode.size) {
         if (options.media) {
           const estimator = { ...options.media, catalog: async () => [...catalog] };
-          retakeCost = (await priceSelectedCanvasNodes(graph, [unit], estimator, actor)).baseline;
+          retakeCost = (await priceSelectedCanvasNodes(graph, [unit], estimator, actor, { catalog })).baseline;
         } else {
           retakeCost = await estimateCredits(unit, actor);
         }

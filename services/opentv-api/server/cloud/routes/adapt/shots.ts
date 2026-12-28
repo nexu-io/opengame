@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { extractCloudModelCapabilities } from '../../pilot/model-capabilities.ts';
+import { extractCloudModelCapabilities, resolveCloudVideoResolution } from '../../pilot/model-capabilities.ts';
 import { Denied } from '../../pilot/access.ts';
 import type { Step } from '../../workers/gen/plan.ts';
 import { sameMoment } from './direction/continuity.ts';
@@ -36,7 +36,7 @@ const profile = z.object({
   model: z.string(), kind: z.string(), enabled: z.boolean().optional(), display_name: z.string().optional(),
   capabilities: z.object({
     durations: z.object({ values: z.array(z.number()) }),
-    resolutions: z.object({ values: z.array(z.string()) }),
+    resolutions: z.union([z.array(z.string()), z.object({ values: z.array(z.string()) })]),
     ratios: z.object({ values: z.array(z.string()) }),
     supports_audio_toggle: z.boolean().optional(),
     max_input_images: z.unknown().optional(),
@@ -55,15 +55,15 @@ export function videoOptionsWithCapabilities(raw: unknown) {
     const parsed = profile.safeParse(row);
     if (!parsed.success || parsed.data.kind !== 'video' || parsed.data.enabled === false) return [];
     const { model, display_name, capabilities: caps } = parsed.data;
-    const resolution = ['720p', '1080p', '480p'].find(r => caps.resolutions.values.includes(r));
-    if (!resolution) return [];
+    const quoteCapabilities = extractCloudModelCapabilities(row as Record<string, unknown>);
+    const resolution = resolveCloudVideoResolution(undefined, quoteCapabilities, '720p');
+    if (!quoteCapabilities.resolutions?.length || !resolution) return [];
     // A two-image limit may mean first/last frames only. Follow the canvas
     // multi-reference boundary and honor explicit role restrictions.
     const max = caps.max_input_images;
     const roles = imageRoles.safeParse(row).data?.input_schema.properties.images.items.properties.role.enum;
     const limit = typeof max === 'number' && Number.isSafeInteger(max) && max > 2 &&
       (!roles || roles.includes('reference')) ? Math.min(max, 8) : 0;
-    const quoteCapabilities = extractCloudModelCapabilities(row as Record<string, unknown>);
     if (!quoteCapabilities.audio && caps.supports_audio_toggle) quoteCapabilities.audio = { values: ['on', 'off'] };
     return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values, quoteCapabilities,
       ...(limit > 0 && { castReferenceLimit: limit }),

@@ -195,7 +195,9 @@ export function extractCloudModelCapabilities(row: Record<string, unknown>): Clo
   const finalRatios = ratios?.values.length ? ratios.values : derivedRatios;
   const finalDefaultRatio = ratios?.default ?? outputProfiles?.generations?.default?.aspect_ratio;
   const finalResolutions = resolutions?.values.length ? resolutions.values : derivedResolutions;
-  const finalDefaultResolution = resolutions?.default ?? outputProfiles?.generations?.default?.resolution;
+  const declared = [caps.default_resolution, caps.defaultResolution, row.default_resolution, row.defaultResolution]
+    .find((v): v is string => typeof v === 'string' && Boolean(v.trim()));
+  const finalDefaultResolution = resolutions?.default ?? declared?.trim() ?? outputProfiles?.generations?.default?.resolution;
 
   const maxInputImages =
     typeof caps.max_input_images === 'number' && Number.isInteger(caps.max_input_images) && caps.max_input_images >= 0
@@ -338,12 +340,14 @@ export function resolveCloudImageOutput(
   capabilities: CloudModelCapabilities | undefined,
   hasInputImage: boolean,
 ): CloudImageOutputProfile {
-  const aspectRatio = requestedAspectRatio?.trim() || '9:16';
   const explicitRes = requestedResolution?.trim() || undefined;
   const profileSet = hasInputImage
     ? (capabilities?.outputProfiles?.edits ?? capabilities?.outputProfiles?.generations)
     : (capabilities?.outputProfiles?.generations ?? capabilities?.outputProfiles?.edits);
 
+  const ratio = requestedAspectRatio?.trim();
+  const aspectRatio = (ratio && !/^(auto|adaptive)$/i.test(ratio) ? ratio : undefined)
+    ?? profileSet?.default?.aspect_ratio ?? capabilities?.defaultAspectRatio ?? '9:16';
   if (profileSet?.profiles.length) {
     const picked = pickBestImageOutputProfile(aspectRatio, explicitRes, profileSet.profiles, profileSet.default);
     if (picked) return picked;
@@ -358,7 +362,7 @@ export function resolveCloudImageOutput(
     return { aspect_ratio: aspectRatio, resolution };
   }
 
-  return { aspect_ratio: aspectRatio, resolution: explicitRes ?? '1K' };
+  return { aspect_ratio: aspectRatio, resolution: explicitRes ?? capabilities?.defaultResolution ?? '1K' };
 }
 
 const AMR_PROFILE_TUPLE_RE = /\{\s*aspect_ratio\s*:\s*"([^"]+)"\s*,\s*resolution\s*:\s*"([^"]+)"\s*\}/gi;
@@ -456,7 +460,7 @@ export function resolveCloudVideoResolution(
   const trimmed = requestedResolution?.trim() || undefined;
   const published = capabilities?.resolutions;
   if (!published?.length) {
-    return trimmed ?? fallbackWhenOmitted;
+    return trimmed ?? capabilities?.defaultResolution ?? fallbackWhenOmitted;
   }
   if (trimmed) {
     const exact = published.find(r => r.toLowerCase() === trimmed.toLowerCase());
@@ -757,4 +761,12 @@ export function adaptVideoBodyFromAmrError(bodyStr: string, errorMessage: string
   if (!changed) return null;
   const serialized = JSON.stringify(next);
   return serialized === bodyStr ? null : serialized;
+}
+
+// Historical canvases stored a video placeholder on images and the pre-catalog H3 tier.
+export function matchesCloudResolution(requested: unknown, resolved: unknown, model: string, modality?: string) {
+  const input = typeof requested === 'string' ? requested.trim().toLowerCase() : '';
+  const output = String(resolved).toLowerCase();
+  return !input || input === output || (input === '720p' &&
+    (modality === 'image' || (model === 'minimax-h3' && output === '768p')));
 }

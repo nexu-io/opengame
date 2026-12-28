@@ -34,6 +34,7 @@ export interface StepMediaInput {
 }
 
 export interface StepStaticAsset {
+  durationSec?: number;
   assetId: string;
   role: StepMediaRole;
   /** An explicitly quoted asset must still match at upload time. */
@@ -205,7 +206,7 @@ export function buildCloudVideoBody(
       : typeof data.duration === 'number' && Number.isFinite(data.duration)
         ? data.duration
         : undefined;
-  const duration = resolveCloudVideoDuration(rawDuration, capabilities);
+  const duration = resolveCloudVideoDuration(rawDuration ?? capabilities?.defaultDuration ?? 5, capabilities);
   const rawRatio =
     typeof data.aspectRatio === 'string' && data.aspectRatio.trim()
       ? data.aspectRatio.trim()
@@ -216,9 +217,7 @@ export function buildCloudVideoBody(
           : undefined;
   const ratio = hasFrameInput || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
   const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
-  const resolution = rawResolution !== undefined
-    ? resolveCloudVideoResolution(rawResolution, capabilities)
-    : undefined;
+  const resolution = resolveCloudVideoResolution(rawResolution, capabilities, '720p');
   const requestedAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
   const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities, bareModel);
   const generateAudio = dynamicAudio.value;
@@ -307,12 +306,12 @@ function extractStaticAssets(targetKind: string, data: Record<string, unknown>):
   if (targetKind !== 'image' && targetKind !== 'video') return [];
   const out: StepStaticAsset[] = [];
   const seen = new Set<string>();
-  const push = (assetId: string | null, role: StepMediaRole) => {
+  const push = (assetId: string | null, role: StepMediaRole, durationSec?: unknown) => {
     if (!assetId) return;
     const key = `${role}:${assetId}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ assetId, role });
+    out.push({ assetId, role, ...(typeof durationSec === 'number' && durationSec > 0 ? { durationSec } : {}) });
   };
   if (Array.isArray(data.inputAssets)) {
     for (const item of data.inputAssets) {
@@ -322,7 +321,7 @@ function extractStaticAssets(targetKind: string, data: Record<string, unknown>):
       const assetId = extractStaticAssetId(rec);
       if (!assetId) continue;
       if (kind === 'video' && targetKind === 'video') {
-        push(assetId, 'video_ref');
+        push(assetId, 'video_ref', rec.durationSec ?? rec.duration);
         continue;
       }
       if (kind && kind !== 'image') continue;
