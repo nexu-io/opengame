@@ -7,9 +7,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { isInsufficientBalanceError } from './AccountSettings';
 import { isCloudWebMode } from './entitlementModalBus';
-import { InsufficientBalanceFailureGate } from './EntitlementTouchpointCards';
 import { formatGenerationJobError, jobErrorCode } from './jobErrors';
-import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import type { Fields } from './reporting';
 import { RiArrowRightUpLine, RiCheckLine, RiSparklingFill } from "open-design-ui/icons";
 
@@ -53,7 +51,6 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
       </div>
       <div className="om-creation-job-copy"><div className="om-creation-job-title"><Tooltip label={title} wrap><span className="om-creation-status" role="status">{statusText}</span></Tooltip><span className="om-eyebrow">{job.model.label}</span></div><Tooltip label={job.prompt} wrap><p className="om-muted om-creation-job-prompt">{job.prompt}</p></Tooltip>{title !== statusText && <span className="om-sr-only">{title}</span>}</div>
       {working ? <Button variant="plain" className="om-nav-item" onClick={() => onCancel(job)}>{t('Cancel')}</Button> : <>
-        {!legacyBalanceFailure && <FailureCardGateButton job={job} pageName={pageName} studioId={studioId} className="om-nav-item" onRetryJob={onRetryJob} onOpenBilling={onOpenBilling} />}
         {resumable && onResume && <Button variant="plain" className="om-nav-item" disabled={retrying} onClick={() => void resume()}>{t(accountImage ? retrying ? 'Continuing download…' : 'Continue download' : retrying ? 'Checking original task…' : 'Check original task')}</Button>}
         {job.savePending && onRetrySave && <Button variant="plain" className="om-nav-item" disabled={retrying} onClick={() => void retrySave()}>{t(retrying ? 'Retrying save…' : 'Retry saving')}</Button>}
         {result && <Button variant="plain" className="om-nav-item" onClick={() => onView(job)}>{t('View asset')}<RiArrowRightUpLine size={14} /></Button>}
@@ -63,16 +60,6 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
     {job.savePending && !working && <p className="om-muted">{t('Retry saving without generating again.')}</p>}
     {accountImage && job.download && !done && <p className="om-muted" role="status">{t('Downloaded')}: {(job.download.receivedBytes / 1024 / 1024).toFixed(1)} / {(job.download.totalBytes / 1024 / 1024).toFixed(1)} MB</p>}
     {accountImage && (resumable || working && job.remoteId) && <p className="om-muted">{t('Download the original task image. Draft changes apply only to your next generation.')}</p>}
-    {legacyBalanceFailure && (
-      <InsufficientBalanceFailureGate
-        attribution={{
-          modelId: job.model.modelId ?? job.model.id,
-          modelProvider: job.model.provider,
-          modality: job.modality,
-          gateReason: 'insufficient_credits',
-        }}
-      />
-    )}
     {error && (job.state === 'failed' && errorCode
       ? <p className="om-muted">{error}</p>
       : <details className="om-creation-job-error" open={job.state === 'failed' || undefined}><summary>{t('Failure details')}</summary><p>{error}</p></details>)}

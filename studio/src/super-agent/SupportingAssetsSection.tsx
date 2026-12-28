@@ -26,7 +26,6 @@ import {
   safeFilenameSlug,
   triggerFetchDownload,
 } from './ArtifactDeliverableCard';
-import { LiveMediaFailureGateButton } from './LiveMediaFailureGateButton';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
 import { formatAudioClock, normalizeMediaUrl, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
@@ -572,7 +571,7 @@ function VisualAssetCard({
 function LiveVisualJobCard({
   job,
   mediaHeight,
-  studioId,
+  studioId: _studioId,
 }: {
   job: SuperAgentLiveMediaJob;
   mediaHeight: number;
@@ -684,7 +683,6 @@ function LiveVisualJobCard({
 
       <div className="om-sa-visual-card-foot">
         <strong className="om-sa-visual-card-title">{job.title}</strong>
-        <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality={visualModality === 'video' ? 'video' : 'image'} />
       </div>
     </div>
   );
@@ -874,7 +872,7 @@ function AudioAssetRow({
   );
 }
 
-function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studioId?: string }) {
+function LiveAudioJobRow({ job, studioId: _studioId }: { job: SuperAgentLiveMediaJob; studioId?: string }) {
   const { t } = useI18n();
   const isRemoteReady = isRemoteReadyLiveJob(job);
   const isActiveLoading = (job.state === 'queued' || job.state === 'running') && !isRemoteReady;
@@ -952,8 +950,6 @@ function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studi
           {formatLiveMediaElapsed(frozenElapsedMs)}
         </span>
       ) : null}
-
-      <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality="audio" />
 
       {hasRealProgress && (
         <span className="om-sa-live-media-progress om-sa-live-media-progress--thin" aria-hidden="true">

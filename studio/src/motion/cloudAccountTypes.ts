@@ -7,7 +7,7 @@ export interface CloudWorkspaceSummary {
   name: string;
   role: 'owner' | 'admin' | 'editor' | 'viewer';
   externalWorkspaceId?: string | null;
-  workspaceType?: 'personal' | 'team';
+  workspaceType?: 'personal' | 'team' | 'none' | string;
   lifecycleState?: string;
   effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown';
   memberCount?: number | null;

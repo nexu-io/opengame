@@ -180,7 +180,7 @@ export function SidebarUpgradeCard({
           : [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
               t('**High-speed queue** & larger monthly pool'),
-              t('**Higher concurrency** for batch game builds'),
+              t('**Higher concurrency** for parallel cloud builds'),
             ];
       case 'annual-low':
         return isYearEndActive
@@ -205,7 +205,7 @@ export function SidebarUpgradeCard({
         return isYearEndActive
           ? [
               t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**10 flagships unlimited** for art, video & 3D'),
+              t('**10 flagships unlimited** across all studios'),
               t('**Go from $7/mo** · instant cloud access'),
             ]
           : [

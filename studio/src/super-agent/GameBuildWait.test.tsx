@@ -130,19 +130,11 @@ describe('GameBuildWaitStage', () => {
     unmount();
   });
 
-  it('shows the tap hint on the play button unless the player already went to play', () => {
-    const hinted = mount(<GameBuildWaitStage startedAt={Date.now()} onPlayWhileWaiting={() => {}} />);
-    expect(hinted.container.querySelector('.om-sa-build-wait-hand img')).not.toBeNull();
-    expect(hinted.container.querySelector('.om-sa-build-wait-play[data-hinted]')).not.toBeNull();
-    hinted.unmount();
-    window.localStorage.setItem('opengame.build-wait.v1', JSON.stringify({
-      chatId: 'chat-1', artifactId: 'game:g1', title: 'Fruit Catch', startedAt: 1, phase: 'building', playedWhileWaiting: true, updatedAt: Date.now(),
-    }));
-    const quiet = mount(<GameBuildWaitStage startedAt={Date.now()} followKey={{ chatId: 'chat-1', artifactId: 'game:g1' }} onPlayWhileWaiting={() => {}} />);
-    expect(quiet.container.querySelector('.om-sa-build-wait-hand')).toBeNull();
-    expect(quiet.container.querySelector('.om-sa-build-wait-play[data-hinted]')).toBeNull();
-    quiet.unmount();
-    window.localStorage.removeItem('opengame.build-wait.v1');
+  it('renders Play games while you wait cleanly without the legacy pointing hand overlay', () => {
+    const stage = mount(<GameBuildWaitStage startedAt={Date.now()} onPlayWhileWaiting={() => {}} />);
+    expect(stage.container.querySelector('.om-sa-build-wait-hand')).toBeNull();
+    expect(stage.container.querySelector('.om-sa-build-wait-play[data-hinted]')).toBeNull();
+    stage.unmount();
   });
 
   it('keeps the plain placeholder when there is no feed to offer', () => {

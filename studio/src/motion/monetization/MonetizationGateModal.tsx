@@ -895,7 +895,7 @@ export function MonetizationGateModal() {
           className="om-mg-popup"
           data-paid={isTeamMemberBillingBlocked ? undefined : 'true'}
           data-role-notice={isTeamMemberBillingBlocked ? 'team-member' : undefined}
-          data-campaign={campaign ? 'year-end' : undefined}
+          data-campaign={campaign && !isTeamMemberBillingBlocked ? 'year-end' : undefined}
           data-testid={`${gate.kind}-gate-dialog`}
         >
           <header className="om-mg-head">
@@ -928,7 +928,7 @@ export function MonetizationGateModal() {
             )}
 
             {showPerks && gatePerks.length > 0 && (
-              <div className="om-mg-perks" data-campaign={campaign ? 'year-end' : undefined}>
+              <div className="om-mg-perks" data-campaign={campaign && !isTeamMemberBillingBlocked ? 'year-end' : undefined}>
                 <p className="om-mg-perks-title">{perksTitle}</p>
                 <ul className="om-mg-perks-list">
                   {gatePerks.map(perk => (
@@ -944,7 +944,7 @@ export function MonetizationGateModal() {
                   <RiFlashlightFill size={13} className="om-mg-promo-icon" />
                   <span>{gateYearEndPromoCopy(gate, isMax, t)}</span>
                 </span>
-                <span className="om-mg-promo-badge" lang="en">-60%</span>
+                <span className="om-mg-promo-badge">{t('60% off')}</span>
               </div>
             )}
 

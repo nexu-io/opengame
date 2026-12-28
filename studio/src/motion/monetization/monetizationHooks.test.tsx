@@ -8,7 +8,7 @@ import { studioEvents } from '../../../../tracking/events.ts';
 import { I18nProvider } from '../../i18n/I18n';
 import { campaignPricingUrl } from '../campaignAttribution';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../WorkspaceChromeContext';
-import { resolveFailureCardGate } from './FailureCardGateButton';
+import { resolveFailureCardGate } from './monetizationGateBus';
 import {
   closeMonetizationGate,
   detectMonetizationGateFromError,
@@ -731,45 +731,6 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(dialog.querySelector('.om-mg-secondary')?.textContent).toBe('关闭');
     expect(dialog.querySelector('[data-testid="monetization-gate-cta"]')?.textContent).toBe('去充值');
     expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
-  });
-
-  it('renders FailureCardGateButton for failed 402 jobs and wires onRecovered to onRetryJob', async () => {
-    const { FailureCardGateButton } = await import('./FailureCardGateButton');
-    const onRetryJob = vi.fn();
-    const failedJob = {
-      id: 'job-402',
-      state: 'failed' as const,
-      modality: 'image' as const,
-      prompt: 'neon pixel sword',
-      model: { id: 'account:nano-3', provider: 'account' as const, modelId: 'nano-3', label: 'Nano3', modality: 'image' as const, mode: 'text-to-image' as const, source: 'live' as const },
-      parameters: {},
-      requestHash: 'hash-1',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      phase: 'failed',
-      error: '402 Insufficient balance to run this generation',
-      errorCode: 'insufficient_balance',
-      assets: [],
-    };
-
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="en">
-          <FailureCardGateButton job={failedJob} pageName="creative_studio" studioId="design" onRetryJob={onRetryJob} />
-        </I18nProvider>,
-      );
-    });
-
-    const btn = container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]');
-    expect(btn).not.toBeNull();
-    expect(btn!.textContent).toBe('Top up credits');
-    await act(async () => { btn!.click(); });
-
-    const snap = getMonetizationGateSnapshot();
-    expect(snap).toMatchObject({ kind: 'balance', studioId: 'design', modality: 'image', hookId: 'failure_card_topup' });
-    expect(snap?.onRecovered).toBeTypeOf('function');
-    await snap?.onRecovered?.();
-    expect(onRetryJob).toHaveBeenCalledExactlyOnceWith(failedJob);
   });
 
   it('converges GateActionCard top_up card into a quiet recovered state after onResume succeeds', async () => {

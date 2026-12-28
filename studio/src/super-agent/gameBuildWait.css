@@ -83,65 +83,6 @@
   }
 }
 
-/* Tap hint on "Play games while you wait": the game boards' pointing hand nudges the button, which pulses. */
-.om-sa-build-wait .om-sa-game-draft-actions {
-  position: relative;
-}
-
-.om-sa-build-wait-hand {
-  position: absolute;
-  inset-inline-end: 4px;
-  top: 46%;
-  z-index: 3;
-  display: inline-flex;
-  width: 46px;
-  height: 60px;
-  pointer-events: none;
-  user-select: none;
-  transform-origin: 20% 10%;
-  /* Like the game boards: four taps, then the hand fades out (about 4.6 s). */
-  animation:
-    om-sa-build-wait-hand-fade 4.6s var(--motion-ease-out, ease-out) forwards,
-    om-sa-build-wait-hand-nudge 1.05s var(--motion-ease-out, ease-out) 4;
-}
-
-.om-sa-build-wait-hand img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.om-sa-build-wait-play.om-button[data-hinted] {
-  animation: om-sa-build-wait-play-pulse 1.05s var(--motion-ease-out, ease-out) 4;
-}
-
-@keyframes om-sa-build-wait-hand-fade {
-  0% { opacity: 0; }
-  8%, 88% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-@keyframes om-sa-build-wait-hand-nudge {
-  0%, 100% { transform: translate3d(5px, 6px, 0) scale(1); }
-  50% { transform: translate3d(-4px, -4px, 0) scale(0.95); }
-}
-
-@keyframes om-sa-build-wait-play-pulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.03); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .om-sa-build-wait-play.om-button[data-hinted] {
-    animation: none;
-  }
-
-  .om-sa-build-wait-hand {
-    animation: om-sa-build-wait-hand-fade 4.6s linear forwards;
-  }
-}
-
 .om-sa-build-wait-notify {
   display: inline-flex;
   align-items: center;

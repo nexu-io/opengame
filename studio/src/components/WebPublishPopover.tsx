@@ -23,7 +23,6 @@ import { buildShareQrDataUrl } from './webPublishQr';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
 import { webPublishActionLabel, webPublishLinkAccessDescription, webPublishNotifyMessage, webPublishSignedOutDescription } from './webPublishMotionCopy';
-import { WebPublishUpsellSection, isWebPublishCommercialUpsellVisible } from './WebPublishUpsellSection';
 import './webPublishPopover.css';
 import { RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiErrorWarningLine, RiExternalLinkLine, RiLink, RiLoader4Line, RiRefreshLine, RiShareForwardLine, RiSparklingLine, RiUploadLine } from 'open-design-ui/icons';
 
@@ -869,19 +868,6 @@ export function WebPublishPopover({
             studio={publishStudio}
             workType={publishWorkType}
             copied={copied}
-            suppressed={isWebPublishCommercialUpsellVisible({
-              signedIn,
-              account,
-              targetKind,
-              isPublished,
-              publishedUrl: pub?.url,
-            })}
-          />
-
-          <WebPublishUpsellSection
-            open={open} signedIn={signedIn} account={account} targetKind={targetKind}
-            isPublished={isPublished} publishedUrl={pub?.url}
-            publishStudio={publishStudio} publishWorkType={publishWorkType} validWorkId={validWorkId}
           />
         </>
       ) : (

@@ -178,7 +178,12 @@
     "{hours}h left": "剩 {hours} 小时",
     "You still have {amount} free AI image credit → Try free image": "你还有 {amount} 免费 AI 生图额度未用 → 先去免费生图",
     "Free Generate": "免费生成",
-    "Upgrade to Plus for hosted AI image, video & audio": "升级 Plus 解锁云端 AI 图像、视频与音频生成"
+    "Upgrade to Plus for hosted AI image, video & audio": "升级 Plus 解锁云端 AI 图像、视频与音频生成",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "仅工作区「{workspace}」的所有者可以处理工作区账单，请联系工作区所有者解决。",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "仅工作区「{workspace}」的所有者可以管理额度或升级工作区套餐，请联系工作区所有者继续。",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "仅团队工作区所有者可以处理工作区账单，请联系工作区所有者解决。",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "仅团队工作区所有者可以管理额度或升级工作区套餐，请联系工作区所有者继续。",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "请联系工作区所有者升级工作区套餐以使用 {model}，无需配置 API Key。"
   },
   "ja": {
     "Free trial for new users": "新規ユーザー無料体験",
@@ -359,7 +364,12 @@
     "{hours}h left": "残り {hours} 時間",
     "You still have {amount} free AI image credit → Try free image": "まだ {amount} の無料 AI 画像クレジットが残っています → 無料で画像を生成",
     "Free Generate": "無料で生成",
-    "Upgrade to Plus for hosted AI image, video & audio": "Plus にアップグレードしてクラウド AI 画像・動画・音声生成を利用"
+    "Upgrade to Plus for hosted AI image, video & audio": "Plus にアップグレードしてクラウド AI 画像・動画・音声生成を利用",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "{workspace} の所有者のみがワークスペースの請求情報を更新できます。解決するにはワークスペース所有者に連絡してください。",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "{workspace} の所有者のみがクレジット管理やワークスペースプランのアップグレードを行えます。続行するにはワークスペース所有者に連絡してください。",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "チームワークスペースの所有者のみが請求情報を更新できます。解決するにはワークスペース所有者に連絡してください。",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "チームワークスペースの所有者のみがクレジット管理やプランのアップグレードを行えます。続行するにはワークスペース所有者に連絡してください。",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "{model} を利用するには、ワークスペース所有者に連絡してプランをアップグレードしてください。API キーは不要です。"
   },
   "ko": {
     "Free trial for new users": "신규 사용자 무료 체험",
@@ -540,7 +550,12 @@
     "{hours}h left": "{hours}시간 남음",
     "You still have {amount} free AI image credit → Try free image": "아직 {amount}의 무료 AI 이미지 크레딧이 남아 있습니다 → 무료 이미지 생성",
     "Free Generate": "무료 생성",
-    "Upgrade to Plus for hosted AI image, video & audio": "Plus로 업그레이드해 클라우드 AI 이미지·비디오·오디오 생성 이용"
+    "Upgrade to Plus for hosted AI image, video & audio": "Plus로 업그레이드해 클라우드 AI 이미지·비디오·오디오 생성 이용",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "{workspace}의 소유자만 워크스페이스 결제를 업데이트할 수 있습니다. 해결하려면 워크스페이스 소유자에게 문의하세요.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "{workspace}의 소유자만 크레딧을 관리하거나 워크스페이스 플랜을 업그레이드할 수 있습니다. 계속하려면 워크스페이스 소유자에게 문의하세요.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "팀 워크스페이스 소유자만 결제를 업데이트할 수 있습니다. 해결하려면 워크스페이스 소유자에게 문의하세요.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "팀 워크스페이스 소유자만 크레딧을 관리하거나 플랜을 업그레이드할 수 있습니다. 계속하려면 워크스페이스 소유자에게 문의하세요.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "{model}을(를) 사용하려면 워크스페이스 소유자에게 문의하여 플랜을 업그레이드하세요. API 키는 필요하지 않습니다."
   },
   "de": {
     "Free trial for new users": "Gratis für Neukunden testen",
@@ -721,7 +736,12 @@
     "{hours}h left": "noch {hours} Std.",
     "You still have {amount} free AI image credit → Try free image": "Du hast noch {amount} kostenloses KI-Bildguthaben → Kostenloses Bild erstellen",
     "Free Generate": "Kostenlos generieren",
-    "Upgrade to Plus for hosted AI image, video & audio": "Auf Plus upgraden für Cloud-KI-Bilder, -Videos & -Audio"
+    "Upgrade to Plus for hosted AI image, video & audio": "Auf Plus upgraden für Cloud-KI-Bilder, -Videos & -Audio",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "Nur der Eigentümer von {workspace} kann die Abrechnung des Arbeitsbereichs aktualisieren. Bitte wende dich an den Eigentümer des Arbeitsbereichs.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Nur der Eigentümer von {workspace} kann Guthaben verwalten oder den Arbeitsbereichs-Tarif upgraden. Bitte wende dich an den Eigentümer des Arbeitsbereichs, um fortzufahren.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "Nur der Eigentümer deines Team-Arbeitsbereichs kann die Abrechnung aktualisieren. Bitte wende dich an den Eigentümer des Arbeitsbereichs.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Nur der Eigentümer deines Team-Arbeitsbereichs kann Guthaben verwalten oder den Tarif upgraden. Bitte wende dich an den Eigentümer des Arbeitsbereichs, um fortzufahren.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "Wende dich an den Eigentümer deines Arbeitsbereichs, um den Tarif upzugraden und {model} zu nutzen. Kein API-Schlüssel erforderlich."
   },
   "fr": {
     "Free trial for new users": "Essai gratuit de bienvenue",
@@ -902,7 +922,12 @@
     "{hours}h left": "{hours} h restantes",
     "You still have {amount} free AI image credit → Try free image": "Il vous reste {amount} de crédit d’image IA gratuit → Essayer l’image gratuite",
     "Free Generate": "Générer gratuitement",
-    "Upgrade to Plus for hosted AI image, video & audio": "Passez à Plus pour la génération IA cloud d’images, de vidéos et d’audio"
+    "Upgrade to Plus for hosted AI image, video & audio": "Passez à Plus pour la génération IA cloud d’images, de vidéos et d’audio",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "Seul le propriétaire de {workspace} peut mettre à jour la facturation de l’espace de travail. Veuillez contacter le propriétaire de votre espace de travail.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Seul le propriétaire de {workspace} peut gérer les crédits ou mettre à niveau le forfait de l’espace de travail. Veuillez contacter le propriétaire pour continuer.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "Seul le propriétaire de votre espace de travail d’équipe peut mettre à jour la facturation. Veuillez le contacter pour résoudre ce problème.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Seul le propriétaire de votre espace de travail d’équipe peut gérer les crédits ou mettre à niveau le forfait. Veuillez le contacter pour continuer.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "Contactez le propriétaire de votre espace de travail pour mettre à niveau le forfait et utiliser {model}. Aucune clé API requise."
   },
   "ru": {
     "Free trial for new users": "Пробный доступ для новичков",
@@ -1083,7 +1108,12 @@
     "{hours}h left": "осталось {hours} ч.",
     "You still have {amount} free AI image credit → Try free image": "У вас осталось {amount} на бесплатные ИИ-изображения → Создать бесплатно",
     "Free Generate": "Создать бесплатно",
-    "Upgrade to Plus for hosted AI image, video & audio": "Перейдите на Plus для облачной ИИ-генерации изображений, видео и аудио"
+    "Upgrade to Plus for hosted AI image, video & audio": "Перейдите на Plus для облачной ИИ-генерации изображений, видео и аудио",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "Только владелец рабочего пространства {workspace} может обновить платежные данные. Обратитесь к владельцу рабочего пространства для решения проблемы.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Только владелец рабочего пространства {workspace} может управлять балансом или обновить тариф. Обратитесь к владельцу рабочего пространства, чтобы продолжить.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "Только владелец командного рабочего пространства может обновить платежные данные. Обратитесь к владельцу рабочего пространства.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Только владелец командного рабочего пространства может управлять балансом или обновить тариф. Обратитесь к владельцу рабочего пространства, чтобы продолжить.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "Обратитесь к владельцу рабочего пространства, чтобы обновить тариф и использовать {model}. API-ключ не требуется."
   },
   "es": {
     "Free trial for new users": "Prueba gratis para nuevos usuarios",
@@ -1264,7 +1294,12 @@
     "{hours}h left": "quedan {hours} h",
     "You still have {amount} free AI image credit → Try free image": "Aún tienes {amount} de crédito gratuito para imágenes IA → Probar imagen gratis",
     "Free Generate": "Generar gratis",
-    "Upgrade to Plus for hosted AI image, video & audio": "Actualiza a Plus para generación IA en la nube de imágenes, video y audio"
+    "Upgrade to Plus for hosted AI image, video & audio": "Actualiza a Plus para generación IA en la nube de imágenes, video y audio",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "Solo el propietario de {workspace} puede actualizar la facturación del espacio de trabajo. Contacta con el propietario para resolverlo.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Solo el propietario de {workspace} puede gestionar créditos o mejorar el plan del espacio de trabajo. Contacta con el propietario para continuar.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "Solo el propietario de tu espacio de trabajo de equipo puede actualizar la facturación. Contacta con el propietario para resolverlo.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Solo el propietario de tu espacio de trabajo de equipo puede gestionar créditos o mejorar el plan. Contacta con el propietario para continuar.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "Contacta con el propietario de tu espacio de trabajo para mejorar el plan y usar {model}. No se necesita clave API."
   },
   "pt-BR": {
     "Free trial for new users": "Teste grátis para novos usuários",
@@ -1445,7 +1480,12 @@
     "{hours}h left": "restam {hours} h",
     "You still have {amount} free AI image credit → Try free image": "Você ainda tem {amount} de crédito grátis para imagens IA → Gerar imagem grátis",
     "Free Generate": "Gerar grátis",
-    "Upgrade to Plus for hosted AI image, video & audio": "Faça upgrade para Plus para geração IA na nuvem de imagens, vídeos e áudio"
+    "Upgrade to Plus for hosted AI image, video & audio": "Faça upgrade para Plus para geração IA na nuvem de imagens, vídeos e áudio",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "Somente o proprietário de {workspace} pode atualizar o faturamento do workspace. Entre em contato com o proprietário do workspace para resolver.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Somente o proprietário de {workspace} pode gerenciar créditos ou fazer upgrade do plano do workspace. Entre em contato com o proprietário para continuar.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "Somente o proprietário do workspace da equipe pode atualizar o faturamento. Entre em contato com o proprietário do workspace para resolver.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Somente o proprietário do workspace da equipe pode gerenciar créditos ou fazer upgrade do plano. Entre em contato com o proprietário para continuar.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "Entre em contato com o proprietário do workspace para fazer upgrade do plano e usar {model}. Nenhuma chave de API necessária."
   },
   "it": {
     "Free trial for new users": "Prova gratuita per nuovi utenti",
@@ -1626,7 +1666,12 @@
     "{hours}h left": "{hours} h rimaste",
     "You still have {amount} free AI image credit → Try free image": "Hai ancora {amount} di credito gratuito per immagini IA → Prova immagine gratis",
     "Free Generate": "Genera gratis",
-    "Upgrade to Plus for hosted AI image, video & audio": "Passa a Plus per la generazione IA in cloud di immagini, video e audio"
+    "Upgrade to Plus for hosted AI image, video & audio": "Passa a Plus per la generazione IA in cloud di immagini, video e audio",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "Solo il proprietario di {workspace} può aggiornare la fatturazione dello spazio di lavoro. Contatta il proprietario dello spazio di lavoro per risolvere.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Solo il proprietario di {workspace} può gestire i crediti o eseguire l’upgrade del piano dello spazio di lavoro. Contatta il proprietario per continuare.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "Solo il proprietario dello spazio di lavoro del team può aggiornare la fatturazione. Contatta il proprietario dello spazio di lavoro per risolvere.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Solo il proprietario dello spazio di lavoro del team può gestire i crediti o eseguire l’upgrade del piano. Contatta il proprietario per continuare.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "Contatta il proprietario dello spazio di lavoro per eseguire l’upgrade del piano e usare {model}. Nessuna chiave API necessaria."
   },
   "tr": {
     "Free trial for new users": "Yeni kullanıcılara ücretsiz deneme",
@@ -1807,6 +1852,11 @@
     "{hours}h left": "{hours} sa kaldı",
     "You still have {amount} free AI image credit → Try free image": "Hâlâ {amount} ücretsiz YZ görsel krediniz var → Ücretsiz görsel dene",
     "Free Generate": "Ücretsiz oluştur",
-    "Upgrade to Plus for hosted AI image, video & audio": "Bulut YZ görsel, video ve ses üretimi için Plus'a yükseltin"
+    "Upgrade to Plus for hosted AI image, video & audio": "Bulut YZ görsel, video ve ses üretimi için Plus'a yükseltin",
+    "Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.": "Yalnızca {workspace} çalışma alanının sahibi faturalandırmayı güncelleyebilir. Çözmek için çalışma alanı sahibinizle iletişime geçin.",
+    "Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Yalnızca {workspace} çalışma alanının sahibi kredileri yönetebilir veya çalışma alanı planını yükseltebilir. Devam etmek için çalışma alanı sahibinizle iletişime geçin.",
+    "Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.": "Yalnızca ekip çalışma alanı sahibiniz faturalandırmayı güncelleyebilir. Çözmek için çalışma alanı sahibinizle iletişime geçin.",
+    "Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.": "Yalnızca ekip çalışma alanı sahibiniz kredileri yönetebilir veya planı yükseltebilir. Devam etmek için çalışma alanı sahibinizle iletişime geçin.",
+    "Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.": "{model} kullanmak ve çalışma alanı planını yükseltmek için çalışma alanı sahibinizle iletişime geçin. API anahtarı gerekmez."
   }
 }

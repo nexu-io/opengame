@@ -98,11 +98,19 @@ export interface HostedSubscriptionAccount {
   appUserId?: string | null;
   consoleUrl?: string | null;
   activeWorkspace?: {
-    externalWorkspaceId?: string | null;
-    workspaceType?: 'personal' | 'team';
-    role?: 'owner' | 'admin' | 'editor' | 'viewer';
+    id?: string;
     name?: string;
+    role?: 'owner' | 'admin' | 'editor' | 'viewer';
+    workspaceType?: string | null;
+    externalWorkspaceId?: string | null;
   } | null;
+  workspaces?: Array<{
+    id?: string;
+    name?: string;
+    role?: 'owner' | 'admin' | 'editor' | 'viewer';
+    workspaceType?: string | null;
+    externalWorkspaceId?: string | null;
+  }>;
 }
 
 let hostedSubscriptionAccount: HostedSubscriptionAccount | null = null;

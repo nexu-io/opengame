@@ -40,7 +40,6 @@ export const workspaceInputs = new Set([
   "RouteSurfaceFallback.tsx", "settingsPrimitives.tsx",
   "creationModels.ts", "creativeStudios.ts", "generationLabels.ts", "imageMenuModels.ts",
   "modelHubMeta.ts", "studioDestinations.ts", "hostedGamePreviews.ts", "model-hubs/fableCollection.ts",
-  "monetization/ConcurrencyQueueUpgradeBar.tsx", "monetization/concurrencyQueueUpgradeBar.css",
   "modelAssetPreview.css",
   "gameAssetPreview/index.ts", "gameAssetPreview/GameAssetPreview.tsx", "gameAssetPreview/InspectorControls.tsx",
   "gameAssetPreview/SpritePreview.tsx", "gameAssetPreview/TiledMap.ts",

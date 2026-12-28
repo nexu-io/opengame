@@ -5,7 +5,6 @@ import type { ScenarioStepState, StepIteration } from '../../../shared/scenario-
 import { FieldInput } from '../components/ui/FormField';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
-import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { BriefVersionComparison } from './BriefVersionComparison';
 import { briefSnapshot } from './briefVersion';
 import { RiArrowDownSLine, RiArrowRightSLine, RiErrorWarningLine, RiHistoryLine, RiLoader4Line, RiRefreshLine } from 'open-design-ui/icons';
@@ -217,11 +216,6 @@ export function IterationHistory({
 
       {expanded && !comparingBrief && (
         <>
-          <ConcurrencyQueueUpgradeBar
-            jobs={ordered.flatMap(it => (it.job ? [it.job] : []))}
-            pageName="creative_studio"
-            studioId="motion"
-          />
           <div className="om-scenario-history-strip">
         {ordered.map(iteration => {
           const isActive = state.activeIterationId === iteration.id;

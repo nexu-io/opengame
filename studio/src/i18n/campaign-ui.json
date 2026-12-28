@@ -167,6 +167,7 @@
     "**High-speed queue** & larger monthly pool": "**高速队列** + 更大月度额度池",
     "**Annual 50% off** · prorated upgrade": "**年付 5 折** · 差价直抵无缝升级",
     "**Higher concurrency** for batch game builds": "**更高并发** · 批量游戏构建更省时",
+    "**Higher concurrency** for parallel cloud builds": "**更高并发** · 多任务云端并行创作更省时",
     "**10 flagships unlimited** up to 365 days": "**10 款旗舰无限用** · 最高 365 天",
     "**Unlock high-speed queue** & HD output": "**解锁高速队列** + 高清原画与视频",
     "**Annual 40% off** · prorated upgrade": "**年付 6 折** · 差价直抵立省 40%",
@@ -175,6 +176,7 @@
     "**Nano Banana 3 & HappyWan** up to 365d unlimited": "**Nano Banana 3 & HappyWan** 最高 365 天无限用",
     "**High-speed queue** on Pro & above": "**Pro 以上享高速队列** · 更快出图与构建",
     "**10 flagships unlimited** for art, video & 3D": "**10 款旗舰无限用** · 原画/视频/3D 一站产出",
+    "**10 flagships unlimited** across all studios": "**10 款旗舰无限用** · 全工作室多模态一站产出",
     "**Annual up to 60% off** · Go from $7/mo": "**年付低至 4 折** · Go $7/月起低门槛开通",
     "**Images, video, SFX & 3D** in one annual plan": "**原画、视频、音效与 3D** 年付一站畅享",
     "Year-End Sale flagship unlimited hero": "年终特惠旗舰模型无限用主横幅",
@@ -383,7 +385,9 @@
     "**Go from $7/mo** · save more annually": "**Go 月額$7〜** · 年払いでさらにお得",
     "**Lock in annual pricing** · prorated credit": "**年額価格を確定** · 残期間分を日割り充当",
     "**Prorated upgrade** · pay only the difference": "**差額のみでアップグレード** · 残額を自動充当",
-    "**From $200/mo** · up to $8,000/mo pool": "**月額$200〜** · 最大$8,000/月の最上位枠"
+    "**From $200/mo** · up to $8,000/mo pool": "**月額$200〜** · 最大$8,000/月の最上位枠",
+    "**Higher concurrency** for parallel cloud builds": "**高同時実行**でクラウド並列制作を高速化",
+    "**10 flagships unlimited** across all studios": "**10モデル無制限** · 全スタジオ横断で創作"
   },
   "ko": {
     "Black Friday campaign banner": "블랙프라이데이 캠페인 배너",
@@ -576,7 +580,9 @@
     "**Go from $7/mo** · save more annually": "**Go 월 $7부터** · 연간 결제 시 더 절약",
     "**Lock in annual pricing** · prorated credit": "**연간 요금 고정** · 남은 기간 일할 차감",
     "**Prorated upgrade** · pay only the difference": "**차액만 결제해 업그레이드** · 잔여 금액 자동 적용",
-    "**From $200/mo** · up to $8,000/mo pool": "**월 $200부터** · 최대 월 $8,000 플래그십 한도"
+    "**From $200/mo** · up to $8,000/mo pool": "**월 $200부터** · 최대 월 $8,000 플래그십 한도",
+    "**Higher concurrency** for parallel cloud builds": "**더 높은 동시 처리**로 클라우드 병렬 제작 가속",
+    "**10 flagships unlimited** across all studios": "**10개 플래그십 무제한** · 모든 스튜디오 지원"
   },
   "de": {
     "Black Friday campaign banner": "Black-Friday-Aktionsbanner",
@@ -769,7 +775,9 @@
     "**Go from $7/mo** · save more annually": "**Go ab 7 $/Monat** · jährlich noch günstiger",
     "**Lock in annual pricing** · prorated credit": "**Jahrespreis sichern** · anteilige Gutschrift",
     "**Prorated upgrade** · pay only the difference": "**Anteiliges Upgrade** · nur Differenz zahlen",
-    "**From $200/mo** · up to $8,000/mo pool": "**Ab 200 $/Monat** · bis zu 8.000 $/Monat Kontingent"
+    "**From $200/mo** · up to $8,000/mo pool": "**Ab 200 $/Monat** · bis zu 8.000 $/Monat Kontingent",
+    "**Higher concurrency** for parallel cloud builds": "**Höhere Parallelität** für parallele Cloud-Builds",
+    "**10 flagships unlimited** across all studios": "**10 Flaggschiffe unbegrenzt** in allen Studios"
   },
   "fr": {
     "Black Friday campaign banner": "Bannière de la campagne Black Friday",
@@ -962,7 +970,9 @@
     "**Go from $7/mo** · save more annually": "**Go dès 7 $/mois** · plus avantageux à l'année",
     "**Lock in annual pricing** · prorated credit": "**Tarif annuel garanti** · crédit au prorata",
     "**Prorated upgrade** · pay only the difference": "**Mise à niveau au prorata** · payez la différence",
-    "**From $200/mo** · up to $8,000/mo pool": "**Dès 200 $/mois** · jusqu'à 8 000 $/mois de quota"
+    "**From $200/mo** · up to $8,000/mo pool": "**Dès 200 $/mois** · jusqu'à 8 000 $/mois de quota",
+    "**Higher concurrency** for parallel cloud builds": "**Concurrence accrue** pour vos builds cloud parallèles",
+    "**10 flagships unlimited** across all studios": "**10 modèles illimités** dans tous les studios"
   },
   "ru": {
     "Black Friday campaign banner": "Баннер акции «Чёрная пятница»",
@@ -1155,7 +1165,9 @@
     "**Go from $7/mo** · save more annually": "**Go от $7/мес** · выгоднее при годовой оплате",
     "**Lock in annual pricing** · prorated credit": "**Фиксация годовой цены** · перерасчёт остатка",
     "**Prorated upgrade** · pay only the difference": "**Доплата только разницы** · зачёт остатка года",
-    "**From $200/mo** · up to $8,000/mo pool": "**От $200/мес** · пул лимитов до $8 000/мес"
+    "**From $200/mo** · up to $8,000/mo pool": "**От $200/мес** · пул лимитов до $8 000/мес",
+    "**Higher concurrency** for parallel cloud builds": "**Выше параллельность** для облачных сборок",
+    "**10 flagships unlimited** across all studios": "**10 флагманов безлимитно** во всех студиях"
   },
   "es": {
     "Black Friday campaign banner": "Banner de la campaña Black Friday",
@@ -1348,7 +1360,9 @@
     "**Go from $7/mo** · save more annually": "**Go desde $7/mes** · ahorra más con pago anual",
     "**Lock in annual pricing** · prorated credit": "**Asegura precio anual** · crédito prorrateado",
     "**Prorated upgrade** · pay only the difference": "**Mejora prorrateada** · paga solo la diferencia",
-    "**From $200/mo** · up to $8,000/mo pool": "**Desde $200/mes** · cuota de hasta $8,000/mes"
+    "**From $200/mo** · up to $8,000/mo pool": "**Desde $200/mes** · cuota de hasta $8,000/mes",
+    "**Higher concurrency** for parallel cloud builds": "**Mayor concurrencia** para tareas en paralelo en la nube",
+    "**10 flagships unlimited** across all studios": "**10 modelos ilimitados** en todos los estudios"
   },
   "pt-BR": {
     "Black Friday campaign banner": "Banner da campanha Black Friday",
@@ -1541,7 +1555,9 @@
     "**Go from $7/mo** · save more annually": "**Go a partir de US$ 7/mês** · economize no anual",
     "**Lock in annual pricing** · prorated credit": "**Garanta o preço anual** · crédito proporcional",
     "**Prorated upgrade** · pay only the difference": "**Upgrade proporcional** · pague só a diferença",
-    "**From $200/mo** · up to $8,000/mo pool": "**A partir de US$ 200/mês** · até US$ 8.000/mês"
+    "**From $200/mo** · up to $8,000/mo pool": "**A partir de US$ 200/mês** · até US$ 8.000/mês",
+    "**Higher concurrency** for parallel cloud builds": "**Maior concorrência** para criações paralelas na nuvem",
+    "**10 flagships unlimited** across all studios": "**10 modelos ilimitados** em todos os estúdios"
   },
   "it": {
     "Black Friday campaign banner": "Banner della campagna Black Friday",
@@ -1734,7 +1750,9 @@
     "**Go from $7/mo** · save more annually": "**Go da 7 $/mese** · risparmia con il piano annuale",
     "**Lock in annual pricing** · prorated credit": "**Blocca il prezzo annuale** · credito proporzionale",
     "**Prorated upgrade** · pay only the difference": "**Upgrade proporzionale** · paghi solo la differenza",
-    "**From $200/mo** · up to $8,000/mo pool": "**Da 200 $/mese** · fino a 8.000 $/mese di quota"
+    "**From $200/mo** · up to $8,000/mo pool": "**Da 200 $/mese** · fino a 8.000 $/mese di quota",
+    "**Higher concurrency** for parallel cloud builds": "**Maggiore concorrenza** per build cloud parallele",
+    "**10 flagships unlimited** across all studios": "**10 modelli illimitati** in tutti gli studi"
   },
   "tr": {
     "Black Friday campaign banner": "Black Friday kampanya banner'ı",
@@ -1927,6 +1945,8 @@
     "**Go from $7/mo** · save more annually": "**Go ayda $7'dan** · yıllık ödemede daha avantajlı",
     "**Lock in annual pricing** · prorated credit": "**Yıllık fiyatı sabitle** · kalan süre mahsup edilir",
     "**Prorated upgrade** · pay only the difference": "**Kıstelyevm yükseltme** · yalnızca farkı öde",
-    "**From $200/mo** · up to $8,000/mo pool": "**Ayda $200'dan** · aylık $8.000'a kadar kota"
+    "**From $200/mo** · up to $8,000/mo pool": "**Ayda $200'dan** · aylık $8.000'a kadar kota",
+    "**Higher concurrency** for parallel cloud builds": "Paralel bulut üretimleri için **daha yüksek eşzamanlılık**",
+    "**10 flagships unlimited** across all studios": "Tüm stüdyolarda **10 amiral gemisi sınırsız**"
   }
 }

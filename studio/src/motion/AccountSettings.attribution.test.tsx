@@ -179,3 +179,38 @@ it('handles /account MCP 402 and plan-upgrade landing params by preserving attri
     window.history.replaceState(null, '', originalUrl);
   }
 });
+
+it('hides the billing CTA on McpAccountRecoveryBanner for Team non-Owner members and shows owner guidance', async () => {
+  const originalUrl = window.location.href;
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  try {
+    window.history.replaceState(
+      null,
+      '',
+      '/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402',
+    );
+    hooks.request.mockResolvedValue({
+      authenticated: true,
+      authMode: 'oidc',
+      user: { id: 'mcp-team-member' },
+      activeWorkspace: { id: 'ws-team', name: 'Acme Studio', workspaceType: 'team', role: 'member' },
+      billing: { plan: 'plus', balanceUsd: '0.00' },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings openProviders={() => {}} /></I18nProvider>));
+    const banner = container.querySelector<HTMLElement>('[data-testid="mcp-upgrade-handoff-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.querySelector('[data-testid="mcp-upgrade-handoff-cta"]')).toBeNull();
+    expect(banner?.textContent).toContain('Acme Studio');
+    expect(banner?.textContent).toContain('workspace owner');
+  } finally {
+    clearActiveTemplateAttribution();
+    resetUpgradeIntent();
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    window.history.replaceState(null, '', originalUrl);
+  }
+});

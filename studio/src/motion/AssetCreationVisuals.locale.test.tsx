@@ -31,12 +31,12 @@ it('shows a known failure reason in the interface language and keeps other detai
 });
 
 it.each([
-  ['insufficient_balance', 'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.', /余额不足/, '去充值'],
-  ['quota_exceeded', 'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.', /套餐额度已用完/, '升级套餐'],
-  ['billing_past_due', 'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.', /账单已逾期/, '查看账单'],
-  ['rate_limited', 'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.', /过于频繁/, undefined],
-  ['upstream_timeout', 'The OpenDesign media request timed out.', /请求超时/, undefined],
-] as const)('localizes the image failure and recovery action for %s in Chinese', async (errorCode, error, localized, action) => {
+  ['insufficient_balance', 'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.', /余额不足/],
+  ['quota_exceeded', 'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.', /套餐额度已用完/],
+  ['billing_past_due', 'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.', /账单已逾期/],
+  ['rate_limited', 'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.', /过于频繁/],
+  ['upstream_timeout', 'The OpenDesign media request timed out.', /请求超时/],
+] as const)('localizes the image failure copy for %s in Chinese without legacy inline failure gate buttons', async (errorCode, error, localized) => {
   const container = document.createElement('div'); document.body.append(container);
   const root = createRoot(container);
   const failed: GenerationJob = { ...job(error), modality: 'image', errorCode };
@@ -45,7 +45,7 @@ it.each([
       <AssetGenerationPlaceholder job={failed} onCancel={() => {}} onView={() => {}} />
     </I18nProvider>));
     expect(container.querySelector('.om-placeholder-error')?.textContent).toMatch(localized);
-    expect(container.querySelector('[data-monetization-gate]')?.textContent).toBe(action);
+    expect(container.querySelector('[data-monetization-gate]')).toBeNull();
   } finally {
     await act(async () => root.unmount()); container.remove();
   }

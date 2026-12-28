@@ -23,7 +23,7 @@ import { ModelEditor, modelKindLabel } from './ModelEditor';
 import { modelDisplayLabel, modelMediaCapabilities, shouldShowInlineModelId } from './modelMediaCapabilities';
 import { ModelCatalog } from './ModelCatalog';
 import { apiKeyError, apiUrlError, providerNameError } from './settingsValidation';
-import { AccountStatus, UpgradeGuide, upgradePlan, useAccountSignIn } from './AccountSettings';
+import { AccountStatus, useAccountSignIn } from './AccountSettings';
 import { RiAccountCircleLine, RiAddLine, RiArrowLeftLine, RiArrowRightLine, RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiExternalLinkLine, RiEyeLine, RiEyeOffLine, RiFilter3Line, RiInformationLine, RiMore2Line, RiRefreshLine, RiSearchLine } from "open-design-ui/icons";
 export { kindLabels, modelKindLabel } from './ModelEditor';
 const categories = [{ id: 'all', label: 'All providers' }, { id: 'configured', label: 'Configured' }, { id: 'multimodal', label: 'Multimodal' }, { id: 'language', label: 'Language' }, { id: 'media', label: 'Media' }, { id: 'local', label: 'Local' }, { id: 'custom', label: 'Custom' }];
@@ -203,11 +203,9 @@ function AccountProviderHeader({ provider, openAccount, showToast }: { provider:
   const { t } = useI18n(), { state: { account }, busy, action, subscription, refreshBilling, trackBrowserSignIn } = useAccountSignIn('provider_detail', showToast, provider);
   const [refreshing, setRefreshing] = useState(false);
   const entry = tracking.settingsEntryFrom();
-  const plan = upgradePlan(account);
   const showStatusGuide = Boolean(account && ['signed-out', 'unavailable', 'authorizing', 'reauth-required'].includes(account.state));
-  const showUpgradeGuide = Boolean(plan && account);
-  const showBillingRecovery = Boolean(!showStatusGuide && !showUpgradeGuide && account?.state === 'signed-in' && (account.billingUnavailable || entry === 'agent_media_balance_low'));
-  const showSignInFallback = !showStatusGuide && !showUpgradeGuide && !showBillingRecovery && !provider.configured;
+  const showBillingRecovery = Boolean(!showStatusGuide && account?.state === 'signed-in' && (account.billingUnavailable || entry === 'agent_media_balance_low'));
+  const showSignInFallback = !showStatusGuide && !showBillingRecovery && !provider.configured;
   const gateKind = showBillingRecovery ? 'billing' : showSignInFallback ? 'signin' : null;
   const gateReportedRef = useRef<string | null>(null);
   useEffect(() => {
@@ -221,9 +219,9 @@ function AccountProviderHeader({ provider, openAccount, showToast }: { provider:
       hook_id: gateKind === 'billing' ? 'balance_gate_topup' : 'settings_signin',
     });
   }, [gateKind]);
-  const advisoryReason = !showStatusGuide && !showUpgradeGuide && !showBillingRecovery && provider.configured && provider.reason && provider.reason !== 'Included with your account' ? provider.reason : undefined;
+  const advisoryReason = !showStatusGuide && !showBillingRecovery && provider.configured && provider.reason && provider.reason !== 'Included with your account' ? provider.reason : undefined;
   const identity = account?.user?.email?.trim() || account?.user?.name?.trim();
-  const planBadge = !showStatusGuide && !showUpgradeGuide && !showBillingRecovery && provider.configured ? formatPlanLabel(account?.plan) : undefined;
+  const planBadge = !showStatusGuide && !showBillingRecovery && provider.configured ? formatPlanLabel(account?.plan) : undefined;
   const meta = identity ? `${identity} · ${t('Your account')}` : t('Your account');
   async function retryBilling() {
     tracking.reportSettingsClick('provider_detail', 'refresh_billing');
@@ -246,10 +244,9 @@ function AccountProviderHeader({ provider, openAccount, showToast }: { provider:
           <p className="om-muted om-provider-meta">{meta}</p>
         </div>
       </div>
-      {provider.configured && openAccount && !showStatusGuide && !showUpgradeGuide && !showBillingRecovery && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>{t('Manage account')}<RiArrowRightLine size={14} /></Button>}
+      {provider.configured && openAccount && !showStatusGuide && !showBillingRecovery && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>{t('Manage account')}<RiArrowRightLine size={14} /></Button>}
     </header>
     {showStatusGuide ? <AccountStatus account={account!} busy={busy} action={action} showToast={showToast} onOpenBrowserSignIn={trackBrowserSignIn} v2Page="settings" />
-      : showUpgradeGuide ? <UpgradeGuide plan={plan!} subscription={subscription} v2Page="settings" />
       : showBillingRecovery ? <section className="om-card om-card-stack">
         <h2 className="om-subtitle">{t(billingUnavailable ? 'OpenDesign billing is unavailable' : 'OpenDesign balance is too low')}</h2>
         <p className="om-muted">{t(billingUnavailable ? "Couldn't verify your OpenDesign plan and balance right now." : 'Your OpenDesign balance was too low for the media request. Check your credits in OpenDesign, then refresh here.')}</p>

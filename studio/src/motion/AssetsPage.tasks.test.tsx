@@ -438,9 +438,9 @@ function mcpVideo(id: string, createdAt: number, own = true) {
   };
 }
 
-it('shows one actionable card for fast external balance failures without replaying history or resubmitting', async () => {
-  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
-  const cards = () => container.querySelectorAll('[data-monetization-gate="balance"]');
+it('shows one failure card for fast external balance failures without replaying history or resubmitting', async () => {
+  const { getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  const cards = () => container.querySelectorAll('.om-placeholder-tile[data-state="failed"]');
   jobs = [mcpVideo('history', 10)];
   await render();
   expect(cards()).toHaveLength(0);
@@ -453,14 +453,10 @@ it('shows one actionable card for fast external balance failures without replayi
   await tick();
   expect(cards()).toHaveLength(1);
   expect(container.textContent).toContain('Your OpenDesign balance is too low');
+  expect(container.querySelector('[data-monetization-gate]')).toBeNull();
   await tick();
   expect(cards()).toHaveLength(1);
   expect(getMonetizationGateSnapshot()).toBeNull();
-  try {
-    await click('Top up credits');
-    expect(getMonetizationGateSnapshot()?.reason).toBe('insufficient_balance');
-    expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
-  } finally { closeMonetizationGate(); }
   await click('Dismiss');
   jobs = [mcpVideo('next-batch', 28), ...jobs];
   await tick();
@@ -481,7 +477,7 @@ it('clears live external failures on account or workspace change and ignores in-
     await render();
     jobs = [mcpVideo('a-only', 20)];
     await tick();
-    expect(container.querySelector('[data-monetization-gate="balance"]')).not.toBeNull();
+    expect(container.querySelector('.om-placeholder-tile[data-state="failed"]')).not.toBeNull();
     const pending = deferred<{ jobs: GenerationJob[] }>();
     delayedJobs = pending;
     await tick();
@@ -490,10 +486,10 @@ it('clears live external failures on account or workspace change and ignores in-
     await flush();
     await act(async () => pending.resolve({ jobs: [mcpVideo('delayed-a', 40)] }));
     await tick();
-    expect(container.querySelector('[data-monetization-gate="balance"]')).toBeNull();
+    expect(container.querySelector('.om-placeholder-tile[data-state="failed"]')).toBeNull();
     jobs = [mcpVideo('b-only', 50), ...jobs];
     await tick();
-    expect(container.querySelectorAll('[data-monetization-gate="balance"]')).toHaveLength(1);
+    expect(container.querySelectorAll('.om-placeholder-tile[data-state="failed"]')).toHaveLength(1);
   } finally { await act(async () => { setPrivateSwrIdentity(null); }); }
 });
 
@@ -516,7 +512,7 @@ it('groups new external audio failures in Sound Studio even when no running job 
       failed: false, retry: vi.fn(),
     },
   };
-  const cards = () => container.querySelectorAll('.om-sound-failed-row [data-monetization-gate="balance"]');
+  const cards = () => container.querySelectorAll('.om-sound-failed-row');
   jobs = [audio('historical', 1)];
   await act(async () => root.render(
     <WorkspaceChromeContext.Provider value={{ openModelSettings: vi.fn() } as never}>

@@ -5,7 +5,6 @@ import { resumableJob, type GenerationJob, type Model } from '../../../shared/ga
 import { useI18n } from '../i18n/I18n';
 import { Tooltip } from '../components/ui/Tooltip';
 import { WorkingIndicator } from './AssetCreationVisuals';
-import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import type { Fields } from './reporting';
 import { formatElapsed, formatJobParameterSpecs, formatJobTime, modelDisplayLabel } from './generationLabels';
 import { formatGenerationJobError } from './jobErrors';
@@ -212,14 +211,6 @@ export function AssetGenerationPlaceholder({
           )}
           {!working && !done && (
             <div className="om-placeholder-actions">
-              <FailureCardGateButton
-                job={job}
-                pageName={pageName}
-                studioId={studioId}
-                className="om-gen-action-pill"
-                onRetryJob={onRetryJob}
-                onOpenBilling={openBilling}
-              />
               {resumable && onResume && (
                 <Button variant="plain" className="om-gen-action-pill" disabled={retrying} onClick={() => void resume()}>
                   {t(accountImage ? (retrying ? 'Continuing download…' : 'Continue download') : (retrying ? 'Checking original task…' : 'Check original task'))}

@@ -16,7 +16,6 @@ import { StudioToastViewport } from "../StudioToastViewport";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
 import { useOptionalWorkspaceChrome } from "../../motion/WorkspaceChromeContext";
 import { newCampaignEntryId } from "../../motion/campaignAttribution";
-import { FirstExportUpsellBar } from "../../motion/monetization/FirstExportUpsellBar";
 import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
@@ -554,9 +553,6 @@ export const RenderQueueItem = memo(function RenderQueueItem({
             setUpsellDismissed(true);
           }}><RiCloseLine size={14} /></Button>
         </div>
-      )}
-      {isComplete && canAccessFile && (
-        <FirstExportUpsellBar studioId="motion" pageName="studio" suppressCollabInvite />
       )}
       {job.status === "failed" && job.error && <div className="mt-2"><ErrorNotice key={job.error} message={job.error} diagnostic={diagnostic} context="export" compact /></div>}
       <StudioToastViewport {...toast} />

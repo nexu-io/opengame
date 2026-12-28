@@ -526,7 +526,7 @@ describe('SupportingAssetsSection component', () => {
         expect(card.querySelector('button[aria-label*="取消"]')).toBeNull();
       }
 
-      // Duplicate concurrency upgrade bar was consolidated onto ExecutionTimeline; LiveMediaShelf stays uncluttered.
+      // ConcurrencyQueueUpgradeBar is retired; concurrency limits route through the unified blocking modal / B6 card.
       expect(container.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
     } finally {
       closeMonetizationGate();

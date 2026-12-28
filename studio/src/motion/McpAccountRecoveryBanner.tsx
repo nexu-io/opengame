@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiExternalLinkLine, RiFlashlightLine } from 'open-design-ui/icons';
 import { useI18n } from '../i18n/I18n';
 import * as tracking from './pageTracking';
 import { clearActiveTemplateAttribution, setPendingAttribution, type EntryAttribution } from './entitlementAttribution';
@@ -8,6 +8,9 @@ import { saveUpgradeIntent } from './upgradeIntent';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import type { V2Area } from '../../../tracking/v2/enums.ts';
+import type { CloudAccountSummary } from './cloudAccountTypes';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
+import { teamNonOwnerGateNoticeCopy } from './monetization/monetizationGateCopy';
 
 type McpAccountLanding = {
   hookId: 'mcp_balance_low' | 'mcp_plan_upgrade';
@@ -43,6 +46,7 @@ function parseMcpAccountLanding(search: string, fallbackEntryId?: string): McpAc
 }
 
 export function McpAccountRecoveryBanner({
+  account,
   signedIn,
   busy,
   subscription,
@@ -50,6 +54,7 @@ export function McpAccountRecoveryBanner({
   onOpenBilling,
   onStartSignIn,
 }: {
+  account?: CloudAccountSummary | null;
   signedIn: boolean;
   busy: boolean;
   subscription: boolean;
@@ -65,6 +70,9 @@ export function McpAccountRecoveryBanner({
     entryIdRef.current ??= tracking.newTrackingId();
     return parseMcpAccountLanding(locationSearch, entryIdRef.current);
   }, [locationSearch]);
+
+  const billingNotice = resolveWorkspaceBillingNotice(account);
+  const isTeamNonOwner = signedIn && billingNotice.isTeamNonOwner;
 
   useEffect(() => {
     if (!landing) return;
@@ -151,42 +159,44 @@ export function McpAccountRecoveryBanner({
 
   return (
     <section
-      className="om-card om-settings-row"
+      className="rounded-(--od-radius-lg) bg-(--od-inset) border border-(--od-border) flex flex-wrap items-center justify-between gap-3"
+      style={{ padding: 'var(--od-space-16)' }}
       role="status"
       data-testid="mcp-upgrade-handoff-banner"
       data-mcp-hook={landing.hookId}
       data-placement-id={landing.placementId}
     >
-      <div className="om-account-models-copy">
-        <h2 className="om-subtitle">
+      <div className="om-account-models-copy flex-1 min-w-55">
+        <h2 className="text-(length:--od-text-heading) font-medium text-(--od-strong)">
           {landing.hookId === 'mcp_balance_low'
             ? t('Top up credits to continue MCP generation')
             : t('Upgrade to Plus or above for multimodal MCP')}
         </h2>
-        <p className="om-muted" data-quiet>
-          {landing.hookId === 'mcp_balance_low'
-            ? t('Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.')
-            : t('Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.')}
+        <p className="text-(--od-muted)" data-quiet>
+          {isTeamNonOwner
+            ? teamNonOwnerGateNoticeCopy(billingNotice.workspaceName, false, t)
+            : landing.hookId === 'mcp_balance_low'
+              ? t('Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.')
+              : t('Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.')}
         </p>
       </div>
-      <div className="om-settings-actions shrink-0">
-        <Button
-          variant="plain"
-          type="button"
-          className="om-button h-auto whitespace-nowrap"
-          data-primary
-          data-testid="mcp-upgrade-handoff-cta"
-          disabled={busy}
-          onClick={handleCta}
-        >
-          <RemixIcon name="flashlight-line" size={15} />
-          {signedIn
-            ? (landing.hookId === 'mcp_balance_low' ? t('Top up or upgrade') : t('Upgrade plan'))
-            : (landing.hookId === 'mcp_balance_low' ? t('Sign in to top up or upgrade') : t('Sign in to upgrade'))}
-          <RemixIcon name="external-link-line" size={15} />
-        </Button>
-        {!subscription && fallbackLink}
-      </div>
+      {!isTeamNonOwner && (
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            variant="primary" type="button" data-primary
+            data-testid="mcp-upgrade-handoff-cta"
+            disabled={busy}
+            onClick={handleCta}
+          >
+            <RiFlashlightLine size={15} />
+            {signedIn
+              ? (landing.hookId === 'mcp_balance_low' ? t('Top up or upgrade') : t('Upgrade plan'))
+              : (landing.hookId === 'mcp_balance_low' ? t('Sign in to top up or upgrade') : t('Sign in to upgrade'))}
+            <RiExternalLinkLine size={15} />
+          </Button>
+          {!subscription && fallbackLink}
+        </div>
+      )}
     </section>
   );
 }

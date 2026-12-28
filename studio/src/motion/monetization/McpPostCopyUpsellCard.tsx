@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
+import { RiCloseLine } from 'open-design-ui/icons';
 import { isDesktopApp, openBillingAndRefreshOnFocus } from '../../utils/platformHost';
 import { safeLocalStorage } from '../../utils/safeStorage';
 import {
@@ -11,12 +11,14 @@ import {
   pricingLinkTargetProps,
   productCampaignSource,
 } from '../campaignAttribution';
+import type { CloudAccountSummary } from '../cloudAccountTypes';
 import { useCheckoutReturnRefresh } from '../entitlementAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../entitlementModalBus';
 import { trackMotion } from '../tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from '../upgradeRouting';
 import { normalizePlanTier } from '../yearEndFlagships';
+import { resolveWorkspaceBillingNotice } from './monetizationGateBus';
 import styles from './McpPostCopyUpsellCard.module.css';
 
 export const E34_MCP_POST_COPY_PLACEMENT_ID = 'cloud_web__mcp_setup__none__all__e34_post_copy';
@@ -80,7 +82,8 @@ export interface McpPostCopyUpsellCardProps {
 /**
  * E34: Post-copy lightweight upsell card shown inside MCP setup & PAT token settings.
  * Stays invisible until the user actually copies MCP config/token, shows only to Cloud Web
- * Free/Go users, and enforces a 7-day per-account cooldown on dismiss or CTA click.
+ * Free/Go workspace owners (hidden for Team non-Owner members), and enforces a 7-day
+ * per-account cooldown on dismiss or CTA click.
  */
 export function McpPostCopyUpsellCard({
   triggerCount,
@@ -100,9 +103,10 @@ export function McpPostCopyUpsellCard({
     { enabled: !cloudWeb },
   );
 
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null | undefined).isTeamNonOwner;
   const activeCooldownKey = cooldownKey(account);
   const dismissed = dismissedForKey === activeCooldownKey;
-  const eligible = cloudWeb && triggerCount > 0 && isFreeOrGoPlanSubscriber(account);
+  const eligible = cloudWeb && triggerCount > 0 && !isTeamNonOwner && isFreeOrGoPlanSubscriber(account);
   const inCooldown = eligible ? isMcpPostCopyUpsellInCooldown(account) : true;
   const visible = eligible && !dismissed && !inCooldown;
 
@@ -139,7 +143,7 @@ export function McpPostCopyUpsellCard({
       modality: 'all',
       placementId: E34_MCP_POST_COPY_PLACEMENT_ID,
       recommendedPlan: 'plus',
-      billingCycle: 'monthly',
+      billingCycle: 'yearly',
       account,
       ...(persistAuthContext ? { persistAuthContext: true } : {}),
     });
@@ -222,14 +226,11 @@ export function McpPostCopyUpsellCard({
       data-placement-id={E34_MCP_POST_COPY_PLACEMENT_ID}
     >
       <div className={styles.lead}>
-        <span className={styles.icon} aria-hidden="true">
-          <RemixIcon name="sparkling-fill" size={14} />
-        </span>
         <span className={styles.copy}>{copy}</span>
       </div>
       <div className={styles.actions}>
         <a
-          className={styles.cta}
+          className={styles.ctaLink}
           href={href}
           {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           data-testid="mcp-post-copy-upsell-cta"
@@ -238,19 +239,15 @@ export function McpPostCopyUpsellCard({
             if (event.button === 1) handleCtaClick(event);
           }}
         >
-          <span>{ctaLabel}</span>
-          <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+          {ctaLabel}
         </a>
         <Button
-          variant="plain"
+          variant="ghost" size="xxs" icon={<RiCloseLine size={14} />}
           type="button"
-          className={styles.dismiss}
           aria-label={t('Dismiss')}
           data-testid="mcp-post-copy-upsell-dismiss"
           onClick={handleDismiss}
-        >
-          <RemixIcon name="close-line" size={14} aria-hidden="true" />
-        </Button>
+        />
       </div>
     </div>
   );

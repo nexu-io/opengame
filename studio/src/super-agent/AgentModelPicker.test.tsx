@@ -288,6 +288,39 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
   closeMonetizationGate();
 });
 
+it('hides Year-End and locked upgrade footer bars for team non-owners while keeping them for team owners', async () => {
+  const promo = vi.spyOn(campaign, 'useBlackFridayActive');
+  try {
+    setCachedCloudDisklessMode(true);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      state: 'signed-in',
+      plan: 'free',
+      activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Design Team', role: 'editor', workspaceType: 'team' },
+    })));
+    for (const active of [true, false]) {
+      promo.mockReturnValue(active);
+      await mount({ locked: 'plus' });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(document.querySelector('.om-sa-model-yearend-bar')).toBeNull();
+      act(() => root.unmount());
+      document.body.innerHTML = '';
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      state: 'signed-in',
+      plan: 'free',
+      activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Design Team', role: 'owner', workspaceType: 'team' },
+    })));
+    promo.mockReturnValue(true);
+    await mount({ locked: 'plus' });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.querySelector('.om-sa-model-yearend-bar')).not.toBeNull();
+  } finally {
+    setCachedCloudDisklessMode(false);
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps guest previews locked when the local session still appears signed in', async () => {
   const openPricingSpy = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockReturnValue('https://console.example.invalid');
   const onChangeSelection = vi.fn();

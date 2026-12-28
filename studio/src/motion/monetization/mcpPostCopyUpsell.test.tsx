@@ -117,7 +117,7 @@ describe('E34 McpPostCopyUpsellCard', () => {
     const url = new URL(cta.href, 'https://apps.open-design.ai');
     expect(url.searchParams.get('od_placement_id')).toBe(E34_MCP_POST_COPY_PLACEMENT_ID);
     expect(url.searchParams.get('plan')).toBe('plus');
-    expect(url.searchParams.get('billing_cycle')).toBe('monthly');
+    expect(url.searchParams.get('billing_cycle')).toBe('yearly');
     expect(mockState.checkoutHook).toHaveBeenLastCalledWith(
       'mcp',
       'studio_free_gate',
@@ -155,5 +155,19 @@ describe('E34 McpPostCopyUpsellCard', () => {
     });
     expect(container.querySelector('[data-testid="mcp-post-copy-upsell"]')).toBeNull();
     expect(isMcpPostCopyUpsellInCooldown(FREE_ACCOUNT)).toBe(true);
+  });
+
+  it('stays hidden for Team non-Owner members even on Free/Go workspaces after copy', async () => {
+    const teamMemberAccount = {
+      ...FREE_ACCOUNT,
+      activeWorkspace: {
+        id: 'ws_team_1',
+        name: 'Design Team',
+        workspaceType: 'team' as const,
+        role: 'member' as const,
+      },
+    };
+    await render(<McpPostCopyUpsellCard triggerCount={1} account={teamMemberAccount} clientKey="codex" />);
+    expect(container.querySelector('[data-testid="mcp-post-copy-upsell"]')).toBeNull();
   });
 });

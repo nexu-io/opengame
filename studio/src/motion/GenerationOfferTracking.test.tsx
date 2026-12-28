@@ -38,11 +38,7 @@ it('attributes settings impressions and handoffs to the section and counts each 
         subscription={section === 'subscription'} openProviders={() => {}} />));
       await render();
       let sectionVisit: string | undefined;
-      for (const kind of ['sign_in', 'upgrade'] as const) {
-        if (kind === 'upgrade') {
-          signedIn = true;
-          await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
-        }
+      for (const kind of ['sign_in'] as const) {
         const button = container.querySelector<HTMLButtonElement>(`[data-generation-offer="${kind}"] button`)!;
         const fields = { page_name: 'settings', area: 'account', settings_section: section, offer_kind: kind };
         act(() => vi.advanceTimersByTime(999));
@@ -58,17 +54,21 @@ it('attributes settings impressions and handoffs to the section and counts each 
           await act(async () => button.click());
           const [event, payload] = events.mock.calls[i + 1];
           expect(event).toBe('ui_click');
-          expect(payload).toEqual({ ...fields, hook_id: kind === 'sign_in' ? 'settings_signin' : 'settings_subscription', element: kind === 'sign_in' ? 'sign_in' : 'view_plans', offer_visit_id: visit, entry_id: expect.stringMatching(uuid) });
+          expect(payload).toEqual({ ...fields, hook_id: 'settings_signin', element: 'sign_in', offer_visit_id: visit, entry_id: expect.stringMatching(uuid) });
           const entryId = (payload as { entry_id: string }).entry_id;
           expect(entries.has(entryId)).toBe(false);
           entries.add(entryId);
-          expect(gateway).toHaveBeenCalledWith(kind === 'sign_in' ? 'settings/account/login' : 'settings/account/subscription', 'POST', { entryId, hookId: kind === 'sign_in' ? 'settings_signin' : 'settings_subscription' });
+          expect(gateway).toHaveBeenCalledWith('settings/account/login', 'POST', { entryId, hookId: 'settings_signin' });
         }
         expect(events.mock.calls).toHaveLength(3);
         for (const [event, payload] of events.mock.calls) expect(validProperties(studioEvents, event, payload)).toBe(true);
         expect(validProperties(studioEvents, 'surface_view', { ...events.mock.calls[0][1], settings_section: 'private text' })).toBe(false);
         events.mockClear();
       }
+      // Signed-in Free account no longer mounts the retired settings SubscriptionGuide(upgrade) card.
+      signedIn = true;
+      await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+      expect(container.querySelector('[data-generation-offer="upgrade"]')).toBeNull();
     }
   } finally {
     await act(async () => root.unmount());

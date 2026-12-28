@@ -1,12 +1,8 @@
-import type { GenerationJob, Modality, Model } from '../../../../shared/gateway';
+import type { Modality, Model } from '../../../../shared/gateway';
 import { isOpenDesignMonetizationProvider } from '../../../../shared/monetization-gate';
-import type { StepIteration } from '../../../../shared/scenario-runs';
 import type { ScenarioDefinition } from '../../../../shared/scenarios';
-import { FailureCardGateButton } from '../../motion/monetization/FailureCardGateButton';
-import { FirstExportUpsellBar } from '../../motion/monetization/FirstExportUpsellBar';
 import { handleMonetizationGateError } from '../../motion/monetization/monetizationGateBus';
 import { resolveMonetizationStudioId, type MonetizationStudioId } from '../../../../shared/monetization-studio';
-import './mediaStepMonetization.css';
 
 type ScenarioStudioHint = Pick<ScenarioDefinition, 'id' | 'category'> | null | undefined;
 
@@ -54,58 +50,4 @@ export function handleScenarioRetryGateError(
 ): boolean {
   const provider = resolveScenarioJobProvider(job);
   return handleMediaStepGateError(error, job.modality, provider, scenario);
-}
-
-export function MediaStepFailureGateButton({
-  iteration,
-  availableModels,
-  modelLabel,
-  fallbackModality,
-  scenario,
-}: {
-  iteration: StepIteration;
-  availableModels: readonly Model[];
-  modelLabel: string;
-  fallbackModality: Modality;
-  scenario?: ScenarioStudioHint;
-}) {
-  const job = iteration.job;
-  if (!job || job.state !== 'failed') return null;
-  const provider = resolveScenarioJobProvider(job, availableModels);
-  if (!provider || !isOpenDesignMonetizationProvider(provider)) return null;
-  const gateJob: GenerationJob = {
-    id: job.jobId ?? iteration.id,
-    state: 'failed',
-    modality: job.modality,
-    error: job.error,
-    prompt: iteration.prompt ?? '',
-    parameters: {},
-    requestHash: '',
-    phase: job.phase ?? 'failed',
-    assets: [],
-    createdAt: iteration.createdAt,
-    updatedAt: iteration.createdAt,
-    model: {
-      id: job.model,
-      provider,
-      label: modelLabel,
-      modality: job.modality,
-      modelId: job.model,
-      source: 'live',
-      mode: job.modality === 'video' ? 'text-to-video' : job.modality === 'audio' ? 'text-to-audio' : 'text-to-image',
-    },
-  };
-  return (
-    <FailureCardGateButton
-      job={gateJob}
-      pageName="creative_studio"
-      studioId={resolveScenarioMonetizationStudioId(scenario)}
-      fallbackModality={fallbackModality}
-      className="om-step-failure-gate-btn"
-    />
-  );
-}
-
-export function MediaStepExportUpsell({ scenario }: { scenario?: ScenarioStudioHint }) {
-  return <FirstExportUpsellBar studioId={resolveScenarioMonetizationStudioId(scenario)} pageName="creative_studio" />;
 }

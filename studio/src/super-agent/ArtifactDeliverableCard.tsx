@@ -49,7 +49,6 @@ import { useAccountSummary } from '../motion/AccountSettings';
 import { modelDisplayLabel } from '../motion/generationLabels';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import { isMediaArtifact, mediaDownloadExtension, type MotionExportVersionMeta } from './assetPresentation';
-import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
@@ -1730,8 +1729,6 @@ export function ArtifactDeliverableCard({
           </>
         )}
       </div>
-
-      {exported && <DeliverableExportUpsell artifact={artifact} />}
 
       {lightboxMedia && (
         <MediaPreviewLightbox
