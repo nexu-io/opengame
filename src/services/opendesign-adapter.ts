@@ -85,7 +85,7 @@ export interface OpenDesignGatewayOptions {
   userHeaderName?: string;
   /** Product sent as `X-AMR-Client-Source` (defaults to the running product). */
   clientSource?: ProductId;
-  /** Custom HTTP fetcher (defaults to SSRF-pinned `publicProviderFetch` for HTTPS URLs). */
+  /** Custom HTTP fetcher (defaults to per-target routing: `publicProviderFetch` for HTTPS and unconfigured URLs, `fetch` for configured `http://` internal targets). */
   fetcher?: Fetcher;
   /** Custom streaming media fetcher for credential-free output downloads (tests/local HTTP). */
   mediaStreamer?: (url: string, init: RequestInit) => Promise<Response>;
@@ -174,6 +174,44 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   });
 }
 
+function requestUrlString(input: Parameters<Fetcher>[0]): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
+function collectAllowedHttpOrigins(targets: readonly string[]): ReadonlySet<string> {
+  const origins = new Set<string>();
+  for (const target of targets) {
+    const parsed = URL.parse(target);
+    if (parsed?.protocol === 'http:') {
+      origins.add(parsed.origin);
+    }
+  }
+  return origins;
+}
+
+/**
+ * Selects the underlying fetcher per target URL: explicitly configured `http://` internal
+ * gateway origins (such as `http://amr-link.nexu.svc.cluster.local`) use `httpFetcher` so
+ * they work over cluster-internal HTTP without hitting `publicProviderFetch`'s HTTPS-only +
+ * public-IP SSRF guard, while all `https://` URLs and any unconfigured `http://` URLs fail
+ * closed through `httpsFetcher`.
+ */
+export function createTargetAwareGatewayFetcher(
+  allowedHttpOrigins: ReadonlySet<string>,
+  httpsFetcher: Fetcher = publicProviderFetch,
+  httpFetcher: Fetcher = fetch,
+): Fetcher {
+  return (input, init) => {
+    const parsed = URL.parse(requestUrlString(input));
+    if (parsed?.protocol === 'http:' && allowedHttpOrigins.has(parsed.origin)) {
+      return httpFetcher(input, init);
+    }
+    return httpsFetcher(input, init);
+  };
+}
+
 /**
  * Direct HTTP S2S adapter for the unified OpenDesign Model Gateway (`amr-api` + `amr-link`).
  * Uses ZERO `vela-cli` subprocess spawning and ZERO BYOK secret storage.
@@ -212,11 +250,14 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.workspaceHeaderName = options.workspaceHeaderName ?? 'x-vela-workspace-id';
     this.userHeaderName = options.userHeaderName ?? 'X-OpenDesign-User-Id';
     this.allowHttpTargets = Boolean(options.fetcher) || this.apiUrl.startsWith('http://');
+    const internalTargets = [this.apiUrl, this.linkUrl, ...(this.asrUrl ? [this.asrUrl] : [])];
+    const allowedHttpOrigins = collectAllowedHttpOrigins(internalTargets);
     const baseFetcher: Fetcher =
       options.fetcher ??
-      (this.apiUrl.startsWith('https://') ? publicProviderFetch : fetch);
-    const internalTargets = [this.apiUrl, this.linkUrl, ...(this.asrUrl ? [this.asrUrl] : [])];
-    this.rawFetcher = baseFetcher;
+      createTargetAwareGatewayFetcher(allowedHttpOrigins, publicProviderFetch, fetch);
+    this.rawFetcher =
+      options.fetcher ??
+      (this.allowHttpTargets ? fetch : publicProviderFetch);
     this.fetcher = options.wrapFetcher ? options.wrapFetcher(baseFetcher, internalTargets) : baseFetcher;
     this.mediaStreamer =
       options.mediaStreamer ??
