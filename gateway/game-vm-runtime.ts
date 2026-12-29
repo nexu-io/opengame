@@ -331,11 +331,15 @@ function buildSandboxBootstrapScript(seedHash: number): string {
         __ctx.now = tick * 1000 / tickRate;
         if (__exports.meta && __exports.meta.serverTick === true) {
           __state = __exports.applyAction(__state, null, { type: 'tick' }, __ctx);
+          if (__state === undefined || __state?.then) __contract('APPLY_SYNC');
+          __stringifyBounded(__state, ${MAX_STATE_JSON_CHARS}, 'STATE_SIZE');
         }
       },
       membership(payloadJson) {
         if (__exports.meta && __exports.meta.serverTick === true) {
           __state = __exports.applyAction(__state, null, __parse(payloadJson), __ctx);
+          if (__state === undefined || __state?.then) __contract('APPLY_SYNC');
+          __stringifyBounded(__state, ${MAX_STATE_JSON_CHARS}, 'STATE_SIZE');
         }
       },
       apply(playerJson, actionJson, dryRun) {
