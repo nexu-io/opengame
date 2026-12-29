@@ -95,7 +95,7 @@ import {
 import { injectGameAdsMockHtml } from './shared/game-sdk/preview-mock-script.ts';
 import { normalizeGameAdsManifest, readGameAdsManifest } from './shared/game-sdk/schema.ts';
 import type { GameAdsManifest } from './packages/opengame-sdk/src/modules/ads/types.ts';
-import { attachmentDisposition, EDGE_NO_STORE_HEADERS } from './shared/http-header.ts';
+import { attachmentDisposition, parseSingleByteRange, EDGE_NO_STORE_HEADERS } from './shared/http-header.ts';
 import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hosted-game-templates.ts';
 import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { readProjectZip } from './shared/project-zip.ts';
@@ -6567,7 +6567,7 @@ server.listen(port, '127.0.0.1', () => {
       if(req.method==='GET'&&url.pathname==='/favicon.ico'){res.writeHead(204);res.end();return;}
       // Cloud cards point playUrl at /motion-api; serve this game's files under any prefix gameHttp accepts.
       const playPrefix=/^\/(?:api|motion-api|cloud-api)\/games\//.exec(url.pathname)?.[0];
-      if(req.method!=='GET'||!playPrefix||!url.pathname.startsWith(`${playPrefix}${id}/play/`)){res.writeHead(404);res.end();return;}
+      if(!['GET','HEAD'].includes(req.method??'')||!playPrefix||!url.pathname.startsWith(`${playPrefix}${id}/play/`)){res.writeHead(404);res.end();return;}
       void gameHttp(req,res,url,path.dirname(this.root),async()=>({})).catch(()=>{res.writeHead(500);res.end();});
     });
     const closeRooms=attachGameRooms(server,path.dirname(this.root));const phaseDone=trailerPhaseClock(recording?.onPhase);
@@ -7993,7 +7993,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       res.end(archive.data);
       return true;
     }
-    if (action === 'play' && req.method === 'GET') {
+    if (action === 'play' && ['GET', 'HEAD'].includes(req.method ?? '')) {
       const versioned = rest[0] === '.publication';
       const pin = versioned ? rest[1] : selectedPin;
       const relative = (versioned ? rest.slice(2) : rest).join('/') || 'index.html';
@@ -8103,10 +8103,29 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         res.end();
         return true;
       }
-      res.writeHead(200, {
+      let status = 200, body = payload;
+      // HEAD describes the complete representation. The weak ETag cannot satisfy If-Range,
+      // an If-Range request must also receive the complete current representation.
+      const rangeHeader = req.headers?.range;
+      if (req.method === 'GET' && rangeHeader && req.headers?.['if-range'] === undefined
+        && /^bytes=/i.test(rangeHeader) && !rangeHeader.includes(',')) {
+        const canonicalRange = rangeHeader.replace(/^bytes=[ \t]*/i, 'bytes=').replace(/[ \t]*$/, '');
+        const range = parseSingleByteRange(canonicalRange, payload.length);
+        if (!range) {
+          res.writeHead(416, { ...originHeaders, 'Content-Range': `bytes */${payload.length}`, 'Content-Length': 0, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...EDGE_NO_STORE_HEADERS });
+          res.end();
+          return true;
+        }
+        const { start, end } = range;
+        status = 206;
+        body = payload.subarray(start, end + 1);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${payload.length}`);
+      }
+      res.writeHead(status, {
         ...originHeaders,
         'Content-Type': file.mime,
-        'Content-Length': payload.length,
+        'Content-Length': body.length,
+        'Accept-Ranges': 'bytes',
         'Cache-Control': cacheControl,
         // Cloud serves private drafts here behind a CDN; tell it explicitly not to keep a copy for other visitors.
         ...(cacheControl === 'no-store' ? EDGE_NO_STORE_HEADERS : {}),
@@ -8114,7 +8133,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         'X-Content-Type-Options': 'nosniff',
         ...(executable ? { 'Content-Security-Policy': csp } : {}),
       });
-      res.end(payload);
+      res.end(req.method === 'HEAD' ? undefined : body);
       return true;
     }
     if (parts.length === 2 && req.method === 'POST') {
