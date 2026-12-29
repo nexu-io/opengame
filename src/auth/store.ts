@@ -1,3 +1,6 @@
+import {
+  matchesCachedWorkspace, updatePgSessionWorkspace, type AuthSessionRecord, type CachedWorkspace, type SessionWorkspace,
+} from './session-workspace.ts';
 import { randomHex } from './crypto.ts';
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, lt, notExists, or, sql } from 'drizzle-orm';
@@ -25,6 +28,7 @@ import {
 } from '../db/schema/auth.ts';
 import { projectGrants } from '../db/schema/projects.ts';
 
+export type { AuthSessionRecord, SessionWorkspace } from './session-workspace.ts';
 export { sha256Hex, sha256Base64Url, randomBase64Url, randomHex, timingSafeStringEqual } from './crypto.ts';
 
 const VIEWER_SCOPES: readonly PatScope[] = ['projects:read', 'assets:read', 'mcp:tools'] as const;
@@ -121,18 +125,6 @@ export interface MembershipResolution {
   user: UserRecord;
   workspace: WorkspaceRecord;
   role: WorkspaceRole;
-}
-
-export interface AuthSessionRecord {
-  id: string;
-  userId: string;
-  workspaceId: string;
-  tokenHash: string;
-  csrfTokenHash: string;
-  expiresAt: Date;
-  revokedAt: Date | null;
-  lastSeenAt: Date;
-  createdAt: Date;
 }
 
 export interface PatRecord {
@@ -259,7 +251,7 @@ export interface AuthStore {
     displayName?: string;
   }): Promise<MembershipResolution>;
   listUserWorkspaces(userId: string): Promise<UserWorkspaceSummary[]>;
-  findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null>;
+  findMembership(workspaceId: string, userId: string, cached?: CachedWorkspace): Promise<MembershipResolution | null>;
   findWorkspaceById(workspaceId: string): Promise<WorkspaceRecord | null>;
   updateWorkspaceDefaultModels(
     workspaceId: string,
@@ -276,7 +268,7 @@ export interface AuthStore {
   }): Promise<AuthSessionRecord>;
   findActiveSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
   touchSession(sessionId: string): Promise<void>;
-  updateSessionWorkspace(sessionId: string, workspaceId: string): Promise<boolean>;
+  updateSessionWorkspace(sessionId: string, workspaceId: string, expected: SessionWorkspace): Promise<boolean>;
   revokeSessionById(sessionId: string): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string): Promise<boolean>;
   readonly sessionLineage?: SessionLineageStore; // merged-site sign-in lineage; absent where sessions cannot be linked
@@ -626,7 +618,13 @@ export class InMemoryAuthStore implements AuthStore {
     return out;
   }
 
-  async findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null> {
+  async findMembership(workspaceId: string, userId: string, cached?: CachedWorkspace): Promise<MembershipResolution | null> {
+    if (cached) {
+      const session = this.sessions.get(cached.id);
+      if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now() ||
+          session.userId !== userId || session.workspaceId !== cached.workspaceId ||
+          session.workspaceRevision !== cached.workspaceRevision) return null;
+    }
     const role = this.memberships.get(`${workspaceId}:${userId}`);
     if (!role) return null;
     const user = this.users.get(userId);
@@ -662,6 +660,7 @@ export class InMemoryAuthStore implements AuthStore {
     const record: AuthSessionRecord = {
       id: randomUUID(),
       userId: input.userId,
+      workspaceRevision: 0,
       workspaceId: input.workspaceId,
       tokenHash: input.tokenHash,
       csrfTokenHash: input.csrfTokenHash,
@@ -678,7 +677,7 @@ export class InMemoryAuthStore implements AuthStore {
     const now = Date.now();
     for (const s of this.sessions.values()) {
       if (s.tokenHash === tokenHash && !s.revokedAt && s.expiresAt.getTime() > now) {
-        return s;
+        return { ...s };
       }
     }
     return null;
@@ -689,9 +688,11 @@ export class InMemoryAuthStore implements AuthStore {
     if (s) s.lastSeenAt = new Date();
   }
 
-  async updateSessionWorkspace(sessionId: string, workspaceId: string): Promise<boolean> {
+  async updateSessionWorkspace(sessionId: string, workspaceId: string, expected?: SessionWorkspace): Promise<boolean> {
     const s = this.sessions.get(sessionId);
-    if (!s || s.revokedAt) return false;
+    if (!s || s.revokedAt || s.expiresAt.getTime() <= Date.now() ||
+        (expected && (s.workspaceId !== expected.workspaceId || s.workspaceRevision !== expected.revision))) return false;
+    s.workspaceRevision++;
     s.workspaceId = workspaceId;
     s.lastSeenAt = new Date();
     return true;
@@ -1377,7 +1378,7 @@ export function createPgAuthStore(db: Database): AuthStore {
       }));
     },
 
-    async findMembership(workspaceId, userId) {
+    async findMembership(workspaceId, userId, cached) {
       const [row] = await db
         .select({
           user: users,
@@ -1388,7 +1389,8 @@ export function createPgAuthStore(db: Database): AuthStore {
         .innerJoin(users, eq(workspaceMembers.userId, users.id))
         .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
         .where(
-          and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)),
+          and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId),
+            cached && matchesCachedWorkspace(db, userId, cached)),
         )
         .limit(1);
       return row ?? null;
@@ -1452,14 +1454,8 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
     sessionLineage: pgSessionLineageStore(db),
 
-    async updateSessionWorkspace(sessionId, workspaceId) {
-      const rows = await db
-        .update(authSessions)
-        .set(asUpdate(authSessions, { workspaceId, lastSeenAt: sql`now()` }))
-        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt)))
-        .returning({ id: authSessions.id });
-      return rows.length > 0;
-    },
+    updateSessionWorkspace: (sessionId, workspaceId, expected) =>
+      updatePgSessionWorkspace(db, sessionId, workspaceId, expected),
 
     async revokeSessionById(sessionId) {
       const rows = await db.update(authSessions).set(asUpdate(authSessions, { revokedAt: sql`now()` }))

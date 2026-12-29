@@ -88,6 +88,7 @@ export const authSessions = pgTable(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
+    workspaceRevision: integer('workspace_revision').notNull().default(0),
     tokenHash: char('token_hash', { length: 64 }).notNull().unique(),
     csrfTokenHash: char('csrf_token_hash', { length: 64 }).notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
