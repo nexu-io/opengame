@@ -723,6 +723,7 @@ describe('Pilot session management', () => {
     });
     chat.messages.push({ id: 'm1', role: 'user', text: 'Polish these slides', createdAt: 1, attachments: [{ id: 'design-a', kind: 'design-project', title: 'Deck' }] });
     const session = await sessions.ensureSession({ chat, turnUserMessageId: 'm1' });
+    assert.equal(session.mediaTarget?.studio, 'design');
     assert.deepEqual(plain(session).projects, [{ studio: 'design', projectId: 'design-a', shelfProjectId: 'shelf-design-a', access: 'rw' }]);
     assert.deepEqual(pilot.calls[0].config.projects, [{ shelfProjectId: 'shelf-design-a', name: 'design-a', access: 'rw' }]);
     assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId, item.access]), [['design', 'design-a', 'rw']]);
@@ -1147,4 +1148,27 @@ describe('Pilot session outputs project (OPEND-6755)', () => {
     assert.equal(pilot.calls[0].config.projects, undefined);
     assert.ok(logs.some(entry => entry.message === 'Could not create the conversation outputs project'));
   });
+});
+
+it('Pilot media target requires a currently writable, unambiguous project binding', async () => {
+  let writable = true;
+  const { chat, sessions } = setup({
+    canWrite: async () => writable,
+    locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-' + gameId }),
+    locateDesign: async () => 'shelf-design',
+  });
+  const first = await sessions.ensureSession(userTurn(chat, 'game', 'Make art', 'game-a'));
+  assert.equal(first.mediaTarget?.studio, 'game');
+  assert.equal((await sessions.ensureSession(userTurn(chat, 'history', 'Continue'))).mediaTarget, undefined);
+  chat.activeArtifactId = 'design-card';
+  chat.artifacts.push({ id: 'design-card', kind: 'design-project', projectId: 'design', title: 'D', createdAt: 1, updatedAt: 1 });
+  const visible = await sessions.ensureSession(userTurn(chat, 'visible', 'Continue'));
+  assert.equal(visible.mediaTarget, undefined);
+  assert.equal((await sessions.ensureSession(userTurn(chat, 'conflict', 'Mixed', 'game-a'))).mediaTarget, undefined);
+  chat.activeArtifactId = undefined;
+  const mixed = userTurn(chat, 'attached', 'Mixed', 'game-a');
+  chat.messages.at(-1)!.attachments!.push({ kind: 'design-project', id: 'design', title: 'D' });
+  assert.equal((await sessions.ensureSession(mixed)).mediaTarget, undefined);
+  writable = false;
+  assert.equal((await sessions.ensureSession(userTurn(chat, 'viewer', 'Read', 'game-a'))).mediaTarget, undefined);
 });

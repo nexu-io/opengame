@@ -27,5 +27,5 @@ export function pilotTurnIdentity(
 ) {
   const store = storeOwner(storeDir, dataDir);
   const owner = grant ? { workspaceId: grant.workspace, userId: grant.actor } : store;
-  return { owner, ...(store && issuer ? { turnToken: { ...store, issuer } } : {}) };
+  return { owner, ...(grant ? { hasAmrGrant: true } : {}), ...(store && issuer ? { turnToken: { ...store, issuer } } : {}) };
 }

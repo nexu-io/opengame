@@ -68,6 +68,7 @@ import { projectMountPath, type ProjectAccess } from '../../../shared/agent-proj
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';
 import { pilotClient } from './client.ts';
+import { verifiedMediaTarget } from './media-target.ts';
 import { attachedGameId, attachedMotionProjectIds } from './attachments.ts';
 import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
@@ -109,6 +110,8 @@ export type PilotSession = {
   game?: PilotSessionGame;
   /** The conversation's projects, in the order they were recorded; those kept in Shelf are mounted (OPEND-6489). */
   projects: ChatProjectRecord[];
+  /** Re-authorized on this turn. Historical mounts alone never select a media rollout. */
+  mediaTarget?: ChatProjectRecord;
 };
 
 /** The Pilot SDK client calls used for a cloud turn. */
@@ -483,7 +486,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
    * the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
    * read-only; the table keeps its access.
    */
-  async function conversationProjects(turn: PilotTurn, game: PilotSessionGame | undefined): Promise<{ projects: ChatProjectRecord[]; writable: boolean }> {
+  async function conversationProjects(turn: PilotTurn, game: PilotSessionGame | undefined) {
     if (game) {
       await projectStore.add(turn.chat.id, {
         studio: 'game',
@@ -492,7 +495,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         access: 'rw',
       });
     }
-    for (const design of await attachedDesigns(turn)) {
+    const designs = await attachedDesigns(turn);
+    for (const design of designs) {
       await projectStore.add(turn.chat.id, { studio: 'design', ...design, access: 'rw' });
     }
     // Attached Motion projects were checked when the turn started (OPEND-6673). They stay in the cloud workspace, so
@@ -503,7 +507,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     }
     const projects = await projectStore.list(turn.chat.id);
     const writable = await mayWrite();
-    return { projects: writable ? projects : projects.map(project => ({ ...project, access: 'ro' as const })), writable };
+    const mediaTarget = writable ? verifiedMediaTarget(turn, projects, game, designs) : undefined;
+    return { projects: writable ? projects : projects.map(project => ({ ...project, access: 'ro' as const })), writable, mediaTarget };
   }
 
   /**
@@ -552,6 +557,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     projects: ChatProjectRecord[],
     outputs: SuperAgentPilotMount | undefined,
     reason: SessionReason,
+    mediaTarget?: ChatProjectRecord,
   ): Promise<PilotSession> {
     const { chat } = turn;
     const client = requireClient();
@@ -620,7 +626,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           mounts: mounts.length,
           skillsVersion: skillsVersionKey ?? null,
         });
-        return { sessionId, fresh: true, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: outputs.access } : {}) };
+        return { sessionId, fresh: true, ...(game ? { game } : {}), projects, ...(mediaTarget ? { mediaTarget } : {}), ...(outputs ? { outputs: outputs.access } : {}) };
       } catch (error) {
         signal?.throwIfAborted();
         const code = errorCode(error);
@@ -660,8 +666,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
 
   async function rebuildSession(turn: PilotTurn): Promise<PilotSession> {
     const game = await turnGame(turn);
-    const { projects, writable } = await conversationProjects(turn, game);
-    const session = await create(turn, game, projects, await outputsMount(turn, projects, writable), 'missing');
+    const { projects, writable, mediaTarget } = await conversationProjects(turn, game);
+    const session = await create(turn, game, projects, await outputsMount(turn, projects, writable), 'missing', mediaTarget);
     turn.chat.messages.push({
       id: randomUUID(),
       role: 'assistant',
@@ -678,7 +684,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       const client = requireClient();
       const { chat } = turn;
       const game = await turnGame(turn);
-      const { projects, writable } = await conversationProjects(turn, game);
+      const { projects, writable, mediaTarget } = await conversationProjects(turn, game);
       const outputs = await outputsMount(turn, projects, writable);
       const skills = effectivePilotSkills(deps.skills, chat, env);
       const current = chat.remote?.session;
@@ -725,14 +731,14 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           if (!current.shelfProjectId) delete current.shelfProjectId;
           await deps.persist(turn);
         }
-        return { sessionId, fresh: false, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: outputs.access } : {}) };
+        return { sessionId, fresh: false, ...(game ? { game } : {}), projects, ...(mediaTarget ? { mediaTarget } : {}), ...(outputs ? { outputs: outputs.access } : {}) };
       }
       const reason: SessionReason = !current
         ? 'first'
         : current.pendingRequestId
           ? 'retry'
           : !currentSetup(current, skills) || !current.mounts ? 'upgraded' : 'restarted';
-      return create(turn, game, projects, outputs, reason);
+      return create(turn, game, projects, outputs, reason, mediaTarget);
     },
 
     rebuildSession,
