@@ -1,5 +1,6 @@
 import { normalizeGatewayErrorCode } from '../services/model-gateway.ts';
 import type { V2FailureCategory, V2GenerationFailureCode, V2GenerationFailureStage } from '../../tracking/v2/enums.ts';
+import { mediaSubmissionFailure } from '../../tracking/v2/media-failure.ts';
 import { policyRejectionFailure, type PolicyRejectionPhase } from '../../tracking/v2/policy-rejection.ts';
 
 /**
@@ -32,6 +33,9 @@ export function classifyMediaGenerationFailure(
               : null;
   const mappedStage: V2GenerationFailureStage = explicitStage ?? (savePending ? 'save' : 'upstream');
 
+  const submission = mediaSubmissionFailure(options?.upstreamCode, rawCode);
+  if (submission) return { failureStage: mappedStage, ...submission };
+
   const policyCode = policyRejectionFailure({
     codes: [code, rawCode, options?.upstreamCode],
     phase: options?.policyPhase,
@@ -61,7 +65,6 @@ export function classifyMediaGenerationFailure(
     code === 'WORKSPACE_TASK_LEASE_UNAVAILABLE' ||
     code === 'PAID_MEDIA_QUOTE_UNAVAILABLE' ||
     code === 'MEDIA_SUBMIT_UNCONFIRMED' ||
-    code === 'REQUEST_STATE_UNKNOWN' ||
     code === 'MEDIA_EXECUTION_UNKNOWN' ||
     code === 'AUDIO_OUTCOME_UNKNOWN'
   ) {

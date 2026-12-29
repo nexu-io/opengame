@@ -18,17 +18,13 @@ import {
   sanitizeV2ShortText,
 } from '../../../tracking/v2/contract.ts';
 import type {
-  V2FailureCategory,
-  V2GenerationFailureCode,
-  V2GenerationFailureStage,
   V2Modality,
-  V2Outcome,
   V2Studio,
   V2WorkType,
 } from '../../../tracking/v2/enums.ts';
 import {
   classifyPilotMediaFailure,
-  extractPilotUpstreamErrorCode,
+  readPilotMediaError,
   readPilotRecordString as readString,
 } from './media-tracking-errors.ts';
 import {
@@ -484,6 +480,25 @@ function normalizeTerminalJobState(raw: string | undefined): 'completed' | 'fail
   return null;
 }
 
+type PilotMediaOutcome = Pick<
+  CloudBridgeGenerationFinishedEvent,
+  'outcome' | 'failureStage' | 'failureCode' | 'failureCategory' | 'upstreamErrorCode'
+>;
+
+function pilotMediaOutcome(
+  state: 'completed' | 'failed' | 'cancelled',
+  record: Record<string, unknown> | null,
+  rawErrorText: string,
+  phase: 'submit' | 'result' = 'result',
+): PilotMediaOutcome {
+  if (state === 'completed') return { outcome: 'success' };
+  const error = readPilotMediaError(record);
+  const result = state === 'cancelled'
+    ? { outcome: 'cancelled' as const }
+    : classifyPilotMediaFailure(record, rawErrorText, phase, error);
+  return { ...result, upstreamErrorCode: error.upstreamErrorCode };
+}
+
 function buildGenerationFinishedEvent(
   input: PilotMediaGenerationInput,
   params: {
@@ -491,12 +506,7 @@ function buildGenerationFinishedEvent(
     attemptNo?: number;
     args: Record<string, unknown> | null;
     record: Record<string, unknown> | null;
-    outcomeInfo: {
-      outcome: V2Outcome;
-      failureStage?: V2GenerationFailureStage;
-      failureCode?: V2GenerationFailureCode;
-      failureCategory?: V2FailureCategory;
-    };
+    outcomeInfo: PilotMediaOutcome;
     rawErrorText: string;
     durationMs: number;
   },
@@ -527,10 +537,7 @@ function buildGenerationFinishedEvent(
   const durationMs = Number.isFinite(params.durationMs)
     ? Math.min(86_400_000, Math.max(0, Math.round(params.durationMs)))
     : 0;
-  const upstreamErrorCode =
-    params.outcomeInfo.outcome !== 'success'
-      ? extractPilotUpstreamErrorCode(params.record)
-      : undefined;
+  const { upstreamErrorCode } = params.outcomeInfo;
 
   return {
     generationId,
@@ -592,9 +599,7 @@ export function extractPilotMediaGenerationEvents(
       typeof input.output === 'string'
         ? input.output
         : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
-    const outcomeInfo = input.ok
-      ? { outcome: 'success' as const }
-      : classifyPilotMediaFailure(outputObj, rawErrorText);
+    const outcomeInfo = pilotMediaOutcome(input.ok ? 'completed' : 'failed', outputObj, rawErrorText);
     const event = buildGenerationFinishedEvent(input, {
       generationKey: input.callId.trim(),
       args,
@@ -645,12 +650,7 @@ export function extractPilotMediaGenerationEvents(
     if (seenKeys.has(attemptKey)) continue;
 
     const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
-    const outcomeInfo =
-      terminalState === 'completed'
-        ? { outcome: 'success' as const }
-        : terminalState === 'cancelled'
-          ? { outcome: 'cancelled' as const }
-          : classifyPilotMediaFailure(job, rawErrorText);
+    const outcomeInfo = pilotMediaOutcome(terminalState, job, rawErrorText);
     const jobDurationMs = resolvePilotMediaDurationMs({
       job, outputObj, jobCount: jobRecords.length, fallbackDurationMs: input.durationMs,
       failureStage: outcomeInfo.failureStage, knownRemoteCompletedAtByTaskId: input.knownRemoteCompletedAtByTaskId,
@@ -687,7 +687,7 @@ export function extractPilotMediaGenerationEvents(
       args,
       record: outputObj,
       // No job was created, so a content-policy refusal here rejected the input.
-      outcomeInfo: classifyPilotMediaFailure(outputObj, rawErrorText, 'submit'),
+      outcomeInfo: pilotMediaOutcome('failed', outputObj, rawErrorText, 'submit'),
       rawErrorText,
       durationMs: input.durationMs,
     });

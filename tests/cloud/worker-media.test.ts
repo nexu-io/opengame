@@ -1154,6 +1154,79 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
     }
   });
 
+  it('OPEND-9093: tracks terminal AMR submission codes without resubmitting unknown outcomes or counting busy requeues', async () => {
+    for (const [status, code, maxBusyRequeues, expectedCategory] of [
+      [409, 'request_state_unknown', 1, 'infra'],
+      [503, 'server_busy', 1, 'upstream'],
+      [503, 'server_busy', 0, 'upstream'],
+      [503, undefined, 0, 'upstream'],
+    ] as const) {
+      const jobId = randomUUID();
+      const tracked: Array<Record<string, unknown>> = [];
+      let submissions = 0;
+      let delays = 0;
+      const gateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr.example.test',
+        linkUrl: 'https://link.example.test',
+        internalToken: 'test-internal-token',
+        fetcher: async (url, init) => {
+          if (init?.method === 'GET') return Response.json({ models: [] });
+          assert.ok(String(url).endsWith('/api/v1/media/videos/tasks'));
+          submissions++;
+          return Response.json({ error: { code } }, { status });
+        },
+      });
+      const db = createFakeDb({
+        onUpdate(table, values) {
+          const { claimToken } = values as Record<string, unknown>;
+          if (table !== jobs || typeof claimToken !== 'string') return [{ id: jobId }];
+          return [{
+            id: jobId, workspaceId: WID_A, state: 'running', claimToken, remoteId: null,
+            inputPayload: {
+              caller: 'own_agent', modality: 'video', mode: 'text-to-video', modelId: 'magi-2',
+              prompt: 'Submission test', parameters: {}, assetName: 'Video',
+            },
+          }];
+        },
+      });
+      const run = () => processMediaGenerateJob({
+        db, gateway, storage: new InMemoryStorage(), logger: SILENT_LOGGER, workerId: 'media-gen-9093',
+        eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+        maxBusyRequeues,
+        delayJob: async () => { delays++; },
+        cloudTracking: {
+          isEnabled: () => true,
+          trackGenerationFinished: (_actor: unknown, props: Record<string, unknown>) => tracked.push(props),
+        } as never,
+      }, 'generate_media', { jobId, workspaceId: WID_A });
+
+      if (code === 'server_busy' && maxBusyRequeues > 0) {
+        const result = await run();
+        assert.equal(result.state, 'requeued');
+        assert.equal(result.queueReason, 'server_busy');
+        assert.equal(delays, 1);
+        assert.equal(tracked.length, 0);
+      } else {
+        await assert.rejects(run, (error: unknown) => {
+          assert.ok(error instanceof GatewayError);
+          assert.equal(error.status, status);
+          assert.equal(error.outcomeUnknown, code === 'request_state_unknown');
+          assert.equal(error.retryable, status === 503);
+          return true;
+        });
+        assert.equal(delays, 0);
+        assert.equal(tracked.length, 1);
+        assert.equal(tracked[0]?.caller, 'own_agent');
+        assert.equal(tracked[0]?.outcome, 'failure');
+        assert.equal(tracked[0]?.failure_stage, 'upstream');
+        assert.equal(tracked[0]?.failure_code, code ?? 'upstream_error');
+        assert.equal(tracked[0]?.failure_category, expectedCategory);
+        assert.equal(tracked[0]?.upstream_error_code, code ?? 'http_503');
+      }
+      assert.equal(submissions, 1);
+    }
+  });
+
   it('tracks real failure stage, poll timeout, and http_<status> upstream_error_code without leaking internal CloudError codes', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-v2-diag-'));
     try {
@@ -1713,6 +1786,20 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
         const workerLog = captureWorkerLog(jobId, thrown);
         return { thrown, terminalDb, failedSse: failedSse[0]!, tracked: tracked[0]!, workerLog };
       };
+
+      const unknown = await runCase({
+        remoteId: 'mit_unknown',
+        pollResult: {
+          remoteTaskId: 'mit_unknown',
+          status: 'failed',
+          error: { code: 'request_state_unknown', message: 'Unconfirmed', retryable: false, outcomeUnknown: true },
+        },
+      });
+      assert.equal(unknown.terminalDb.remoteTerminal, false);
+      assert.equal(unknown.tracked.caller, 'user');
+      assert.equal(unknown.tracked.failure_code, 'request_state_unknown');
+      assert.equal(unknown.tracked.failure_category, 'infra');
+      assert.equal(unknown.tracked.upstream_error_code, 'request_state_unknown');
 
       // 1a. Provider failure (poll terminal failure) -> GatewayError('provider_error'), never STORAGE_ERROR
       const providerFail = await runCase({

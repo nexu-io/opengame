@@ -691,3 +691,50 @@ test('OPEND-8683: maps AMR #2574 signup-grant and unconfirmed media submission e
     assert.equal(workerMapped.failureCategory, item.expectedCategory, `worker category for ${item.code}`);
   }
 });
+
+test('OPEND-9093: Pilot and worker preserve structured AMR submission failures ahead of generic errors', async () => {
+  const { classifyMediaGenerationFailure } = await import('../../src/workers/media-generate-failure.ts');
+  const { V2_GENERATION_FAILURE_CODES } = await import('../../tracking/v2/enums.ts');
+  for (const [code, status, category] of [
+    ['request_state_unknown', 409, 'infra'],
+    ['server_busy', 503, 'upstream'],
+  ] as const) {
+    assert.ok(V2_GENERATION_FAILURE_CODES.includes(code));
+    const expected = { failureStage: 'upstream', failureCode: code, failureCategory: category };
+    assert.deepEqual(classifyMediaGenerationFailure(code), expected);
+    assert.deepEqual(classifyMediaGenerationFailure('provider_error', 'upstream', false, { upstreamCode: code }), expected);
+    for (const [tool, output] of [
+      ['generate_media', { kind: 'video', httpStatus: status, errorCode: code, message: 'Request timed out' }],
+      ['opendesign_capability_run', { status, code, category: 'provider_error' }],
+      ['opendesign_capability_run', JSON.stringify({ code: 'capability_run_failed', error: { status, code } })],
+      ['opendesign_job_read', { job: { id: 'job', state: 'failed', modality: 'video', error: { errorCode: code.toUpperCase(), status } } }],
+    ] as const) {
+      const events = extractPilotMediaGenerationEvents({
+        chatId: 'chat', callId: 'call', tool, args: { capabilityId: 'text-to-video' },
+        output, ok: false, durationMs: 10, boundProjects: [], activeArtifacts: [],
+      });
+      assert.equal(events.length, 1, tool);
+      const { caller, outcome, failureCode, failureStage, failureCategory, upstreamErrorCode } = events[0]!;
+      assert.equal(caller, 'own_agent');
+      assert.equal(outcome, 'failure');
+      assert.deepEqual({ failureCode, failureStage, failureCategory }, expected);
+      assert.equal(upstreamErrorCode, code);
+    }
+  }
+});
+
+test('OPEND-9093: Pilot does not infer submission codes from HTTP status or untrusted text', () => {
+  const events = extractPilotMediaGenerationEvents({
+    chatId: 'chat', callId: 'poll', tool: 'opendesign_job_read',
+    output: { jobs: [
+      { id: 'a', state: 'failed', modality: 'video', error: { status: 503, code: 'private text', message: 'server_busy' } },
+      { id: 'b', state: 'failed', modality: 'video', httpStatus: 409, error: 'request_state_unknown' },
+      { id: 'c', state: 'queued', modality: 'video', queueReason: 'server_busy' },
+    ] },
+    ok: true, durationMs: 10, boundProjects: [], activeArtifacts: [],
+  });
+  assert.deepEqual(events.map(e => [e.caller, e.failureCode, e.failureCategory, e.upstreamErrorCode]), [
+    ['own_agent', 'upstream_error', 'upstream', 'http_503'],
+    ['own_agent', 'unknown_error', 'product', 'http_409'],
+  ]);
+});
