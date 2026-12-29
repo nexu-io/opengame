@@ -2142,6 +2142,47 @@ describe('OPEND-8361 generation recovery', () => {
     assert.deepEqual(f.requests, [['POST', 'key'], ...Array(4).fill(['GET', 'key'])]);
   });
 
+  it('protects a recent video POST when 895 seconds of pre-submit waiting exhaust the generic timeout', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+    const f = await lostVideo();
+    t.mock.timers.tick(10_500);
+    f.order.uncertain_ms = 895_000 + 10_500;
+    await f.inspect(missingVideo);
+    assert.equal(f.job.status, 'submitting');
+    assert.equal(f.order.status, 'submitting');
+    assert.deepEqual(f.requests, [['POST', 'key'], ['GET', 'key']]);
+    t.mock.timers.tick(79_499);
+    f.order.uncertain_ms += 79_499;
+    await f.inspect(() => Response.json({ error: 'video_submission_pending' }, { status: 409 }));
+    assert.equal(f.job.status, 'submitting');
+    t.mock.timers.tick(1);
+    f.order.uncertain_ms += 1;
+    await f.inspect(() => Response.json({ error: 'video_submission_pending' }, { status: 409 }));
+    assert.equal(f.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
+    assert.equal(f.requests.filter(([method]) => method === 'POST').length, 1);
+  });
+
+  for (const payload of [
+    { error: { code: 'video_submission_not_found', charged: true } },
+    { error: 'video_submission_not_found', phase: ' NEEDS_RECONCILIATION ' },
+    { error: { code: 'video_submission_not_found', phase: 'Needs_Reconciliation' } },
+  ]) {
+    it(`breaks a video receipt miss streak on contradictory billing evidence ${JSON.stringify(payload)}`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+      const f = await lostVideo();
+      t.mock.timers.tick(100_000);
+      f.order.uncertain_ms = 100_000;
+      await f.inspect(missingVideo);
+      await f.inspect(() => Response.json(payload, { status: 404 }));
+      assert.equal(f.job.status, 'submitting');
+      await f.inspect(missingVideo);
+      assert.equal(f.job.status, 'submitting');
+      await f.inspect(() => Response.json({ task_id: 'late', status: 'running' }));
+      assert.equal(f.order.task_id, 'late');
+      assert.equal(f.requests.filter(([method]) => method === 'POST').length, 1);
+    });
+  }
+
   it('does not count a submit 404, pre-POST delays, or contradictory receipt evidence', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     const f = await lostVideo(missingVideo);
@@ -2323,7 +2364,8 @@ describe('OPEND-8361 generation recovery', () => {
     }
   });
 
-  it('uses the submitted body SHA for lost receipts and expires without resubmitting', async () => {
+  it('uses the submitted body SHA for lost receipts and expires without resubmitting', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     const redisStore = new Map<string, string>();
     const receiptUrls: string[] = [];
     const fReceipt = fixture('video');
@@ -2411,6 +2453,7 @@ describe('OPEND-8361 generation recovery', () => {
     assert.notEqual(digest(submittedBodyText), fReceipt.order.request_body_sha256, 'runtime body includes uploaded image');
 
     fReceipt.order.uncertain_ms = 16 * 60_000;
+    t.mock.timers.tick(fReceipt.order.uncertain_ms);
     await inspectDue(dbReceipt, apiReceipt, servicesReceipt);
     assert.equal(callIdx, 1);
     assert.ok(

@@ -2140,9 +2140,11 @@ export async function dispatchPilotTvTool(
           Array.isArray(liveQuote.nodeIds) && liveQuote.nodeIds.length > 0
             ? canonicalQuoteNodeScope(undefined, liveQuote.nodeIds, allPricedIds)
             : liveQuote.nodeId;
-        const quoteScope = isRetake || (nodeId === undefined && nodeIds === undefined)
+        // On retakes nodeId can name the target, but explicit nodeIds still select the quoted batch.
+        const scopeNodeId = isRetake ? undefined : nodeId;
+        const quoteScope = scopeNodeId === undefined && nodeIds === undefined
           ? confirmedQuoteScope
-          : canonicalQuoteNodeScope(nodeId, filteredExecutionNodeIds, allPricedIds);
+          : canonicalQuoteNodeScope(scopeNodeId, isRetake ? nodeIds : filteredExecutionNodeIds, allPricedIds);
         const expectedFingerprint = computeTvQuoteFingerprint({
           projectId,
           canvasId,
@@ -2159,8 +2161,9 @@ export async function dispatchPilotTvTool(
           mismatches.push('expectedRevision');
         }
         if (liveQuote.batchId !== batchId) mismatches.push('batchId');
+        if (quoteScope !== confirmedQuoteScope) mismatches.push('nodeIds');
         if (liveQuote.inputFingerprint !== expectedFingerprint && !mismatches.length) {
-          mismatches.push(quoteScope !== confirmedQuoteScope ? 'nodeIds' : 'canvas_inputs');
+          mismatches.push('canvas_inputs');
         }
         if (mismatches.length) {
           throw new CloudError(

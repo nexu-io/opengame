@@ -275,6 +275,7 @@ function normalizeFailure(failure?: JobFailure) {
 }
 
 const RECEIPT_REF_TTL_SEC = 86_400;
+const UNCERTAIN_OUTCOME_TIMEOUT_MS = 15 * 60_000;
 const VIDEO_RECEIPT_GRACE_MS = 90_000;
 const VIDEO_RECEIPT_MISS = 'VIDEO_RECEIPT_MISS';
 const receiptRefKey = (ws: string, idempotencyKey: string) => `tv:gen:receipt:${ws}:${idempotencyKey}`;
@@ -339,6 +340,14 @@ function responseTaskId(parsed: Record<string, unknown> | null): string | null {
   if (typeof rawTaskId !== 'string') return null;
   const trimmed = rawTaskId.trim();
   return trimmed && trimmed !== '.' && trimmed !== '..' ? trimmed : null;
+}
+
+function hasConflictingReceiptEvidence(payload: Record<string, unknown>): boolean {
+  const nested = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : null;
+  return [payload, nested].some(value => value && (
+    isUpstreamSettledPayload(value)
+    || (typeof value.phase === 'string' && value.phase.trim().toLowerCase() === 'needs_reconciliation')
+  ));
 }
 
 async function extractAmrError(response: Response): Promise<JobFailure> {
@@ -1062,7 +1071,10 @@ async function recordUncertainOutcome(
   terminalFailure = failure,
 ) {
   // Only abandon an unacknowledged submission. A known paid task can still be recovered after an outage.
-  const expired = !order.task_id && (order.uncertain_ms ?? 0) >= 15 * 60_000;
+  // The order clock may include pre-submit delays. A recent POST still needs its entire grace period.
+  const inPostGrace = modality === 'video' && order.receiptSubmittedAt !== undefined
+    && Date.now() - order.receiptSubmittedAt < VIDEO_RECEIPT_GRACE_MS;
+  const expired = !order.task_id && !inPostGrace && (order.uncertain_ms ?? 0) >= UNCERTAIN_OUTCOME_TIMEOUT_MS;
   if (modality === 'text' || order.task_id === `sync-${order.job_id}` || expired) {
     await finish(db, order, 'failed', order.task_id, services, { modality }, terminalFailure);
     return;
@@ -1073,14 +1085,19 @@ async function recordUncertainOutcome(
     await cx.query(`UPDATE tv_jobs SET error_code=$3, error_message=$4
       WHERE workspace_id=$1 AND job_id=$2 AND status IN ('submitting','running','cancelling')`,
       [order.workspaceId, order.job_id, code, message]);
-    await cx.query(
-      phase === 'submit'
-        ? `UPDATE tv_video_orders SET uncertain_since=COALESCE(uncertain_since,now()), inspect_at=now()+interval '10 seconds'
-           WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`
-        : `UPDATE tv_video_orders SET uncertain_since=COALESCE(uncertain_since,now())
-           WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`,
-      [order.idempotency_key],
-    );
+    if (phase === 'submit') {
+      // Leave at least one grace period on the durable clock even if the Redis receipt is lost.
+      const maxPriorMs = modality === 'video' ? UNCERTAIN_OUTCOME_TIMEOUT_MS - VIDEO_RECEIPT_GRACE_MS : null;
+      await cx.query(`UPDATE tv_video_orders
+        SET uncertain_since=GREATEST(COALESCE(uncertain_since,now()), now()-$2*interval '1 ms'),
+            inspect_at=now()+interval '10 seconds'
+        WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`,
+        [order.idempotency_key, maxPriorMs]);
+    } else {
+      await cx.query(`UPDATE tv_video_orders SET uncertain_since=COALESCE(uncertain_since,now())
+        WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`,
+        [order.idempotency_key]);
+    }
   });
 }
 
@@ -1169,7 +1186,7 @@ async function persist(
     // overwritten by any other outcome. Never replay the POST or rotate the key here.
     if (phase === 'poll' && modality === 'video' && !order.task_id && order.receiptSubmittedAt !== undefined
       && response.status === 404 && rawCode === 'video_submission_not_found' && payload
-      && !responseTaskId(payload) && !isUpstreamSettledPayload(payload) && payload.phase !== 'needs_reconciliation') {
+      && !responseTaskId(payload) && !hasConflictingReceiptEvidence(payload)) {
       if (order.prior_error_code === VIDEO_RECEIPT_MISS && (order.uncertain_ms ?? 0) >= VIDEO_RECEIPT_GRACE_MS
         && Date.now() - order.receiptSubmittedAt >= VIDEO_RECEIPT_GRACE_MS) {
         return finish(db, order, 'failed', null, services, { modality }, {

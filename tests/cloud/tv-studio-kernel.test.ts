@@ -760,6 +760,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     await reject({ stage: 'casting' }, 'batchId');
     await reject({ batch: { id: 'other' } }, 'batchId');
     await reject({ nodeIds: ['img-hero'] }, 'nodeIds');
+    await reject({ batchId: 'other', nodeIds: ['img-hero'] }, 'batchId.*nodeIds');
     await reject({ canvasId: 'canvas-2' }, 'canvasId');
     await reject({ expectedRevision: '4' }, 'expectedRevision');
     const original = mock.getCanvas();
@@ -1723,6 +1724,32 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       'INVALID_RETAKE',
     );
     assert.equal(mock.calls.executeStageProduce, 2);
+
+    // nodeId is the retake target. Explicit nodeIds must still identify the entire confirmed scope.
+    for (const nodeIds of [['vid-shot1'], ['img-scene', 'vid-shot1'], ['vid-shot1', 'img-hero']]) {
+      const matches = nodeIds.includes('img-hero');
+      const retake = await dispatcher.dispatch(
+        'opendesign_studio_action',
+        {
+          studio: 'tv', projectId: 'tv-proj-1', canvasId: 'canvas-1', action: 'stage_produce',
+          requestId: `req-retake-scope-${nodeIds.join('-')}`,
+          params: {
+            subAction: 'retake', quoteId: quoteCard.quoteId, expectedRevision: '3', nodeId: 'vid-shot1', nodeIds,
+          },
+        },
+        { auth, supportsMcpAppsUi: false },
+      );
+      if (matches) {
+        assert.notEqual(retake.isError, true, JSON.stringify(retake.structuredContent));
+        assert.equal(mock.calls.executeStageProduce, 3);
+      } else {
+        assert.equal(retake.isError, true);
+        const { error } = retake.structuredContent as { error: { code: string; message: string } };
+        assert.equal(error.code, 'QUOTE_FINGERPRINT_MISMATCH');
+        assert.match(error.message, /nodeIds/);
+        assert.equal(mock.calls.executeStageProduce, 2);
+      }
+    }
 
     // 3. TV_ADVANCED_ACTION_DISABLED redacts APP_TV_ADVANCED_ACTIONS and gives Sculta fallback hint
     const scultaDisabled = await dispatcher.dispatch(
