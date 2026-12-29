@@ -61,6 +61,9 @@ export const providerIcons = Object.freeze({
   "openrouter": {
     "file": "providers/openrouter-color.svg"
   },
+  "martllm": {
+    "symbol": "cloud-line"
+  },
   "ollama": {
     "file": "providers/ollama.svg"
   },
