@@ -35,7 +35,7 @@ jobs:
         run: |
           node .github/scripts/motion-scan.mjs install "$RUNNER_TEMP/scanner"
           node .github/scripts/motion-scan.mjs source . "$RUNNER_TEMP/source-scan.json" "$RUNNER_TEMP/scanner/gitleaks"
-      - name: Upload, verify, clean merged sources and publish the catalog
+      - name: Upload and verify assets, publish the catalog and propose cleanup
         id: publication
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.OPENGAME_R2_ACCESS_KEY_ID }}

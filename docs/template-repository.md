@@ -61,7 +61,7 @@ Add media under `<id>/source/assets/` and reference it by a relative path from t
 "localMedia": { "preview": "assets/lfs/reference.mp4", "poster": "assets/poster.webp" }
 ```
 
-Merge the reviewed PR normally. A push to `main` triggers upload, public hash verification and catalog publication. An automatic cleanup PR replaces eligible media with R2 references, refreshes source manifests and `entry.files`, then merges after the repository's checks and review requirements pass. No manual Actions entry or contributor fork edit is needed.
+Merge the reviewed PR normally. When publication is enabled, a push to `main` triggers upload, public hash verification and catalog publication. An automatic cleanup PR replaces eligible media with R2 references, refreshes source manifests and `entry.files`. QA merges the PR manually after checks and review. No manual Actions entry or contributor fork edit is needed.
 
 Large raw Git files remain invalid; contribute them through LFS. Upload or verification failures leave main's source intact. Cleanup failures leave the automation PR visible. See [automatic publication, configuration and retry behavior](repository-storage.md#automatic-publication-after-merging).
 
