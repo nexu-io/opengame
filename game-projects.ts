@@ -2740,15 +2740,19 @@ export class GameProjects {
       try { return await jsonFile<StoredTrailer>(await safeFile(await this.trailerStorage(gameId), 'trailer/job.json')); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
     },
-    // The workspace lock of `startTrailer` already lets one start through at a time.
-    begin: async (gameId, trailer) => { await this.diskTrailers.save(gameId, trailer); return trailer; },
-    save: async (gameId, trailer) => saveJson(await safeFile(await this.trailerStorage(gameId), 'trailer/job.json', true), trailer),
-    replace: async (gameId, expected, next) => {
-      const current = await this.diskTrailers.read(gameId);
+    begin: async (gameId, trailer) => this.withTrailerJobLock(gameId, async file => {
+      const current = await jsonFile<StoredTrailer | null>(file, null);
+      if (current && trailerRunning(current.status) && trailerOwnerAlive(current.ownerPid)) return current;
+      await saveJson(file, trailer);
+      return trailer;
+    }),
+    save: async (gameId, trailer) => this.withTrailerJobLock(gameId, file => saveJson(file, trailer)),
+    replace: async (gameId, expected, next) => this.withTrailerJobLock(gameId, async file => {
+      const current = await jsonFile<StoredTrailer | null>(file, null);
       if (current?.runId !== expected.runId || current.updatedAt !== expected.updatedAt || !trailerRunning(current.status)) return false;
-      await this.diskTrailers.save(gameId, next);
+      await saveJson(file, next);
       return true;
-    },
+    }),
     ownerAlive: async (_gameId, trailer) => trailerOwnerAlive(trailer.ownerPid),
     keepAlive: () => () => {},
     // The trailer folder of a workspace game goes with the game's folder.
@@ -6019,6 +6023,11 @@ server.listen(port, '127.0.0.1', () => {
       } finally { runtime?.dispose(); }
     });
   }
+  private async withTrailerJobLock<T>(id: string, work: (file: string) => Promise<T>): Promise<T> {
+    const root = await this.trailerStorage(id, true);
+    const file = await safeFile(root, 'trailer/job.json', true);
+    return withProcessLock(path.join(root, 'trailer', '.job.lock'), () => work(file));
+  }
   private async trailerStorage(id:string,create=false) { return (await this.trailerLocation(id,create)).root; }
   /** The game's ID and the folder its trailer files are written to. */
   private async trailerLocation(id:string,create=false) {
@@ -6061,8 +6070,10 @@ server.listen(port, '127.0.0.1', () => {
     // A run another process works on is moved on by asking about the work it waits for.
     if(trailerRunning(job.status)&&this.trailerRunner)job=await this.trailerRunner.advance(resolvedId,job);
     else if(trailerRunning(job.status)&&activeGameTrailers.get(root)?.runId!==job.runId&&!(await this.trailers.ownerAlive(resolvedId,job))){
-      job={...job,status:'failed',error:'Trailer interrupted by a service restart. Start again; existing clips were preserved.',updatedAt:new Date().toISOString()};
-      await this.trailers.save(resolvedId,job);
+      const failed:StoredTrailer={...job,status:'failed',error:'Trailer interrupted by a service restart. Start again; existing clips were preserved.',updatedAt:new Date().toISOString()};
+      // A replacement run or newer progress may have arrived during the owner check.
+      job = await this.trailers.replace(resolvedId, job, failed) ? failed : await this.trailers.read(resolvedId);
+      if (!job) return null;
     }
     const result = publicTrailer(job);
     // Previously completed jobs still contain the old static URLs. Upgrade the response without rewriting the job.
@@ -6080,7 +6091,7 @@ server.listen(port, '127.0.0.1', () => {
     const job=await this.trailers.read(resolvedId);
     if(!job||job.runId!==runId||activeGameTrailers.get(root)?.runId!==runId)return;
     if(patch.status&&patch.status!==job.status&&!trailerTransition(job.status,patch.status))throw new GameError(`Invalid trailer transition: ${job.status} → ${patch.status}`);
-    await this.trailers.save(resolvedId,{...job,...patch,updatedAt:new Date().toISOString()});
+    await this.trailers.replace(resolvedId,job,{...job,...patch,updatedAt:new Date().toISOString()});
   }
   /** Whether `runId` is still the game's trailer run; a run another server replaced keeps none of its files. */
   private async currentTrailerRun(id:string,runId:string){return (await this.trailers.read(id))?.runId===runId;}
