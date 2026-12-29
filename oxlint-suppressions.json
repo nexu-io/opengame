@@ -11477,7 +11477,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 12
+      "count": 10
     }
   },
   "studio/src/super-agent/useAccountHandoff.ts": {

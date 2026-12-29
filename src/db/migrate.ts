@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { isMain } from '../../shared/entry.ts';
 import { createDbPool } from './client.ts';
+import { checkGameTaskMigrations } from './game-task-migration.ts';
 
 const MIGRATION_LOCK_KEY = 'openmotion:db:migrate';
 const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.meta.url));
@@ -61,6 +62,7 @@ export async function runMigrations(options: RunMigrationsOptions = {}): Promise
         }
         // Bound DDL lock waits without timing out replicas waiting for the startup advisory lock.
         await client.query("SET lock_timeout = '5s'");
+        await checkGameTaskMigrations(client, migrationsFolder);
         await migrate(drizzle(client), { migrationsFolder });
       } finally {
         client.release();

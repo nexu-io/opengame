@@ -16,6 +16,7 @@ import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { agentChatMessages, agentChats, agentPreferences, agentUploads } from '../db/schema/agent-conversations.ts';
 import { agentTurns } from '../db/schema/agent-turns.ts';
+import { appendGameTask, gameTaskStore } from './game-task-resume.ts';
 import { PROCESS_TURN_HOLDER, turnHolderValue } from './agent-turns.ts';
 
 /** How many conversations' messages a process remembers, to tell which messages a save changed. */
@@ -85,7 +86,7 @@ interface KnownMessage {
  * A message keeps its position while the messages around it change, so dropping the oldest message rewrites no
  * other. `holder` names this process; `createPgPilotTurnStores` must be given the same name.
  */
-export function createPgConversationStores(db: Database, options: { holder?: string } = {}): ConversationStoresByOwner {
+export function createPgConversationStores(db: Database, options: { holder?: string; resume?: boolean } = {}): ConversationStoresByOwner {
   const holder = options.holder ?? PROCESS_TURN_HOLDER;
   if (holder.includes('#')) throw new Error('Turn holder name must not contain "#"');
   /** Per conversation, each message as this process last read or saved it. */
@@ -112,7 +113,36 @@ export function createPgConversationStores(db: Database, options: { holder?: str
       const assemble = (data: Record<string, unknown>, chatId: string, messages: StoredChatMessage[]): StoredChat =>
         ({ ...data, id: chatId, messages });
 
+      const listChats = async (summary: boolean) => {
+        const rows = await db
+          .select({ chatId: agentChats.chatId, version: agentChats.version, data: agentChats.data })
+          .from(agentChats)
+          .where(and(eq(agentChats.workspaceId, owner.workspaceId), eq(agentChats.userId, owner.userId)));
+        if (!rows.length) return [];
+        // Omit heavy `tool` and `reasoning` rows when building sidebar summaries (OPEND-6708).
+        const messageRowsOfOwner = await db
+          .select({ chatId: agentChatMessages.chatId, data: agentChatMessages.data })
+          .from(agentChatMessages)
+          .where(and(
+            eq(agentChatMessages.workspaceId, owner.workspaceId),
+            eq(agentChatMessages.userId, owner.userId),
+            summary ? sql`COALESCE(${agentChatMessages.data}->>'role', '') NOT IN ('tool', 'reasoning')` : undefined,
+          ))
+          .orderBy(asc(agentChatMessages.chatId), asc(agentChatMessages.position), asc(agentChatMessages.messageId));
+        const messages = new Map<string, StoredChatMessage[]>();
+        for (const row of messageRowsOfOwner) {
+          const list = messages.get(row.chatId) ?? [];
+          list.push(row.data as StoredChatMessage);
+          messages.set(row.chatId, list);
+        }
+        return rows.map((row): VersionedChat => ({
+          chat: assemble(row.data, row.chatId, messages.get(row.chatId) ?? []),
+          version: row.version,
+        }));
+      };
+
       const chats: ChatStore = {
+        ...(options.resume ? { tasks: gameTaskStore(db, owner) } : {}),
         async read(chatId) {
           // One snapshot, so the messages are those of the version read.
           return db.transaction(async tx => {
@@ -135,58 +165,10 @@ export function createPgConversationStores(db: Database, options: { holder?: str
           }, { isolationLevel: 'repeatable read' });
         },
 
-        async list() {
-          const rows = await db
-            .select({ chatId: agentChats.chatId, version: agentChats.version, data: agentChats.data })
-            .from(agentChats)
-            .where(and(eq(agentChats.workspaceId, owner.workspaceId), eq(agentChats.userId, owner.userId)));
-          if (!rows.length) return [];
-          const messageRowsOfOwner = await db
-            .select({ chatId: agentChatMessages.chatId, data: agentChatMessages.data })
-            .from(agentChatMessages)
-            .where(and(eq(agentChatMessages.workspaceId, owner.workspaceId), eq(agentChatMessages.userId, owner.userId)))
-            .orderBy(asc(agentChatMessages.chatId), asc(agentChatMessages.position), asc(agentChatMessages.messageId));
-          const messages = new Map<string, StoredChatMessage[]>();
-          for (const row of messageRowsOfOwner) {
-            const list = messages.get(row.chatId) ?? [];
-            list.push(row.data as StoredChatMessage);
-            messages.set(row.chatId, list);
-          }
-          return rows.map((row): VersionedChat => ({
-            chat: assemble(row.data, row.chatId, messages.get(row.chatId) ?? []),
-            version: row.version,
-          }));
-        },
+        list: () => listChats(false),
+        listForSummary: () => listChats(true),
 
-        async listForSummary() {
-          const rows = await db
-            .select({ chatId: agentChats.chatId, version: agentChats.version, data: agentChats.data })
-            .from(agentChats)
-            .where(and(eq(agentChats.workspaceId, owner.workspaceId), eq(agentChats.userId, owner.userId)));
-          if (!rows.length) return [];
-          // Omit heavy `tool` and `reasoning` rows when building sidebar summaries (OPEND-6708).
-          const messageRowsOfOwner = await db
-            .select({ chatId: agentChatMessages.chatId, data: agentChatMessages.data })
-            .from(agentChatMessages)
-            .where(and(
-              eq(agentChatMessages.workspaceId, owner.workspaceId),
-              eq(agentChatMessages.userId, owner.userId),
-              sql`COALESCE(${agentChatMessages.data}->>'role', '') NOT IN ('tool', 'reasoning')`,
-            ))
-            .orderBy(asc(agentChatMessages.chatId), asc(agentChatMessages.position), asc(agentChatMessages.messageId));
-          const messages = new Map<string, StoredChatMessage[]>();
-          for (const row of messageRowsOfOwner) {
-            const list = messages.get(row.chatId) ?? [];
-            list.push(row.data as StoredChatMessage);
-            messages.set(row.chatId, list);
-          }
-          return rows.map((row): VersionedChat => ({
-            chat: assemble(row.data, row.chatId, messages.get(row.chatId) ?? []),
-            version: row.version,
-          }));
-        },
-
-        async save(chat, { version, turn }) {
+        async save(chat, { version, turn, task }) {
           const { messages, ...data } = chat;
           const key = keyOf(chat.id);
           const before = known.get(key);
@@ -252,6 +234,10 @@ export function createPgConversationStores(db: Database, options: { holder?: str
                     updatedAt: sql`now()`,
                   }),
                 });
+            }
+            if (options.resume && task) {
+              await appendGameTask(tx, owner, chat.id, next[0].version, task.taskId, task.inputHash,
+                task.display.state !== 'running' && task.display.state !== 'waiting', jsonb(task.display));
             }
             return next[0].version;
           });

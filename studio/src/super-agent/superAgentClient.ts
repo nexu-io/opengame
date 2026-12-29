@@ -23,9 +23,10 @@ import type {
   SuperAgentTurnFeedbackAction,
   SuperAgentTurnInput,
 } from '../../../shared/super-agent';
-import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-agent-stream';
+import { subscribeLegacyChat } from './legacyChatStream';
+import { clearTaskReceipts, gameTaskResumeEnabled, notifyTaskSnapshot, recordTaskReceipt, watchGameTasks } from './gameTaskSubscription';
 import { uploadLibraryAsset } from '../motion/assetClient';
-import { createGameEventSource, gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
+import { gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
@@ -108,6 +109,7 @@ export function clearSuperAgentCache(): void {
   listCacheGeneration++;
   resourcesCacheGeneration++;
   chatCache.clear();
+  clearTaskReceipts();
   inflightChats.clear();
   chatListCache = null;
   inflightChatList = null;
@@ -404,15 +406,21 @@ export async function createSuperAgentChat(body: {
   turn?: SuperAgentTurnInput;
 } = {}) {
   invalidateChatListCache();
-  let res: { conversation: SuperAgentChat; turnStarted?: boolean };
+  const resume = body.turn && gameTaskResumeEnabled() && (body.intent === 'game' || body.turn.mode === 'game');
+  let res: { conversation: SuperAgentChat; turnStarted?: boolean; taskId?: string };
   try {
-    res = await saRequest<{ conversation: SuperAgentChat; turnStarted?: boolean }>('/chats', 'POST', body);
+    res = resume && body.turn
+      ? await saRequest('/chats?taskResume=1', 'POST', { ...body, requestId: body.turn.requestId, intent: 'game' })
+      : await saRequest('/chats', 'POST', body);
   } catch (error) {
     // Another tab may have listed the conversation before the server removed it.
     invalidateChatListCache();
     throw error;
   }
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (resume && body.turn && res?.conversation && res.turnStarted) {
+    recordTaskReceipt(res.conversation, body.turn.requestId, res.taskId);
+  }
   // A server from before OPEND-6641 (still serving during a rolling deploy) creates the conversation and ignores
   // the message: start it the old way.
   if (body.turn && res?.conversation && !res.turnStarted) {
@@ -434,8 +442,9 @@ export async function getSuperAgentChat(id: string, { fresh = false }: { fresh?:
 
   const gen = chatCacheGeneration;
   const run = saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}`).then(res => {
-    if (isClientCacheEnabled() && gen === chatCacheGeneration && res?.conversation) {
-      seedCachedSuperAgentChat(res.conversation);
+    if (gen === chatCacheGeneration && res?.conversation) {
+      if (isClientCacheEnabled()) seedCachedSuperAgentChat(res.conversation);
+      if (gameTaskResumeEnabled()) notifyTaskSnapshot(res.conversation);
     }
     return res;
   });
@@ -471,8 +480,13 @@ export async function deleteSuperAgentChat(id: string) {
 
 export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput) {
   invalidateChatListCache();
-  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input);
+  const resume = gameTaskResumeEnabled() && (peekCachedSuperAgentChat(id)?.intent ?? input.mode ?? 'game') === 'game';
+  const path = `/chats/${encodeURIComponent(id)}/turn`;
+  const res = await saRequest<{ conversation: SuperAgentChat; taskId?: string }>(
+    resume ? path + '?taskResume=1' : path, 'POST', input,
+  );
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (resume && res?.conversation) recordTaskReceipt(res.conversation, input.requestId, res.taskId);
   return res;
 }
 
@@ -534,6 +548,7 @@ export async function stopSuperAgentChat(id: string) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/stop`, 'POST', {});
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (res?.conversation && gameTaskResumeEnabled()) notifyTaskSnapshot(res.conversation);
   return res;
 }
 
@@ -553,11 +568,6 @@ export async function approveSuperAgentAction(
   return res;
 }
 
-/** `EventSource.CLOSED`: the browser will not reconnect this stream by itself. */
-const EVENT_SOURCE_CLOSED = 2;
-const STREAM_REOPEN_BASE_MS = 1_000;
-const STREAM_REOPEN_MAX_MS = 30_000;
-
 export function subscribeSuperAgentChat(
   id: string,
   onChat: (chat: SuperAgentChat) => void,
@@ -565,102 +575,28 @@ export function subscribeSuperAgentChat(
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
   const owner = synchronizeCacheOwner();
-  let source: EventSource;
-  let current: SuperAgentChat | null = null;
-  /** The SSE ID of the event `current` came from; a patch applies only to that state. */
-  let currentEventId = '';
-  let closed = false;
-  let reopenTimer: ReturnType<typeof setTimeout> | null = null;
-  let reopenAttempt = 0;
-  let unsubscribeOwner = () => {};
-  let unsubscribeDispose = () => {};
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    if (reopenTimer !== null) clearTimeout(reopenTimer);
-    reopenTimer = null;
-    source.close();
-    unsubscribeOwner();
-    unsubscribeDispose();
-  };
-  const isCurrent = () => {
-    if (closed) return false;
-    if (owner === superAgentCacheOwner()) return true;
-    close();
-    return false;
-  };
-  const show = (next: SuperAgentChat) => {
-    current = next;
+  const observe = (receive: typeof onChat) => subscribeLegacyChat(
+    id, receive, onError, () => owner === superAgentCacheOwner(), subscribeSuperAgentCacheOwner,
+    () => getSuperAgentChat(id, { fresh: true }),
+  );
+  if (!gameTaskResumeEnabled()) return observe(next => {
     seedCachedSuperAgentChat(next);
     onChat(next);
-  };
-  const open = () => {
-    current = null;
-    currentEventId = '';
-    source = createGameEventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
-    source.addEventListener('chat', event => {
-      if (!isCurrent()) return;
-      reopenAttempt = 0;
-      try {
-        show(JSON.parse((event as MessageEvent).data) as SuperAgentChat);
-        currentEventId = (event as MessageEvent).lastEventId;
-      } catch {
-        /* ignore malformed frame */
-      }
-    });
-    // While a turn runs the server sends only what changed since its previous event.
-    source.addEventListener('chat-patch', event => {
-      if (!isCurrent()) return;
-      let next: SuperAgentChat | null = null;
-      try {
-        const patch = JSON.parse((event as MessageEvent).data) as SuperAgentChatPatch;
-        if (current && patch.base === currentEventId) next = applyChatPatch(current, patch);
-      } catch {
-        /* resubscribe below */
-      }
-      if (next) {
-        show(next);
-        currentEventId = (event as MessageEvent).lastEventId;
-        return;
-      }
-      // This view missed an event: subscribe again for the whole conversation.
-      source.close();
-      if (!closed) open();
-    });
-    source.onerror = () => {
-      if (!isCurrent()) return;
-      onError?.();
-      // The browser retries a dropped stream by itself, but a stream answered with an error status (a 503
-      // during a rolling deploy) stays closed for good.
-      if (source.readyState === EVENT_SOURCE_CLOSED) reopenAfterClose();
-    };
-  };
-  const reopenAfterClose = () => {
-    if (closed || reopenTimer !== null) return;
-    const delay = Math.min(STREAM_REOPEN_MAX_MS, STREAM_REOPEN_BASE_MS * 2 ** reopenAttempt);
-    reopenAttempt += 1;
-    reopenTimer = setTimeout(() => {
-      reopenTimer = null;
-      if (!isCurrent()) return;
-      // EventSource hides the status that closed it. The conversation request tells a conversation that is
-      // gone or no longer readable apart from a restarting or briefly unavailable server.
-      void getSuperAgentChat(id, { fresh: true }).then(
-        () => {
-          if (isCurrent()) open();
-        },
-        (error: unknown) => {
-          if (!isCurrent()) return;
-          const status = (error as { status?: unknown } | null)?.status;
-          if (status === 401 || status === 403 || status === 404) return;
-          if ((error as { name?: unknown } | null)?.name === 'AbortError') return;
-          reopenAfterClose();
-        },
-      );
-    }, delay);
-  };
-  open();
-  unsubscribeDispose = onGameApiDispose(close);
-  unsubscribeOwner = subscribeSuperAgentCacheOwner(() => { isCurrent(); });
+  });
+  const stop = watchGameTasks(id, observe, next => {
+    if (owner !== superAgentCacheOwner()) return;
+    onChat(next);
+    seedCachedSuperAgentChat(next);
+  }, peekCachedSuperAgentChat(id));
+  const dispose = onGameApiDispose(close);
+  const unsubscribe = subscribeSuperAgentCacheOwner(() => {
+    if (owner !== superAgentCacheOwner()) close();
+  });
+  function close() {
+    stop();
+    dispose();
+    unsubscribe();
+  }
   return close;
 }
 

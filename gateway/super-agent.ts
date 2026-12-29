@@ -137,7 +137,6 @@ import {
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
-  hasStreamingChoiceCardFence,
   hasSuperAgentPrimaryProject,
   inferSuperAgentIntent,
   isGenericSuperAgentTitle,
@@ -158,7 +157,6 @@ import {
   resolveTurnChatIntent,
   resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
-  stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -209,7 +207,7 @@ import {
 } from '../shared/super-agent.ts';
 import { resolveProviderSetupEntry, type ProviderSetupEntry } from '../shared/workspace-url.ts';
 import { getWorkflow, readWorkflowResource, workflowNames, workflowResources, workflowSections } from '../shared/workflow.ts';
-import { stripWorkflowSummaryFence, stripWorkflowSummaryForDisplay } from '../shared/workflow-summary.ts';
+import { stripWorkflowSummaryFence } from '../shared/workflow-summary.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { accountMediaState } from './account-media.ts';
 import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgentModels, withCallerSurfaceEnv } from './agent-discovery.ts';
@@ -334,6 +332,8 @@ import { AgentConnectionClosedError, AssetAgentRpc, codexAppServerArgs } from '.
 import { AssetLibrary, assetHash } from './asset-library.ts';
 import { pilotTurnStoreFor } from './super-agent-turns.ts';
 export { setPilotTurnStore } from './super-agent-turns.ts';
+import { sha256Canonical } from '../shared/idempotency-key.ts';
+import { GameTaskStreams, displaySnapshot, isReplay, pilotTurnResumable } from './game-task-stream.ts';
 import { conversationStoresFor } from './super-agent-stores.ts';
 export { setConversationStores } from './conversation-store-bindings.ts';
 import {
@@ -774,12 +774,6 @@ const PILOT_RESUME_RETRY_MS = 15_000;
  * starting in another process; it is revoked as stale only after this long (OPEND-6259).
  */
 const PILOT_GRANT_ADOPT_GRACE_MS = 2 * 60_000;
-
-/** A cloud turn whose input Pilot may still be running: it is picked up again instead of being marked failed. */
-function pilotTurnResumable(chat: SuperAgentChat): boolean {
-  return Boolean(chat.remote?.activeInput) && (chat.state === 'running'
-    || (chat.state === 'waiting' && chat.approvals?.some(item => item.singleUse)));
-}
 
 const requiresNewerCodex = (model: unknown) => model === 'gpt-6.2-astra' || model === 'gpt-6.2-sol';
 
@@ -2356,13 +2350,6 @@ function rewriteKernelSettingsHandoff(value: unknown): unknown {
   };
 }
 
-function isReplay(chat: SuperAgentChat, requestId: string, inputHash: string) {
-  const previous = chat.requestReceipts?.find(receipt => receipt.requestId === requestId)?.inputHash;
-  if (previous === undefined) return false;
-  if (previous !== inputHash) throw new Error('REQUEST_ID_CONFLICT');
-  return true;
-}
-
 function isRunnableGameFilePath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
   if (!normalized) return false;
@@ -3682,7 +3669,13 @@ export class SuperAgentConversations {
     const stored = input && input.requestId === pendingId
       ? { ...chat, remote: { ...chat.remote, activeInput: { ...input, turnMetricPending: true } } }
       : chat;
+    // Journal the same display projection as the browser stream, never the storage-only Pilot marker.
+    const receipt = this.stores.chats.tasks && chat.intent === 'game' ? chat.requestReceipts?.at(-1) : undefined;
     const version = await this.stores.chats.save(stored as unknown as StoredChat, {
+      ...(receipt ? { task: {
+        taskId: receipt.requestId, inputHash: receipt.taskInputHash ?? receipt.inputHash,
+        display: this.prepareLiveDisplaySnapshot(chat, chat.state === 'running' || chat.state === 'waiting') as unknown as StoredChat,
+      } } : {}),
       version: options.created ? null : base!.version,
       turn: options.turn,
     });
@@ -3798,7 +3791,7 @@ export class SuperAgentConversations {
       const ownedElsewhere = !this.starting.has(id) && !this.steering.has(id)
         ? await this.turns.heldElsewhere(id)
         : true;
-      if (!ownedElsewhere && !pilotTurnResumable(chat)) {
+      if (!ownedElsewhere && !pilotTurnResumable(chat, this.taskStreams.enabled)) {
         chat.state = 'failed';
         chat.error = 'Agent session was interrupted. Send a message to continue.';
         chat.errorCode = 'INTERRUPTED';
@@ -3814,24 +3807,8 @@ export class SuperAgentConversations {
     return chat;
   }
 
-  private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) return snapshot;
-    let mutated = false;
-    const messages = snapshot.messages.map(msg => {
-      if (msg.role !== 'assistant' || !msg.text) return msg;
-      let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
-      let streamingCard = false;
-      const streaming = isLiveTurn || msg.status === 'streaming';
-      if (streaming) {
-        streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
-        sanitized = stripStreamingChoiceCardFence(sanitized);
-      }
-      sanitized = stripWorkflowSummaryForDisplay(sanitized, streaming);
-      if (sanitized === msg.text && !streamingCard) return msg;
-      mutated = true;
-      return { ...msg, text: sanitized, ...(streamingCard ? { choiceCardStreaming: true } : {}) };
-    });
-    return mutated ? { ...snapshot, messages } : snapshot;
+  private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, live: boolean) {
+    return displaySnapshot(text => this.sanitizeAssistantTextForChat(snapshot, text), snapshot, live);
   }
 
   async get(id: string): Promise<SuperAgentChat> {
@@ -5378,6 +5355,13 @@ export class SuperAgentConversations {
     if (localSnapshot.state === 'running' || localSnapshot.state === 'waiting') this.ensureRemoteReconcile(id);
   }
 
+  readonly taskStreams = new GameTaskStreams({
+    store: () => this.stores.chats.tasks,
+    read: id => this.readChat(id, false),
+    turns: () => this.turns,
+    saveInterrupted: (chat, turn) => this.saveChat(chat, { turn }),
+  });
+
   async subscribe(id: string, res: ServerResponse): Promise<void> {
     const snapshot = await this.get(id);
     // The browser left while the conversation was read: its close event has already fired.
@@ -5880,9 +5864,16 @@ export class SuperAgentConversations {
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const unboundUploads = await this.validateUploadAttachmentsForChat(id, input.attachments);
     const requestHash = assetHash(input);
+    const taskHash = this.stores.chats.tasks ? sha256Canonical(input) : undefined;
+    // The bounded chat receipts may already have rolled over. Check before steering another active turn.
+    const durable = this.stores.chats.tasks && await this.stores.chats.tasks.receipt(id, input.requestId);
+    if (durable !== undefined) {
+      if (durable !== taskHash && durable !== requestHash) throw new Error('REQUEST_ID_CONFLICT');
+      return this.get(id);
+    }
     const existing = this.active.get(id);
     if (existing) {
-      if (isReplay(existing.chat, input.requestId, requestHash)) {
+      if (isReplay(existing.chat, input.requestId, requestHash, taskHash)) {
         await existing.writes;
         return this.get(id);
       }
@@ -5919,7 +5910,7 @@ export class SuperAgentConversations {
     if (this.starting.has(id) || this.steering.has(id)) {
       if (input.followUpBehavior === 'queue') {
         const current = await this.get(id);
-        if (isReplay(current, input.requestId, requestHash)) return current;
+        if (isReplay(current, input.requestId, requestHash, taskHash)) return current;
         const queued = await this.enqueueMessage(id, input, runtime.pilotAccess);
         if (
           !this.starting.has(id)
@@ -5950,7 +5941,7 @@ export class SuperAgentConversations {
       if (!acquiredHold) {
         if (!this.cluster) throw new Error(TURN_HELD_ELSEWHERE);
         const current = await this.get(id);
-        if (isReplay(current, input.requestId, requestHash)) return current;
+        if (isReplay(current, input.requestId, requestHash, taskHash)) return current;
         if (input.followUpBehavior === 'queue') {
           const queued = await this.enqueueMessage(id, input, runtime.pilotAccess);
           if (queued.state === 'idle' && !(await this.turns.heldElsewhere(id))) {
@@ -6001,7 +5992,7 @@ export class SuperAgentConversations {
       this.preparingHoldTokens.set(id, holdToken);
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.readChat(id, true);
-      if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      if (isReplay(chat, input.requestId, requestHash, taskHash)) return this.get(id);
       // Mirror same-replica steer: if the remote holder processed our stop and Pilot did not
       // confirm stopping within the confirm window, reject before appending the follow-up message.
       if (remoteStopAcked && deploymentMode() === 'cloud' && chat.remote?.activeInput) {
@@ -6343,7 +6334,9 @@ export class SuperAgentConversations {
       }
 
       chat.requestReceipts ??= [];
-      chat.requestReceipts.push({ requestId: input.requestId, inputHash: requestHash });
+      // Preserve the original digest for older replicas during a rolling upgrade.
+      const extra = taskHash && chat.intent === 'game' ? { taskInputHash: taskHash } : {};
+      chat.requestReceipts.push({ requestId: input.requestId, inputHash: requestHash, ...extra });
       if (chat.requestReceipts.length > 100) chat.requestReceipts.splice(0, chat.requestReceipts.length - 100);
       chat.state = 'running';
       chat.error = undefined;
@@ -6483,7 +6476,8 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       }, true);
-      await this.persist(active, true);
+      if (this.stores.chats.tasks && chat.intent === 'game') await this.persistOrThrow(active);
+      else await this.persist(active, true);
       if (internalOptions?.consumeQueuedId) {
         void this.cluster?.deleteQueuedSession(id, internalOptions.consumeQueuedId).catch(() => {});
       }
@@ -8824,7 +8818,7 @@ export class SuperAgentConversations {
       const record = chat?.remote?.activeInput;
       let stored = await this.readGrantHere(id);
       if (stored === undefined) return;
-      if (stored && (!chat || !record || !pilotTurnResumable(chat) || stored.requestId !== record.requestId)) {
+      if (stored && (!chat || !record || !pilotTurnResumable(chat, this.taskStreams.enabled) || stored.requestId !== record.requestId)) {
         // The grant's turn has ended or was never sent. One saved a moment ago may still be starting elsewhere. A
         // conversation missing here may be kept by another process when each keeps conversations on its own disk, and
         // deleting a conversation revokes its grant, so the grant of a missing one goes only once its turn would
@@ -8835,7 +8829,7 @@ export class SuperAgentConversations {
         await this.turns.removeGrant(id, stored.grant.id);
         stored = null;
       }
-      if (!chat || !record || !pilotTurnResumable(chat)) return;
+      if (!chat || !record || !pilotTurnResumable(chat, this.taskStreams.enabled)) return;
       // Another replica may be picking the same turn up: only the one that takes the hold goes on, and it reads the
       // conversation and grant again, since the turn may have ended before it took the hold.
       if (!(await this.turns.hold(id, holdToken))) return;
@@ -8844,7 +8838,7 @@ export class SuperAgentConversations {
       this.preparingHoldTokens.set(id, holdToken);
       releaseControl = await this.attachChatControl(id, holdToken);
       const current = await this.readChat(id, false).catch(() => null);
-      if (!current || current.remote?.activeInput?.requestId !== record.requestId || !pilotTurnResumable(current)) return;
+      if (!current || current.remote?.activeInput?.requestId !== record.requestId || !pilotTurnResumable(current, this.taskStreams.enabled)) return;
       chat = current;
       stored = await this.readGrantHere(id);
       if (stored === undefined || (stored && stored.requestId !== record.requestId)) return;
@@ -13983,6 +13977,7 @@ export class SuperAgentConversations {
 
   /** Ends every open event stream; clients reconnect and read the conversation from another server. */
   endEventStreams(): void {
+    this.taskStreams.close();
     for (const set of this.listeners.values()) {
       for (const res of set) res.end();
     }
