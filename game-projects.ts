@@ -73,7 +73,6 @@ import type { MechanicVerifyInput } from './shared/game-mechanic-contract.ts';
 import { buildChannelExportPackage, GAME_CHANNEL_EXPORT_FORMATS, type ChannelExportOptions, type ChannelExportPackage, type GameChannelExportFormat } from './gateway/playable-exporter.ts';
 import { readCachedWebPublishShareStats } from './gateway/web-publish.ts';
 import { WorkspaceStore } from './workspace.ts';
-import { withProcessLock } from './shared/process-lock.ts';
 import { ensureRuntime, execute, pluginRoot, HYPERFRAMES_VERSION } from './hyperframes.ts';
 import { verificationBinaries } from './scripts/verify-export.ts';
 import type { Duplex } from 'node:stream';
@@ -96,6 +95,7 @@ import { injectGameAdsMockHtml } from './shared/game-sdk/preview-mock-script.ts'
 import { normalizeGameAdsManifest, readGameAdsManifest } from './shared/game-sdk/schema.ts';
 import type { GameAdsManifest } from './packages/opengame-sdk/src/modules/ads/types.ts';
 import { attachmentDisposition, EDGE_NO_STORE_HEADERS } from './shared/http-header.ts';
+import { withProcessLock } from './shared/process-lock.ts';
 import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hosted-game-templates.ts';
 import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { readProjectZip } from './shared/project-zip.ts';
@@ -2925,9 +2925,14 @@ export class GameProjects {
         });
     }
   }
-  // Serialize mutations so concurrent requests cannot lose counts or race publication validation.
+  // Share the mutation boundary across Studio/MCP instances and processes using this workspace.
   mutate<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.pending.then(async () => { await this.ensureStorage(); return operation(); }); this.pending = result.catch(() => {}); return result;
+    const result = this.pending.then(async () => {
+      await this.ensureStorage();
+      return withProcessLock(path.join(this.root, '.mutation.lock'), operation);
+    });
+    this.pending = result.catch(() => {});
+    return result;
   }
   private async ensureStorage() {
     await mkdir(this.root, { recursive: true });
