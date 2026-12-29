@@ -388,7 +388,12 @@ export function sanitizeSentryEvent<T extends SentryLikeEvent>(
   }
 
   if (next.request) {
-    const req = { ...next.request };
+    // Keep only the route on tracking failures. Headers, forwarding metadata and query
+    // parameters can carry client IPs, private referrers or edge attestations.
+    const trackingRoute = typeof next.request.url === 'string'
+      ? next.request.url.match(/\/(?:motion|cloud)-api\/tracking\/?(?=[?#]|$)/)?.[0]
+      : undefined;
+    const req: typeof next.request = trackingRoute ? { url: trackingRoute } : { ...next.request };
     if (typeof req.url === 'string') req.url = sanitizeUrl(req.url);
     if (req.headers) req.headers = sanitizeHeaders(req.headers);
     if (typeof req.query_string === 'string') {
