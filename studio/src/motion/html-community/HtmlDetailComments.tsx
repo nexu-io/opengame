@@ -2,7 +2,6 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import {
-  HTML_COMMUNITY_BRAND_NAME,
   HTML_COMMUNITY_REACTIONS,
   type HtmlCommunityComment,
   type HtmlCommunityItem,
@@ -20,10 +19,11 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { studioApiFetch } from '../../utils/studioApiFetch';
-import type { DetailPinContext } from './HtmlDetailStage';
+import { buildDetailShareOnXUrl, HtmlDetailSharePopover, type DetailPinContext } from './HtmlDetailStage';
 import { isLocalHtmlPreviewUrl } from './HtmlItemThumb';
 import { localizeHtmlItem } from './htmlCommunityClient';
 import { CATEGORY_VISUAL_META, CreatorAvatar, type PixelAvatarSpec } from './htmlCommunityVisuals';
+import { useHtmlCommunityLayout } from './htmlCommunityLayout';
 
 const REACTION_EMOJI: Record<HtmlCommunityReactionId, string> = {
   love: '❤️',
@@ -34,22 +34,12 @@ const REACTION_EMOJI: Record<HtmlCommunityReactionId, string> = {
   money: '💎',
 };
 
-function buildDetailShareOnXUrl(url: string, title: string): string {
-  const text = title
-    ? `Check out "${title}" built & hosted on ${HTML_COMMUNITY_BRAND_NAME}`
-    : `Check out this live HTML creation on ${HTML_COMMUNITY_BRAND_NAME}`;
-  const intent = new URL('https://x.com/intent/tweet');
-  intent.searchParams.set('text', text);
-  intent.searchParams.set('url', url);
-  return intent.toString();
-}
-
 type HtmlDetailCommentsProps = {
   activeItem: HtmlCommunityItem | null;
   localizedTitle: string;
   localizedDescription: string;
   communityLocale: HtmlCommunityLocale;
-  fullShareUrl: string;
+  shareUrl: string;
   loading: boolean;
   comments: readonly HtmlCommunityComment[];
   relatedItems: readonly HtmlCommunityItem[];
@@ -76,17 +66,19 @@ type HtmlDetailCommentsProps = {
 
 export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
   const {
-    activeItem, localizedTitle, localizedDescription, communityLocale, fullShareUrl,
+    activeItem, localizedTitle, localizedDescription, communityLocale, shareUrl,
     loading, comments, relatedItems, commentAvatarMap, viewer, copied, commentInputRef, pin,
     onCloseAside, onCloseModal, onRemix, onToggleLike, onToggleBookmark, onToggleReaction,
     onCopyShareUrl, onRecordShare, onSubmitComment, onSelectTopic, onNavigateItem,
   } = props;
+  const layout = useHtmlCommunityLayout();
   const { t, locale } = useI18n();
   const [descExpanded, setDescExpanded] = useState(false);
   const [tagsExpanded, setTagsExpanded] = useState(false);
   const [commentBody, setCommentBody] = useState('');
   const [replyTo, setReplyTo] = useState<HtmlCommunityComment | null>(null);
   const [posting, setPosting] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
 
   useEffect(() => {
@@ -94,6 +86,7 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
     setTagsExpanded(false);
     setCommentBody('');
     setReplyTo(null);
+    setShareOpen(false);
     setDownloadingHtml(false);
   }, [activeItem?.id]);
 
@@ -121,8 +114,8 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
     return { topComments: tops, repliesByParent: byParent };
   }, [comments]);
 
-  const shareOnXHref = fullShareUrl && /^https?:\/\//i.test(fullShareUrl) && activeItem
-    ? buildDetailShareOnXUrl(fullShareUrl, localizedTitle)
+  const shareOnXHref = layout === 'standalone' && shareUrl && /^https?:\/\//i.test(shareUrl) && activeItem
+    ? buildDetailShareOnXUrl(shareUrl, localizedTitle)
     : null;
   const canDownloadHtml = Boolean(
     activeItem?.allowRemix
@@ -248,7 +241,7 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
           <>
             <div className="om-html-detail-action-row">
               {activeItem.allowRemix && (
-                <Button type="button" variant="plain" className="om-html-detail-primary-cta" onClick={() => onRemix(activeItem)}>
+                <Button type="button" variant="plain" className={layout === 'workspace' ? 'om-html-detail-primary-cta hf-od-primary' : 'om-html-detail-primary-cta'} onClick={() => onRemix(activeItem)}>
                   <RemixIcon name="sparkling-line" size={15} />
                   <span>{t('Remix')}</span>
                 </Button>
@@ -277,13 +270,37 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                   onClick={pin.onTogglePinMode} icon={<RemixIcon name="chat-1-line" size={15} />}
                 />
               </Tooltip>
-              <Tooltip label={t(copied ? 'Copied' : 'Copy link')}>
-                <IconButton
-                  type="button" size="sm" variant="plain" className="om-html-detail-icon-action"
-                  data-active={copied || undefined} aria-label={t(copied ? 'Copied' : 'Copy link')}
-                  onClick={onCopyShareUrl} icon={<RemixIcon name={copied ? 'check-line' : 'link'} size={15} />}
+              {layout === 'workspace' ? (
+                <HtmlDetailSharePopover
+                  open={shareOpen}
+                  onOpenChange={setShareOpen}
+                  disabled={!shareUrl}
+                  shareUrl={shareUrl}
+                  localizedTitle={localizedTitle}
+                  copied={copied}
+                  side="bottom"
+                  align="end"
+                  sideOffset={8}
+                  onCopyShareUrl={onCopyShareUrl}
+                  onRecordShare={onRecordShare}
+                  trigger={
+                    <IconButton
+                      type="button" size="sm" variant="plain" className="om-html-detail-icon-action"
+                      aria-label={t('Share')}
+                      aria-expanded={shareOpen} disabled={!shareUrl}
+                      icon={<RemixIcon name={copied ? 'check-line' : 'share-forward-line'} size={15} />}
+                    />
+                  }
                 />
-              </Tooltip>
+              ) : (
+                <Tooltip label={t(copied ? 'Copied' : 'Copy link')}>
+                  <IconButton
+                    type="button" size="sm" variant="plain" className="om-html-detail-icon-action"
+                    data-active={copied || undefined} aria-label={t(copied ? 'Copied' : 'Copy link')}
+                    onClick={onCopyShareUrl} icon={<RemixIcon name={copied ? 'check-line' : 'link'} size={15} />}
+                  />
+                </Tooltip>
+              )}
             </div>
 
             {(shareOnXHref || canDownloadHtml || activeItem.sourceRepoUrl) && (
