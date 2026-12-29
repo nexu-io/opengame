@@ -322,7 +322,7 @@ function buildSandboxBootstrapScript(seedHash: number): string {
     return {
       metaJson() { return __stringifyBounded(__exports.meta, ${MAX_META_JSON_CHARS}, 'META_SIZE'); },
       setup(playersJson) {
-        __state = __exports.setup(__ctx, __parse(playersJson));
+        __state = (0, __exports.setup)(__ctx, __parse(playersJson));
         if (__state === undefined || __state?.then) __contract('SETUP_SYNC');
         __stringifyBounded(__state, ${MAX_STATE_JSON_CHARS}, 'STATE_SIZE');
       },
@@ -330,41 +330,41 @@ function buildSandboxBootstrapScript(seedHash: number): string {
         __ctx.tick = tick;
         __ctx.now = tick * 1000 / tickRate;
         if (__exports.meta && __exports.meta.serverTick === true) {
-          __state = __exports.applyAction(__state, null, { type: 'tick' }, __ctx);
+          __state = (0, __exports.applyAction)(__state, null, { type: 'tick' }, __ctx);
         }
       },
       membership(payloadJson) {
         if (__exports.meta && __exports.meta.serverTick === true) {
-          __state = __exports.applyAction(__state, null, __parse(payloadJson), __ctx);
+          __state = (0, __exports.applyAction)(__state, null, __parse(payloadJson), __ctx);
         }
       },
       apply(playerJson, actionJson, dryRun) {
         const player = __parse(playerJson);
         const action = __parse(actionJson);
-        const valid = __exports.validateAction(__state, player, action, __ctx);
+        const valid = (0, __exports.validateAction)(__state, player, action, __ctx);
         if (typeof valid !== 'boolean') __contract('VALIDATE_BOOL');
         if (valid || dryRun) {
-          __state = __exports.applyAction(__state, player, action, __ctx);
+          __state = (0, __exports.applyAction)(__state, player, action, __ctx);
           if (__state === undefined || __state?.then) __contract('APPLY_SYNC');
           __stringifyBounded(__state, ${MAX_STATE_JSON_CHARS}, 'STATE_SIZE');
         }
       },
       view(playerJson) {
-        const view = __exports.viewFor(__state, __parse(playerJson), __ctx);
+        const view = (0, __exports.viewFor)(__state, __parse(playerJson), __ctx);
         if (view?.then) __contract('VIEW_SYNC');
         return __stringifyBounded(view, ${MAX_VIEW_JSON_CHARS}, 'VIEW_SIZE');
       },
       referenceRoute(index) {
         if (typeof __exports.referenceRoute !== 'function') __contract('NO_REF_ROUTE');
-        return __stringifyBounded(__exports.referenceRoute(index), ${MAX_VIEW_JSON_CHARS}, 'REF_ROUTE_SIZE');
+        return __stringifyBounded((0, __exports.referenceRoute)(index), ${MAX_VIEW_JSON_CHARS}, 'REF_ROUTE_SIZE');
       },
       summary(playerJson) {
         const out = typeof __exports.summarize === 'function'
-          ? __exports.summarize(__parse(__stringifyBounded(__state, ${MAX_STATE_JSON_CHARS}, 'STATE_SIZE')))
-          : __exports.viewFor(__state, __parse(playerJson), __ctx);
+          ? (0, __exports.summarize)(__parse(__stringifyBounded(__state, ${MAX_STATE_JSON_CHARS}, 'STATE_SIZE')))
+          : (0, __exports.viewFor)(__state, __parse(playerJson), __ctx);
         return __stringifyBounded(out, ${MAX_SUMMARY_JSON_CHARS}, 'SUMMARY_SIZE');
       },
-      over() { return __stringifyBounded(__exports.isGameOver(__state, __ctx), ${MAX_OVER_JSON_CHARS}, 'OVER_SIZE'); },
+      over() { return __stringifyBounded((0, __exports.isGameOver)(__state, __ctx), ${MAX_OVER_JSON_CHARS}, 'OVER_SIZE'); },
     };
   };
   return { errorChannel: __errorChannel, bindExports };
@@ -403,24 +403,27 @@ export class GameRuntime {
     }
     inspectLogicAst(ast);
     const replacements: { start: number; end: number; text: string }[] = [];
-    const exports: string[] = [];
+    const exports = new Map<string, string>();
+    const declaredNames = (pattern: any): string[] => {
+      if (!pattern) return [];
+      if (pattern.type === 'Identifier') return [pattern.name];
+      if (pattern.type === 'ObjectPattern') return pattern.properties.flatMap((property: any) => declaredNames(property.type === 'RestElement' ? property.argument : property.value));
+      if (pattern.type === 'ArrayPattern') return pattern.elements.flatMap(declaredNames);
+      if (pattern.type === 'AssignmentPattern') return declaredNames(pattern.left);
+      if (pattern.type === 'RestElement') return declaredNames(pattern.argument);
+      return [];
+    };
     for (const node of ast.body as any[]) {
       if (node.type === 'ExportNamedDeclaration') {
         if (node.source) throw new GameError('Re-exports are unavailable in logic.js; define named exports directly', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
         if (node.declaration) {
           const decl = node.declaration;
-          exports.push(...(decl.id ? [decl.id.name] : decl.declarations.map((d: any) => d.id.name)));
+          for (const name of decl.id ? [decl.id.name] : decl.declarations.flatMap((d: any) => declaredNames(d.id))) exports.set(name, name);
           replacements.push({ start: node.start, end: decl.start, text: '' });
         } else {
-          exports.push(...node.specifiers.map((s: any) => s.exported.name));
-          replacements.push({
-            start: node.start,
-            end: node.end,
-            text: node.specifiers
-              .map((s: any) => `const ${s.exported.name} = ${s.local.name};`)
-              .filter((_: string, i: number) => node.specifiers[i].exported.name !== node.specifiers[i].local.name)
-              .join('\n'),
-          });
+          for (const specifier of node.specifiers) exports.set(specifier.exported.name ?? specifier.exported.value, specifier.local.name);
+          // A removed export still separates surrounding statements in semicolon-free modules.
+          replacements.push({ start: node.start, end: node.end, text: ';' });
         }
       } else if (node.type === 'ExportAllDeclaration') {
         throw new GameError('Re-exports are unavailable in logic.js; define named exports directly', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
@@ -430,8 +433,8 @@ export class GameRuntime {
         throw new GameError('logic.js cannot import/require, Math.random or Date.now (use ctx.random() and ctx.now instead)', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
       }
     }
-    this.optionalExports = new Set(exports);
-    const missingExports = REQUIRED_LOGIC_EXPORTS.filter(name => !exports.includes(name));
+    this.optionalExports = new Set(exports.keys());
+    const missingExports = REQUIRED_LOGIC_EXPORTS.filter(name => !exports.has(name));
     if (missingExports.length > 0) {
       throw new GameError(
         `Missing logic export${missingExports.length > 1 ? 's' : ''}: ${missingExports.join(', ')} (required named exports: ${REQUIRED_LOGIC_EXPORTS.join(', ')})`,
@@ -458,22 +461,15 @@ export class GameRuntime {
     this.box = box;
 
     const hash = createHash('sha256').update(seed).digest().readUInt32LE();
-    const hasReferenceRoute = this.optionalExports.has('referenceRoute');
-    const hasSummarize = this.optionalExports.has('summarize');
+    const bindings = [...REQUIRED_LOGIC_EXPORTS, 'referenceRoute', 'summarize']
+      .filter(name => exports.has(name))
+      .map(name => `get [${JSON.stringify(name)}]() { return ${exports.get(name)}; }`)
+      .join(',');
     const bootstrapScript = buildSandboxBootstrapScript(hash);
     const guestScript = `"use strict";
 (() => {
 ${source}
-  return {
-    meta,
-    setup,
-    validateAction,
-    applyAction,
-    isGameOver,
-    viewFor,
-    referenceRoute: ${hasReferenceRoute ? '(typeof referenceRoute === "function" ? referenceRoute : undefined)' : 'undefined'},
-    summarize: ${hasSummarize ? '(typeof summarize === "function" ? summarize : undefined)' : 'undefined'},
-  };
+  return { __proto__: null, ${bindings} };
 })();`;
 
     let bootstrapHandle: QuickJSHandle | null = null;
