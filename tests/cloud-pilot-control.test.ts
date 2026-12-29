@@ -1953,7 +1953,10 @@ function pilotMediaTurn(pilot: FakePilot) {
     tool('opendesign_capability_run', { requestId: job.requestId, capabilityId: 'text-to-image', output_role: 'deliverable' },
       { ok: true, replayed, job });
   };
-  return { tool, finish, submit };
+  const highUsageReply = (text = '') => {
+    pilot.emit({ ...reply(String(++cursor), text), usage: { ...usage, output: 33_000, total: 33_001 } } as SettledEvent);
+  };
+  return { tool, finish, submit, highUsageReply };
 }
 
 test('Pilot binds declared outputs to submitted jobs across polling, retries and overwrites', t => fixture(async store => {
@@ -5620,7 +5623,7 @@ test('OPEND-8648: isSilentEmptyCappedPilotTurn catches 32k-token silent blank tu
     ),
     false,
   );
-  // Tool call happened -> false
+  // Legacy tool messages without structured metadata cannot prove a read-only tail.
   assert.equal(
     isSilentEmptyCappedPilotTurn(
       { messages: [u1, { id: 't-1', role: 'tool', text: 'write', createdAt: 2 }], lastTurnUsage: { outputTokens: 32000 } },
@@ -5639,6 +5642,132 @@ test('OPEND-8648: isSilentEmptyCappedPilotTurn catches 32k-token silent blank tu
     false,
   );
 });
+
+test('capped Pilot turns distinguish setup reads from saved files, presentations and replies', async () => {
+  const { isSilentEmptyCappedPilotTurn, classifySilentPilotIdleFailure } = await import('../gateway/super-agent.ts');
+  const user = { id: 'u', role: 'user' as const, text: 'Build a site', createdAt: 1 };
+  const tool = (name: string, status: 'failed' | 'completed' = 'completed') => ({
+    id: name, role: 'tool' as const, text: name, createdAt: 2,
+    toolEvent: { tool: name, callId: name, label: name, status, startedAt: 2 },
+  });
+  const reply = { id: 'a', role: 'assistant' as const, text: 'Here is the website.', createdAt: 3 };
+  const setup = [user, tool('read_skill'), tool('opendesign_project_write'), { ...tool('read'), text: 'read index.html' }];
+  const capped = (messages: SuperAgentChat['messages'], outputTokens = 33_000) =>
+    isSilentEmptyCappedPilotTurn({ messages, lastTurnUsage: { outputTokens } }, user.id);
+  assert.equal(capped([...setup, { ...reply, text: '  ' }, { ...reply, role: 'reasoning' }]), true);
+  assert.equal(capped([user, { ...reply, phase: 'commentary' }, ...setup.slice(1)], 16_000), true);
+  assert.equal(capped(setup, 15_999), false);
+  assert.equal(capped([...setup, reply]), false);
+  assert.equal(capped([...setup, tool('opendesign_present'), tool('read')]), false);
+  assert.equal(capped([...setup, tool('mcp__opendesign__opendesign_present')]), false);
+  assert.equal(capped([...setup, tool('write'), tool('read')]), false);
+  assert.equal(capped([...setup, tool('edit')]), false);
+  assert.equal(capped([...setup, tool('opendesign_file_write')]), false);
+  assert.equal(isSilentEmptyCappedPilotTurn({ messages: setup, lastTurnUsage: { outputTokens: 33_000 } }, user.id, new Set(['design:1'])), false);
+  assert.equal(classifySilentPilotIdleFailure({
+    messages: [...setup, tool('write', 'failed')], lastTurnUsage: { outputTokens: 33_000 },
+  }, user.id)?.terminalCode, 'WRITE_TRUNCATED_EMPTY_TURN');
+});
+
+for (const failure of ['WRITE_TRUNCATED_EMPTY_TURN', 'EMPTY_LENGTH_CAPPED_TURN'] as const) {
+  for (const result of ['recovered', 'truncated again'] as const) {
+    test(`Pilot continues ${failure} once in the same session: ${result}`, () => fixture(async store => {
+      const pilot = new FakePilot();
+      await cloudService(store, pilot, async ({ service, runtime, restart, grants }) => {
+        const chat = await service().create({ engine: 'codex' });
+        const first = pilotInputRequestId(chat.id, 'req-site');
+        const { tool, highUsageReply } = pilotMediaTurn(pilot);
+        await service().start(chat.id, { requestId: 'req-site', text: 'Build a site' }, runtime);
+        await until(() => pilot.inputs.has(first), 'first input accepted');
+        const truncate = (requestId: string) => {
+          if (failure === 'WRITE_TRUNCATED_EMPTY_TURN') {
+            tool('write', {}, { error: 'Incomplete arguments' }, 'error');
+          } else {
+            highUsageReply();
+          }
+          pilot.finish(requestId, 'completed');
+        };
+        if (failure === 'EMPTY_LENGTH_CAPPED_TURN') {
+          tool('read_skill', { name: 'prototype' }, {});
+          tool('opendesign_project_write', { studio: 'design', action: 'create', scenario: 'prototype' }, { projectId: 'blank-site' });
+          tool('read', { path: 'index.html' }, { text: 'starter' });
+        }
+        truncate(first);
+        await until(() => pilot.sent.length === 2, 'continuation accepted');
+        const next = pilot.sent[1];
+        assert.notEqual(next, first);
+        const running = await service().get(chat.id);
+        assert.equal(running.remote?.activeInput?.sessionId, 's-1');
+        assert.equal(running.remote?.activeInput?.originalRequestId, first);
+        assert.equal(running.remote?.activeInput?.requestId, next);
+        assert.equal(grants.opened, 1);
+        assert.deepEqual(pilot.mediaPolicies[1], pilot.mediaPolicies[0]);
+        assert.match(pilot.texts[1], /token limit.*one write per file.*opendesign_present/s);
+        if (result === 'recovered') {
+          pilot.emit(reply(String(pilot.events_.length + 1), 'Website ready.'));
+          pilot.finish(next, 'completed');
+        } else {
+          if (failure === 'WRITE_TRUNCATED_EMPTY_TURN') {
+            await restart();
+            await service().resumeDetachedPilotTurns(() => runtime);
+          }
+          truncate(next);
+        }
+        await until(async () => pilot.sent.length > 2 || (await service().get(chat.id)).state !== 'running', 'continuation settled');
+        assert.equal(pilot.sent.length, 2);
+        const done = await service().waitForChat(chat.id);
+        assert.equal(done.messages.filter(m => m.role === 'user').length, 1);
+        assert.equal(done.remote?.activeInput, undefined);
+        if (result === 'recovered') {
+          assert.equal(done.state, 'idle', done.error);
+          assert.equal(done.messages.at(-1)?.text, 'Website ready.');
+          assert.equal(done.lastTurnUsage?.outputTokens, failure === 'EMPTY_LENGTH_CAPPED_TURN' ? 33_004 : 2);
+        } else {
+          assert.equal(done.state, 'failed');
+          assert.match(done.error ?? '', failure === 'EMPTY_LENGTH_CAPPED_TURN' ? /token limit/ : /writing was interrupted/);
+        }
+      });
+    }));
+  }
+}
+
+test('Pilot accepts a final answer, a completed present or a saved file after high usage without continuing', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex' });
+    const { tool, highUsageReply } = pilotMediaTurn(pilot);
+    for (const completion of ['reply', 'present', 'write']) {
+      await service().start(chat.id, { requestId: completion, text: 'Update the site' }, runtime);
+      const id = pilotInputRequestId(chat.id, completion);
+      await until(() => pilot.inputs.has(id), 'input accepted');
+      tool('read', { path: 'index.html' }, { text: 'starter' });
+      if (completion === 'present') tool('opendesign_present', { target: 'artifact' }, { presented: true });
+      if (completion === 'write') tool('write', { path: 'index.html' }, { ok: true });
+      highUsageReply(completion === 'reply' ? 'Done.' : '');
+      pilot.finish(id, 'completed');
+      await until(async () => pilot.sent.at(-1) !== id || (await service().get(chat.id)).state === 'idle', 'normal idle');
+      assert.equal(pilot.sent.at(-1), id);
+    }
+    assert.equal(pilot.sent.length, 3);
+  });
+}));
+
+test('Pilot Stop cancels the continuation and releases its grant without another send', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime, grants }) => {
+    const chat = await service().create({ engine: 'codex' });
+    await service().start(chat.id, { requestId: 'req-site', text: 'Build a site' }, runtime);
+    await until(() => pilot.sent.length === 1, 'initial input accepted');
+    pilot.emit({ ...reply('1', ''), calls: [{ id: 'unsettled', name: 'write', arguments: {} }], outcome: 'toolUse' } as SettledEvent);
+    pilot.finish(pilot.sent[0], 'completed');
+    await until(() => pilot.sent.length === 2, 'continuation accepted');
+    assert.equal((await readGrantFile(store, chat.id))?.requestId, pilot.sent[1]);
+    assert.equal((await service().stop(chat.id)).state, 'cancelled');
+    assert.equal(pilot.inputs.get(pilot.sent[1])?.state, 'cancelled');
+    assert.equal(pilot.sent.length, 2);
+    assert.equal(grants.revoked, 1);
+  });
+}));
 
 test('OPEND-8706: classifySilentPilotIdleFailure turns interrupted mid-write turns into retryable failures without affecting recovered turns', async () => {
   const { classifySilentPilotIdleFailure, isInterruptedPilotWriteTurn } = await import('../gateway/super-agent.ts');

@@ -345,7 +345,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -8587,13 +8587,25 @@ export class SuperAgentConversations {
     const failFast = input.failFastOnApproval === true || this.resolveFailFastOnApproval(active, prefs);
     const approvalTimeoutMs = this.resolveApprovalTimeoutMs(active, prefs);
     const approvalUiEnabled = pilotApprovalEnabled() && !failFast;
-    await this.endPilotTurn(active, await runPilotTurn(active, {
+    let record: SuperAgentPilotInput | undefined;
+    const outcome = await runPilotTurn(active, {
       ...input,
       ...(failFast ? { failFastOnApproval: true } : {}),
       approvalTimeoutMs,
       approvalUiEnabled: approvalUiEnabled ? true : undefined,
       mediaPolicy: await this.resolvePilotMediaPolicy(active),
     }, {
+      ...this.pilotSendDeps(active, runtime),
+      record: async () => {
+        record = active.chat.remote?.activeInput;
+        await this.persistOrThrow(active);
+      },
+    });
+    await this.endPilotTurn(active, outcome, record);
+  }
+
+  private pilotSendDeps(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext) {
+    return {
       ...this.pilotTurnDeps(active, runtime),
       onEarlierInputSettled: outcome => {
         if (active.replacingPilotInput) active.replacingPilotInput.outcome = outcome;
@@ -8616,7 +8628,7 @@ export class SuperAgentConversations {
         active.pilotRequestId = next;
         return true;
       },
-    }));
+    } satisfies PilotTurnDeps;
   }
 
   /** What a cloud turn's attachment list is checked against: this workspace's uploads, screenshots and games. */
@@ -8810,11 +8822,63 @@ export class SuperAgentConversations {
     };
   }
 
+  /** Send one more input in the live session. A new session would have lost the interrupted work. */
+  private async continueCappedPilotTurn(
+    active: ActiveSuperAgentChat,
+    previous: SuperAgentPilotInput,
+    outcome: Extract<PilotTurnOutcome, { state: 'idle' }>,
+  ): Promise<PilotResumeOutcome> {
+    const deps = this.pilotSendDeps(active, active.runtime);
+    const next = pilotInputRequestId(active.chat.id, randomUUID());
+    if (!await deps.replaceInputRequestId(previous.requestId, next)) return { state: 'cancelled' };
+    const original = previous.originalRequestId ?? previous.requestId;
+    const priorUsage = active.chat.lastTurnUsage;
+    // Keep the original turn ID for tracking and use a fresh transport ID for idempotency.
+    return runPilotTurn(active, {
+      requestId: original.slice(pilotInputRequestId(active.chat.id, '').length),
+      text: 'Your previous output hit the token limit and was cut off. Continue the original task in place. '
+        + 'Check saved work first. Split remaining content into small independent files, one write per file '
+        + '(aim for at most 300 lines). Verify the result and call opendesign_present when finished. '
+        + 'Do not repeat completed actions or paid requests.',
+      mediaPolicy: previous.mediaPolicy,
+      approvalUiEnabled: previous.approvalUiEnabled,
+      approvalTimeoutMs: previous.approvalTimeoutMs,
+      failFastOnApproval: previous.failFastOnApproval,
+    }, {
+      ...deps,
+      attachments: undefined,
+      sessions: {
+        ...deps.sessions,
+        // Project creation can change the next turn's mounts. Continue on the existing mounts
+        // without creating a new session, copying attachments again or replaying user input.
+        ensureSession: async () => {
+          const canWrite = pilotWriteAccessFor(this.store.directory);
+          if (canWrite && !await canWrite().catch(() => false)) throw new Error(PILOT_MESSAGES.noWorkspaceAccess);
+          return {
+            sessionId: previous.sessionId,
+            fresh: false,
+            game: outcome.game,
+            projects: await chatProjectStoreFor(this.store.directory).list(active.chat.id),
+            outputs: active.chat.remote?.session?.mounts?.find(m => m.projectId === OUTPUTS_MOUNT)?.access,
+          };
+        },
+        rebuildSession: async () => { throw new Error(PILOT_MESSAGES.sessionLost); },
+      },
+      // The event translator reports cumulative usage per input, not per user turn.
+      onEvent: event => deps.onEvent?.(event.type === 'usage.update'
+        ? { ...event, usage: addSuperAgentUsage(priorUsage, event.usage) } : event),
+    }, { requestId: next });
+  }
+
   /**
    * Ends a Pilot turn on what Pilot said about its input. Without an answer from Pilot nothing is concluded: the turn
    * stays running with its input recorded and its grant kept, and is picked up again later (OPEND-6671).
    */
-  private async endPilotTurn(active: ActiveSuperAgentChat, outcome: PilotResumeOutcome) {
+  private async endPilotTurn(
+    active: ActiveSuperAgentChat,
+    outcome: PilotResumeOutcome,
+    firstInput?: SuperAgentPilotInput,
+  ): Promise<void> {
     if (outcome.state === 'unreachable') {
       this.pilotResumeRetryAt.set(active.chat.id, Date.now() + PILOT_RESUME_RETRY_MS);
       if (active.pilotStop || active.stopped) return;
@@ -8849,6 +8913,13 @@ export class SuperAgentConversations {
       outcome.state === 'idle' && !stop
         ? classifySilentPilotIdleFailure(active.chat, active.turnUserMessageId, active.turnArtifactIds)
         : undefined;
+    if (syntheticFailure && outcome.state === 'idle' && firstInput && !firstInput.stopRequested
+      && !active.deleted && !active.abortController?.signal.aborted && !active.chat.remote?.activeInput
+      && active.pilotRequestId === firstInput.requestId && active.chat.threadId === firstInput.sessionId) {
+      // Only the first input gets a continuation. Settle its replacement through the same
+      // delivery and failure path without passing another retry opportunity.
+      return this.endPilotTurn(active, await this.continueCappedPilotTurn(active, firstInput, outcome));
+    }
     const finalState: 'idle' | 'failed' | 'cancelled' = syntheticFailure ? 'failed' : outcome.state;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const pilotReason = outcome.state === 'failed'
@@ -9237,7 +9308,10 @@ export class SuperAgentConversations {
   private async followPickedUpPilotTurn(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext) {
     const id = active.chat.id;
     try {
-      await this.endPilotTurn(active, await resumePilotTurn(active, this.pilotTurnDeps(active, runtime)));
+      const record = active.chat.remote?.activeInput;
+      const outcome = await resumePilotTurn(active, this.pilotTurnDeps(active, runtime));
+      // A replacement carries its original request ID across detach/restart. Never re-arm it.
+      await this.endPilotTurn(active, outcome, record?.originalRequestId ? undefined : record);
     } catch (error) {
       if (active.stopped || this.active.get(id) !== active) return;
       await this.stop(id, error instanceof Error ? error.message : 'Agent failed');
@@ -14421,27 +14495,31 @@ export class SuperAgentConversations {
   }
 }
 
-/**
- * Detects a Pilot turn that exhausted a massive hidden reasoning/output token budget (`>= 16k` output tokens,
- * e.g. `finish_reason: "length"` at 32k tokens) yet produced zero visible assistant text, zero tool events, and
- * zero artifacts, so `endPilotTurn` surfaces a clear retryable failure instead of a silent blank `idle` chat
- * (OPEND-8648).
- */
+/** Reads and project setup can precede a capped response without producing a deliverable. */
 export function isSilentEmptyCappedPilotTurn(
   chat: Pick<SuperAgentChat, 'messages' | 'lastTurnUsage'>,
   turnUserMessageId: string | undefined,
   turnArtifactIds?: ReadonlySet<string>,
 ): boolean {
   const outputTokens = chat.lastTurnUsage?.outputTokens;
-  if (typeof outputTokens !== 'number' || outputTokens < 16_000) return false;
+  if (typeof outputTokens !== 'number' || !Number.isFinite(outputTokens) || outputTokens < 16_000) return false;
   if (turnArtifactIds && turnArtifactIds.size > 0) return false;
   if (!turnUserMessageId) return false;
   const userIdx = chat.messages.findIndex(item => item.id === turnUserMessageId);
   if (userIdx === -1) return false;
-  for (let i = userIdx + 1; i < chat.messages.length; i += 1) {
+  let sawTool = false;
+  for (let i = chat.messages.length - 1; i > userIdx; i -= 1) {
     const msg = chat.messages[i];
-    if (msg.role === 'tool') return false;
-    if (msg.role === 'assistant' && (msg.text.trim().length > 0 || Boolean(msg.choiceCard))) return false;
+    if (msg.role === 'user') return false;
+    if (msg.role === 'assistant' && (msg.choiceCard || (msg.text.trim() && (!sawTool || msg.phase !== 'commentary')))) return false;
+    if (msg.role !== 'tool') continue;
+    sawTool = true;
+    const event = msg.toolEvent;
+    if (!event) return false;
+    const tool = normalizeOpenMotionToolName(event.tool);
+    if (tool === 'opendesign_present' || event.artifactId || event.actionCard || event.tuningCard || event.status === 'blocked') return false;
+    if (event.status === 'completed' && (PILOT_WRITE_TOOL_NAMES.has(tool)
+      || event.category === 'file_write' || event.category === 'file_edit')) return false;
   }
   return true;
 }
@@ -14533,7 +14611,7 @@ export function isInterruptedPilotWriteTurn(
     if (msg.role === 'tool' && msg.toolEvent) {
       if (isInterruptedPilotWriteToolEvent(msg.toolEvent)) {
         hasInterruptedWrite = true;
-      } else if (msg.toolEvent.status === 'completed' && msg.toolEvent.tool === 'opendesign_present') {
+      } else if (msg.toolEvent.status === 'completed' && normalizeOpenMotionToolName(msg.toolEvent.tool) === 'opendesign_present') {
         hasPresentedArtifact = true;
       }
     }
@@ -14552,18 +14630,18 @@ export function classifySilentPilotIdleFailure(
   turnUserMessageId: string | undefined,
   turnArtifactIds?: ReadonlySet<string>,
 ): SyntheticPilotIdleFailure | undefined {
-  if (isSilentEmptyCappedPilotTurn(chat, turnUserMessageId, turnArtifactIds)) {
-    return {
-      reason: 'empty_length_capped_turn',
-      terminalCode: 'EMPTY_LENGTH_CAPPED_TURN',
-      error: 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.',
-    };
-  }
   if (isInterruptedPilotWriteTurn(chat, turnUserMessageId)) {
     return {
       reason: 'write_truncated_turn',
       terminalCode: 'WRITE_TRUNCATED_EMPTY_TURN',
       error: 'File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.',
+    };
+  }
+  if (isSilentEmptyCappedPilotTurn(chat, turnUserMessageId, turnArtifactIds)) {
+    return {
+      reason: 'empty_length_capped_turn',
+      terminalCode: 'EMPTY_LENGTH_CAPPED_TURN',
+      error: 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.',
     };
   }
   return undefined;
