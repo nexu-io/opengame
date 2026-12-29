@@ -9,7 +9,7 @@ import { startAgentBridge } from '../gateway/agent-bridge.ts';
 import { renderStandaloneBridgeScript } from '../gateway/agent-bridge-script.ts';
 import { agentRuntimesFor } from '../gateway/agent-runtimes.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
-import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
+import { AssetAgentRpc } from '../gateway/asset-chat.ts';
 import {
   buildIsolatedCodexConfigToml,
   evaluateCodexAutoApproval,
@@ -1650,3 +1650,58 @@ rl.on('line', line => {
     await rm(tmpBase, { recursive: true, force: true });
   }
 });
+
+test('Super Agent resumes a long Codex thread whose history exceeds the RPC receive limit', { timeout: 15_000 }, () => fixture(async store => {
+  // Exercise the real line reader. Only produce the oversized payload if the client requests history.
+  const appServer = `
+    const send = message => console.log(JSON.stringify(message));
+    let resumed = false;
+    require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method, params } = JSON.parse(line);
+      if (id == null) return;
+      if (method === 'thread/start') {
+        send({ id, result: { thread: { id: 'long-thread' } } });
+      } else if (method === 'thread/resume') {
+        resumed = true;
+        const turns = params.excludeTurns === true ? [] : [
+          { id: 'old', items: [{ type: 'agentMessage', text: 'x'.repeat(8_000_000) }] },
+        ];
+        send({ id, result: { thread: { id: params.threadId, turns } } });
+      } else if (method === 'turn/start') {
+        const turn = { id: resumed ? 'second' : 'first', status: 'completed' };
+        const text = (resumed ? 'Resumed ' : 'Started ') + params.threadId;
+        send({ id, result: { turn } });
+        send({ method: 'item/completed', params: { item: { id: turn.id, type: 'agentMessage', text } } });
+        send({ method: 'turn/completed', params: { turn } });
+      } else {
+        send({ id, result: {} });
+      }
+    });
+  `;
+  class LongThreadRpc extends AssetAgentRpc {
+    constructor(...[bin, cwd, onMessage, onClose]: ConstructorParameters<typeof AssetAgentRpc>) {
+      super(bin, cwd, onMessage, onClose, ['-e', appServer]);
+    }
+  }
+  const service = new SuperAgentConversations(store, {
+    resolve: async () => process.execPath,
+    rpc: LongThreadRpc,
+    hostCodexHome: path.join(store.directory, 'empty-codex-home'),
+  });
+  try {
+    const chat = await service.create({ engine: 'codex', model: 'gpt-5.3-codex' });
+    const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => createPhase1(store) };
+    for (const text of ['Start', 'Continue']) {
+      await service.start(chat.id, { requestId: 'req-' + text, text }, runtime);
+      const done = await service.waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      assert.equal(done.threadId, 'long-thread');
+    }
+    const { messages } = await service.get(chat.id);
+    assert.deepEqual(messages.filter(m => m.role === 'assistant').map(m => m.text), [
+      'Started long-thread', 'Resumed long-thread',
+    ]);
+  } finally {
+    await service.close();
+  }
+}));
