@@ -63,6 +63,74 @@ function memoryScenarioStore(): ScenarioRecordStore {
   };
 }
 
+function outputPack(folder: string, extension: string, count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    path: `assets/${folder}/${String(i).padStart(2, '0')}.${extension}`,
+    size: 100,
+    etag: String(i),
+  }));
+}
+
+test('shares the 24 new cards equally between an early image pack and a later audio pack', () => {
+  const chat: Parameters<typeof reconcilePilotOutputArtifacts>[0]['chat'] = { id: 'mixed', artifacts: [] };
+  const images = outputPack('a-forest', 'png', 30);
+  const audio = outputPack('z-sfx', 'wav', 20);
+  const listedFiles = [...images, ...audio].reverse();
+  reconcilePilotOutputArtifacts({ chat, listedFiles });
+  assert.deepEqual(chat.artifacts.map(card => card.filePath),
+    audio.slice(0, 12).flatMap((file, i) => [file.path, images[i].path]));
+});
+
+test('redistributes unused model slots to audio and images in round-robin order', () => {
+  const chat: Parameters<typeof reconcilePilotOutputArtifacts>[0]['chat'] = { id: 'models', artifacts: [] };
+  const models = outputPack('z-models', 'glb', 3);
+  const listedFiles = [...outputPack('a-forest', 'png', 30), ...outputPack('sfx', 'wav', 25), ...models];
+  reconcilePilotOutputArtifacts({ chat, listedFiles });
+  assert.equal(chat.artifacts.length, 24);
+  assert.deepEqual(chat.artifacts.filter(card => card.kind === 'asset-3d').map(card => card.filePath),
+    models.map(file => file.path));
+  assert.equal(chat.artifacts.filter(card => card.kind === 'asset-audio').length, 11);
+  assert.equal(chat.artifacts.filter(card => card.kind === 'asset-image').length, 10);
+});
+
+test('includes all changed media below the cap in 3D, audio, video, image order', () => {
+  const chat: Parameters<typeof reconcilePilotOutputArtifacts>[0]['chat'] = { id: 'small', artifacts: [] };
+  const listedFiles = ['a.png', 'b.mp4', 'c.wav', 'd.glb', 'old.glb', 'unknown.constructor']
+    .map(name => ({ path: `assets/${name}`, size: 100, etag: name }));
+  const outputsBeforeTurn = new Map([['assets/old.glb', 'old.glb']]);
+  reconcilePilotOutputArtifacts({ chat, listedFiles, outputsBeforeTurn });
+  assert.deepEqual(chat.artifacts.map(card => card.filePath), [
+    'assets/d.glb', 'assets/c.wav', 'assets/b.mp4', 'assets/a.png',
+  ]);
+});
+
+test('keeps the first 24 images alphabetically and refreshes existing cards beyond the cap', () => {
+  const chat: Parameters<typeof reconcilePilotOutputArtifacts>[0]['chat'] = { id: 'forest', artifacts: [] };
+  const clip = { path: 'assets/z-clip.mp4', size: 50, etag: 'old' };
+  reconcilePilotOutputArtifacts({ chat, listedFiles: [clip], committedRevision: '1' });
+  const images = outputPack('a-forest', 'png', 30);
+  const result = reconcilePilotOutputArtifacts({
+    chat,
+    listedFiles: [...images].reverse().concat({ ...clip, size: 200, etag: 'new' }),
+    committedRevision: '2',
+  });
+  assert.equal(result.addedIds.length, 24);
+  assert.deepEqual(chat.artifacts.slice(1).map(card => card.filePath), images.slice(0, 24).map(file => file.path));
+  assert.equal(chat.artifacts[0].sizeBytes, 200);
+  assert.equal(chat.artifacts[0].url, chatOutputsFileUrl(chat.id, clip.path) + '&v=rev-2');
+});
+
+test('rejects output paths containing backslashes or NUL', () => {
+  const chat: Parameters<typeof reconcilePilotOutputArtifacts>[0]['chat'] = { id: 'invalid', artifacts: [] };
+  const listedFiles = [
+    { path: 'assets/foo\\..\\bar.glb', size: 100, etag: 'backslash' },
+    { path: 'assets/foo\0bar.glb', size: 100, etag: 'nul' },
+  ];
+  const result = reconcilePilotOutputArtifacts({ chat, listedFiles });
+  assert.deepEqual(result.addedIds, []);
+  assert.deepEqual(chat.artifacts, []);
+});
+
 test('reconciles a standalone GLB as a versioned download without an image preview', () => {
   const chat: Parameters<typeof reconcilePilotOutputArtifacts>[0]['chat'] = { id: 'glb-chat', artifacts: [] };
   const path = 'assets/tree.glb';
@@ -151,8 +219,8 @@ test('reconcilePilotOutputArtifacts prunes moved _outputs cards and surfaces syn
   assert.equal(res.changed, true);
   assert.deepEqual(res.prunedIds, [`pilot-asset:${chatId}:assets/bf_hero_base.png`]);
   assert.deepEqual(res.addedIds, [
-    `pilot-asset:${chatId}:assets/bf01_hero_poster.png`,
     `pilot-asset:${chatId}:assets/bf_sales_film.mp4`,
+    `pilot-asset:${chatId}:assets/bf01_hero_poster.png`,
     `pilot-asset:${chatId}:assets/pdp_hero_banner.png`,
   ]);
   assert.ok(!chat.artifacts.some(item => item.filePath === 'assets/bf_hero_base.png'));

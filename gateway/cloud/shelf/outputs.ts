@@ -103,14 +103,18 @@ function isChatOutputsMediaArtifact(chatId: string, artifact: SuperAgentArtifact
   }
 }
 
+function isVisibleOutputPath(path: string): boolean {
+  return !!path && !path.includes('\\') && !path.includes('\0')
+    && !path.split('/').some(part => !part || part.startsWith('.'));
+}
+
 function classifyOutputAssetMedia(relPath: string): OutputMedia | undefined {
-  if (!relPath.startsWith('assets/')) return undefined;
-  const parts = relPath.split('/');
-  if (parts.some(part => !part || part.startsWith('.'))) return undefined;
-  const base = parts[parts.length - 1];
+  if (!relPath.startsWith('assets/') || !isVisibleOutputPath(relPath)) return undefined;
+  const base = relPath.slice(relPath.lastIndexOf('/') + 1);
   const dot = base.lastIndexOf('.');
   if (dot <= 0) return undefined;
-  return OUTPUT_MEDIA_EXTENSIONS[base.slice(dot + 1).toLowerCase()];
+  const extension = base.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(OUTPUT_MEDIA_EXTENSIONS, extension) ? OUTPUT_MEDIA_EXTENSIONS[extension] : undefined;
 }
 
 function humanizeOutputAssetTitle(relPath: string): string {
@@ -151,7 +155,7 @@ export function reconcilePilotOutputArtifacts(params: {
     `${assetMediaUrl(assetId, versionId)}?download=1`;
   const visibleByPath = new Map<string, ShelfFileEntry>();
   for (const file of listedFiles) {
-    if (!file.path || file.path.split('/').some(part => !part || part.startsWith('.'))) continue;
+    if (!isVisibleOutputPath(file.path)) continue;
     visibleByPath.set(file.path, file);
   }
 
@@ -181,6 +185,14 @@ export function reconcilePilotOutputArtifacts(params: {
 
   const versionTag = committedRevision ? `rev-${committedRevision}` : undefined;
   const sortedFiles = [...visibleByPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  // Refresh every existing card before applying the per-turn cap to new cards.
+  type Candidate = { file: ShelfFileEntry; media: OutputMedia };
+  const byKind: Record<OutputMedia['kind'], Candidate[]> = {
+    'asset-3d': [],
+    'asset-audio': [],
+    'asset-video': [],
+    'asset-image': [],
+  };
   const addedIds: string[] = [];
   let timestamp = Math.max(
     params.now ?? Date.now(),
@@ -233,8 +245,20 @@ export function reconcilePilotOutputArtifacts(params: {
       continue;
     }
 
-    if (!changedSinceBaseline) continue;
-    if (addedIds.length >= MAX_SYNTHESIZED_OUTPUT_CARDS_PER_TURN) break;
+    if (changedSinceBaseline) byKind[media.kind].push({ file, media });
+  }
+
+  // Take one file per kind in priority order, preserving path order within each kind.
+  const buckets = Object.values(byKind);
+  const selected: Candidate[] = [];
+  for (let i = 0; selected.length < MAX_SYNTHESIZED_OUTPUT_CARDS_PER_TURN; i++) {
+    const round = buckets.map(bucket => bucket[i]).filter(Boolean);
+    if (!round.length) break;
+    selected.push(...round.slice(0, MAX_SYNTHESIZED_OUTPUT_CARDS_PER_TURN - selected.length));
+  }
+
+  for (const { file, media } of selected) {
+    const confirmed = confirmedByPath.get(file.path);
 
     const id = `pilot-asset:${chat.id}:${file.path}`;
     const url = withVersionParam(chatOutputsFileUrl(chat.id, file.path), versionTag);
@@ -257,7 +281,6 @@ export function reconcilePilotOutputArtifacts(params: {
       presentedAt,
     };
     chat.artifacts.push(draft);
-    existingByPath.set(file.path, draft);
     addedIds.push(id);
     if (turnArtifactIds instanceof Set) turnArtifactIds.add(id);
     presentedArtifactIds?.add(id);
