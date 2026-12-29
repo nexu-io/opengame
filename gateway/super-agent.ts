@@ -464,7 +464,16 @@ type ApprovalDecision =
 
 type SettledPilotTurn = Exclude<PilotTurnOutcome, { state: 'stopped' }>;
 
+/** Saved with the active input so pickup can distinguish this attempt from the first one. */
+type PilotContinuation = {
+  afterMessageId: string;
+  priorUsage?: SuperAgentUsage;
+  priorArtifacts: Record<string, number>;
+};
+type RecoverablePilotInput = SuperAgentPilotInput & { continuation?: PilotContinuation };
+
 interface ActiveSuperAgentChat {
+  pilotContinuation?: PilotContinuation;
   holdToken?: string;
   releaseControl?: () => Promise<void>;
   pilotGrant?: PilotGrantLease;
@@ -8798,6 +8807,10 @@ export class SuperAgentConversations {
   }
 
   private pilotTurnDeps(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext): PilotTurnDeps {
+    // Each new translator counts from zero, including after a cursor-based pickup.
+    // Freeze the persisted prefix once, since updates within a stream are cumulative.
+    const priorUsage = active.chat.lastTurnUsage;
+    const { handle } = this.runEventHandler(active, runtime);
     return {
       appOrigin: resolvePublicOrigin(runtime.origin),
       readPublishRevision: async projectId => (await gameShelf()?.getRevision({ projectId }))?.revision,
@@ -8806,7 +8819,8 @@ export class SuperAgentConversations {
       persist: () => this.persist(active, true),
       record: () => this.persistOrThrow(active),
       signal: active.abortController!.signal,
-      onEvent: this.runEventHandler(active, runtime).handle,
+      onEvent: event => handle(event.type === 'usage.update'
+        ? { ...event, usage: addSuperAgentUsage(priorUsage, event.usage) } : event),
       ...(pilotApprovalEnabled()
         ? { watchApprovals: (record: SuperAgentPilotInput, client: PilotInputClient) => this.watchPilotApprovals(active, record, client) }
         : {}),
@@ -8832,7 +8846,11 @@ export class SuperAgentConversations {
     const next = pilotInputRequestId(active.chat.id, randomUUID());
     if (!await deps.replaceInputRequestId(previous.requestId, next)) return { state: 'cancelled' };
     const original = previous.originalRequestId ?? previous.requestId;
-    const priorUsage = active.chat.lastTurnUsage;
+    active.pilotContinuation = {
+      afterMessageId: active.chat.messages.at(-1)!.id,
+      priorUsage: active.chat.lastTurnUsage,
+      priorArtifacts: Object.fromEntries(active.chat.artifacts.map(card => [card.id, card.updatedAt])),
+    };
     // Keep the original turn ID for tracking and use a fresh transport ID for idempotency.
     return runPilotTurn(active, {
       requestId: original.slice(pilotInputRequestId(active.chat.id, '').length),
@@ -8852,8 +8870,6 @@ export class SuperAgentConversations {
         // Project creation can change the next turn's mounts. Continue on the existing mounts
         // without creating a new session, copying attachments again or replaying user input.
         ensureSession: async () => {
-          const canWrite = pilotWriteAccessFor(this.store.directory);
-          if (canWrite && !await canWrite().catch(() => false)) throw new Error(PILOT_MESSAGES.noWorkspaceAccess);
           return {
             sessionId: previous.sessionId,
             fresh: false,
@@ -8864,9 +8880,11 @@ export class SuperAgentConversations {
         },
         rebuildSession: async () => { throw new Error(PILOT_MESSAGES.sessionLost); },
       },
-      // The event translator reports cumulative usage per input, not per user turn.
-      onEvent: event => deps.onEvent?.(event.type === 'usage.update'
-        ? { ...event, usage: addSuperAgentUsage(priorUsage, event.usage) } : event),
+      record: async () => {
+        const record: RecoverablePilotInput | undefined = active.chat.remote?.activeInput;
+        if (record) record.continuation = active.pilotContinuation;
+        await this.persistOrThrow(active);
+      },
     }, { requestId: next });
   }
 
@@ -8909,16 +8927,16 @@ export class SuperAgentConversations {
       await this.indexPilotOutputs(active, outcome);
     }
     const stop = active.pilotStop;
-    const syntheticFailure =
-      outcome.state === 'idle' && !stop
-        ? classifySilentPilotIdleFailure(active.chat, active.turnUserMessageId, active.turnArtifactIds)
-        : undefined;
+    const syntheticFailure = outcome.state === 'idle' && !stop ? classifyPilotAttempt(active) : undefined;
     if (syntheticFailure && outcome.state === 'idle' && firstInput && !firstInput.stopRequested
       && !active.deleted && !active.abortController?.signal.aborted && !active.chat.remote?.activeInput
       && active.pilotRequestId === firstInput.requestId && active.chat.threadId === firstInput.sessionId) {
-      // Only the first input gets a continuation. Settle its replacement through the same
-      // delivery and failure path without passing another retry opportunity.
-      return this.endPilotTurn(active, await this.continueCappedPilotTurn(active, firstInput, outcome));
+      // A viewer can still use Pilot. Keep the original failure when write recovery is unavailable.
+      const canWrite = pilotWriteAccessFor(this.store.directory);
+      if (!canWrite || await canWrite().catch(() => false)) {
+        // Only the first input gets a continuation.
+        return this.endPilotTurn(active, await this.continueCappedPilotTurn(active, firstInput, outcome));
+      }
     }
     const finalState: 'idle' | 'failed' | 'cancelled' = syntheticFailure ? 'failed' : outcome.state;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
@@ -9241,7 +9259,7 @@ export class SuperAgentConversations {
         holdToken,
         releaseControl,
         pilotGrant,
-        startedAt: record.startedAt,
+        startedAt: Math.min(record.startedAt, chat.turnActivity?.startedAt ?? record.startedAt),
         attachedDesignComments: [],
         runtime,
         runtimeId: PILOT_RUNTIME_ID,
@@ -9250,6 +9268,11 @@ export class SuperAgentConversations {
       });
       active.pilotRequestId = record.requestId;
       active.pilotPickedUp = true;
+      active.pilotContinuation = (record as RecoverablePilotInput).continuation;
+      // The persisted thread total already includes usage up to the saved cursor.
+      if (chat.threadUsage && chat.lastTurnUsage) {
+        active.turnStartThreadUsage = computeTurnUsageDelta(chat.threadUsage, chat.lastTurnUsage);
+      }
       active.skipPilotTurnMetric = !this.hasPendingPilotTurn(chat);
       seedPilotMediaObserverFromLiveJobs({
         active,
@@ -14495,6 +14518,18 @@ export class SuperAgentConversations {
   }
 }
 
+/** An earlier save or high token count is evidence only for the input that produced it. */
+function classifyPilotAttempt(active: ActiveSuperAgentChat): SyntheticPilotIdleFailure | undefined {
+  const { chat, pilotContinuation } = active;
+  if (!pilotContinuation) return classifySilentPilotIdleFailure(chat, active.turnUserMessageId, active.turnArtifactIds);
+  const { afterMessageId, priorUsage, priorArtifacts } = pilotContinuation;
+  const attemptUsage = chat.lastTurnUsage && computeTurnUsageDelta(chat.lastTurnUsage, priorUsage);
+  const changed = chat.artifacts.filter(card => priorArtifacts[card.id] !== card.updatedAt);
+  return classifySilentPilotIdleFailure(
+    { messages: chat.messages, lastTurnUsage: attemptUsage }, afterMessageId, new Set(changed.map(card => card.id)),
+  );
+}
+
 /** Reads and project setup can precede a capped response without producing a deliverable. */
 export function isSilentEmptyCappedPilotTurn(
   chat: Pick<SuperAgentChat, 'messages' | 'lastTurnUsage'>,
@@ -14518,6 +14553,7 @@ export function isSilentEmptyCappedPilotTurn(
     if (!event) return false;
     const tool = normalizeOpenMotionToolName(event.tool);
     if (tool === 'opendesign_present' || event.artifactId || event.actionCard || event.tuningCard || event.status === 'blocked') return false;
+    if (event.status === 'failed' && PILOT_WRITE_TOOL_NAMES.has(tool) && !isInterruptedPilotWriteToolEvent(event)) return false;
     if (event.status === 'completed' && (PILOT_WRITE_TOOL_NAMES.has(tool)
       || event.category === 'file_write' || event.category === 'file_edit')) return false;
   }
@@ -14580,11 +14616,21 @@ export function refreshDesignArtifactPreviewUrls(
 }
 
 function isInterruptedPilotWriteToolEvent(event: SuperAgentToolEvent | undefined): boolean {
-  return Boolean(
-    event
-    && PILOT_WRITE_TOOL_NAMES.has(event.tool)
-    && (event.status === 'running' || event.status === 'failed'),
-  );
+  if (!event || !PILOT_WRITE_TOOL_NAMES.has(normalizeOpenMotionToolName(event.tool))) return false;
+  if (event.status === 'running') return true;
+  if (event.status !== 'failed') return false;
+  // A complete call rejected by the filesystem is not evidence of model truncation.
+  if (/permission denied|access denied|EACCES|EPERM|read-only file system/i.test(event.outputPreview ?? '')) return false;
+  const args = event.inputPreview?.trim();
+  if (!args || /^\{\s*\}$/.test(args)) return true;
+  // A clipped UI preview says nothing about whether Pilot received complete JSON.
+  if (args.endsWith('…')) return false;
+  try {
+    JSON.parse(args);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**

@@ -26,7 +26,7 @@ import {
   pilotModelSwitchRequestId,
 } from '../gateway/cloud/pilot/settings.ts';
 import { PILOT_DELIVERY_NOTICES, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
-import { chatProjectStoreFor } from '../gateway/chat-project-bindings.ts';
+import { chatProjectStoreFor, setPilotWriteAccess } from '../gateway/chat-project-bindings.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { setLibraryAccess, type LibraryIndexInput } from '../gateway/cloud/shelf/library-index.ts';
 import { chatOutputsFileUrl } from '../gateway/cloud/shelf/outputs.ts';
@@ -5751,6 +5751,150 @@ test('Pilot accepts a final answer, a completed present or a saved file after hi
     assert.equal(pilot.sent.length, 3);
   });
 }));
+
+test('Pilot checks the continuation independently of an earlier successful CSS write', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex' });
+    const { tool, highUsageReply } = pilotMediaTurn(pilot);
+    await service().start(chat.id, { requestId: 'site', text: 'Build a site' }, runtime);
+    await until(() => pilot.sent.length === 1, 'first input');
+    tool('write', { path: 'assets/main.css', content: 'body{}' }, { ok: true });
+    tool('write', {}, { error: 'Incomplete arguments' }, 'error');
+    pilot.finish(pilot.sent[0], 'completed');
+    await until(() => pilot.sent.length === 2, 'continuation');
+    tool('read', { path: 'index.html' }, { text: 'starter' });
+    highUsageReply();
+    pilot.finish(pilot.sent[1], 'completed');
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.state, 'failed');
+    assert.match(done.error ?? '', /token limit/);
+    assert.equal(pilot.sent.length, 2);
+  });
+}));
+
+test('Pilot preserves turn and attempt usage through restarts without charging old usage twice', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime, restart }) => {
+    const chat = await service().create({ engine: 'codex' });
+    const { tool, highUsageReply } = pilotMediaTurn(pilot);
+    await service().start(chat.id, { requestId: 'site', text: 'Build a site' }, runtime);
+    await until(() => pilot.sent.length === 1, 'first input');
+    highUsageReply();
+    pilot.finish(pilot.sent[0], 'completed');
+    await until(() => pilot.sent.length === 2, 'continuation');
+    highUsageReply();
+    await until(async () => (await service().get(chat.id)).lastTurnUsage?.outputTokens === 66_000, 'both capped replies');
+    for (const total of [66_001, 66_002]) {
+      await restart();
+      await service().resumeDetachedPilotTurns(() => runtime);
+      tool('read', { path: 'index.html' }, { text: 'starter' });
+      await until(async () => (await service().get(chat.id)).remote?.cursor?.value === pilot.events_.at(-1)?.cursor, 'read settled');
+      const running = await service().get(chat.id);
+      assert.equal(running.lastTurnUsage?.outputTokens, total);
+      assert.equal(running.threadUsage?.outputTokens, total);
+      assert.equal(running.turnActivity?.usage?.outputTokens, total);
+      assert.equal(running.turnUsageDeltas?.['1']?.outputTokens, total);
+    }
+    pilot.finish(pilot.sent[1], 'completed');
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.state, 'failed');
+    assert.match(done.error ?? '', /token limit/);
+    assert.equal(done.lastTurnUsage?.outputTokens, 66_002);
+    assert.equal(pilot.sent.length, 2);
+  });
+}));
+
+test('Pilot continuation and pickup keep the original deadline and do not reuse the first cap', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime, restart }) => {
+    const chat = await service().create({ engine: 'codex' });
+    const { tool, highUsageReply } = pilotMediaTurn(pilot);
+    await service().start(chat.id, { requestId: 'site', text: 'Build a site' }, runtime);
+    await until(() => pilot.sent.length === 1, 'first input');
+    const first = service().active.get(chat.id)!;
+    const startedAt = first.turnStartedAt;
+    const deadline = first.turnDeadlineAt;
+    highUsageReply();
+    pilot.finish(pilot.sent[0], 'completed');
+    await until(() => pilot.sent.length === 2, 'continuation');
+    await restart();
+    assert.equal((await onDisk(service(), chat.id)).remote?.activeInput?.startedAt, startedAt);
+    await service().resumeDetachedPilotTurns(() => runtime);
+    const resumed = service().active.get(chat.id)!;
+    assert.equal(resumed.turnStartedAt, startedAt);
+    assert.equal(resumed.turnDeadlineAt, deadline);
+    tool('read', { path: 'index.html' }, { text: 'starter' });
+    pilot.finish(pilot.sent[1], 'completed');
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.lastTurnUsage?.outputTokens, 33_001);
+    assert.equal(done.state, 'idle', 'the resumed input only used one output token');
+  });
+}));
+
+test('Pilot cancels an unfinished continuation at the original time limit after restart', () => fixture(async store => {
+  const pilot = new FakePilot();
+  const limitMs = 2_400;
+  setPilotTurnLimitMs(limitMs);
+  try {
+    await cloudService(store, pilot, async ({ service, runtime, restart }) => {
+      const chat = await service().create({ engine: 'codex' });
+      await service().start(chat.id, { requestId: 'site', text: 'Build a site' }, runtime);
+      await until(() => pilot.sent.length === 1, 'initial input');
+      const started = service().active.get(chat.id)!.turnStartedAt;
+      await delay(Math.max(0, started + 1_300 - Date.now()));
+      pilotMediaTurn(pilot).highUsageReply();
+      pilot.finish(pilot.sent[0], 'completed');
+      await until(() => pilot.sent.length === 2, 'continuation');
+      await restart();
+      await service().resumeDetachedPilotTurns(() => runtime);
+      assert.equal(service().active.get(chat.id)?.turnDeadlineAt, started + limitMs);
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.errorCode, 'TIMEOUT');
+      assert.equal(done.turnLimitMs, limitMs);
+      assert.equal(pilot.inputs.get(pilot.sent[1])?.state, 'cancelled');
+      assert.equal(pilot.sent.length, 2);
+    });
+  } finally {
+    setPilotTurnLimitMs(undefined);
+  }
+}));
+
+test('Pilot keeps a read-only cap retryable without sending write instructions or reporting lost access', () => fixture(async store => {
+  const pilot = new FakePilot();
+  setPilotWriteAccess(store.directory, async () => false);
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ engine: 'codex' });
+      await service().start(chat.id, { requestId: 'read', text: 'Explain the layout' }, runtime);
+      await until(() => pilot.sent.length === 1, 'first input');
+      pilotMediaTurn(pilot).highUsageReply();
+      pilot.finish(pilot.sent[0], 'completed');
+      const done = await service().waitForChat(chat.id);
+      assert.match(done.error ?? '', /token limit/);
+      assert.equal(pilot.sent.length, 1);
+    });
+  } finally {
+    setPilotWriteAccess(store.directory, undefined);
+  }
+}));
+
+test('Pilot recognizes prefixed interrupted writes but never retries a denied complete write', async () => {
+  const { classifySilentPilotIdleFailure } = await import('../gateway/super-agent.ts');
+  const user = { id: 'user', role: 'user' as const, text: 'Edit the site', createdAt: 1 };
+  const write = (inputPreview: string, outputPreview: string) => ({
+    id: 'tool', role: 'tool' as const, text: 'Write', createdAt: 2,
+    toolEvent: { tool: 'mcp__opendesign__opendesign_file_write', callId: 'w', label: 'Write', status: 'failed' as const,
+      startedAt: 2, inputPreview, outputPreview },
+  });
+  const truncated = write('{}', 'Incomplete arguments');
+  assert.equal(classifySilentPilotIdleFailure({ messages: [user, truncated] }, user.id)?.terminalCode, 'WRITE_TRUNCATED_EMPTY_TURN');
+  const denied = write('{"path":"index.html","content":"hello"}', 'Permission denied');
+  for (const tool of ['write', 'edit', denied.toolEvent.tool]) {
+    const message = { ...denied, toolEvent: { ...denied.toolEvent, tool } };
+    assert.equal(classifySilentPilotIdleFailure({ messages: [user, message], lastTurnUsage: { outputTokens: 33_000 } }, user.id), undefined);
+  }
+});
 
 test('Pilot Stop cancels the continuation and releases its grant without another send', () => fixture(async store => {
   const pilot = new FakePilot();
