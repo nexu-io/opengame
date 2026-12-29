@@ -339,7 +339,8 @@ it('replaces an untouched home prompt on Remix while retaining a manually attach
   await flush();
   expect(home.attachmentChanges).toEqual([]);
   expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Aesthetics');
-  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toBe('hero.png');
+  expect([...container!.querySelectorAll('.om-sa-composer-chips .om-sa-attachment-chip')].map(chip => chip.textContent))
+    .toEqual(['Product launch film', 'hero.png']);
   const game = renderStream([file]);
   await flush();
   await openShowcaseTab('leaderboards');

@@ -259,7 +259,7 @@ it('preserves manual text and files, clearing the home remix when another exampl
   const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
   const lines = () => [...editor.querySelectorAll('p')].map(p => p.textContent);
   const tray = () => [...container!.querySelectorAll('.om-sa-composer-chips .om-sa-attachment-chip')].map(chip => chip.textContent);
-  const inlineTemplate = () => container!.querySelector('.om-sa-prompt-row > .om-sa-template-chip');
+  const trayTemplate = () => container!.querySelector('.om-sa-composer-chips > .om-sa-template-chip');
   const row = container!.querySelector('.om-sa-prompt-starters')!;
   expect(row.querySelector('.om-sa-prompt-starter-go, .om-sa-starter-guide-hand')).toBeNull();
   for (const [label, part, icon] of [
@@ -274,8 +274,8 @@ it('preserves manual text and files, clearing the home remix when another exampl
     expect(lines()).toEqual(['Keep my original draft.', expect.stringContaining(part)]);
     expect(document.activeElement === editor || editor.contains(document.activeElement)).toBe(true);
     expect(row.querySelector('[aria-pressed], [data-active], .om-sa-prompt-starter-go')).toBeNull();
-    expect(tray()).toEqual(['logo.png']);
-    const chip = inlineTemplate();
+    expect(tray()).toEqual(icon ? [label, 'logo.png'] : ['logo.png']);
+    const chip = trayTemplate();
     if (icon) {
       expect(chip?.textContent).toBe(label);
       expect(chip?.querySelector('.om-sa-chip-main svg')?.getAttribute('data-odui-icon')).toBe(icon);
@@ -287,17 +287,32 @@ it('preserves manual text and files, clearing the home remix when another exampl
     expect(sends).toHaveLength(0);
   }
   await pickHomeCard('Apex Drift 3D game');
-  const random = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-inspire-btn')]
-    .find(item => item.textContent?.includes('Random inspiration'))!;
+  const random = row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!;
+  expect(random.textContent).toBe('Random inspiration');
+  expect(row.firstElementChild).toBe(random);
+  expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
   await act(async () => { random.click(); });
   await flush();
   expect(editor.textContent).not.toContain('3D drift racer');
-  expect(inlineTemplate()).toBeNull();
+  expect(trayTemplate()).toBeNull();
   expect(tray()).toEqual(['logo.png']);
   await clickSend();
   expect(sends[0].text).toMatch(/^Keep my original draft\.\n\S/);
   expect(sends[0].meta?.mode).toBeUndefined();
   expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
+});
+
+it('clears the home template and file together without editing or sending the prompt', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const { sends } = renderHome('Keep my draft.');
+  await flush();
+  await pickHomeCard('Product launch film');
+  const editor = container!.querySelector('.om-sa-composer-editor')!;
+  const draft = editor.textContent;
+  await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-chip-clear')!.click());
+  expect(container!.querySelector('.om-sa-composer-chips')).toBeNull();
+  expect(editor.textContent).toBe(draft);
+  expect(sends).toHaveLength(0);
 });
 
 it('keeps all 30 user attachments when a home prompt is picked', async () => {
@@ -311,7 +326,7 @@ it('keeps all 30 user attachments when a home prompt is picked', async () => {
   });
   await flush();
   await pickHomeCard('Product launch film');
-  expect(container!.querySelectorAll('.om-sa-composer-chips .om-sa-attachment-chip')).toHaveLength(30);
+  expect(container!.querySelectorAll('.om-sa-composer-chips .om-sa-attachment-chip:not(.om-sa-template-chip)')).toHaveLength(30);
   await clickSend();
   expect(onError).not.toHaveBeenCalled();
   expect(sends[0].meta?.overrideAttachments).toHaveLength(30);
@@ -333,7 +348,7 @@ it.each([
     await flush();
     await pickHomeCard(label);
     await pickHomeCard(label);
-    const chip = () => container!.querySelector('.om-sa-prompt-row > .om-sa-template-chip');
+    const chip = () => container!.querySelector('.om-sa-composer-chips > .om-sa-template-chip');
     const editor = () => container!.querySelector('.om-sa-composer-editor')!.textContent;
     const text = editor();
     expect(chip()?.textContent).toBe(label);

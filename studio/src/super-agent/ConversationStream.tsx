@@ -19,7 +19,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiArrowRightUpLine, RiArrowUpLine, RiCheckboxBlankFill, RiClapperboardLine, RiCloseLine, RiDeleteBinLine, RiEditLine, RiErrorWarningLine, RiEyeLine, RiFileCopyLine, RiFolderLine, RiGitForkLine, RiLayoutColumnLine, RiLayoutLine, RiLoader4Line, RiLockLine, RiMovieLine, RiPlugLine, RiRefreshLine, RiRobotLine, RiShieldCheckLine, RiSideBarLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
-import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario } from '../../../shared/design-project';
 import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
@@ -284,7 +284,6 @@ export function ConversationStream({
   modelSwitching = false,
   sidebarOpen, viewerOpen, activeViewerArtifactId = null, failedExportIds,
   readOnlyDesignProject = null,
-  counts,
   attachments,
   draftSeed = null,
   gameTemplateSeed = null,
@@ -1715,9 +1714,7 @@ export function ConversationStream({
   });
 
   // Restoring a draft is independent of the login permission checked at submit time.
-  useEffect(() => {
-    if (!active || awaitingCloudIdentity || isInstantPreviewMode) return;
-    if (cloudGuest && guestSignInIntentRef.current) return;
+  const restoreGuestDraft = useEffectEvent(() => {
     const saved = consumeGuestSendDraft();
     if (!saved) return;
     // Preserve live editor on in-place sign-in unless restoring an instant-preview handoff.
@@ -1729,7 +1726,11 @@ export function ConversationStream({
     if (chat?.messages.length || draftSeed || gameTemplateSeed || (saved.instantHandoffRestore !== true && (hasLiveDraft || (gameDraftReady && hasDraft)))) return;
     applyRestoredGuestDraft(saved);
     onGuestDraftRestored(saved);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
+  });
+  useEffect(() => {
+    if (!active || awaitingCloudIdentity || isInstantPreviewMode) return;
+    if (cloudGuest && guestSignInIntentRef.current) return;
+    restoreGuestDraft();
   }, [active, cloudGuest, awaitingCloudIdentity, gameDraftReady, isInstantPreviewMode]);
 
   const isExplicitProjectTemplate = (item: SuperAgentResourceAttachment) =>
@@ -3424,7 +3425,7 @@ export function ConversationStream({
             {(loadFailureStatus === 403 || loadFailureStatus === 404) && (
               <p className="om-muted">{t('This conversation is unavailable or belongs to another workspace.')}</p>
             )}
-            <div className="om-sa-empty-state-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+            <div className="om-sa-empty-state-actions">
               {onBackHome && (loadFailureStatus === 403 || loadFailureStatus === 404) && (
                 <Button size="sm" variant="primary" className="om-button h-auto" onClick={onBackHome}>
                   <RiArrowLeftLine size={15} />
@@ -3609,6 +3610,7 @@ export function ConversationStream({
               composer={landingComposer}
               examples={isHomeComposer && showPromptStarters && (
                 <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')} data-composer-source>
+                  {randomInspiration}
                   {visibleStarters.map((starter, index) => (
                     <PromptStarterCard
                       key={starter.id}
@@ -4032,7 +4034,7 @@ export function ConversationStream({
                   <RiFileCopyLine size={14} />
                   <span>{summary}</span>
                 </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--motion-space-6)', flexShrink: 0 }}>
                   {trimmedDraft && (
                     <Button
                       variant="plain"
@@ -4064,14 +4066,13 @@ export function ConversationStream({
             );
           })()}
           {(() => {
-            const trayTemplate = starterTemplateLabel ? null : templateChip;
             const socialUploadLabel = getSocialUploadChipLabel(attachments);
-            const clearableCount = trayAttachments.length + (trayTemplate ? 1 : 0);
+            const clearableCount = trayAttachments.length + (templateChip ? 1 : 0);
             const totalTrayCount = clearableCount + (socialUploadLabel ? 1 : 0);
             if (!totalTrayCount) return null;
             return (
               <div className="om-sa-composer-chips">
-                {trayTemplate}
+                {templateChip}
                 {trayAttachments.map(att => {
                   const key = resourceKey(att);
                   const isBrowserAnnotation = att.kind === 'browser-annotation';
@@ -4203,7 +4204,7 @@ export function ConversationStream({
                       composerRef.current?.removeMentionByKey(resourceKey(item));
                     }
                     onAttachmentsChange(motionMedia);
-                    if (trayTemplate) removeTemplate();
+                    if (templateChip) removeTemplate();
                   }}
                 >
                   {t('Clear')}
@@ -4416,7 +4417,6 @@ export function ConversationStream({
               />
             )}
             <div className="om-sa-prompt-row">
-              {starterTemplateLabel && templateChip}
               <ConversationPromptEditor
                 ref={composerRef}
                 ariaLabel={t('Message Super Agent')}
@@ -4550,7 +4550,7 @@ export function ConversationStream({
                 </Button>
               )}
 
-              {!integratedComposer && randomInspiration}
+              {!integratedComposer && !isHomeComposer && randomInspiration}
 
               {active && activeMode && !isGameStudioRoute && !gameConversation
                 && activeMode.id !== 'game' && activeMode.id !== 'design' && activeMode.id !== 'motion' && (

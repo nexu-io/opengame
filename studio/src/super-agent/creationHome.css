@@ -70,6 +70,10 @@
     max-width: 100%;
     margin-inline: auto;
   }
+  .om-sa-home .om-sa-inspire-btn {
+    grid-column: 1 / -1;
+    justify-self: center;
+  }
   .om-sa-home .om-sa-prompt-starter-title {
     white-space: normal;
   }
@@ -85,7 +89,8 @@
     background-color: light-dark(var(--design-card), var(--motion-creation-home-secondary-surface));
   }
   /* The overhead light travels with the hero, leaving a flat canvas for the gallery. */
-  .om-sa-messages:has(.om-sa-home, [data-motion-layout='tabs'], [data-design-layout='tabs'], [data-game-layout='tabs']) {
+  :root:not([data-theme='paper'], [data-theme='light']) .om-sa-messages:has(.om-sa-home),
+  .om-sa-messages:has([data-motion-layout='tabs'], [data-design-layout='tabs'], [data-game-layout='tabs']) {
     background-image:
       linear-gradient(to bottom, transparent, var(--motion-bg) 61%),
       var(--studio-overhead-light);
@@ -369,7 +374,10 @@
     margin-left: auto;
     mask-image: linear-gradient(to right, transparent, var(--motion-neutral-n0) 29%);
   }
-  .om-sa-home .om-sa-starter-card[data-hub] .om-sa-starter-surface { padding-inline-start: min(46%, 150px); }
+  .om-sa-home .om-sa-starter-card[data-hub] .om-sa-starter-surface {
+    --sa-hub-art-clearance: 150px;
+    padding-inline-start: min(46%, var(--sa-hub-art-clearance));
+  }
   .om-sa-starter-card[data-hub] .om-sa-tile-art { width: min(53%, 172px); }
 }
 @container creation-home (max-width: 950px) {

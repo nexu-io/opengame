@@ -242,6 +242,7 @@ it('switches both directions between Apex Drift and social templates while prese
   expect(editor().textContent).toContain('Keep my cozy dog note.');
   expect(editor().textContent).toContain('Add holiday snow');
   expect(harness.getAttachments().map(item => item.id)).toEqual(['photo-1', 'surprise-unboxing']);
+  expect(container!.querySelector('.om-sa-chip-clear')).toBeTruthy();
 
   // Direction 2: Social template -> Apex Drift (drops social template, keeps photo + notes + game chip).
   await pickHomeStarter('Apex Drift 3D game');
@@ -328,6 +329,7 @@ it('restores social template, upload chip, and note across full-page guest sign-
     expect(editor().textContent).toContain('Snowy street vibe');
     expect(restored.getAttachments()).toEqual([SOCIAL_TEMPLATE]);
     expect(uploadChip()?.textContent).toContain('Upload photo');
+    expect(container!.querySelector('.om-sa-chip-clear')).toBeNull();
 
     const photoFile = new File(['pixels'], 'cat.png', { type: 'image/png' });
     await act(async () => {

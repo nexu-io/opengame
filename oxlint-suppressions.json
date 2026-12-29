@@ -10887,9 +10887,6 @@
     }
   },
   "studio/src/super-agent/ConversationStream.tsx": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 2
     },
@@ -10900,7 +10897,7 @@
       "count": 16
     },
     "od/no-swallowed-catch": {
-      "count": 14
+      "count": 11
     },
     "react-hooks/exhaustive-deps": {
       "count": 5
