@@ -3,7 +3,7 @@ import type { SettingsSection, WorkspacePage } from '../motion/workspacePageRout
 import type { ProductDomain } from '@openmotion/observability/browser';
 import type { V2Page, V2PageScene, V2Studio, V2WorkType } from '../../../tracking/v2/enums.ts';
 import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-import { resolveDesignModuleV2 } from './routeArrivalHelpers';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge.ts';
 
 export type WorkspaceRouteId =
   | 'templates'
@@ -527,12 +527,50 @@ export function resolveV2PageArrival(
           scene = 'game';
           workType = 'game';
           break;
-        case 'design': {
-          const mapped = resolveDesignModuleV2(page.superAgentDesignModule);
-          scene = mapped.scene;
-          workType = mapped.workType;
+        case 'design':
+          switch (page.superAgentDesignModule) {
+            case 'image':
+              scene = 'image';
+              workType = 'design';
+              break;
+            case 'prototype':
+              scene = 'prototype';
+              workType = 'prototype';
+              break;
+            case 'mobile-app':
+              scene = 'mobile_app';
+              workType = 'prototype';
+              break;
+            case 'deck':
+              scene = 'deck';
+              workType = 'ppt';
+              break;
+            case 'document':
+              scene = 'document';
+              workType = 'design';
+              break;
+            case 'poster':
+              scene = 'poster';
+              workType = 'design';
+              break;
+            case 'web-clone':
+              scene = 'web_clone';
+              workType = 'website';
+              break;
+            case 'live-artifact':
+              scene = 'live_artifact';
+              workType = 'prototype';
+              break;
+            case 'webgl':
+              scene = 'webgl';
+              workType = 'prototype';
+              break;
+            default:
+              scene = 'design';
+              workType = designScenarioToV2WorkType(page.superAgentDesignModule);
+              break;
+          }
           break;
-        }
         case 'motion':
         case 'media':
           scene = 'video';
@@ -636,16 +674,6 @@ export function resolveV2PageArrival(
           studio: 'design',
           workType: 'design',
           workId: designWorkId,
-        };
-      }
-      if (page.designScene && page.designScene !== 'prototype' && page.designScene !== 'projects') {
-        const mapped = resolveDesignModuleV2(page.designScene);
-        return {
-          arrivalKey: `studio:design:${page.designScene}`,
-          page: 'studio',
-          scene: mapped.scene,
-          studio: 'design',
-          workType: mapped.workType,
         };
       }
       return {

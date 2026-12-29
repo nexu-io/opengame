@@ -9,7 +9,6 @@ import {
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
   hasPendingGuestStudioAutoSubmit,
-  matchesAuthReturnPath,
 } from './authRecoveryStore';
 
 export interface GuestStudioSignInParams {
@@ -60,7 +59,7 @@ export function useGuestStudioSignIn({
   useEffect(() => () => {
     clearSignInUnlockTimer();
     const armed = armedSignInRef.current;
-    if (armed && isGuestRef.current && !matchesAuthReturnPath(armed.returnTo)) {
+    if (armed && isGuestRef.current && currentReturnToPath() !== armed.returnTo) {
       clearGuestStudioAutoSubmit(armed.draftKey);
     }
   }, [clearSignInUnlockTimer]);

@@ -13,7 +13,8 @@ import {
   readDraftCarryHash,
   type DraftCarryArea,
 } from '../../../shared/draft-carry';
-import { bindStudioStorage, PENDING_DRAFT_TTL_MS } from '../motion/studioDraftSession';
+import { bindStudioStorage } from '../motion/studioDraftSession';
+import { PENDING_DRAFT_TTL_MS } from '../motion/authRecoveryStore';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
 
 /**

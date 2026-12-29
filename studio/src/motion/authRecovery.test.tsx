@@ -25,11 +25,9 @@ import {
   clearGuestStudioAutoSubmit,
   clearPersistedStudioDraft,
   hasPendingGuestStudioAutoSubmit,
-  matchesAuthReturnPath,
   readAuthReturnExpectation,
   recordAuthReturnExpectation,
 } from './authRecoveryStore';
-import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { safeSessionStorage } from '../utils/safeStorage';
 import { normalizeRoutePathForTelemetry, sendAuthReturnStabilitySignal } from './authReturnMonitoring';
@@ -489,12 +487,7 @@ describe('authRecovery (A01 / A03)', () => {
 
       // 4. Route template allowlist strips emails/dynamic segments and malformed snapshots never throw.
       expect(normalizeRoutePathForTelemetry('/studios/tv/projects/alice%40example.com/Abc-123_XYZ')).toBe('/studios/tv/*');
-      expect(normalizeRoutePathForTelemetry('/studios/design?scene=deck')).toBe('/studios/design');
-      expect(normalizeRoutePathForTelemetry('/studios/motion?template=promo')).toBe('/studios/motion');
-      expect(normalizeRoutePathForTelemetry('/studios/ads')).toBe('/studios/ads');
       expect(normalizeRoutePathForTelemetry('/unknown-private/secret@corp.com')).toBe('other');
-      expect(recordAuthReturnExpectation({ returnTo: '/studios/design?scene=deck' })?.entryType).toBe('design');
-      clearAuthReturnExpectation();
       safeSessionStorage()?.setItem(
         AUTH_PENDING_DRAFT_KEY,
         JSON.stringify({ idempotencyKey: 'k1', action: 'generic', returnTo: '/explore', homeDraftSnapshot: { bad: true }, savedAt: Date.now() }),
@@ -602,73 +595,6 @@ describe('authRecovery (A01 / A03)', () => {
     } finally {
       clearAuthReturnExpectation();
       setCachedCloudDisklessMode(null);
-    }
-  });
-
-  it('matches canonical redirect equivalents in matchesAuthReturnPath while preserving resource IDs and exemptions', () => {
-    const original = location.pathname + location.search + location.hash;
-    try {
-      setCachedCloudDisklessMode(true);
-      setCloudFeatureOverridesForTest({ opentvCloud: false });
-
-      // Positive canonical equivalence cases
-      const positiveCases: readonly [string, string, { ignoreHash?: boolean }?][] = [
-        ['/design', '/studios/design'],
-        ['/design/prototype', '/studios/design'],
-        ['/design/website?utm=1', '/studios/design?utm=1'],
-        ['/design/deck', '/studios/design?scene=deck'],
-        ['/design/slides?utm=1', '/studios/design?utm=1&scene=deck'],
-        ['/agent?mode=design&scene=deck&utm=1', '/studios/design?utm=1&scene=deck'],
-        ['/agent?mode=design&scene=prototype', '/studios/design'],
-        ['/motion?template=promo', '/studios/motion?template=promo'],
-        ['/agent?mode=motion&template=promo', '/studios/motion?template=promo'],
-        ['/agent?mode=game&game=g1', '/studios/game?game=g1'],
-        ['/agent?b=2&mode=game&game=g1&a=1&auth_cancelled=1', '/studios/game?a=1&game=g1&b=2'],
-        ['/game?id=g1&utm=1', '/studios/game?utm=1&game=g1'],
-        ['/agent?mode=game&game=g1', '/studios/game?game=g1#comments', { ignoreHash: true }],
-        ['/cinema/text-to-video?model=seedance', '/create/text-to-video?model=seedance'],
-        ['/sound/sfx?utm=1', '/audio/sfx?utm=1'],
-        ['/studios/marketing?utm=1', '/studios/ads?utm=1'],
-        ['/studios/3d?skill=three-js', '/skills/three-js'],
-        ['/studios/design/projects/proj-1', '/design/projects/proj-1'],
-        ['/super-agent/chat-1?a=1', '/agent/chat-1?a=1'],
-      ];
-      for (const [returnTo, actual, options] of positiveCases) {
-        history.replaceState(null, '', actual);
-        expect(matchesAuthReturnPath(returnTo, options), `${returnTo} <-> ${actual}`).toBe(true);
-      }
-
-      // Negative cases: distinct resource IDs, scenes, hashes, origins, and Tier B exemptions must NOT match
-      const negativeCases: readonly [string, string][] = [
-        ['/design/projects/a', '/design/projects/b'],
-        ['/studios/design/projects/a', '/design/projects/b'],
-        ['/studios/game?game=a', '/studios/game?game=b'],
-        ['/agent?mode=game&game=a', '/studios/game?game=b'],
-        ['/design/deck', '/studios/design'],
-        ['/design/deck', '/studios/design?scene=document'],
-        ['/agent?mode=game&chat=chat-1', '/studios/game'],
-        ['/agent?mode=game&chat=&chat=chat-1', '/studios/game'],
-        ['/agent?mode=game&prompt=build+tetris', '/studios/game'],
-        ['/agent?mode=game&prompt=&prompt=build+tetris', '/studios/game'],
-        ['/agent?mode=game&game=g1', '/studios/game?game=g1#comments'],
-        ['/short-drama', '/studios/tv'],
-        ['/agent?mode=tv', '/studios/tv'],
-        ['https://evil.example/studios/game', '/studios/game'],
-      ];
-      for (const [returnTo, actual] of negativeCases) {
-        history.replaceState(null, '', actual);
-        expect(matchesAuthReturnPath(returnTo), `${returnTo} !~ ${actual}`).toBe(false);
-      }
-
-      // `/short-drama` and `/agent?mode=tv` match `/studios/tv` ONLY when opentvCloud is enabled
-      setCloudFeatureOverridesForTest({ opentvCloud: true });
-      history.replaceState(null, '', '/studios/tv?utm=1');
-      expect(matchesAuthReturnPath('/short-drama?utm=1')).toBe(true);
-      expect(matchesAuthReturnPath('/agent?mode=tv&utm=1')).toBe(true);
-    } finally {
-      setCloudFeatureOverridesForTest(null);
-      setCachedCloudDisklessMode(null);
-      history.replaceState(null, '', original);
     }
   });
 });

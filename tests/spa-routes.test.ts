@@ -14,7 +14,6 @@ import {
   isReservedBackendPath,
   isSpaRoutePath,
   isStandaloneSpaPath,
-  openTemplateTarget,
   spaPathnameToSearch,
 } from '../shared/spa-routes.ts';
 
@@ -55,9 +54,6 @@ test('whitelisted SPA routes match while backend, missing asset, and source path
     '/studios/3d',
     '/studios/3d/text-to-video',
     '/studios/game',
-    '/studios/motion',
-    '/studios/design',
-    '/studios/design/projects/demo-1',
     '/scenarios',
     '/scenarios/product-launch',
     '/apps',
@@ -144,12 +140,6 @@ test('standalone SPA paths skip native Studio pre-launch while editor paths extr
   assert.equal(isStandaloneSpaPath('/studios/3d', '?session=conversation'), true);
   assert.equal(isStandaloneSpaPath('/studios/3d/text-to-video', '?session=conversation'), true);
   assert.equal(isStandaloneSpaPath('/studios/game', '?session=conversation&game=done'), true);
-  assert.equal(isStandaloneSpaPath('/studios/motion', '?session=conversation'), true);
-  assert.equal(isStandaloneSpaPath('/studios/motion', '?template=promo'), true);
-  assert.equal(isStandaloneSpaPath('/studios/motion/unknown'), false);
-  assert.equal(isStandaloneSpaPath('/studios/design', '?session=conversation'), true);
-  assert.equal(isStandaloneSpaPath('/studios/design', '?scene=deck'), true);
-  assert.equal(isStandaloneSpaPath('/studios/design/projects/demo-1'), true);
   assert.equal(isStandaloneSpaPath('/studios', '?session=conversation'), false);
   assert.equal(isStandaloneSpaPath('/studios/unknown', '?session=conversation'), false);
   assert.equal(isStandaloneSpaPath('/create/text-to-image', '?session=conversation'), true);
@@ -196,7 +186,6 @@ test('unknown and incomplete routes are classified as 404 rather than editor rou
     ['/models', '', ''],
     ['/studios', '', ''],
     ['/studios/unknown', '', ''],
-    ['/studios/motion/unknown', '', ''],
     ['/templates/unknown', '', ''],
     ['/editor/proj-1/extra', '', ''],
     ['/', '?page=unknown', ''],
@@ -208,11 +197,9 @@ test('unknown and incomplete routes are classified as 404 rather than editor rou
   }
 
   assert.equal(isNotFoundSpaPath('/', '?page=model-hub'), false);
-  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/studios/design', '/studios/motion', '/studios/design/projects/d-1', '/scenarios', '/apps', '/apps/drama-ad', '/studios/game', '/settings/local', '/templates', '/odi', '/channels', '/']) {
+  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/scenarios', '/studios/game', '/settings/local', '/templates', '/odi', '/channels', '/apps', '/apps/drama-ad', '/']) {
     assert.equal(isNotFoundSpaPath(route), false, `valid route must not be 404: ${route}`);
   }
-  assert.equal(isNotFoundSpaPath('/studios/motion', '?template=promo'), false);
-  assert.equal(isNotFoundSpaPath('/studios/design', '?scene=deck'), false);
 });
 
 test('spaPathnameToSearch maps semantic SPA pathnames to workspace query parameters', () => {
@@ -233,22 +220,6 @@ test('spaPathnameToSearch maps semantic SPA pathnames to workspace query paramet
   assert.equal(spaPathnameToSearch('/studios/3d/text-to-video'), '?page=3d&scene=text-to-video');
   assert.equal(spaPathnameToSearch('/studios/game', '?game=done'), '?game=done&page=game');
   assert.equal(spaPathnameToSearch('/studios/game', '?id=done'), '?page=game&game=done');
-  assert.equal(spaPathnameToSearch('/studios/motion'), '?page=agent&mode=motion');
-  assert.equal(spaPathnameToSearch('/studios/motion', '?template=promo'), '?template=promo&page=agent&mode=motion');
-  assert.equal(spaPathnameToSearch('/studios/design'), '?page=design');
-  assert.equal(spaPathnameToSearch('/studios/design', '?scene=deck'), '?scene=deck&page=design');
-  assert.equal(spaPathnameToSearch('/studios/design/projects/d-1'), '?page=design&scene=projects&designProject=d-1');
-  assert.equal(spaPathnameToSearch('/studios/design/projects/d-1', '?scene=deck'), '?scene=deck&page=design&designProject=d-1');
-  assert.deepEqual(openTemplateTarget('?type=motion&slug=product-promo&embed=1'), {
-    slug: 'product-promo',
-    href: '/studios/motion?template=product-promo&embed=1',
-    detail: '/templates/product-promo',
-  });
-  assert.deepEqual(openTemplateTarget('?type=game&slug=lantern'), {
-    slug: 'lantern',
-    href: '/studios/game?game=lantern',
-    detail: '/games/lantern/card',
-  });
   assert.equal(spaPathnameToSearch('/game', '?id=done'), '?page=game&game=done');
   assert.equal(spaPathnameToSearch('/game', '?game=explicit&id=legacy'), '?game=explicit&page=game');
   assert.equal(spaPathnameToSearch('/studios'), '?page=studios');
@@ -407,209 +378,4 @@ test('merged studio path round-trips TV studio home and nested project routes', 
   assert.equal(internalStudioPath('/tv/projects/p1/canvas/c1?mode=edit#sec'), '/studios/tv/projects/p1/canvas/c1?mode=edit#sec');
   assert.equal(internalStudioPath(mergedStudioPath('/studios/tv')), '/studios/tv');
   assert.equal(internalStudioPath(mergedStudioPath('/studios/tv/projects/p1/canvas/c1?x=1')), '/studios/tv/projects/p1/canvas/c1?x=1');
-});
-
-test('shared legacy redirect engine enforces Tier A permanent deprecations, Tier B guarded redirects, and strict exemptions', async () => {
-  const {
-    CANONICAL_SOUND_TAB_IDS,
-    canonicalizeAuthReturnUrl,
-    isDeprecatedMergedStudioPath,
-    isDeprecatedMergedStudioSegment,
-    isStudioDesignHtmlScenarioPath,
-    resolveLegacyRedirect,
-  } = await import('../shared/legacy-redirects.ts');
-
-  const cloudEnabled = {
-    cloudDiskless: true,
-    designStudioEnabled: true,
-    opendesignCloudEnabled: true,
-    gameStudioEnabled: true,
-    opentvCloudEnabled: true,
-    motionLane: false,
-    gameShellEnabled: false,
-  } as const;
-
-  // Tier A — permanent deprecations
-  for (const [pathname, search, expectedTarget] of [
-    ['/studios/marketing', '?utm=1', '/studios/ads?utm=1'],
-    ['/studios/marketing/', '?skill=openmotion-flat-lay-product&utm=1', '/studios/ads?skill=openmotion-flat-lay-product&utm=1'],
-    ['/studios/marketing', '?skill=openmotion-growth-teardown&utm=1', '/skills/openmotion-growth-teardown?utm=1'],
-    ['/studios/3d', '?utm=1', '/explore/3d-motion?utm=1'],
-    ['/studios/3d/', '?skill=three-js&utm=1', '/skills/three-js?utm=1'],
-    ['/studios/shorts', '?utm=1', '/studios/motion?utm=1'],
-    ['/studios/shorts', '?skill=openmotion-caption-styling', '/skills/openmotion-caption-styling'],
-    ['/studios/explainer', '?utm=1', '/studios/motion?utm=1'],
-    ['/studios/explainer', '?skill=openmotion-clay-explainer', '/skills/openmotion-clay-explainer'],
-    ['/cinema', '?model=v1', '/create/text-to-video?model=v1'],
-    ['/studios/cinema/', '?tab=community', '/create/text-to-video?tab=community'],
-    ['/cinema/image-to-video', '?cinemaTemplate=t1', '/create/image-to-video?cinemaTemplate=t1'],
-    ['/cinema/camera-control', '', '/create/video-camera-control'],
-    ['/studios/cinema/video-native-audio', '?model=m1', '/create/text-to-video?model=m1'],
-    ['/cinema/unknown-video-scene', '?utm=1', '/create/text-to-video?utm=1'],
-    ['/scenarios', '?category=campaign', '/studios/ads?category=campaign'],
-    ['/scenarios/', '', '/studios/ads'],
-    ['/sound', '', '/audio'],
-    ['/sound', '?home=1&model=suno', '/audio?home=1&model=suno'],
-    ['/studios/sound/', '?home=1', '/audio?home=1'],
-    ['/sound/unknown-tab', '?utm=1', '/audio?utm=1'],
-    ['/studios/sound/sfx', '?home=1&utm=1', '/audio/sfx?utm=1'],
-    ['/models/hub/seedance-2-5', '?utm=1', '/model-hub/seedance-2-5?utm=1'],
-    ['/design/projects', '?utm=1', '/assets?utm=1'],
-    ['/studios/design/projects/', '', '/assets'],
-    ['/design/projects', '?designProject=proj-42&utm=1', '/design/projects/proj-42?utm=1'],
-    ['/studios/design/projects', '?designProject=proj-42', '/design/projects/proj-42'],
-    ['/design/image-edit', '?model=img1', '/create/image-edit?model=img1'],
-    ['/studios/design/relight', '', '/create/relight'],
-    ['/studios/3d/text-to-video', '', '/create/text-to-video'],
-    ['/studios/game/image-to-video', '?utm=1', '/create/image-to-video?utm=1'],
-    ['/studios/tv/text-to-video', '', '/create/text-to-video'],
-    ['/studios/ads/text-to-image', '', '/create/text-to-image'],
-  ] as const) {
-    const match = resolveLegacyRedirect(pathname, search, '', cloudEnabled);
-    assert.equal(match?.tier, 'permanent', `${pathname}${search}`);
-    assert.equal(match?.target, expectedTarget, `${pathname}${search}`);
-  }
-
-  for (const tab of CANONICAL_SOUND_TAB_IDS) {
-    assert.equal(resolveLegacyRedirect(`/sound/${tab}`, '', '', cloudEnabled)?.target, `/audio/${tab}`);
-    assert.equal(resolveLegacyRedirect(`/studios/sound/${tab}`, '', '', cloudEnabled)?.target, `/audio/${tab}`);
-  }
-
-  // Zero-collision exemptions (must NEVER match redirect rules)
-  for (const [pathname, search] of [
-    ['/scenarios/black-friday', '?run=11111111-1111-4111-8111-111111111111'],
-    ['/scenarios/motion-full-chain', ''],
-    ['/design/projects/proj-42', ''],
-    ['/studios/design/projects/proj-42', ''],
-    ['/studios/tv/projects/p1/canvas/c1', ''],
-    ['/studios/tv/projects/p1/interactive', '?story=s1&mode=play'],
-    ['/studios/game/play/lantern', ''],
-    ['/studios/game/editor/g1', ''],
-    ['/studios/game/app', ''],
-    ['/studios/game/explore', ''],
-    ['/studios/design', ''],
-    ['/studios/motion', ''],
-    ['/studios/ads', ''],
-    ['/studios/tv', ''],
-    ['/studios/game', ''],
-    ['/agent', ''],
-    ['/agent/chat-123', '?mode=game'],
-    ['/agent', '?mode=game&chat=chat-123'],
-    ['/agent', '?mode=game&chat=&chat=chat-123'],
-    ['/agent', '?mode=game&prompt=build+tetris'],
-    ['/agent', '?mode=game&prompt=&prompt=build+tetris'],
-    ['/agent', '?mode=research'],
-    ['/agent', '?mode=coding'],
-    ['/agent', '?mode=design&scene=image'],
-    ['/cinema/a/b', ''],
-  ] as const) {
-    assert.equal(resolveLegacyRedirect(pathname, search, '', cloudEnabled), null, `must stay exempt: ${pathname}${search}`);
-  }
-
-  // Tier B — temporary guarded redirects
-  for (const [pathname, search, expectedTarget] of [
-    ['/design', '?utm=1', '/studios/design?utm=1'],
-    ['/design/prototype', '?utm=1', '/studios/design?utm=1'],
-    ['/design/website', '?utm=1', '/studios/design?utm=1'],
-    ['/design/deck', '?utm=1', '/studios/design?utm=1&scene=deck'],
-    ['/design/slides', '?utm=1', '/studios/design?utm=1&scene=deck'],
-    ['/studios/design/prototype', '?utm=1', '/studios/design?utm=1'],
-    ['/studios/design/deck', '?utm=1', '/studios/design?utm=1&scene=deck'],
-    ['/studios/design/slides', '?utm=1', '/studios/design?utm=1&scene=deck'],
-    ['/motion', '?template=promo&utm=1', '/studios/motion?template=promo&utm=1'],
-    ['/agent', '?mode=design&utm=1', '/studios/design?utm=1'],
-    ['/agent', '?mode=design&scene=prototype&utm=1', '/studios/design?utm=1'],
-    ['/agent', '?mode=design&scene=slides&utm=1', '/studios/design?utm=1&scene=deck'],
-    ['/agent', '?mode=motion&template=promo', '/studios/motion?template=promo'],
-    ['/agent', '?mode=game&game=g1&view=templates', '/studios/game?game=g1&view=templates'],
-    ['/agent', '?mode=tv&utm=1', '/studios/tv?utm=1'],
-  ] as const) {
-    const match = resolveLegacyRedirect(pathname, search, '', cloudEnabled);
-    assert.equal(match?.tier, 'temporary', `${pathname}${search}`);
-    assert.equal(match?.target, expectedTarget, `${pathname}${search}`);
-  }
-
-  // Tier B feature-flag / shell / lane exemptions
-  assert.equal(resolveLegacyRedirect('/design', '', '', { ...cloudEnabled, designStudioEnabled: false }), null);
-  assert.equal(resolveLegacyRedirect('/design/deck', '', '', { ...cloudEnabled, opendesignCloudEnabled: false }), null);
-  assert.equal(resolveLegacyRedirect('/studios/design/deck', '', '', { ...cloudEnabled, opendesignCloudEnabled: false }), null);
-  assert.equal(resolveLegacyRedirect('/studios/design/prototype', '', '', { ...cloudEnabled, designStudioEnabled: false }), null);
-  assert.equal(resolveLegacyRedirect('/agent', '?mode=design', '', { ...cloudEnabled, opendesignCloudEnabled: false }), null);
-  assert.equal(resolveLegacyRedirect('/motion', '', '', { ...cloudEnabled, motionLane: true }), null);
-  assert.equal(resolveLegacyRedirect('/agent', '?mode=motion', '', { ...cloudEnabled, motionLane: true }), null);
-  assert.equal(resolveLegacyRedirect('/agent', '?mode=game', '', { ...cloudEnabled, gameStudioEnabled: false }), null);
-  assert.equal(resolveLegacyRedirect('/agent', '?mode=game', '', { ...cloudEnabled, gameShellEnabled: true }), null);
-  assert.equal(resolveLegacyRedirect('/agent', '?mode=tv', '', { ...cloudEnabled, opentvCloudEnabled: false }), null);
-
-  // Merged-site pre-Hono bypass guard (only unconditional Tier A paths; reject arbitrary depth & double slashes)
-  for (const deprecated of [
-    '/studios/3d',
-    '/studios/shorts',
-    '/studios/explainer',
-    '/studios/marketing',
-    '/studios/cinema',
-    '/studios/cinema/unknown',
-    '/studios/sound',
-    '/studios/sound/unknown',
-    '/studios/game/text-to-video',
-    '/studios/design/projects',
-    '/studios/design/image-edit',
-  ]) {
-    assert.equal(isDeprecatedMergedStudioPath(deprecated), true, deprecated);
-  }
-  for (const nonBypass of [
-    '/studios/game',
-    '/studios/motion',
-    '/studios/design',
-    '/studios/design/deck',
-    '/studios/design/prototype',
-    '/studios/tv',
-    '/studios/ads',
-    '/studios/tv/projects/p1/canvas/c1',
-    '/studios/design/projects/p1',
-    '/studios/game/play/g1',
-    '/studios/3d/unknown',
-    '/studios/shorts/a/b',
-    '/studios/cinema/a/b',
-    '/studios/sound/a/b',
-    '/studios/marketing/foo',
-    '/studios//3d',
-  ]) {
-    assert.equal(isDeprecatedMergedStudioPath(nonBypass), false, nonBypass);
-  }
-  for (const deprecatedSeg of ['3d', 'shorts', 'explainer', 'marketing', 'cinema', 'sound']) {
-    assert.equal(isDeprecatedMergedStudioSegment(deprecatedSeg), true, deprecatedSeg);
-  }
-  for (const activeSeg of ['game', 'motion', 'design', 'tv', 'ads']) {
-    assert.equal(isDeprecatedMergedStudioSegment(activeSeg), false, activeSeg);
-  }
-
-  // Prefixed merged-site `/studios/design/<htmlScenario>` allowlist guard
-  for (const htmlDesignPath of ['/studios/design/deck', '/studios/design/prototype', '/studios/design/slides', '/studios/design/deck/']) {
-    assert.equal(isStudioDesignHtmlScenarioPath(htmlDesignPath), true, htmlDesignPath);
-  }
-  for (const nonHtmlDesignPath of [
-    '/studios/design',
-    '/studios/design/unknown',
-    '/studios/design/projects',
-    '/studios/design/text-to-image',
-    '/studios/design/projects/p1',
-    '/studios//design/deck',
-    '/design/deck',
-  ]) {
-    assert.equal(isStudioDesignHtmlScenarioPath(nonHtmlDesignPath), false, nonHtmlDesignPath);
-  }
-
-  // Auth return canonicalization preserves resource IDs, gates opentvCloud, & sorts query params
-  const norm = (href: string, opentvCloudEnabled = false) =>
-    canonicalizeAuthReturnUrl(new URL(href, 'https://app.example.test'), { opentvCloudEnabled });
-  assert.deepEqual(norm('/agent?b=2&mode=game&game=g1&a=1&auth_cancelled=1'), norm('/studios/game?a=1&game=g1&b=2'));
-  assert.deepEqual(norm('/design/slides?utm=1'), norm('/studios/design?scene=deck&utm=1'));
-  assert.deepEqual(norm('/design/prototype'), norm('/studios/design?scene=website'));
-  assert.deepEqual(norm('/short-drama?utm=1', true), norm('/studios/tv?utm=1', true));
-  assert.deepEqual(norm('/agent?mode=tv&utm=1', true), norm('/studios/tv?utm=1', true));
-  assert.notDeepEqual(norm('/short-drama', false), norm('/studios/tv', false));
-  assert.notDeepEqual(norm('/agent?mode=tv', false), norm('/studios/tv', false));
-  assert.notDeepEqual(norm('/agent?mode=game&chat=&chat=c1'), norm('/studios/game?chat=&chat=c1'));
-  assert.notDeepEqual(norm('/design/projects/a'), norm('/design/projects/b'));
 });

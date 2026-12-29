@@ -3,7 +3,7 @@ import { gameShellTarget } from '../utils/gameShell';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { StrictMode, act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { Link, Outlet, RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
+import { Link, RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   StudioRouterProvider,
@@ -62,16 +62,12 @@ describe('createAppRouter semantic route handles', () => {
     ['/explore/product-films', 'explore', false, true],
     ['/create/text-to-image', 'studio', false, true],
     ['/motion', 'motion', false, true],
-    ['/studios/motion', 'agent', true, true],
     ['/short-drama', 'short-drama', false, true],
     ['/cinema', 'cinema', false, true],
     ['/cinema/text-to-video', 'studio', false, true],
     ['/design', 'design', false, true],
     ['/design/prototype', 'design', false, true],
     ['/design/projects/design-1', 'design', false, true],
-    ['/studios/design', 'design', false, true],
-    ['/studios/design/projects/design-1', 'design', false, true],
-    ['/studios/design/deck', 'design', false, true],
     ['/sound', 'studio', false, true],
     ['/sound/speech', 'studio', false, true],
     ['/audio', 'studio', false, true],
@@ -875,7 +871,7 @@ describe('LegacyQueryRedirect', () => {
     );
     expect(resolveLegacyQueryRedirect('/', '?page=assets')).toBe('/assets');
     expect(resolveLegacyQueryRedirect('/', '?page=scenarios&category=campaign&community=product-films')).toBe(
-      '/studios/ads?category=campaign&community=product-films',
+      '/scenarios?category=campaign&community=product-films',
     );
     expect(
       resolveLegacyQueryRedirect(
@@ -883,10 +879,10 @@ describe('LegacyQueryRedirect', () => {
         '?page=scenario&scenario=black-friday&run=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&step=sales-film&mode=agent',
       ),
     ).toBe('/scenarios/black-friday?run=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&step=sales-film&mode=agent');
-    expect(resolveLegacyQueryRedirect('/', '?page=design')).toBe('/studios/design');
-    expect(resolveLegacyQueryRedirect('/design/prototype', '')).toBe('/studios/design');
-    expect(resolveLegacyQueryRedirect('/design/prototype', '?tab=1', '#h')).toBe('/studios/design?tab=1#h');
-    expect(resolveLegacyQueryRedirect('/', '?page=design&scene=deck')).toBe('/studios/design?scene=deck');
+    expect(resolveLegacyQueryRedirect('/', '?page=design')).toBe('/design');
+    expect(resolveLegacyQueryRedirect('/design/prototype', '')).toBe('/design');
+    expect(resolveLegacyQueryRedirect('/design/prototype', '?tab=1', '#h')).toBe('/design?tab=1#h');
+    expect(resolveLegacyQueryRedirect('/', '?page=design&scene=deck')).toBe('/design/deck');
     expect(resolveLegacyQueryRedirect('/', '?page=design&scene=projects&designProject=d-1')).toBe(
       '/design/projects/d-1',
     );
@@ -896,12 +892,12 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/', '?page=design&scene=image-edit&model=p%3Am')).toBe(
       '/create/image-edit?model=p%3Am',
     );
-    expect(resolveLegacyQueryRedirect('/', '?page=cinema')).toBe('/create/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=cinema')).toBe('/cinema');
     expect(resolveLegacyQueryRedirect('/', '?page=cinema&scene=text-to-video&model=cloud%3Afilm%2Fv2')).toBe(
-      '/create/text-to-video?model=cloud%3Afilm%2Fv2',
+      '/cinema/text-to-video?model=cloud%3Afilm%2Fv2',
     );
-    expect(resolveLegacyQueryRedirect('/', '?page=sound&home=1')).toBe('/audio?home=1');
-    expect(resolveLegacyQueryRedirect('/', '?page=sound&scene=sfx')).toBe('/audio/sfx');
+    expect(resolveLegacyQueryRedirect('/', '?page=sound&home=1')).toBe('/sound');
+    expect(resolveLegacyQueryRedirect('/', '?page=sound&scene=sfx')).toBe('/sound/sfx');
     expect(resolveLegacyQueryRedirect('/', '?page=audio&scene=music&model=fal%3Asuno')).toBe(
       '/audio/music?model=fal%3Asuno',
     );
@@ -910,13 +906,13 @@ describe('LegacyQueryRedirect', () => {
     );
     expect(resolveLegacyQueryRedirect('/', '?page=create&scene=shot-image')).toBe('/create/text-to-image');
     expect(resolveLegacyQueryRedirect('/', '?page=3d&skill=three-js&community=3d-motion')).toBe(
-      '/skills/three-js?community=3d-motion',
+      '/studios/3d?skill=three-js&community=3d-motion',
     );
-    expect(resolveLegacyQueryRedirect('/', '?page=3d&scene=text-to-video')).toBe('/create/text-to-video');
-    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=text-to-video')).toBe('/create/text-to-video');
-    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=image-to-video')).toBe('/create/image-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=3d&scene=text-to-video')).toBe('/studios/3d/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=text-to-video')).toBe('/studios/game/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=image-to-video')).toBe('/studios/game/image-to-video');
     expect(resolveLegacyQueryRedirect('/', '?page=game&game=done')).toBe('/studios/game?game=done');
-    expect(resolveLegacyQueryRedirect('/', '?page=shorts')).toBe('/studios/motion');
+    expect(resolveLegacyQueryRedirect('/', '?page=shorts')).toBe('/studios/shorts');
 
     // Phase 4c — core surfaces and legacy root/editor entrypoints
     expect(resolveLegacyQueryRedirect('/', '')).toBe('/agent');
@@ -927,7 +923,7 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/', '?page=explore&community=product-films&medium=image')).toBe(
       '/explore?community=product-films&medium=image',
     );
-    expect(resolveLegacyQueryRedirect('/', '?page=motion&template=missing')).toBe('/studios/motion?template=missing');
+    expect(resolveLegacyQueryRedirect('/', '?page=motion&template=missing')).toBe('/motion?template=missing');
     expect(
       resolveLegacyQueryRedirect(
         '/',
@@ -944,7 +940,7 @@ describe('LegacyQueryRedirect', () => {
     ).toBe('/editor/p1?session=s1&embed=1#project/p1?v=1&t=12');
     expect(resolveLegacyQueryRedirect('/', '', '#project/p1?t=12')).toBe('/editor/p1#project/p1?t=12');
     expect(resolveLegacyQueryRedirect('/', '?session=s1')).toBe('/editor?session=s1');
-    expect(resolveLegacyQueryRedirect('/', '?page=api&tool=openmotion_media_use')).toBe('/studios/game');
+    expect(resolveLegacyQueryRedirect('/', '?page=api&tool=openmotion_media_use')).toBe('/agent?mode=game');
 
     // Root template/hostChrome embeds and incomplete/unknown legacy URLs remain untouched.
     expect(resolveLegacyQueryRedirect('/', '?templates=1&embed=1')).toBeNull();
@@ -1064,138 +1060,6 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/', '?page=create&scene=upscale-4k', '', liveCatalog)).toBe('/create/upscale-4k');
     expect(readWorkspacePage('', '', '/create/upscale-4k', liveCatalog).studio?.scene.id).toBe('upscale-4k');
   });
-
-  it.each([
-    ['/studios/3d?utm=1', '/explore/3d-motion?utm=1'],
-    ['/studios/3d?skill=three-js&utm=1', '/skills/three-js?utm=1'],
-    ['/studios/shorts?utm=1', '/studios/motion?utm=1'],
-    ['/studios/explainer?utm=1', '/studios/motion?utm=1'],
-    ['/studios/marketing?utm=1', '/studios/ads?utm=1'],
-    ['/studios/marketing?skill=openmotion-growth-teardown', '/skills/openmotion-growth-teardown'],
-    ['/cinema?model=v1', '/create/text-to-video?model=v1'],
-    ['/cinema/image-to-video?cinemaTemplate=t1', '/create/image-to-video?cinemaTemplate=t1'],
-    ['/studios/cinema/unknown', '/create/text-to-video'],
-    ['/scenarios?category=campaign', '/studios/ads?category=campaign'],
-    ['/sound', '/audio'],
-    ['/sound?home=1&model=suno', '/audio?home=1&model=suno'],
-    ['/sound/sfx?utm=1', '/audio/sfx?utm=1'],
-    ['/studios/sound/unknown', '/audio'],
-    ['/models/hub/happywan?utm=1', '/model-hub/happywan?utm=1'],
-    ['/design/projects', '/assets'],
-    ['/design/projects?designProject=proj-7&utm=1', '/design/projects/proj-7?utm=1'],
-    ['/design/image-edit?model=img1', '/create/image-edit?model=img1'],
-    ['/design/slides?utm=1', '/studios/design?utm=1&scene=deck'],
-    ['/studios/design/prototype?utm=1', '/studios/design?utm=1'],
-    ['/studios/design/deck?utm=1', '/studios/design?utm=1&scene=deck'],
-    ['/motion?template=promo', '/studios/motion?template=promo'],
-    ['/agent?mode=game&game=g1&view=templates', '/studios/game?game=g1&view=templates'],
-    ['/agent?mode=motion&template=promo', '/studios/motion?template=promo'],
-    ['/agent?mode=tv&utm=1', '/studios/tv?utm=1'],
-  ])('replaces legacy route %s with %s in place while preserving history state', async (source, expected) => {
-    let observedHref = '';
-    let observedState: unknown = null;
-    function Probe() {
-      const loc = useLocation();
-      observedHref = `${loc.pathname}${loc.search}${loc.hash}`;
-      observedState = loc.state;
-      return null;
-    }
-
-    const router = createAppRouter(<><Probe /><Outlet /></>, { memory: true, initialEntries: ['/explore'] });
-    const navState = { from: 'spa-click' };
-    try {
-      await act(async () => root.render(<RouterProvider router={router} />));
-      await act(async () => { await router.navigate(source, { state: navState }); });
-      expect(observedHref).toBe(expected);
-      expect(observedState).toEqual(navState);
-      expect(router.state.historyAction).toBe('REPLACE');
-    } finally {
-      router.dispose();
-    }
-  });
-
-  it('respects Tier B exemptions and cloud feature gates on client redirects (including /agent/:chatId, ?chat=, ?prompt=, and merged site)', async () => {
-    setCachedCloudDisklessMode(true);
-    setCloudFeatureOverridesForTest({ designStudio: true, opendesignCloud: true, gameStudio: true, opentvCloud: true });
-
-    let observedHref = '';
-    function Probe() {
-      const loc = useLocation();
-      observedHref = `${loc.pathname}${loc.search}${loc.hash}`;
-      return null;
-    }
-
-    // Cloud `/agent?mode=design` redirects when designStudio & opendesignCloud are enabled
-    await act(async () => root.render(
-      <StudioRouterProvider memory initialEntries={['/agent?mode=design&scene=slides&utm=1']}><Probe /></StudioRouterProvider>,
-    ));
-    expect(observedHref).toBe('/studios/design?utm=1&scene=deck');
-
-    // Exemptions must NOT redirect
-    for (const exempt of [
-      '/design/projects/proj-9',
-      '/studios/design/projects/proj-9',
-      '/scenarios/black-friday?mode=agent',
-      '/studios/tv/projects/p1/canvas/c1',
-      '/agent/chat-42?mode=game',
-      '/agent?mode=game&chat=chat-42',
-      '/agent?mode=game&prompt=build+tetris',
-      '/agent?mode=design&scene=image',
-      '/agent?mode=research',
-    ]) {
-      await act(async () => root.render(
-        <StudioRouterProvider key={exempt} memory initialEntries={[exempt]}><Probe /></StudioRouterProvider>,
-      ));
-      expect(observedHref, exempt).toBe(exempt);
-    }
-
-    // Disabled flags exempt `/design`, `/studios/design/:htmlScenario`, `/agent?mode=design`, `/agent?mode=game`, `/agent?mode=tv`
-    setCloudFeatureOverridesForTest({ designStudio: false, opendesignCloud: false, gameStudio: false, opentvCloud: false });
-    for (const gated of ['/design', '/design/deck', '/studios/design/prototype', '/studios/design/deck', '/agent?mode=design', '/agent?mode=game', '/agent?mode=tv']) {
-      await act(async () => root.render(
-        <StudioRouterProvider key={gated} memory initialEntries={[gated]}><Probe /></StudioRouterProvider>,
-      ));
-      expect(observedHref, `flagsOff ${gated}`).toBe(gated);
-    }
-
-    // Merged-site basename: `/motion/` and `/design/` stay without loops while `/3d/`, `/shorts/`, and `/cinema/` replace to merged targets
-    const publicBase = document.createElement('meta');
-    publicBase.name = 'od-public-base';
-    publicBase.content = '/studio';
-    publicBase.dataset.origin = 'https://open-design.ai';
-    publicBase.dataset.api = '/studio';
-    publicBase.dataset.auth = '/studio';
-    publicBase.dataset.assets = '/studio';
-    document.head.append(publicBase);
-    resetPublicBaseCache();
-    setCloudFeatureOverridesForTest({ designStudio: true, opendesignCloud: true, gameStudio: true, opentvCloud: true });
-
-    try {
-      for (const stablePath of ['/motion/', '/design/']) {
-        await act(async () => root.render(
-          <StudioRouterProvider key={stablePath} memory initialEntries={[stablePath]}><Probe /></StudioRouterProvider>,
-        ));
-        expect(observedHref, `merged stable ${stablePath}`).toBe(stablePath);
-      }
-      for (const [legacyMerged, canonicalMerged] of [
-        ['/3d/?utm=1', '/explore/3d-motion?utm=1'],
-        ['/shorts/?utm=1', '/motion/?utm=1'],
-        ['/cinema/?utm=1', '/create/text-to-video?utm=1'],
-        ['/design/deck?utm=1', '/design/?utm=1&scene=deck'],
-        ['/studios/design/deck?utm=1', '/design/?utm=1&scene=deck'],
-        ['/studios/design/prototype?utm=1', '/design/?utm=1'],
-        ['/agent?mode=game&game=g1', '/game/?game=g1'],
-      ] as const) {
-        await act(async () => root.render(
-          <StudioRouterProvider key={legacyMerged} memory initialEntries={[legacyMerged]}><Probe /></StudioRouterProvider>,
-        ));
-        expect(observedHref, `merged redirect ${legacyMerged}`).toBe(canonicalMerged);
-      }
-    } finally {
-      publicBase.remove();
-      resetPublicBaseCache();
-    }
-  });
 });
 
 describe('Motion lane navigation', () => {
@@ -1242,43 +1106,6 @@ describe('Motion lane navigation', () => {
     ));
     expect(replace).toHaveBeenCalledWith('/motion?returnTo=%2Fassets#demo');
     expect(container.textContent).toBe('');
-  });
-
-  it('hands off /studios/motion to the standalone Motion lane without redirect loops', async () => {
-    const replace = vi.fn();
-    const href = 'https://game-ogsd.example.test/studios/motion?template=promo#top';
-    vi.stubGlobal('location', Object.assign(new URL(href), { replace }));
-    await act(async () => root.render(
-      <StudioRouterProvider memory initialEntries={['/studios/motion?template=promo#top']}>Workspace</StudioRouterProvider>,
-    ));
-    expect(replace).toHaveBeenCalledWith('/motion?template=promo&returnTo=%2Fexplore#top');
-    expect(container.textContent).toBe('');
-  });
-});
-
-describe('/open template loader', () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
-
-  it('resolves /open?type=motion&slug=<slug> to /studios/motion?template=<slug>', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), location.origin);
-      if (url.pathname.endsWith('/templates/product-promo')) {
-        return Response.json({ id: 'product-promo' });
-      }
-      return new Response('Not found', { status: 404 });
-    }));
-    let observed = '';
-    function Probe() {
-      const loc = useLocation();
-      observed = `${loc.pathname}${loc.search}`;
-      return null;
-    }
-    await act(async () => root.render(
-      <StudioRouterProvider memory initialEntries={['/open?type=motion&slug=product-promo&embed=1']}>
-        <Probe />
-      </StudioRouterProvider>,
-    ));
-    await vi.waitFor(() => expect(observed).toBe('/studios/motion?template=product-promo&embed=1'));
   });
 });
 
@@ -1342,8 +1169,8 @@ describe('Game shell navigation', () => {
     ['/studios/game/app', '/studios/game', '/studios/game'],
     ['/studios/game/app/explore', '/studios/game/explore', '/explore'],
     ['/studios/game/app/editor/p1', '/studios/game/editor/p1', '/editor/p1'],
-    ['/studios/game/text-to-video', null, '/create/text-to-video'],
-    ['/studios/game/image-to-video', null, '/create/image-to-video'],
+    ['/studios/game/text-to-video', null, null],
+    ['/studios/game/image-to-video', null, null],
     ['/studios/game/app/play/one', null, null],
     ['/studios/game/editor', null, null],
     ['/studios/game/play', null, null],
@@ -1366,18 +1193,17 @@ describe('Game shell navigation', () => {
     expect(resolveLegacyQueryRedirect(path, '')).toBe(standalone);
   });
 
-  it.each(['text-to-video', 'image-to-video'])('redirects legacy game %s scene to /create/%s without leaving the SPA', async scene => {
+  it.each(['text-to-video', 'image-to-video'])('renders %s on direct load and legacy navigation', async scene => {
     const path = '/studios/game/' + scene;
-    const expected = '/create/' + scene;
     vi.stubGlobal('location', Object.assign(new URL(path, location.origin), { assign, replace }));
     const save = vi.fn();
     await act(async () => root.render(
       <StudioRouterProvider memory initialEntries={[path]}><Workspace save={save} /></StudioRouterProvider>,
     ));
-    expect(container.textContent).toBe(expected);
+    expect(container.textContent).toBe(path);
     await act(async () => navigateWorkspaceHistory('/settings'));
     await act(async () => navigateWorkspaceHistory('/?page=game&scene=' + scene));
-    expect(container.textContent).toBe(expected);
+    expect(container.textContent).toBe(path);
     expect(save).not.toHaveBeenCalled();
     expect(assign).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();

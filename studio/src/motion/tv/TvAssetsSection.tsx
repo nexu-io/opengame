@@ -5,11 +5,9 @@ import { OPENTV_API_PREFIX, OPENTV_WORKSPACE_HEADER } from '../../../../packages
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { readValidTvWorkspaceId } from '../../../../shared/tv-studio-host';
 import { useI18n, type Translate } from '../../i18n/I18n';
-import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { isKnownCloudGuest } from '../../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { browserRequest } from '../diagnosticRequests';
-import { TvProjectsEmptyState } from '../studioAssetsEmptyState';
 import {
   formatRelativeTime,
   ProjectSkeletonGrid,
@@ -66,6 +64,13 @@ export interface MyTvWorkspace {
   assets: TvMediaAssetCard[] | null;
   error: boolean;
   retry: () => void;
+}
+
+function openTvStudioHome() {
+  const target = new URL('/studios/tv', location.href);
+  initializeWorkspaceHistory();
+  const index = workspaceHistoryIndex();
+  writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
 }
 
 export function tvProjectUrl(projectId: string, canvasId?: string | null): string {
@@ -486,7 +491,6 @@ export function TvAssetsGrid({
   viewMode: AssetLibraryViewMode;
 }) {
   const { t } = useI18n();
-  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const covers = useMemo(() => buildProjectCoversMap(data.assets), [data.assets]);
 
   const shownProjects = useMemo(() => {
@@ -524,12 +528,19 @@ export function TvAssetsGrid({
 
   if (shownProjects.length === 0) {
     return (
-      <TvProjectsEmptyState
-        icon={<RiMovieLine size={36} />}
-        filtered={Boolean(query.trim() || visibilityFilter !== 'all')}
-        opentvCloudEnabled={opentvCloudEnabled}
-        t={t}
-      />
+      <div className="om-empty om-asset-empty">
+        <RiMovieLine size={36} />
+        <h2 className="om-subtitle">
+          {query.trim() || visibilityFilter !== 'all'
+            ? t('No matching Short Drama projects')
+            : t('No Short Drama projects yet')}
+        </h2>
+        {!query.trim() && visibilityFilter === 'all' && (
+          <Button size="sm" variant="primary" onClick={openTvStudioHome}>
+            {t('Create in Short Drama Studio')}
+          </Button>
+        )}
+      </div>
     );
   }
 

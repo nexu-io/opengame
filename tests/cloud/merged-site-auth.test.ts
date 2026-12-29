@@ -181,18 +181,18 @@ describe('merged-host sign-in routes', () => {
   it('preserves studio modes and rejects off-site sign-in destinations on both hosts', async () => {
     const api = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
     for (const headers of [GATEWAY, undefined]) {
-      for (const [path, expected, mergedExpected] of [
-        ['/agent?mode=motion', '/agent?mode=motion', '/studio/agent?mode=motion'],
-        ['/studios/game', '/studios/game', '/studio/game/'],
-        ['/agent?mode=design&scene=prototype', '/agent?mode=design&scene=prototype', '/studio/agent?mode=design&scene=prototype'],
-        ['//outside.test', '/', '/studio/'],
-        ['https://outside.test', '/', '/studio/'],
+      for (const [path, expected] of [
+        ['/agent?mode=motion', '/agent?mode=motion'],
+        ['/studios/game', '/studios/game'],
+        ['/agent?mode=design&scene=prototype', '/agent?mode=design&scene=prototype'],
+        ['//outside.test', '/'],
+        ['https://outside.test', '/'],
       ] as const) {
         const login = await api.request('/auth/login?' + new URLSearchParams({ returnTo: path }), { headers });
         assert.equal(login.status, 302);
         const destination = new URL(login.headers.get('location')!).searchParams.get('return');
         assert.equal(destination, expected);
-        assert.equal(publicPageFor(config, headers ? merged() : plain)(destination), headers ? mergedExpected : expected);
+        assert.equal(publicPageFor(config, headers ? merged() : plain)(destination), headers ? '/studio' + expected : expected);
       }
     }
   });
@@ -333,7 +333,7 @@ it('restricts legacy logout to the configured origin and matching Studio account
     APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_AMR_SIGNOUT: 'true',
     OPENDESIGN_API_URL: 'https://vela-api.example.test',
   }, store);
-  const html = await (await app.request('/studios/motion', { headers: { host: new URL(PUBLIC_ORIGIN).host } })).text();
+  const html = await (await app.request('/motion', { headers: { host: new URL(PUBLIC_ORIGIN).host } })).text();
   const path = '/studio/auth/logout';
   assert.ok(html.includes(`data-merged-studio-logout="${MERGED_ORIGIN}${path}"`));
   const headers = { host, 'x-od-public-origin': MERGED_ORIGIN, origin: PUBLIC_ORIGIN };

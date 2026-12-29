@@ -1,4 +1,4 @@
-import { tvPublicHost, tvPublicHref, tvRoute } from '../../../../shared/tv-route.ts';
+import { tvPublicHref, tvRoute } from '../../../../shared/tv-route.ts';
 import { toPublic } from '../../../../shared/public-base.ts';
 import { useEffect } from 'react';
 import { RouterProvider } from 'react-router';
@@ -23,7 +23,7 @@ function getAppRouter() {
     // Link, NavLink and useHref share this formatter. Leave history and navigate inside the frame.
     if (basename && isStudioEmbed()) {
       const createHref = appRouter.createHref;
-      appRouter.createHref = to => tvPublicHref(createHref(to), basename, tvPublicHost());
+      appRouter.createHref = to => tvPublicHref(createHref(to), basename, toPublic('/studios/tv'));
     }
   }
   return appRouter;

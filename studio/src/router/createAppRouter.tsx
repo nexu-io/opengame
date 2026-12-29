@@ -1,4 +1,3 @@
-import { isDeprecatedMergedStudioPath } from '../../../shared/legacy-redirects';
 import { mergedStudioPath, specialtyStudios } from '../../../shared/merged-studio-path';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -152,21 +151,19 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         },
         leaf('explore', 'explore'),
         leaf('explore/:community', 'explore'),
-        leaf('agent', 'agent', <LegacyQueryRedirect />),
+        leaf('agent', 'agent'),
         leaf('agent/:chatId', 'agent'),
         leaf('create/:scene', 'studio'),
-        ...(motionLaneEnabled() && !studioRouterBasename() ? [] : [
-          leaf('motion', studioRouterBasename() ? 'agent' : 'motion', <LegacyQueryRedirect />),
-        ]),
+        ...(motionLaneEnabled() && !studioRouterBasename() ? [] : [leaf('motion', 'motion')]),
         leaf('short-drama', 'short-drama', <ShortDramaRedirectRoute />),
-        leaf('cinema', 'cinema', <LegacyQueryRedirect />),
-        leaf('cinema/:scene', 'studio', <LegacyQueryRedirect />),
-        leaf('design', 'design', <LegacyQueryRedirect />),
+        leaf('cinema', 'cinema'),
+        leaf('cinema/:scene', 'studio'),
+        leaf('design', 'design'),
         leaf('design/projects/:projectId', 'design'),
         leaf('design/prototype', 'design', <LegacyQueryRedirect />),
-        leaf('design/:scene', 'design', <LegacyQueryRedirect />),
-        leaf('sound', 'studio', <LegacyQueryRedirect />),
-        leaf('sound/:tab', 'studio', <LegacyQueryRedirect />),
+        leaf('design/:scene', 'design'),
+        leaf('sound', 'studio'),
+        leaf('sound/:tab', 'studio'),
         leaf('audio', 'studio'),
         leaf('audio/:tab', 'studio'),
         { ...leaf('game', 'game', <LegacyQueryRedirect />), caseSensitive: true },
@@ -182,15 +179,11 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
             caseSensitive: true,
           })),
         ),
-        ...(motionLaneEnabled() && !studioRouterBasename() ? [] : [leaf('studios/motion', 'agent')]),
-        leaf('studios/design', 'design'),
-        leaf('studios/design/projects/:projectId', 'design'),
-        leaf('studios/design/:scene', 'design', <LegacyQueryRedirect />),
         leaf('studios/tv', 'tv'),
-        leaf('studios/tv/*', 'tv', <LegacyQueryRedirect />),
-        leaf('studios/:studioId', 'skills', <LegacyQueryRedirect />),
-        leaf('studios/:studioId/:scene', 'studio', <LegacyQueryRedirect />),
-        leaf('scenarios', 'scenarios', <LegacyQueryRedirect />),
+        leaf('studios/tv/*', 'tv'),
+        leaf('studios/:studioId', 'skills'),
+        leaf('studios/:studioId/:scene', 'studio'),
+        leaf('scenarios', 'scenarios'),
         leaf('scenarios/:id', 'scenario'),
         leaf('apps', 'apps'),
         leaf('apps/:slug', 'apps'),
@@ -209,7 +202,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         ]),
         leaf('model-hub', 'model-hub'),
         leaf('model-hub/:id', 'model-hub'),
-        leaf('models/hub/:id', 'model-hub', <LegacyQueryRedirect />),
+        leaf('models/hub/:id', 'model-hub'),
         leaf('models/:id', 'model-overview'),
         leaf('models/*', 'model-overview'),
         leaf('assets', 'assets'),
@@ -224,12 +217,12 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('channels', 'settings'),
         ...(studioRouterBasename() ? [
           leaf('mcp/', 'mcp'),
-          leaf('game/:scene', 'studio', <LegacyQueryRedirect />),
+          leaf('game/:scene', 'studio'),
           leaf('tv', 'tv'),
-          leaf('tv/*', 'tv', <LegacyQueryRedirect />),
+          leaf('tv/*', 'tv'),
           ...specialtyStudios.filter(id => id !== 'game' && id !== 'tv').flatMap(id => [
-            leaf(id, 'skills', <LegacyQueryRedirect />),
-            leaf(id + '/:scene', 'studio', <LegacyQueryRedirect />),
+            leaf(id, 'skills'),
+            leaf(id + '/:scene', 'studio'),
           ]),
         ] : []),
         leaf('mcp-setup', 'mcp'),
@@ -259,11 +252,9 @@ export function createAppRouter(shellElement: ReactNode, options?: AppRouterOpti
   if (!options?.memory && basename) {
     const { pathname, search, hash } = location;
     const relative = pathname.startsWith(basename + '/') ? pathname.slice(basename.length) : pathname;
-    if (!isDeprecatedMergedStudioPath(relative)) {
-      const canonical = basename + mergedStudioPath(relative);
-      if (canonical !== pathname && (pathname.startsWith(basename + '/') || pathname.startsWith('/studios/'))) {
-        history.replaceState(history.state, '', canonical + search + hash);
-      }
+    const canonical = basename + mergedStudioPath(relative);
+    if (canonical !== pathname && (pathname.startsWith(basename + '/') || pathname.startsWith('/studios/'))) {
+      history.replaceState(history.state, '', canonical + search + hash);
     }
   }
   const routes = createAppRouteObjects(shellElement);

@@ -163,11 +163,7 @@ export function openGameStudio(id?: string) {
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex();
   // Back returns to Assets, like other pages opened from a page.
-  writeWorkspaceHistory(target, false, {
-    page: index === null ? null : { href: location.href, index },
-    settings: null,
-    selectedAgentMode: id ? null : 'game',
-  });
+  writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
 }
 
 function GameAssetTileSkeleton() {

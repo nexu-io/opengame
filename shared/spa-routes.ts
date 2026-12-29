@@ -129,7 +129,6 @@ function decodeSegment(segment: string): string {
 }
 
 const gameHome = '/studios/game';
-const motionHome = '/studios/motion';
 
 export function openTemplateTarget(search: string) {
   const query = new URLSearchParams(search);
@@ -144,7 +143,7 @@ export function openTemplateTarget(search: string) {
   copyPresentationParams(params, query);
   return {
     slug,
-    href: `${motion ? motionHome : gameHome}?${params}`,
+    href: `${motion ? '/motion' : gameHome}?${params}`,
     detail: motion ? `/templates/${slug}` : `/games/${slug}/card`,
   };
 }
@@ -401,25 +400,6 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         if (second && !query.has('scene')) query.set('scene', second);
         break;
       case 'studios':
-        if (second === 'motion') {
-          if (!third) {
-            query.set('page', 'agent');
-            query.set('mode', 'motion');
-          } else {
-            query.set('page', 'studios');
-          }
-          break;
-        }
-        if (second === 'design') {
-          query.set('page', 'design');
-          if (third === 'projects' && parts[3]) {
-            if (!query.has('scene')) query.set('scene', 'projects');
-            if (!query.has('designProject')) query.set('designProject', parts[3]);
-          } else if (third && !query.has('scene')) {
-            query.set('scene', third);
-          }
-          break;
-        }
         query.set('page', second || 'studios');
         if (second === 'game') {
           const legacyGameId = query.get('id');

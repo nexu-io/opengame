@@ -1,7 +1,5 @@
-import { GUEST_STUDIO_AUTOSUBMIT_KEY, PENDING_DRAFT_TTL_MS, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
-import { canonicalizeAuthReturnUrl } from '../../../shared/legacy-redirects';
+import { GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
-import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { claimGuestAction, revokeGuestAction, takeGuestLoginReturn } from './guestAction';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { studioPathname, studioHref } from '../utils/publicBase';
@@ -12,10 +10,11 @@ export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const AUTH_RETURN_EXPECTATION_KEY = 'opendesign.auth.return-expectation.v1';
 export const SA_GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
-export { PENDING_DRAFT_TTL_MS, STUDIO_DRAFTS_STORAGE_KEY };
+export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
+export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
 
 function notifyAuthPendingDraftChanged(): void {
   if (typeof window === 'undefined') return;
@@ -250,7 +249,7 @@ function inferAuthReturnEntryType(input?: {
   if (input?.hookId === 'studio_generate') return 'studio_generate';
   if (input?.hookId === 'session_expired_401') return 'session_expired';
   if (input?.hookId === 'header_signin') return 'header_signin';
-  if (input?.returnTo?.startsWith('/design') || input?.returnTo?.startsWith('/studios/design')) return 'design';
+  if (input?.returnTo?.startsWith('/design')) return 'design';
   if (input?.returnTo?.startsWith('/studios/tv')) return 'tv';
   return 'other';
 }
@@ -458,26 +457,20 @@ export function currentReturnToPath(): string {
   return target.startsWith('/') ? target : '/';
 }
 
-/** A sign-in draft belongs to the page that originally requested authentication (including canonical redirect equivalents). */
-export function matchesAuthReturnPath(
-  returnTo: string,
-  options?: { readonly ignoreHash?: boolean },
-): boolean {
+/** A sign-in draft belongs to the page that originally requested authentication. */
+export function matchesAuthReturnPath(returnTo: string): boolean {
   if (typeof window === 'undefined') return false;
   try {
     const origin = window.location.origin;
     const expected = new URL(returnTo, origin);
     const actual = new URL(studioHref());
     if (expected.origin !== origin) return false;
-    const canonicalOptions = { opentvCloudEnabled: isCloudFeatureEnabled('opentvCloud') };
-    const expectedCanonical = canonicalizeAuthReturnUrl(expected, canonicalOptions);
-    const actualCanonical = canonicalizeAuthReturnUrl(actual, canonicalOptions);
-    const localized = parseLocalizedModelHubPath(actualCanonical.pathname);
+    for (const url of [expected, actual]) url.searchParams.delete('auth_cancelled');
+    const localized = parseLocalizedModelHubPath(actual.pathname);
     // Old NB3 sign-in returns keep the exact intent after the pathname-only redirect.
-    const samePath = expectedCanonical.pathname === actualCanonical.pathname || (localized !== null
-      && localizedModelHubRedirect(expectedCanonical.pathname, '', '', localized.locale) === actualCanonical.pathname);
-    if (!samePath || expectedCanonical.search !== actualCanonical.search) return false;
-    return options?.ignoreHash ? true : expectedCanonical.hash === actualCanonical.hash;
+    const samePath = expected.pathname === actual.pathname || (localized !== null
+      && localizedModelHubRedirect(expected.pathname, '', '', localized.locale) === actual.pathname);
+    return samePath && expected.search === actual.search && expected.hash === actual.hash;
   } catch {
     return false;
   }

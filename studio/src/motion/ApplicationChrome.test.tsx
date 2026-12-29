@@ -1169,41 +1169,15 @@ it('prompts before switching workspace when dirty drafts exist and aborts if use
 
 it('exits workspace-scoped entity routes before broadcasting motion:account-changed on workspace switch (OPEND-8451)', async () => {
   expect(workspaceSwitchExitHref('https://example.test/agent/853efcea-6506-5b00-ab03-bd55899763f9')).toBe('/agent');
-  expect(workspaceSwitchExitHref('https://example.test/design/projects/proj-123')).toBe('/studios/design');
-  expect(workspaceSwitchExitHref('https://example.test/studios/design/projects/proj-123')).toBe('/studios/design');
-  expect(workspaceSwitchExitHref('https://example.test/editor/motion-proj-1?session=s1')).toBe('/studios/motion');
+  expect(workspaceSwitchExitHref('https://example.test/design/projects/proj-123')).toBe('/design');
+  expect(workspaceSwitchExitHref('https://example.test/editor/motion-proj-1?session=s1')).toBe('/motion');
   expect(workspaceSwitchExitHref('https://example.test/assets/asset-9')).toBe('/assets');
-  expect(workspaceSwitchExitHref('https://example.test/scenarios/ads/run-1')).toBe('/studios/ads');
+  expect(workspaceSwitchExitHref('https://example.test/scenarios/ads/run-1')).toBe('/scenarios');
   expect(workspaceSwitchExitHref('https://example.test/studios/tv/proj-1/canvas')).toBe('/studios/tv');
   expect(workspaceSwitchExitHref('https://example.test/explore')).toBeNull();
   expect(workspaceSwitchExitHref('https://example.test/agent')).toBeNull();
   expect(workspaceSwitchExitHref('https://example.test/design')).toBeNull();
-  expect(workspaceSwitchExitHref('https://example.test/studios/design')).toBeNull();
-  expect(workspaceSwitchExitHref('https://example.test/studios/motion')).toBeNull();
   expect(workspaceSwitchExitHref('https://example.test/settings/account')).toBeNull();
-
-  // Merged-site prefix routes translate through studioPathname before entity matching.
-  const { renderPublicBaseMeta, resetPublicBaseCache } = await import('../../../shared/public-base');
-  document.head.insertAdjacentHTML(
-    'beforeend',
-    renderPublicBaseMeta({
-      origin: 'https://example.test',
-      pagePrefix: '/studio',
-      apiPrefix: '/studio',
-      authPrefix: '/studio',
-      assetPrefix: '/studio',
-    }),
-  );
-  resetPublicBaseCache();
-  try {
-    expect(workspaceSwitchExitHref('https://example.test/studio/design/projects/proj-123')).toBe('/studios/design');
-    expect(workspaceSwitchExitHref('https://example.test/studio/tv/proj-1/canvas')).toBe('/studios/tv');
-    expect(workspaceSwitchExitHref('https://example.test/studio/game/?game=g-1')).toBe('/studios/game');
-    expect(workspaceSwitchExitHref('https://example.test/studio/design/')).toBeNull();
-  } finally {
-    document.head.querySelector('meta[name="od-public-base"]')?.remove();
-    resetPublicBaseCache();
-  }
 
   const originalHref = window.location.href;
   window.history.replaceState(null, '', '/agent/chat-old-ws-1');
