@@ -182,6 +182,9 @@ export function cleanGamePath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 240 || /[\\\x00-\x1f]/.test(value) || value.split('/').some(p => !p || p.startsWith('.') || p.includes(':'))) throw new GameError('Unsafe game file path');
   return value;
 }
+function gameUrlFilePath(pathname: string): string {
+  return pathname.split('/').filter(Boolean).map(decodeURIComponent).join('/');
+}
 async function jsonFile<T>(file: string, fallback?: T): Promise<T> {
   try { return JSON.parse(await readFile(file, 'utf8')); }
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT' && fallback !== undefined) return fallback; throw e; }
@@ -215,7 +218,8 @@ async function gameEntryDependencies(html: string, dir: string, game: GameCard, 
   const playPath = `/games/${game.id}/play/`;
   const entry = new URL(`http://game.local/api${playPath}index.html`);
   const authoredBase = document.querySelector('base[href]')?.getAttribute('href');
-  const base = (authoredBase && URL.parse(authoredBase, entry)) || entry;
+  const candidateBase = authoredBase && URL.parse(authoredBase, entry);
+  const base = candidateBase && !['data:', 'javascript:'].includes(candidateBase.protocol) ? candidateBase : entry;
   const errors = new Set<string>();
   const errorFixes = new Map<string, string>();
   const entryScripts: string[] = [];
@@ -255,14 +259,14 @@ async function gameEntryDependencies(html: string, dir: string, game: GameCard, 
     }
     let relative = '';
     try {
-      relative = url.pathname.slice(prefix.length).split('/').map(decodeURIComponent).join('/');
+      relative = gameUrlFilePath(url.pathname.slice(prefix.length));
       const file = await safeFile(dir, relative);
       if (!(await lstat(file)).isFile()) {
         errors.add(`Referenced ${kind} is not a file: ${reference}`);
       } else if (!mime[path.extname(file).toLowerCase()]?.startsWith(script ? 'text/javascript' : 'text/css')) {
         errors.add(`Referenced ${kind} has an unsupported file type: ${reference}`);
       } else if (script) {
-        entryScripts.push(relative);
+        entryScripts.push(url.pathname);
       }
     } catch (error) {
       const isMissing = (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -283,6 +287,7 @@ async function gameEntryDependencies(html: string, dir: string, game: GameCard, 
     missingEntryPaths,
     entryScripts,
     inlineScripts,
+    inlineBaseUrl: base.href,
   };
 }
 
@@ -402,6 +407,8 @@ async function inspectLocalModuleGraph(
   entryScripts: string[],
   inlineScripts: string[],
   allowedHosts: readonly string[],
+  gameId: string,
+  inlineBaseUrl?: string,
 ): Promise<{ diagnostics: { path: string; message: string; fix?: string }[]; missingPaths: Set<string>; importsLogic: boolean; visitedModules: string[]; moduleSources: Map<string, string>; importsThree: boolean }> {
   const diagnostics: { path: string; message: string; fix?: string }[] = [];
   const missingPaths = new Set<string>();
@@ -410,38 +417,47 @@ async function inspectLocalModuleGraph(
   const queue: string[] = [];
   let importsLogic = false;
   let importsThree = false;
+  const playRoots = ['/api/games/', '/motion-api/games/'].map(prefix => `${prefix}${encodeURIComponent(gameId)}/play/`);
+  const moduleFilePath = (urlPath: string) => {
+    const root = playRoots.find(prefix => urlPath.startsWith(prefix));
+    if (!root) throw new GameError('Module URL leaves this game');
+    return gameUrlFilePath(urlPath.slice(root.length));
+  };
 
-  const enqueueSpecifier = async (fromPath: string, specifier: string) => {
+  const enqueueSpecifier = async (fromUrl: string, specifier: string, fromPath = moduleFilePath(fromUrl)) => {
     const clean = specifier.replace(/[?#].*$/, '');
-    if (/^(?:https?:)?\/\//i.test(clean)) {
-      try {
-        const host = new URL(clean.startsWith('//') ? 'https:' + clean : clean).hostname;
-        if (!allowedHosts.includes(host)) diagnostics.push({ path: fromPath, message: `External network host is not allowed: ${host}` });
-      } catch {
-        diagnostics.push({ path: fromPath, message: `Invalid external module URL: ${specifier}` });
-      }
-      return;
-    }
-    if (!clean.startsWith('./') && !clean.startsWith('../')) return;
-    const baseDir = fromPath === 'index.html' ? '' : path.posix.dirname(fromPath);
-    const resolved = path.posix.normalize(baseDir && baseDir !== '.' ? `${baseDir}/${clean}` : clean);
-    if (resolved === 'logic.js') importsLogic = true;
-    if (/^vendor\/[^/]+\.m?js$/i.test(resolved)) importsThree = true;
+    const external = /^(?:https?:)?\/\//i.test(clean);
+    if (!external && !clean.startsWith('/') && !clean.startsWith('./') && !clean.startsWith('../')) return;
+    let resolved: string | undefined;
     try {
+      // Encoded separators and empty URL segments affect relative import bases.
+      // Keep the URL identity through traversal; decode only for file access.
+      const url = new URL(specifier, new URL(fromUrl, 'http://game.local'));
+      if (external || url.origin !== 'http://game.local') {
+        if (!allowedHosts.includes(url.hostname)) diagnostics.push({ path: fromPath, message: `External network host is not allowed: ${url.hostname}` });
+        return;
+      }
+      resolved = moduleFilePath(url.pathname);
+      if (resolved === 'logic.js') importsLogic = true;
+      if (/^vendor\/[^/]+\.m?js$/i.test(resolved)) importsThree = true;
       const target = await safeFile(dir, resolved);
       if (!(await lstat(target)).isFile()) {
         diagnostics.push({ path: fromPath, message: `Imported module is not a file: ${specifier}` });
         return;
       }
-      if (/\.(?:m?js|cjs)$/i.test(resolved) && !resolved.startsWith('vendor/') && !visited.has(resolved)) {
-        queue.push(resolved);
+      if (/\.(?:m?js|cjs)$/i.test(resolved) && !resolved.startsWith('vendor/') && !visited.has(url.pathname)) {
+        queue.push(url.pathname);
       }
     } catch (error) {
+      if (external) {
+        diagnostics.push({ path: fromPath, message: `Invalid external module URL: ${specifier}` });
+        return;
+      }
       if (resolved === 'logic.js') return; // logic.js missing is reported under path 'logic.js' below.
       const isMissing = (error as NodeJS.ErrnoException).code === 'ENOENT';
       const reason = isMissing ? 'not found' : 'not readable';
-      const kit = isMissing ? findGameRuntimeKitForPath(resolved) : undefined;
-      if (isMissing) missingPaths.add(`${fromPath.toLowerCase()}:${resolved.toLowerCase()}`);
+      const kit = isMissing && resolved ? findGameRuntimeKitForPath(resolved) : undefined;
+      if (isMissing && resolved) missingPaths.add(`${fromPath.toLowerCase()}:${resolved.toLowerCase()}`);
       const fix = kit ? formatMissingRuntimeKitHint(kit) : undefined;
       diagnostics.push({
         path: fromPath,
@@ -455,17 +471,19 @@ async function inspectLocalModuleGraph(
 
   for (const script of inlineScripts) {
     const { specifiers } = extractStaticModuleSpecifiers(script);
-    for (const specifier of specifiers) await enqueueSpecifier('index.html', specifier);
+    for (const specifier of specifiers) await enqueueSpecifier(inlineBaseUrl ?? playRoots[0] + 'index.html', specifier, 'index.html');
   }
   for (const entry of entryScripts) {
-    if (entry === 'logic.js') importsLogic = true;
-    if (!entry.startsWith('vendor/') && !visited.has(entry)) queue.push(entry);
+    const relative = moduleFilePath(entry);
+    if (relative === 'logic.js') importsLogic = true;
+    if (!relative.startsWith('vendor/') && !visited.has(entry)) queue.push(entry);
   }
 
   while (queue.length > 0 && visited.size < 200) {
-    const relative = queue.shift()!;
-    if (visited.has(relative)) continue;
-    visited.add(relative);
+    const urlPath = queue.shift()!;
+    if (visited.has(urlPath)) continue;
+    visited.add(urlPath);
+    const relative = moduleFilePath(urlPath);
     let source: string;
     try {
       source = await readFile(await safeFile(dir, relative), 'utf8');
@@ -481,9 +499,9 @@ async function inspectLocalModuleGraph(
       diagnostics.push({ path: relative, message: `JavaScript syntax error: ${syntaxError}` });
       continue;
     }
-    for (const specifier of specifiers) await enqueueSpecifier(relative, specifier);
+    for (const specifier of specifiers) await enqueueSpecifier(urlPath, specifier);
   }
-  return { diagnostics, missingPaths, importsLogic, visitedModules: [...visited], moduleSources, importsThree };
+  return { diagnostics, missingPaths, importsLogic, visitedModules: [...visited].map(moduleFilePath), moduleSources, importsThree };
 }
 
 function inspectMissingRuntimeKitRefs(
@@ -4376,7 +4394,7 @@ export class GameProjects {
         const html = (await this.read(id, 'index.html')).content;
         const deps = await gameEntryDependencies(html, dir, game, this.runtimeRoot);
         const allowedHosts = game.playableAd ? [] : GAME_CDN_HOSTS;
-        const graph = await inspectLocalModuleGraph(dir, deps.entryScripts, deps.inlineScripts, allowedHosts);
+        const graph = await inspectLocalModuleGraph(dir, deps.entryScripts, deps.inlineScripts, allowedHosts, id, deps.inlineBaseUrl);
         let indexChangedFromKit = false;
         if (deps.entryScripts.length === 0 && !graph.importsLogic) {
           const kitHtml = await readFile(path.join(this.kits, baseline, 'index.html'), 'utf8').catch(() => '');
@@ -5709,6 +5727,7 @@ server.listen(port, '127.0.0.1', () => {
     let indexHtmlSource = '';
     let entryScripts: string[] = [];
     let inlineScripts: string[] = [];
+    let inlineBaseUrl: string | undefined;
     const reportedMissingKitRefs = new Set<string>();
     for (const relative of ['index.html','client.js']) try {
       const source = (await this.read(id, relative)).content;
@@ -5717,6 +5736,7 @@ server.listen(port, '127.0.0.1', () => {
         const deps = await gameEntryDependencies(source, dir, game, this.runtimeRoot);
         entryScripts = deps.entryScripts;
         inlineScripts = deps.inlineScripts;
+        inlineBaseUrl = deps.inlineBaseUrl;
         for (const missingPath of deps.missingEntryPaths) {
           reportedMissingKitRefs.add(`index.html:${missingPath}`);
         }
@@ -5729,7 +5749,7 @@ server.listen(port, '127.0.0.1', () => {
     } catch (e) {
       if (relative !== 'client.js' || (e as NodeJS.ErrnoException).code !== 'ENOENT') diagnostics.push({ path: relative, message: (e as Error).message });
     }
-    const moduleGraph = await inspectLocalModuleGraph(dir, entryScripts, inlineScripts, allowedHosts);
+    const moduleGraph = await inspectLocalModuleGraph(dir, entryScripts, inlineScripts, allowedHosts, id, inlineBaseUrl);
     diagnostics.push(...moduleGraph.diagnostics);
     for (const missingKey of moduleGraph.missingPaths) reportedMissingKitRefs.add(missingKey);
     // Full-directory external URL & ad-tracker audit across ALL bundled script/HTML files in the game workspace
