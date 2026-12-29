@@ -14,8 +14,8 @@ The **Codex Originals** card uses a group portrait from [OpenAI's official campa
 
 | Local video | Source and context | Preview |
 | --- | --- | --- |
-| [rea-unboxing.mp4](rea-unboxing.mp4) | [rea-video unboxing report](https://github.com/JuneYaooo/rea-video/blob/main/docs/cases/unboxing/report_en.md): live-action product unboxing | Continuous excerpt from 1–6 seconds |
-| [rea-dual-role.mp4](rea-dual-role.mp4) | [rea-video mixed-production report](https://github.com/JuneYaooo/rea-video/blob/main/docs/cases/dual_role/report_en.md): AI characters, coded interface and screen recording | Continuous excerpt from 5–11 seconds |
+| [rea-unboxing.mp4](https://releases.open-design.ai/open-game/media/sha256/83c826f7efbccaad268bff5e63ad66097f06634f1c915634fce29d2af5f1f7ad.mp4) | [rea-video unboxing report](https://github.com/JuneYaooo/rea-video/blob/main/docs/cases/unboxing/report_en.md): live-action product unboxing | Continuous excerpt from 1–6 seconds |
+| [rea-dual-role.mp4](https://releases.open-design.ai/open-game/media/sha256/4ca7b6cf2eca6c240a85a3404e958d4410d0e183cde233dcbe8b768bb25d688a.mp4) | [rea-video mixed-production report](https://github.com/JuneYaooo/rea-video/blob/main/docs/cases/dual_role/report_en.md): AI characters, coded interface and screen recording | Continuous excerpt from 5–11 seconds |
 
 The MP4s are unchanged copies of the public case-study files in [rea-video](https://github.com/JuneYaooo/rea-video), retaining their existing sound and overlays. The repository is the case-study curator; it does not establish original ownership of every depicted clip. Original media rights remain with their respective owners, and the code repository's license is not a blanket license to reuse the depicted people, brands or footage.
 
