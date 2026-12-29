@@ -44,6 +44,8 @@ Five public MCP tools back Design Studio (using the same `DesignProjects` domain
 4. `openmotion_design_comments`: `list`, `create`, `update` (`open` → `resolved` with `expectedCommentRevision`), `delete`.
 5. `openmotion_design_verify` (read-only): isolated headless Chromium verification across viewports and interaction steps, diagnostic contact-sheet capture outside the project tree, and deck HTML / revision-matched `.pptx` OOXML checks.
 
+If a file write returns `VERSION_CONFLICT`, re-read the affected files with `openmotion_design_edit(action="read_file")` or `opendesign_file_read(studio="design")` in Kernel v2. Reapply the edit to the latest content, leaving any removed elements out. Submit with the revision returned by the read and a new `requestId`. The rejected write leaves files and version history untouched.
+
 Workflow guide URI: `openmotion://workflow/design/start` (references: `scenarios`, `iterate`, `export`, `systems`).
 
 **Annotation iteration loop:** open a project in the HTML editor → pick an element, drag a region or draw pen marks → click **Copy to Agent** → paste the `<attached-preview-comments>` brief into Codex or Claude Code. The Agent reads open comments, writes scoped HTML edits via `openmotion_design_edit`, resolves addressed comments and calls `openmotion_design_project(action="open")`. The editor polls `/motion-api/design/projects/:id/state` and refreshes automatically when the revision changes.

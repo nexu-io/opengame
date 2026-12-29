@@ -24,6 +24,10 @@ export const DESIGN_TOOL_NAMES = [
 ] as const;
 export type DesignToolName = typeof DESIGN_TOOL_NAMES[number];
 
+export const DESIGN_WRITE_RECOVERY_HINT =
+  '. No changes were applied. Re-read the affected files and reapply your changes to the latest content. ' +
+  'If a target was removed, leave it removed. Submit with the revision from that read and a new requestId.';
+
 /** Preview mode decides editor chrome; the stored files are always plain HTML/CSS/JS/assets. */
 export type DesignPreviewMode = 'html' | 'deck' | 'document' | 'webgl' | 'live';
 
