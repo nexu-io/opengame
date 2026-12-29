@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { startDataSpan } from '../infra/data-spans.ts';
 import pg from 'pg';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
@@ -75,44 +77,38 @@ function instrumentPgClient(client: pg.PoolClient): void {
     }
     const op = overriddenOp ?? classifyPgOperation(args[0]);
     const startNs = process.hrtime.bigint();
+    const endSpan = startDataSpan('postgresql', op);
+    let finished = false;
+    const finish = (ok: boolean) => {
+      if (finished) return;
+      finished = true;
+      endSpan?.(ok);
+      recordDependencyOperation({
+        dep: 'pg', op, outcome: ok ? 'ok' : 'error',
+        durationSeconds: elapsedSecondsSince(startNs),
+      });
+    };
     const last = args[args.length - 1];
-    if (typeof last === 'function') {
-      const callback = last as (err: unknown, res?: unknown) => void;
-      const wrappedArgs = [...args.slice(0, -1), (err: unknown, res?: unknown) => {
-        recordDependencyOperation({
-          dep: 'pg',
-          op,
-          outcome: err ? 'error' : 'ok',
-          durationSeconds: elapsedSecondsSince(startNs),
+    try {
+      if (typeof last === 'function') {
+        return originalQuery(...args.slice(0, -1), (err: unknown, res?: unknown) => {
+          finish(!err);
+          last(err, res);
         });
-        callback(err, res);
-      }];
-      return originalQuery(...wrappedArgs);
+      }
+      const result = originalQuery(...args);
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        return (result as Promise<unknown>).then(
+          value => { finish(true); return value; },
+          error => { finish(false); throw error; },
+        );
+      }
+      finish(true);
+      return result;
+    } catch (error) {
+      finish(false);
+      throw error;
     }
-    const result = originalQuery(...args);
-    if (result && typeof (result as Promise<unknown>).then === 'function') {
-      return (result as Promise<unknown>).then(
-        (value) => {
-          recordDependencyOperation({
-            dep: 'pg',
-            op,
-            outcome: 'ok',
-            durationSeconds: elapsedSecondsSince(startNs),
-          });
-          return value;
-        },
-        (error) => {
-          recordDependencyOperation({
-            dep: 'pg',
-            op,
-            outcome: 'error',
-            durationSeconds: elapsedSecondsSince(startNs),
-          });
-          throw error;
-        },
-      );
-    }
-    return result;
   };
 }
 
@@ -125,6 +121,11 @@ export function createDbPool(options: DbPoolOptions): pg.Pool {
     statement_timeout: options.statementTimeoutMs ?? DEFAULT_PG_STATEMENT_TIMEOUT_MS,
     allowExitOnIdle: options.allowExitOnIdle ?? false,
   });
+  // A queued pool.query callback may run in the previous borrower's context.
+  const connect = pool.connect.bind(pool);
+  type Callback = Parameters<pg.Pool['connect']>[0];
+  pool.connect = ((callback?: Callback) =>
+    callback ? connect(AsyncLocalStorage.bind(callback)) : connect()) as pg.Pool['connect'];
   // Attach a default error listener so idle-client disconnects (e.g. RDS failover,
   // admin termination, or temp-database teardown) do not throw unhandled 'error' events.
   pool.on('error', () => undefined);

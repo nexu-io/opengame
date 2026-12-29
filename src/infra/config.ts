@@ -248,6 +248,7 @@ const rawConfigSchema = z.object({
 
   // Cloud web observability (Sentry DSN injected into Studio HTML at runtime; empty = disabled)
   SENTRY_WEB_DSN: optionalUrl,
+  SENTRY_NODE_DSN: optionalNonEmptyString,
   SENTRY_ENVIRONMENT: optionalNonEmptyString,
   SENTRY_RELEASE: optionalNonEmptyString,
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(DEFAULT_TRACES_SAMPLE_RATE),

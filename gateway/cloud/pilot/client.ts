@@ -22,6 +22,7 @@ import {
   isPaidGenerationPolicy,
   type PilotMediaPolicy,
 } from '../../../shared/super-agent.ts';
+import { pilotFetch } from './telemetry.ts';
 import { loadPilotSdk } from '../internal-sdk.ts';
 
 export const PILOT_MAX_APPROVAL_TIMEOUT_MS = 900_000;
@@ -151,7 +152,10 @@ export function createPilotClient(
   const { PilotClient } = loadPilotSdk();
   const beforeSend = new AsyncLocalStorage<() => Promise<void>>();
   const getTicket = options.getTicket ?? ticketSource(env);
+  // SDK 0.8.1 ignores this optional transport hook until the SDK upgrade.
+  const transport = { fetch: pilotFetch };
   return withMediaPolicyFence(new PilotClient({
+    ...transport,
     ...options, addresses,
     getTicket: async context => {
       const ticket = await getTicket(context);

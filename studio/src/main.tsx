@@ -1,8 +1,10 @@
+import { installStudioTrace } from './utils/studioStream';
 import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import {
   createReactRootErrorHandlers,
   initBrowserObservability,
+  isBrowserObservabilityEnabled,
 } from "@openmotion/observability/browser";
 import { consumeBillingReturn } from './motion/billingReturn';
 import { clearUpgradeIntent } from './motion/upgradeIntent';
@@ -39,6 +41,8 @@ import { studioPathname } from './utils/publicBase';
 consumeBillingReturn(clearUpgradeIntent);
 warmCloudDisklessMode();
 
+const uninstallStudioTrace = installStudioTrace(isBrowserObservabilityEnabled);
+import.meta.hot?.dispose(uninstallStudioTrace);
 initBrowserObservability();
 
 const ComponentInspector = new URLSearchParams(location.search).get('debug') === 'ui'

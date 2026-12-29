@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { chatStreamSnapshot, chatStreamUpdate } from '../../../shared/super-agent-stream';
 import { clearSuperAgentCache, getSuperAgentChat, peekCachedSuperAgentChat, subscribeSuperAgentChat } from './superAgentClient';
+import { installStudioTrace } from '../utils/studioStream';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
@@ -165,6 +166,36 @@ describe('conversation stream', () => {
 
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
+
+    it('rechecks access before reopening traced fetch and cancels the replacement', async () => {
+      const send = vi.fn()
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(conversationResponse(200))
+        .mockImplementationOnce(() => new Promise(() => {}));
+      vi.stubGlobal('window', globalThis);
+      vi.stubGlobal('location', new URL('https://studio.invalid/'));
+      vi.stubGlobal('fetch', send);
+      const uninstall = installStudioTrace(() => true);
+      const unsubscribe = subscribeSuperAgentChat('chat-1', vi.fn());
+      try {
+        await vi.advanceTimersByTimeAsync(1_100);
+        expect(send.mock.calls.map(([path]) => path)).toEqual([
+          '/cloud-api/super-agent/chats/chat-1/events',
+          '/cloud-api/super-agent/chats/chat-1',
+          '/cloud-api/super-agent/chats/chat-1/events',
+        ]);
+        const first = send.mock.calls[0][1];
+        const second = send.mock.calls[2][1];
+        expect(first.signal.aborted).toBe(true);
+        expect(second.signal.aborted).toBe(false);
+        expect(first.headers.get('x-request-id')).not.toBe(second.headers.get('x-request-id'));
+        unsubscribe();
+        expect(second.signal.aborted).toBe(true);
+      } finally {
+        unsubscribe();
+        uninstall();
+      }
+    });
 
     it('subscribes again once the server answers, backing off while it does not', async () => {
       const fetchMock = vi.fn()

@@ -18,6 +18,7 @@ import {
 import { observePilotRequest, recordPilotRequest } from '../../../src/observability/gateway-metrics.ts';
 import { pilotFreeModels, pilotPreviewModels } from './preview-models.ts';
 import { pilotAddresses, pilotClient } from './client.ts';
+import { pilotFetch, pilotLogger } from './telemetry.ts';
 
 export type CloudModel = {
   /** `<provider>/<id>`, the value stored on the conversation. */
@@ -228,8 +229,8 @@ export function createCloudModelReader(
   return async () => {
     try {
       lastResult = normalizeModelList((await source(AbortSignal.timeout(timeoutMs)))?.models);
-    } catch (error) {
-      console.warn('[cloud-models] Pilot model list unavailable; using the last result:', error instanceof Error ? error.message : error);
+    } catch {
+      (pilotLogger() ?? console).warn('[cloud-models] Pilot model list unavailable; using the last result.');
     }
     return lastResult;
   };
@@ -261,7 +262,7 @@ export async function publicPilotModelSource(
     const base = address.replace(/\/+$/, '');
     const addressSignal = AbortSignal.any([callerSignal, AbortSignal.timeout(perAddressTimeoutMs)]);
     try {
-      const response = await fetch(`${base}/v1/models`, {
+      const response = await pilotFetch(`${base}/v1/models`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         signal: addressSignal,
@@ -334,12 +335,12 @@ export async function listPublicCloudModels(options: {
     if (retryOnColdStart && retryable && !readCache()) {
       try {
         return await attempt();
-      } catch (retryError) {
-        console.warn('[cloud-models] Public Pilot model list unavailable after retry; using cached result:', retryError instanceof Error ? retryError.message : retryError);
+      } catch {
+        (pilotLogger() ?? console).warn('[cloud-models] Public Pilot model list unavailable after retry; using cached result.');
         return options.freshOnly ? null : readCache();
       }
     }
-    console.warn('[cloud-models] Public Pilot model list unavailable; using cached result:', error instanceof Error ? error.message : error);
+    (pilotLogger() ?? console).warn('[cloud-models] Public Pilot model list unavailable; using cached result.');
     return options.freshOnly ? null : readCache();
   }
 }

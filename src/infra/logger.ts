@@ -28,19 +28,26 @@ export function redactString(input: string): string {
     .replace(HANDOFF_TICKET_PATTERN, (match, queryPrefix?: string) => (queryPrefix ? `${queryPrefix}[REDACTED]` : '[REDACTED]'));
 }
 
+const safeErrorCodes = new Set([
+  'provider_error', 'tier_limit_exceeded', 'rate_limited', 'insufficient_balance', 'STORAGE_ERROR',
+]);
+
+function redactError(value: unknown) {
+  if (!value || typeof value !== 'object') return '[REDACTED]';
+  // Read only data properties, without invoking getters or copying the error payload.
+  const code: unknown = Object.getOwnPropertyDescriptor(value, 'code')?.value;
+  const name: unknown = Object.getOwnPropertyDescriptor(value, 'name')?.value;
+  const safe: { code?: string; name?: string } = {};
+  if (typeof code === 'string' && safeErrorCodes.has(code)) safe.code = code;
+  if (name === 'CloudError') safe.name = name;
+  return safe.code || safe.name ? safe : '[REDACTED]';
+}
+
 export function redactValue(value: unknown, depth = 0): unknown {
   if (depth > 8) return '[TRUNCATED]';
   if (typeof value === 'string') return redactString(value);
   if (value === null || value === undefined || typeof value !== 'object') return value;
-  if (value instanceof Error) {
-    const code = (value as unknown as { code?: unknown }).code;
-    return {
-      name: value.name,
-      message: redactString(value.message),
-      ...(typeof code === 'string' ? { code } : {}),
-      ...(value.stack ? { stack: redactString(value.stack) } : {}),
-    };
-  }
+  if (value instanceof Error) return { name: 'Error' };
   if (Array.isArray(value)) {
     return value.map((item) => redactValue(item, depth + 1));
   }
@@ -48,8 +55,13 @@ export function redactValue(value: unknown, depth = 0): unknown {
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'path' && typeof entry === 'string' && projectIoTemplates.has(entry)) {
       output[key] = entry;
-    } else if (SENSITIVE_KEY_PATTERN.test(key)) {
+    } else if (/^(error|err)$/i.test(key)) {
+      output[key] = redactError(entry);
+    } else if (/^(stack|stderr|stdout|prompt|tool_?(input|output)|model_?output)$/i.test(key)
+      || SENSITIVE_KEY_PATTERN.test(key)) {
       output[key] = '[REDACTED]';
+    } else if (/url$/i.test(key) && typeof entry === 'string') {
+      output[key] = redactString(entry).replace(/(https?:\/\/[^\s?#]+)[?#]\S+/gi, '$1[REDACTED]');
     } else {
       output[key] = redactValue(entry, depth + 1);
     }
@@ -70,6 +82,7 @@ export interface CreateLoggerOptions {
   bindings?: Record<string, unknown>;
   /** Optional dynamic context provider (e.g. AsyncLocalStorage trace/session IDs). Additive only; never overrides explicit bindings or fields. */
   contextProvider?: () => Record<string, unknown> | undefined;
+  onError?: () => void;
   sink?: (level: LogLevel, line: string) => void;
 }
 
@@ -89,6 +102,7 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
 
   const emit = (level: LogLevel, msg: string, fields?: Record<string, unknown>) => {
     if (LEVEL_RANK[level] < LEVEL_RANK[minLevel]) return;
+    if (level === 'error') options.onError?.();
     let dynamicContext: Record<string, unknown> | undefined;
     if (contextProvider) {
       try {
@@ -118,6 +132,7 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
         level: minLevel,
         bindings: { ...baseBindings, ...bindings },
         contextProvider,
+        onError: options.onError,
         sink,
       }),
   };

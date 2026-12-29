@@ -1,3 +1,5 @@
+import { withDataSpans } from './data-spans.ts';
+import { createNodeErrorReporter } from './node-sentry.ts';
 import {
   createNodeLens,
   type NodeLensClient,
@@ -19,6 +21,7 @@ export interface CreateCloudNodeLensOptions {
     | 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'
     | 'OTEL_TRACES_SAMPLE_RATE'
   > & {
+    readonly SENTRY_NODE_DSN?: string;
     readonly APP_PRODUCT?: string;
   };
   readonly version: string;
@@ -29,6 +32,22 @@ export interface CreateCloudNodeLensOptions {
   readonly otlpErrorLogIntervalMs?: number;
   /** Optional OTLP overrides for tests (e.g. custom `fetchImpl` or `flushIntervalMs: 0`). */
   readonly otlpOverrides?: Partial<NodeOtlpTracesConfig>;
+}
+
+// Lens automatically records rejected worker jobs and fetch failures. Remove
+// exception details and URL attributes from its JSON export before transport.
+function scrubbedExport(send: typeof fetch): typeof fetch {
+  return async (url, init) => {
+    if (typeof init?.body !== 'string') throw new Error('Expected OTLP JSON');
+    const payload = JSON.parse(init.body, (key, value) => {
+      if (key === 'status') return { code: value.code };
+      if (key === 'attributes') {
+        return value.filter(({ key }: { key: string }) => !/^(exception|url)\./.test(key));
+      }
+      return value;
+    });
+    return send(url, { ...init, body: JSON.stringify(payload) });
+  };
 }
 
 const NOOP_LOG_SINK = (_entry: StructuredLogEntry): void => {};
@@ -76,7 +95,7 @@ export function createCloudNodeLens(options: CreateCloudNodeLensOptions): NodeLe
         ignorePaths: otlpOverrides?.ignorePaths ?? DEFAULT_OTLP_IGNORE_PATHS,
         onError:
           otlpOverrides?.onError ??
-          ((error) => {
+          (() => {
             const activeLogger = getLogger?.() ?? logger;
             if (!activeLogger) return;
             const now = Date.now();
@@ -88,22 +107,35 @@ export function createCloudNodeLens(options: CreateCloudNodeLensOptions): NodeLe
             suppressedOtlpErrors = 0;
             lastOtlpWarnAt = now;
             activeLogger.warn('OTLP trace export failed', {
-              error,
               ...(suppressed > 0 ? { suppressedCount: suppressed } : {}),
             });
           }),
         ...otlpOverrides,
+        fetchImpl: scrubbedExport(otlpOverrides?.fetchImpl ?? globalThis.fetch),
       }
     : undefined;
 
-  return createNodeLens({
+  const lens = createNodeLens({
     app,
     environment,
     release,
     scopeId: product,
     logSink: NOOP_LOG_SINK,
+    edgeErrorReporter: role === 'worker-render'
+      ? undefined
+      : createNodeErrorReporter(config.SENTRY_NODE_DSN, app, environment, release),
     ...(otlp ? { otlp } : {}),
   });
+  const { captureError, withCarrier } = lens;
+  lens.captureError = () => captureError('Cloud service error', { feature: role });
+  if (otlp) {
+    const middleware = lens.honoMiddleware();
+    lens.honoMiddleware = () => (context, next) =>
+      middleware(context, () => withDataSpans(lens, next));
+    lens.withCarrier = (carrier, fn, overrides) =>
+      withCarrier(carrier, () => withDataSpans(lens, fn), overrides);
+  }
+  return lens;
 }
 
 /**
@@ -115,7 +147,10 @@ export function lensLogContextProvider(lens: NodeLensClient): () => Record<strin
   return () => {
     const snap = lens.getContext();
     const fields: Record<string, unknown> = {};
-    if (snap.traceId) fields.trace_id = snap.traceId;
+    if (snap.traceId) {
+      fields.trace_id = snap.traceId;
+      fields.traceId = snap.traceId;
+    }
     if (snap.spanId) fields.span_id = snap.spanId;
     if (snap.requestId) fields.request_id = snap.requestId;
     if (snap.sessionId) fields.session_id = snap.sessionId;

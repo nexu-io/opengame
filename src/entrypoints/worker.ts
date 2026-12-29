@@ -23,6 +23,7 @@ export async function runWorkerEntrypoint(): Promise<WorkerRuntimeHandle> {
   logger = createLogger({
     level: config.LOG_LEVEL,
     bindings: { service: role, role: config.WORKER_ROLE },
+    onError: () => lens.captureError('Worker failure'),
     contextProvider: lensLogContextProvider(lens),
   });
   logger.info('Booting OpenMotion cloud worker entrypoint', {

@@ -1,3 +1,4 @@
+import { studioTraceRoute } from './studioTrace.ts';
 import type * as SentryTypes from '@sentry/react';
 import { AUTH_REQUEST, authSurfaceMounted, canShowAuthForm, protectAuthFetch } from './auth-privacy.ts';
 import { cleanBrowserEnvelope, cleanRequestUrls, excludedSpan } from './browser-urls.ts';
@@ -141,7 +142,7 @@ function resolveTracePropagationTargets(
     ));
   }
   // A pathname target matches only same-origin requests in the browser SDK.
-  return [new TraceTarget(`^(?!${storagePath})${apiPrefix}`, 'i')];
+  return [new TraceTarget(`^(?!${storagePath})${apiPrefix}`, 'i'), studioTraceRoute];
 }
 
 function resolveBrowserAppName(): string {
@@ -278,6 +279,13 @@ function installEarlyBootListeners(): () => void {
   };
 }
 
+// Fetch instrumentation sees the project selector on render streams. Keep
+// request URLs, project IDs and query attributes out of the new SSE telemetry.
+const streamUrl = /\/(?:api\/render\/[^/?#]+\/progress|(?:cloud|motion)-api\/super-agent\/chats\/[^/?#]+\/events)(?:[?#]|$)/;
+function isStreamUrl(value: unknown): boolean {
+  return typeof value === 'string' && streamUrl.test(value);
+}
+
 function initializeSdkInstance(
   sdk: SentryBrowserSdkLike,
   config: BrowserObservabilityConfig,
@@ -303,6 +311,9 @@ function initializeSdkInstance(
           ...initOptions,
           dataCollection: { ...initOptions.dataCollection, urlQueryParams: false },
           beforeSendSpan(span) {
+            if (isStreamUrl(span.name) || Object.values(span.attributes ?? {}).some(isStreamUrl)) {
+              span = { ...span, name: 'GET Studio SSE', attributes: {} };
+            }
             const accepted = initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span;
             if (!accepted) {
               Object.assign(span, { [excludedSpan]: true });
@@ -311,7 +322,7 @@ function initializeSdkInstance(
             return cleanRequestUrls(accepted);
           },
           beforeBreadcrumb(crumb, hint) {
-            if (authSurfaceMounted()) return null;
+            if (authSurfaceMounted() || isStreamUrl(crumb.data?.url)) return null;
             return cleanRequestUrls(initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
           },
           beforeSend(event, hint) {
@@ -352,7 +363,7 @@ function initializeSdkInstance(
         ? [sdk.breadcrumbsIntegration({ dom: false })] : [],
       captureHttpErrors: {
         enabled: true,
-        ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
+        excludeUrls: [...previewExcludeUrls, streamUrl],
       },
       captureResourceErrors: {
         enabled: true,

@@ -50,6 +50,8 @@ import {
 import { canonicalV2TurnId } from '../tracking/v2/contract.ts';
 import { CloudError } from '../src/contracts/errors.ts';
 import { remixStateCustomization } from '../shared/game-remix-inject.ts';
+import { createLogger } from '../src/infra/logger.ts';
+import { pilotLogger } from './cloud/pilot/telemetry.ts';
 import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
 import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
@@ -320,6 +322,7 @@ export async function createCloudBridge(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CloudBridge> {
   const { dataDir, publicOrigin } = prepareCloudEnvironment(options, env);
+  const logger = (pilotLogger() ?? createLogger()).child({ component: 'cloud-bridge' });
   setPilotCatalog(options.motionCatalog);
   try {
     await mkdir(path.join(dataDir, 'ws'), { recursive: true });
@@ -495,7 +498,7 @@ export async function createCloudBridge(
   const scanPilotTurns = () => {
     if (closing || draining || scanning || !pilotSession) return;
     scanning = resumeDetachedPilotTurns(pilotSession)
-      .catch(error => console.warn('[cloud-bridge] Could not pick up cloud turns', { error: (error as Error)?.message }))
+      .catch(() => logger.warn('Could not pick up cloud turns'))
       .finally(() => { scanning = undefined; });
   };
   const scanTimer = pilotSession ? setInterval(scanPilotTurns, PILOT_TURN_SCAN_MS) : undefined;
@@ -538,11 +541,8 @@ export async function createCloudBridge(
     options.cluster && pilotSession
       ? options.cluster.subscribeTurnDetached((owner, chatId) => {
           if (!closing && !draining) {
-            void resumeDetachedOwnerTurn(owner, chatId).catch(error => {
-              console.warn('[cloud-bridge] Could not pick up detached cloud turn', {
-                chatId,
-                error: (error as Error)?.message,
-              });
+            void resumeDetachedOwnerTurn(owner, chatId).catch(() => {
+              logger.warn('Could not pick up detached cloud turn');
             });
           }
         })

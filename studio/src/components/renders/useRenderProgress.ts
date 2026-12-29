@@ -1,3 +1,4 @@
+import { openStudioStream, type StudioStream } from '../../utils/studioStream';
 import { useCallback, useEffect, useRef } from "react";
 import { apiUrl } from "../../../../shared/api-paths";
 import { getCachedCloudDisklessMode } from "../../utils/cloudRuntime";
@@ -65,7 +66,7 @@ async function checkProgress(projectId: string, nativeId: string, signal: AbortS
 
 function watchProgress(projectId: string, id: string, nativeId: string, updateJobs: UpdateJobs) {
   const url = studioProjectUrl(`/api/render/${encodeURIComponent(nativeId)}/progress`, projectId);
-  let stream: EventSource | undefined;
+  let stream: StudioStream | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let probe: AbortController | undefined;
   let retries = 0;
@@ -115,7 +116,7 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
 
   function connect() {
     probe?.abort();
-    const source = new EventSource(url);
+    const source = openStudioStream(url);
     stream = source;
     let firstProgressAt: number | undefined;
     source.addEventListener("progress", event => {

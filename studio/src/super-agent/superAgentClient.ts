@@ -1,3 +1,4 @@
+import { openStudioStream, type StudioStream } from '../utils/studioStream';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
@@ -565,7 +566,7 @@ export function subscribeSuperAgentChat(
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
   const owner = synchronizeCacheOwner();
-  let source: EventSource;
+  let source: StudioStream;
   let current: SuperAgentChat | null = null;
   /** The SSE ID of the event `current` came from; a patch applies only to that state. */
   let currentEventId = '';
@@ -597,7 +598,10 @@ export function subscribeSuperAgentChat(
   const open = () => {
     current = null;
     currentEventId = '';
-    source = createGameEventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
+    source = openStudioStream(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`, {
+      fetch: gameFetch,
+      createEventSource: createGameEventSource,
+    });
     source.addEventListener('chat', event => {
       if (!isCurrent()) return;
       reopenAttempt = 0;

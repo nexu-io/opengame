@@ -3,6 +3,7 @@ import type { AmrPilotAuthClient, AmrPilotGrant, AmrPilotIdentity, AmrPilotSessi
 import { AmrPilotAuthError } from '../../../src/auth/amr-pilot-auth-error.ts';
 import { createPilotClient, pilotAddresses } from './client.ts';
 import { CloudTurnError } from './models.ts';
+import { pilotLogger } from './telemetry.ts';
 
 export const PILOT_GRANT_RENEW_FRACTION = 0.5;
 export const PILOT_GRANT_MIN_RENEW_INTERVAL_MS = 30_000;
@@ -164,7 +165,7 @@ export function createPilotAuthorization(
     const revoke = () => {
       stopRenewal();
       return revocation ??= auth.revokePilotGrant(grant)
-        .catch(() => console.warn('[pilot-auth] Could not revoke a Pilot grant'))
+        .catch(() => (pilotLogger() ?? console).warn('[pilot-auth] Could not revoke a Pilot grant'))
         .finally(() => {
           tracked.delete(revoke);
           if (!tracked.size) active.delete(session.key);
@@ -256,7 +257,7 @@ export function createPilotAuthorization(
         if (renewalStopped || revocation) return;
         if (error instanceof AmrPilotAuthError && error.rejected) {
           stopRenewal();
-          console.warn(`[pilot-auth] Stopped renewing a Pilot grant (HTTP ${error.status})`);
+          (pilotLogger() ?? console).warn(`[pilot-auth] Stopped renewing a Pilot grant (HTTP ${error.status})`);
           return;
         }
         scheduleRetry();
@@ -295,7 +296,7 @@ export function createPilotAuthorization(
         open: () => open(session),
         adopt: (grant, grantSessionKey) => adopt(session, grant, grantSessionKey),
         discard: grant => auth.revokePilotGrant(grant)
-          .catch(() => console.warn('[pilot-auth] Could not revoke a Pilot grant')),
+          .catch(() => (pilotLogger() ?? console).warn('[pilot-auth] Could not revoke a Pilot grant')),
       };
     },
     async revokeSession(sessionKey: string): Promise<void> {

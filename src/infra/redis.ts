@@ -1,3 +1,4 @@
+import { startDataSpan } from './data-spans.ts';
 import { randomUUID } from 'node:crypto';
 import { Redis, type RedisOptions } from 'ioredis';
 import { CloudError } from '../contracts/errors.ts';
@@ -113,8 +114,32 @@ export function buildRedisOptions(purpose: RedisClientPurpose): RedisOptions {
   };
 }
 
+const tracedCommands = new Set([
+  'get', 'set', 'del', 'mget', 'mset', 'hget', 'hset', 'hdel', 'hgetall',
+  'expire', 'incr', 'eval', 'evalsha', 'publish', 'subscribe', 'unsubscribe', 'ping',
+]);
+
 export function createRedisClient(url: string, purpose: RedisClientPurpose = 'command'): Redis {
-  return new Redis(url, buildRedisOptions(purpose));
+  const client = new Redis(url, buildRedisOptions(purpose));
+  if (purpose === 'bullmq') return client;
+  const send = client.sendCommand.bind(client);
+  const seen = new WeakSet<object>();
+  client.sendCommand = (command, stream) => {
+    // ioredis may resend the same command when draining its offline queue.
+    if (seen.has(command)) return send(command, stream);
+    seen.add(command);
+    const name = command.name.toLowerCase();
+    const end = startDataSpan('redis', tracedCommands.has(name) ? name : 'command');
+    try {
+      const result = send(command, stream);
+      if (end) void command.promise.then(() => end(true), () => end(false));
+      return result;
+    } catch (error) {
+      end?.(false);
+      throw error;
+    }
+  };
+  return client;
 }
 
 // ---------------------------------------------------------------------------
