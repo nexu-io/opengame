@@ -10,9 +10,9 @@
 
 | 影片或片段 | 建议观察 | 来源 |
 | --- | --- | --- |
-| [Pond：新 Linux 系统 · 12 秒](../readme/media/jake-pond-reference.mp4) | 这么短的系统介绍里，观众在第几秒能认出产品？ | @bflycomputer；Hyperframes 参考编号 `hf-reference-jake-pond` |
-| [Firecrawl Free Keyless · 32 秒](../readme/media/remix-firecrawl-reference.mp4) | 一支开发者工具发布片，如何分配产品主张与功能演示的时间？ | @ericciarla；Hyperframes 参考编号 `hf-reference-remix-firecrawl` |
-| [Firecrawl 集成展示 · 5 秒](../readme/media/M945-clip.mp4) | 单看一个转场：如何从醒目的数字过渡到集成伙伴的展示？ | [@ericciarla 原帖](https://x.com/ericciarla/status/2093375835679977570)；编号 `hf-moment-M945` |
+| [Pond：新 Linux 系统 · 12 秒](https://releases.open-design.ai/open-game/media/sha256/8d0a7f3f3fe6d11211c9719d5d0a471be70708ac571ca2c5370a4a0e2436a632.mp4) | 这么短的系统介绍里，观众在第几秒能认出产品？ | @bflycomputer；Hyperframes 参考编号 `hf-reference-jake-pond` |
+| [Firecrawl Free Keyless · 32 秒](https://releases.open-design.ai/open-game/media/sha256/7acb37b57d885e3266e04b5c72bfd8f176285fe3ca6a234e508f2cdd5db7a027.mp4) | 一支开发者工具发布片，如何分配产品主张与功能演示的时间？ | @ericciarla；Hyperframes 参考编号 `hf-reference-remix-firecrawl` |
+| [Firecrawl 集成展示 · 5 秒](https://releases.open-design.ai/open-game/media/sha256/a93f4399faed8577107da8bc7d2e6f5f1a8806da54e42d5388afd87be3049f92.mp4) | 单看一个转场：如何从醒目的数字过渡到集成伙伴的展示？ | [@ericciarla 原帖](https://x.com/ericciarla/status/2093375835679977570)；编号 `hf-moment-M945` |
 
 可以借鉴参考片的镜头节奏和转场，改编时请使用自己的素材并注明原作者。[素材索引](../readme/RESOURCES.md)列有来源和使用说明。
 
@@ -34,7 +34,7 @@
 <tr><th colspan="3" align="left">📱 产品与界面</th></tr>
 <tr>
 <td width="33%" valign="top">
-<a href="../readme/media/app-showcase.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/51a2d141e18e608cc11b9256.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/2e63fa988d5a2da0c845136b47225ae72fffe8b98e5bfdc18a6eede74a25003b.gif" width="300" alt="目录动态预览：App Showcase"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/27d6d0ab395d21bde1556ad9afaecc3f16471d7491664863e85f02582e46f4a4.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/51a2d141e18e608cc11b9256.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/2e63fa988d5a2da0c845136b47225ae72fffe8b98e5bfdc18a6eede74a25003b.gif" width="300" alt="目录动态预览：App Showcase"></picture></a><br>
 <strong>App Showcase</strong><br>
 <sub>组件 · <a href="../../library/components/showcase/README.md">查看组件</a></sub>
 </td>
@@ -44,7 +44,7 @@
 <sub>可编辑模板 · <a href="../../template-library/product-promo/index.html">HTML</a></sub>
 </td>
 <td width="33%" valign="top">
-<a href="../../library/skills/openmotion-design-remix/assets/ui-3d-reveal/reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/c13d0082838675f088ecadcd.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/4579e5c66d1b23cc7d4de1ccc6f287f7baa2266da0e6184e9cb2274b31ec9e85.gif" width="300" alt="目录动态预览：3D UI Reveal"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/8e89ce026bd2ecfc6632c8ca646be33201e898dc2177ac564fc5d99864fe9a20.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/c13d0082838675f088ecadcd.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/4579e5c66d1b23cc7d4de1ccc6f287f7baa2266da0e6184e9cb2274b31ec9e85.gif" width="300" alt="目录动态预览：3D UI Reveal"></picture></a><br>
 <strong>3D UI Reveal</strong><br>
 <sub>组件 · <a href="../../library/skills/openmotion-design-remix/references/ui-3d-reveal/MOTION_DESIGN.md">查看组件</a></sub>
 </td>
@@ -52,17 +52,17 @@
 <tr><th colspan="3" align="left">🚀 品牌与发布片</th></tr>
 <tr>
 <td width="33%" valign="top">
-<a href="../readme/media/jake-pond-reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/66ac2f8b58e55670971ae70c.webp"><img src="../readme/gallery/pond.gif" width="300" alt="目录动态预览：Pond: a new Linux OS"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/8d0a7f3f3fe6d11211c9719d5d0a471be70708ac571ca2c5370a4a0e2436a632.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/66ac2f8b58e55670971ae70c.webp"><img src="../readme/gallery/pond.gif" width="300" alt="目录动态预览：Pond: a new Linux OS"></picture></a><br>
 <strong>Pond: a new Linux OS</strong><br>
 <sub>参考 · @bflycomputer</sub>
 </td>
 <td width="33%" valign="top">
-<a href="../readme/media/remix-kimi-k3-reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/ac6e14a0fadb5893534e6438.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/7efe6482e818eaa61e61a3f1105bbf0f711c5719f605277f79bee2f0d3d5d354.gif" width="300" alt="目录动态预览：Kimi K3 teaser"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/fc0601ded91cb03f46c013f812d62520233811767ca124e84c1ad9d50bcd0408.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/ac6e14a0fadb5893534e6438.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/7efe6482e818eaa61e61a3f1105bbf0f711c5719f605277f79bee2f0d3d5d354.gif" width="300" alt="目录动态预览：Kimi K3 teaser"></picture></a><br>
 <strong>Kimi K3 teaser</strong><br>
 <sub>参考 · @Kimi_Moonshot</sub>
 </td>
 <td width="33%" valign="top">
-<a href="../readme/media/remix-elevenlabs-reception-reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/bc4b8b4398d66159acd35890.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/593e5ea9029984b620b795ad16ae07ed8ebf28501134cec3dd67fa0cf2777c4f.gif" width="300" alt="目录动态预览：Reception by ElevenLabs"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/a53011008da9015050cad5e3896d2f222850053aebdc1ccd90f48052f4f7de85.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/bc4b8b4398d66159acd35890.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/593e5ea9029984b620b795ad16ae07ed8ebf28501134cec3dd67fa0cf2777c4f.gif" width="300" alt="目录动态预览：Reception by ElevenLabs"></picture></a><br>
 <strong>Reception by ElevenLabs</strong><br>
 <sub>参考 · @ElevenLabs</sub>
 </td>
@@ -70,17 +70,17 @@
 <tr><th colspan="3" align="left">✍️ 动态文字</th></tr>
 <tr>
 <td width="33%" valign="top">
-<a href="../readme/media/glass-shard-title.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/10cceacc02d415247d58f562.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/1d4e48b21944f1b75358fd0f135eef1abb3526527236b2a72a9bffd381035876.gif" width="300" alt="目录动态预览：Glass Shard Title"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/54b7fae3442d3e222c1c76ef4e151568ed5c0925e74f0a22ef5e6301d5f47f60.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/10cceacc02d415247d58f562.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/1d4e48b21944f1b75358fd0f135eef1abb3526527236b2a72a9bffd381035876.gif" width="300" alt="目录动态预览：Glass Shard Title"></picture></a><br>
 <strong>Glass Shard Title</strong><br>
 <sub>组件 · <a href="../../library/components/showcase/README.md">查看组件</a></sub>
 </td>
 <td width="33%" valign="top">
-<a href="../../library/skills/openmotion-design-remix/assets/canopy-part-title/reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/998dd6bb8358592c15f727d6.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/bd8d924d8bae36d74cf03538462518777b0cad79a78c957b2731acc0c733d2dc.gif" width="300" alt="目录动态预览：Canopy Part Title"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/10183cd740675a0d276516457fa3f5b8544a5c77eecec51359af2298a61bd179.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/998dd6bb8358592c15f727d6.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/bd8d924d8bae36d74cf03538462518777b0cad79a78c957b2731acc0c733d2dc.gif" width="300" alt="目录动态预览：Canopy Part Title"></picture></a><br>
 <strong>Canopy Part Title</strong><br>
 <sub>组件 · <a href="../../library/skills/openmotion-design-remix/references/canopy-part-title/MOTION_DESIGN.md">查看组件</a></sub>
 </td>
 <td width="33%" valign="top">
-<a href="../../library/skills/openmotion-design-remix/assets/wireframe-portal-title/reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/4d03231a69d147a38f993578.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/a04da6165a9c08a06246347fb331c7f9aadd930afd32af843dbf1cf16af7c2ca.gif" width="300" alt="目录动态预览：Wireframe Portal Title"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/01471804ea0c71d67b400181910031890e9a4bbf3cfd3119b3f125aeb62fa477.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/4d03231a69d147a38f993578.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/a04da6165a9c08a06246347fb331c7f9aadd930afd32af843dbf1cf16af7c2ca.gif" width="300" alt="目录动态预览：Wireframe Portal Title"></picture></a><br>
 <strong>Wireframe Portal Title</strong><br>
 <sub>组件 · <a href="../../library/skills/openmotion-design-remix/references/wireframe-portal-title/MOTION_DESIGN.md">查看组件</a></sub>
 </td>
@@ -88,17 +88,17 @@
 <tr><th colspan="3" align="left">💎 光影、玻璃与三维世界</th></tr>
 <tr>
 <td width="33%" valign="top">
-<a href="../readme/media/remix-iskra-light-reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/75cfbe06267768838d145fa4.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/bff72b30b77e4b2991776bab55428b8ec82fe633d9f71fbdf62b8b9c32b76ebf.gif" width="300" alt="目录动态预览：Iskra Light"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/cc6db2024953621a0e9522bd9b21b25a1f8a908728b64080efe7728dbfcf15c7.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/75cfbe06267768838d145fa4.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/bff72b30b77e4b2991776bab55428b8ec82fe633d9f71fbdf62b8b9c32b76ebf.gif" width="300" alt="目录动态预览：Iskra Light"></picture></a><br>
 <strong>Iskra Light</strong><br>
 <sub>参考 · @world_is_web</sub>
 </td>
 <td width="33%" valign="top">
-<a href="../../library/skills/openmotion-design-remix/assets/liquid-glass-widgets/reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/553a1464d8037293b7debca8.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/8262f097c84e4fb26ab860f5e8ba3d3585ca5f4fe4c3104a6e7f22fdc3e287b5.gif" width="300" alt="目录动态预览：Liquid Glass Widgets"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/c283641ad4e60fc9e3bff8cdd30d03996932f8826ebd3414642545ace3ebe95c.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/553a1464d8037293b7debca8.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/8262f097c84e4fb26ab860f5e8ba3d3585ca5f4fe4c3104a6e7f22fdc3e287b5.gif" width="300" alt="目录动态预览：Liquid Glass Widgets"></picture></a><br>
 <strong>Liquid Glass Widgets</strong><br>
 <sub>组件 · <a href="../../library/skills/openmotion-design-remix/references/liquid-glass-widgets/MOTION_DESIGN.md">查看组件</a></sub>
 </td>
 <td width="33%" valign="top">
-<a href="../readme/media/remix-cyera-reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/8884a707a92d0cc52d3363b7.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/2ae8ca04b773f2bea17e2e368680d2f84071f7ae4457f02dd3a460b952434a99.gif" width="300" alt="目录动态预览：Cyera brand video"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/697ba81ec9e546cd6ee5c7b00ef1f7ef8c2e84cbf012a807e5cc2aacb8c01dd4.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/8884a707a92d0cc52d3363b7.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/2ae8ca04b773f2bea17e2e368680d2f84071f7ae4457f02dd3a460b952434a99.gif" width="300" alt="目录动态预览：Cyera brand video"></picture></a><br>
 <strong>Cyera brand video</strong><br>
 <sub>参考 · Cyera</sub>
 </td>
@@ -106,17 +106,17 @@
 <tr><th colspan="3" align="left">🧭 纵深与镜头运动</th></tr>
 <tr>
 <td width="33%" valign="top">
-<a href="../../library/skills/openmotion-design-remix/assets/code-3d-extrude/reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/0a5c7158bbecd6e47055bef9.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/4275833af108dabeae6629518ca089036d12e97e73f2b19f39b04de11866ccc5.gif" width="300" alt="目录动态预览：Code 3D Extrude"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/1f5441e6fb83c3c51a0bce1362b8dd3dd18c53b630775c63f029fae5d4c8e337.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/0a5c7158bbecd6e47055bef9.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/4275833af108dabeae6629518ca089036d12e97e73f2b19f39b04de11866ccc5.gif" width="300" alt="目录动态预览：Code 3D Extrude"></picture></a><br>
 <strong>Code 3D Extrude</strong><br>
 <sub>组件 · <a href="../../library/skills/openmotion-design-remix/references/code-3d-extrude/MOTION_DESIGN.md">查看组件</a></sub>
 </td>
 <td width="33%" valign="top">
-<a href="../readme/media/remix-glyph-reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/4bfe08db4d486970494eff3b.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/645600cd403b233ede34313e0eb6b1632d63298dbffa3ff4137a47f987b15316.gif" width="300" alt="目录动态预览：Glyph: GPU typography for the web"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/12dcc01f69dc48cd4f873327749607eee8d12ff06a58cbbeedb24c8349f574bb.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/4bfe08db4d486970494eff3b.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/645600cd403b233ede34313e0eb6b1632d63298dbffa3ff4137a47f987b15316.gif" width="300" alt="目录动态预览：Glyph: GPU typography for the web"></picture></a><br>
 <strong>Glyph: GPU typography for the web</strong><br>
 <sub>参考 · @pmndrs</sub>
 </td>
 <td width="33%" valign="top">
-<a href="../readme/media/nyc-paris-flight.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/aeafb2433c37f2f7d8c87619.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/951cd2cd4a6232410990a01426c6d7c96b6be79956019194165967baff36cb7b.gif" width="300" alt="目录动态预览：NYC Paris Flight"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/99da404b830fc934cf810f602711293a979e403e5e62939677e331c4c4fc6226.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/aeafb2433c37f2f7d8c87619.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/951cd2cd4a6232410990a01426c6d7c96b6be79956019194165967baff36cb7b.gif" width="300" alt="目录动态预览：NYC Paris Flight"></picture></a><br>
 <strong>NYC Paris Flight</strong><br>
 <sub>组件 · <a href="../../library/components/showcase/README.md">查看组件</a></sub>
 </td>
@@ -124,17 +124,17 @@
 <tr><th colspan="3" align="left">✨ 生成视觉</th></tr>
 <tr>
 <td width="33%" valign="top">
-<a href="../readme/media/aurora.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/5aefe7c9a916a38777443b36.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/3b7fc53ee3a44365ccf66c5441c9dc1ed42c26696689fe32353bf1aca3a24c70.gif" width="300" alt="目录动态预览：Aurora"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/c6b97d82e7be4ee8739905b961f1ee51724d33def002e1fb4bcb0ee94ee267fb.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/5aefe7c9a916a38777443b36.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/3b7fc53ee3a44365ccf66c5441c9dc1ed42c26696689fe32353bf1aca3a24c70.gif" width="300" alt="目录动态预览：Aurora"></picture></a><br>
 <strong>Aurora</strong><br>
 <sub>组件 · <a href="../../library/components/showcase/README.md">查看组件</a></sub>
 </td>
 <td width="33%" valign="top">
-<a href="../readme/media/remix-linear-loops-reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/17cf5075b3f4b49c7d3e9201.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/c4352874fdad22dbe7481e8adf706ae6671f0aaed3fa907cfb1bd413051eaca9.gif" width="300" alt="目录动态预览：Linear Loops"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/c419f12c6e2e339f8490ebf885db92282b2c7cdbd9e427fba4e00c0e51de0223.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/17cf5075b3f4b49c7d3e9201.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/c4352874fdad22dbe7481e8adf706ae6671f0aaed3fa907cfb1bd413051eaca9.gif" width="300" alt="目录动态预览：Linear Loops"></picture></a><br>
 <strong>Linear Loops</strong><br>
 <sub>参考 · @linear</sub>
 </td>
 <td width="33%" valign="top">
-<a href="../../library/skills/openmotion-design-remix/assets/code-particle-assemble/reference.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/8ff121deb9403f7a99ac52b3.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/55437de0144c117932e1d817798b6894b533fba26885d9e10304e77d2f51a458.gif" width="300" alt="目录动态预览：Code Particle Assemble"></picture></a><br>
+<a href="https://releases.open-design.ai/open-game/media/sha256/048f507018c870e3f556b697cef75eb7a084528f3675b5588dcc179026d117a1.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../web/catalog/covers/8ff121deb9403f7a99ac52b3.webp"><img src="https://releases.open-design.ai/open-motion/media/sha256/55437de0144c117932e1d817798b6894b533fba26885d9e10304e77d2f51a458.gif" width="300" alt="目录动态预览：Code Particle Assemble"></picture></a><br>
 <strong>Code Particle Assemble</strong><br>
 <sub>组件 · <a href="../../library/skills/openmotion-design-remix/references/code-particle-assemble/MOTION_DESIGN.md">查看组件</a></sub>
 </td>
