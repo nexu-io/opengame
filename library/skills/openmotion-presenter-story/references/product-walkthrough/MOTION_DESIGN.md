@@ -4,7 +4,7 @@
 
 ## Reference and creative intent
 
-[Tool demo with callouts — @john.tagudin](https://www.tiktok.com/@john.tagudin/video/7524883942328126728), catalog ID `hf-reference-aroll-john-tagudin-capso`, combines a presenter, stacked interface recordings, captions and callouts. The [upstream remix](../../assets/john-tagudin-capso-result.mp4) changes the presenter and demonstrates a video editor. The paired README excerpts are external catalog media, not this recipe's output.
+[Tool demo with callouts — @john.tagudin](https://www.tiktok.com/@john.tagudin/video/7524883942328126728), catalog ID `hf-reference-aroll-john-tagudin-capso`, combines a presenter, stacked interface recordings, captions and callouts. The [upstream remix](https://releases.open-design.ai/open-game/media/sha256/334703c3a0407b4f6a17c798ec7d1f85d70d13fdd552b715ac7d9a03267f266b.mp4) changes the presenter and demonstrates a video editor. The paired README excerpts are external catalog media, not this recipe's output.
 
 Start with a relatable problem, show the person using the product, demonstrate the useful result and close with the creator's own conclusion. Motion should make the product action easier to follow.
 
