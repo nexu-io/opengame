@@ -16,6 +16,7 @@ import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gatew
 import { pluginRoot } from '../hyperframes.ts';
 import { Phase1Service } from '../phase1.ts';
 import { startServer } from '../server.ts';
+import { designCatalog } from '../shared/design-catalog.ts';
 import { AGENT_RUNTIMES_API } from '../shared/agent-runtimes.ts';
 import {
   SUPER_AGENT_TOOL_CALL_HEAD_LIMIT,
@@ -635,6 +636,12 @@ test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('workspace design templates retain their catalog prompts', () => fixture(async store => {
+  const preset = designCatalog().templates({ limit: 200 }).items.find(item => item.examplePrompt)!;
+  const templates = await collectWorkspaceResources(store, { kind: 'design-template', query: preset.title });
+  assert.equal(templates.items.find(item => item.id === preset.id)?.examplePrompt, preset.examplePrompt);
+}));
 
 test('collectWorkspaceResources supports genre/tags filters, groupBy summaries, multi-keyword OR, and bilingual game synonyms', () =>
   fixture(async store => {

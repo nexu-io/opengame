@@ -4,6 +4,7 @@
  * Agents create and iterate through the openmotion_design_* tools; Studio previews,
  * annotates, versions, exports and hands briefs to those Agents.
  */
+import type { SuperAgentResourceAttachment } from './super-agent.ts';
 import type { ReviewAnnotation } from './review-comments.ts';
 import { cloudInstallGuideUrl, guideUrl, isCloudIntegration, isStreamableHttpTransport, setupGuideUrl, setupReadmeUrl, setupSkillUrl, type IntegrationInfo } from './integration.ts';
 
@@ -161,6 +162,20 @@ export type DesignTemplateSummary = {
   id: string; title: string; description: string; scenario: DesignScenarioId; category: string;
   tags: string[]; entry: string; previewUrl: string; examplePrompt: string | null; license: string; source: string;
 };
+
+export function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAgentResourceAttachment {
+  return {
+    id: tpl.id,
+    kind: 'design-template',
+    title: tpl.title,
+    subtitle: `${tpl.scenario} · ${tpl.category}`,
+    scenario: tpl.scenario,
+    examplePrompt: tpl.examplePrompt ?? undefined,
+    previewUrl: tpl.previewUrl,
+    tags: tpl.tags,
+  };
+}
+
 export type DesignSystemSummary = { id: string; title: string; description: string; category: string; swatches: string[]; previewUrl: string | null };
 export type DesignSkillSummary = { id: string; title: string; description: string; scenario: DesignScenarioId | null; category: string; examplePrompt: string | null };
 

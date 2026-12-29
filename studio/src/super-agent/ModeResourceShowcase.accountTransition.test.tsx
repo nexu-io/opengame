@@ -2,8 +2,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
+import { installPublicBaseRouting } from '../utils/publicBase';
 import { designRoutes } from '../../../shared/design-project';
+import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 import type { SuperAgentResourceCatalog } from '../../../shared/super-agent';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
+import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
+import { SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { I18nProvider } from '../i18n/I18n';
 import { clearSuperAgentCache } from './superAgentClient';
 import { clearDesignCatalogCache } from '../design/designClient';
@@ -373,4 +379,108 @@ it('shows the Design Skills tab count immediately on initial Design Studio load 
   await flush(80);
 
   expect(filterButton('Design Skills')?.textContent).toContain('2');
+});
+
+it.each([
+  { prefix: '', text: 'Keep my logo.' },
+  { prefix: '/studio', text: 'Keep my logo.' },
+  { prefix: '', text: '' },
+  { prefix: '/studio', text: '' },
+])('preserves returned text "$text" on the next template pick on $prefix/design', async ({ prefix, text }) => {
+  setCloudFeatureOverridesForTest({ designStudio: true });
+  setCloudAuthHint('guest');
+  const originalUrl = location.href;
+  history.replaceState(null, '', prefix + '/design');
+  if (prefix) {
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(createPublicBase({
+      origin: location.origin, pagePrefix: prefix, apiPrefix: '/studio/_api/site',
+      authPrefix: '/studio/_api/game', assetPrefix: '/studio-assets/game/test',
+    })!));
+    resetPublicBaseCache();
+  }
+  const templates = [
+    { id: 'soft', title: 'Soft', examplePrompt: 'Build a soft landing page.' },
+    { id: 'editorial', title: 'Editorial', examplePrompt: 'Build an editorial site.' },
+    { id: 'clean', title: 'Clean', examplePrompt: null },
+  ].map(item => ({
+    ...item, kind: 'design-template' as const, scenario: 'prototype', category: 'Web', tags: [],
+    description: '', entry: 'index.html', previewUrl: 'about:blank',
+  }));
+  let userId = '';
+  globalThis.fetch = vi.fn(async input => {
+    const url = new URL(String(input), location.origin);
+    resourceRequests.push(url.pathname);
+    if (url.pathname.endsWith('/account/summary')) return Response.json({
+      authenticated: Boolean(userId), user: userId ? { id: userId } : null, activeWorkspace: { id: 'workspace' },
+    });
+    if (url.pathname.endsWith('/design/catalog/templates')) return Response.json({ items: templates });
+    if (url.pathname.endsWith('/super-agent/resources') && url.searchParams.get('kind') === 'design-template') {
+      return Response.json(resourceCatalog(templates, url.searchParams));
+    }
+    return Response.json({ items: [], skills: [], entries: [], runtimes: [], conversations: [], agents: [], models: [] });
+  });
+  const restore = installPublicBaseRouting();
+  const modal = vi.fn();
+  const unsubscribe = subscribeEntitlementModal(modal);
+  const render = async (mode: 'design' | 'motion' | null = 'design') => {
+    await act(async () => root.render(
+      <I18nProvider initialLocale={prefix ? 'zh-CN' : 'en'}>
+        <SuperAgentWorkspace active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
+          onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+      </I18nProvider>,
+    ));
+    await flush();
+  };
+  const editor = () => container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const chip = () => container.querySelector('.om-sa-attachment-chip')?.textContent;
+  const pick = async (title: string) => {
+    const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+      .find(button => button.textContent?.includes(title));
+    expect(card).toBeDefined();
+    await act(async () => card!.click());
+  };
+  try {
+    await render();
+    const api = prefix ? '/studio/_api/site' : '';
+    expect(resourceRequests).toContain(api + designRoutes.catalogTemplates);
+    if (!text) {
+      await pick('Clean');
+      expect(editor().textContent).toBe(prefix
+        ? '请根据我的项目需求调整“Clean”模板。'
+        : 'Adapt the "Clean" template for my project.');
+    }
+    if (text) await act(async () => {
+      editor().focus();
+      editor().dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text, bubbles: true }));
+    });
+    if (text) expect(editor().textContent).toBe(text);
+    await pick('Soft');
+    expect(chip()).toBe('Soft');
+    const before = text || templates[0].examplePrompt;
+    expect(editor().textContent).toBe(before);
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    modal.mock.calls[0][0].onBeforeAuthRedirect();
+    expect(JSON.parse(readStorage('session', 'om:sa-guest-send-draft')!)).toMatchObject({ text: before, returnTo: '/design' });
+    await act(async () => root.render(null));
+    setCloudAuthHint('authenticated');
+    userId = 'first';
+    setPrivateSwrIdentity({ userId, workspaceId: 'workspace' });
+    await render();
+    expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+    expect(resourceRequests).toContain(api + SUPER_AGENT_API + '/resources');
+    expect(editor().textContent).toBe(before);
+    await pick('Editorial');
+    expect(chip()).toBe('Editorial');
+    expect(editor().textContent).toBe(before);
+    await pick('Clean');
+    expect(editor().textContent).toBe(before);
+  } finally {
+    unsubscribe();
+    restore();
+    writeStorage('session', 'om:sa-guest-send-draft', null);
+    document.head.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+    history.replaceState(null, '', originalUrl);
+  }
 });

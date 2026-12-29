@@ -5,7 +5,7 @@ import { deploymentMode } from './agent-runtimes.ts';
 import { brandCatalogFile, type BrandCatalogEntry } from '../shared/brand-catalog.ts';
 import { assetMediaUrl, assetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import { CAPABILITY_DOMAINS } from '../shared/capability-hub.ts';
-import { designPreviewHref, designRoutes, designScenarios } from '../shared/design-project.ts';
+import { designPreviewHref, designRoutes, designScenarios, designTemplateToAttachment } from '../shared/design-project.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import {
   normalizeSearchText,
@@ -599,15 +599,7 @@ export async function collectWorkspaceResources(
         }))
       : []),
     ...(wanted.has('design-template')
-      ? designTemplates.map((tpl): SuperAgentResourceAttachment => track({
-          id: tpl.id,
-          kind: 'design-template',
-          title: tpl.title,
-          subtitle: `${tpl.scenario} · ${tpl.category}`,
-          scenario: tpl.scenario,
-          previewUrl: tpl.previewUrl,
-          tags: tpl.tags,
-        }, { description: tpl.description }))
+      ? designTemplates.map(tpl => track(designTemplateToAttachment(tpl), { description: tpl.description }))
       : []),
     ...(wanted.has('motion-template')
       ? motionTemplates.map((tpl): SuperAgentResourceAttachment => track({
