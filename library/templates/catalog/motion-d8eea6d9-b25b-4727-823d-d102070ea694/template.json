@@ -79,9 +79,8 @@
       {
         "path": "index.html",
         "mimeType": "text/html",
-        "bytes": 2311,
-        "sha256": "719cc2f46fb0efd83ff3822b17ea31ebe82189945d7d5c5edbd77c79fb998aa0",
-        "url": "https://r.open-design.ai/files/719cc2f46fb0efd83ff3822b17ea31ebe82189945d7d5c5edbd77c79fb998aa0"
+        "bytes": 2400,
+        "sha256": "3e42a2441d3ae20c66fde2e52ee344a3296c887271e4a3563f9fb100d19615b0"
       }
     ],
     "verification": {
@@ -436,6 +435,16 @@
       "url": "https://r.open-design.ai/files/8ee1877088df70954dd6309989446b8a2112379134a8e8f5bccd6b836732026e",
       "bytes": 37622,
       "sha256": "8ee1877088df70954dd6309989446b8a2112379134a8e8f5bccd6b836732026e"
+    },
+    {
+      "url": "https://releases.open-design.ai/open-game/media/sha256/e8ae067d3008d0e8e2f30abc2c1133d4f2499a99740cf8db9ac8153b41436238.m4a",
+      "bytes": 784810,
+      "sha256": "e8ae067d3008d0e8e2f30abc2c1133d4f2499a99740cf8db9ac8153b41436238",
+      "source": {
+        "path": "assets/lfs/original-soundtrack.m4a",
+        "bytes": 784810,
+        "sha256": "e8ae067d3008d0e8e2f30abc2c1133d4f2499a99740cf8db9ac8153b41436238"
+      }
     }
   ]
 }
