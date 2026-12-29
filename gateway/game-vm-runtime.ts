@@ -45,6 +45,7 @@ const CONTRACT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   SETUP_SYNC: 'setup must return synchronous state',
   VALIDATE_BOOL: 'validateAction must return boolean',
   APPLY_SYNC: 'applyAction must return synchronous state',
+  SUMMARY_SYNC: 'summarize must return synchronous JSON',
   VIEW_SYNC: 'viewFor must return synchronous JSON',
   VIEW_SIZE: 'viewFor must return JSON under 1 MiB',
   REF_ROUTE_SIZE: 'referenceRoute must return a JSON route under 1 MiB',
@@ -362,6 +363,9 @@ function buildSandboxBootstrapScript(seedHash: number): string {
         const out = typeof __exports.summarize === 'function'
           ? __exports.summarize(__parse(__stringifyBounded(__state, ${MAX_STATE_JSON_CHARS}, 'STATE_SIZE')))
           : __exports.viewFor(__state, __parse(playerJson), __ctx);
+        if (typeof out?.then === 'function') {
+          __contract(typeof __exports.summarize === 'function' ? 'SUMMARY_SYNC' : 'VIEW_SYNC');
+        }
         return __stringifyBounded(out, ${MAX_SUMMARY_JSON_CHARS}, 'SUMMARY_SIZE');
       },
       over() { return __stringifyBounded(__exports.isGameOver(__state, __ctx), ${MAX_OVER_JSON_CHARS}, 'OVER_SIZE'); },
