@@ -100,6 +100,7 @@ let posthogEnabled = true;
 let allowlistEnabled = false;
 
 function applyRuntimeConfig(runtimeConfig: BrowserTrackingRuntimeConfig): void {
+  if (runtimeConfig.userOptedOut) setTrackingV2Enabled(false);
   configureTrackingV2(runtimeConfig);
   const isV2 = runtimeConfig.protocol === 'v2';
   setDeviceIdRotationDisabled(isV2);

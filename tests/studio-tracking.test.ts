@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { apiUrl } from '../shared/api-paths.ts';
+import { saveTrackingPreference } from '../shared/tracking.ts';
 import ts from 'typescript';
 import { createTracker, deviceContext, validField, validProperties } from '../tracking/core.ts';
 import { studioEvents, omEvents } from '../tracking/events.ts';
@@ -15,6 +18,19 @@ import { transport } from './http.ts';
 import type { PendingEvent } from '../tracking/core.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { Phase1Service } from '../phase1.ts';
+
+test('local Studio startup distinguishes a persisted opt-out from unavailable telemetry', () => fixture(async store => {
+  const config = async () => (await transport(store)(apiUrl('tracking'))).json();
+  assert.deepEqual(await config(), { enabled: false });
+  await saveTrackingPreference(store.directory, false);
+  assert.deepEqual(await config(), { enabled: false, userOptedOut: true });
+  await saveTrackingPreference(store.directory, true);
+  assert.deepEqual(await config(), { enabled: false });
+  for (const invalid of ['corrupted', '{}', '{"enabled":"false"}']) {
+    await writeFile(join(store.directory, 'tracking/preferences.json'), invalid);
+    assert.deepEqual(await config(), { enabled: false });
+  }
+}, false));
 
 test('all 80 retained Studio producers have a closed contract and accepted real-shaped payload', async () => {
   assert.equal(Object.keys(studioTrackingFixtures).length, 80);
