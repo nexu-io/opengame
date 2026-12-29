@@ -725,11 +725,9 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
     const jobId = c.req.param('jobId');
     assertValidUuid(jobId, 'jobId');
 
-    const rows = await deps.db
-      .select()
-      .from(jobs)
-      .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), isNull(jobs.deletedAt)));
-    const job = rows[0];
+    const scope = and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), isNull(jobs.deletedAt));
+    const readJob = async () => (await deps.db.select().from(jobs).where(scope))[0];
+    const job = await readJob();
     if (!job) return c.notFound();
 
     const aliveWorkers =
@@ -737,40 +735,32 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
         ? await readAliveRenderWorkers(deps)
         : null;
     const workerActive = resolveRenderWorkerActive(job, aliveWorkers);
-
+    const orphaned = (job.state === 'running' || job.state === 'cancelling') && workerActive === false;
+    const finalizedCancelled = job.state === 'queued' || orphaned;
     let nextState: JobState = job.state;
-    let finalizedCancelled = false;
-    const now = new Date();
-    if (job.state === 'queued') {
-      nextState = 'cancelled';
-      finalizedCancelled = true;
-      await deps.db
-        .update(jobs)
-        .set(asUpdate(jobs, { state: 'cancelled', stage: 'cancelled', terminalAt: now, updatedAt: now }))
-        .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'queued')));
-    } else if ((job.state === 'running' || job.state === 'cancelling') && workerActive === false) {
-      // No live worker holds this render job; finalize cancellation immediately so re-export is unblocked.
-      nextState = 'cancelled';
-      finalizedCancelled = true;
-      await deps.db
-        .update(jobs)
-        .set(asUpdate(jobs, { state: 'cancelled', stage: 'cancelled', terminalAt: now, updatedAt: now }))
-        .where(
-          and(
-            eq(jobs.workspaceId, auth.workspaceId),
-            eq(jobs.id, jobId),
-            inArray(jobs.state, ['running', 'cancelling']),
-          ),
-        );
-    } else if (job.state === 'running') {
-      nextState = 'cancelling';
-      await deps.db
-        .update(jobs)
-        .set(asUpdate(jobs, { state: 'cancelling', updatedAt: now }))
-        .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'running')));
+    if (finalizedCancelled || job.state === 'running') {
+      const now = new Date();
+      const [updated] = await deps.db.update(jobs)
+        .set(asUpdate(jobs, finalizedCancelled
+          ? { state: 'cancelled', stage: 'cancelled', terminalAt: now, updatedAt: now }
+          : { state: 'cancelling', updatedAt: now }))
+        .where(and(scope, orphaned ? inArray(jobs.state, ['running', 'cancelling']) : eq(jobs.state, job.state)))
+        .returning({ state: jobs.state });
+      if (!updated) {
+        // A concurrent terminal transition owns its events. Report its state without signalling cancellation.
+        const current = await readJob();
+        if (!current) return c.notFound();
+        return c.json({
+          jobId,
+          status: mapJobStateToStudioStatus(current.state),
+          state: current.state,
+          workerActive: resolveRenderWorkerActive(current, aliveWorkers),
+        });
+      }
+      nextState = updated.state;
     }
 
-    if (deps.eventBus && (job.state === 'queued' || job.state === 'running' || finalizedCancelled)) {
+    if (deps.eventBus && (finalizedCancelled || job.state === 'running')) {
       void deps.eventBus
         .publish(cancelChannel(jobId), {
           jobId,
