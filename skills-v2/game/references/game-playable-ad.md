@@ -20,7 +20,7 @@ Three goals: **first touch already plays**, **early win → near-fail tension �
 ## 2. Level Arc, Art & End Cards
 
 - **3–5 progressive levels (30–60 s total):** L1 (6–12 s obvious win, first input scores) → L2/L3 (near-fail pressure; ≥ 3 recoverable resource units visibly dip low) → Final Twist (one unmistakable new rule/obstacle). Auto-clear burst `0.8–1.2 s` (`phase: 'clear'`) between levels.
-- **Mobile-ad art pack** (unless minimalist/pure-code/`paidGenerationPolicy="forbid"`): 1 illustrated multi-layer backdrop + 1–2 full-body hero/prop cutout sprites (vibrant unified style — never flat primitives for the hero) + 1 upbeat looping BGM + 1 action/reward SFX in one parallel burst (`wait_all`). Distinct hues (≥ 60° apart), touch targets ≥ 48 px with 1.3× hit padding, layout bands: HUD (`0–96`), playfield (`96–760`), CTA dock (`760–844`). Cap visual polish at ≤ 1 pass after 0-error verification.
+- **Mobile-ad art pack** (unless minimalist/pure-code/`paidGenerationPolicy="forbid"`): 1 illustrated multi-layer backdrop + 1–2 full-body hero/prop cutout sprites (vibrant unified style — never flat primitives for the hero) + 1 upbeat looping BGM + 1 action/reward SFX. Distinct hues (≥ 60° apart), touch targets ≥ 48 px with 1.3× hit padding, layout bands: HUD (`0–96`), playfield (`96–760`), CTA dock (`760–844`). Cap visual polish at ≤ 1 pass after 0-error verification.
 - **End cards (both win & fail reachable):** Open `0.8–2 s` after outcome over dimmed final frame; encouraging fail title (≤ 16 chars + 1 tip, never "Game over"); primary CTA (`id="cta-end" data-cta`, 0.6 s tap guard, fires ONLY on explicit tap) + secondary **Play again** (never calls `openStore()`).
 
 ## 3. Store CTA Hook & Container Lifecycle (`./kits/PlayableShell.js`)

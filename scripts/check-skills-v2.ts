@@ -38,6 +38,7 @@ export const FORBIDDEN_SKILL_PATTERNS: ReadonlyArray<{ label: string; regex: Reg
   { label: 'legacy openmotion:// URI', regex: /openmotion:\/\//gi },
   { label: 'legacy opendesign:// URI', regex: /opendesign:\/\//gi },
   { label: 'Pilot internal tool name', regex: /\b(?:generate_media|list_media_models|read_skill|list_skills)\b/g },
+  { label: 'host media wait action', regex: /\bwait_all\b/g },
   { label: 'host browser tool name', regex: /\b(?:ego-browser|agent-browser)\b/gi },
   { label: 'host API route leak', regex: /\bmotion-api\b/gi },
   { label: 'local loopback URL', regex: /\b(?:127\.0\.0\.1|localhost:\d+)\b/gi },
