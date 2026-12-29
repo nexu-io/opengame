@@ -84,7 +84,8 @@
     "library:migrate-to-shelf": "node --experimental-strip-types scripts/migrate-library-to-shelf.ts",
     "start:cloud": "node --experimental-strip-types src/entrypoints/api.ts",
     "dev:cloud": "node --experimental-strip-types scripts/dev.mjs --local-backend",
-    "lint": "oxlint --deny-warnings",
+    "qa:gate": "node --experimental-strip-types scripts/check-qa-gate.ts",
+    "lint": "oxlint --deny-warnings && npm run qa:gate",
     "verify": "od-harness verify"
   },
   "dependencies": {
