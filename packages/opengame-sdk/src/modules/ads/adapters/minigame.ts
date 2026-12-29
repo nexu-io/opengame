@@ -402,7 +402,14 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
       const onShown = (): void => {
         if (settled || ctx.signal.aborted) {
           // Native ad opened after Core already timed out: wait for its stale close before reusing.
-          entry.phase = 'awaiting_stale_close';
+          if (entry.phase === 'idle') {
+            entry.phase = 'awaiting_stale_close';
+          } else if (entry.activeResolver && entry.activeResolver !== settle) {
+            const other = entry.activeResolver;
+            entry.activeResolver = null;
+            other({ ok: false, rewarded: false, status: 'busy', provider, code: 'AWAITING_CLOSE' });
+            entry.phase = 'awaiting_stale_close';
+          }
           return;
         }
         entry.phase = 'showing';
@@ -421,20 +428,17 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
           // Standard Mini Game recovery: single `load().then(() => show())` retry.
           Promise.resolve()
             .then(() => entry.instance.load!())
-            .then(() => {
-              if (settled || ctx.signal.aborted) return;
-              return entry.instance.show();
-            })
             .then(
               () => {
-                if (settled || ctx.signal.aborted) {
-                  if (entry.phase !== 'idle') entry.phase = 'awaiting_stale_close';
-                  return;
-                }
-                onShown();
+                if (settled || ctx.signal.aborted) return;
+                return Promise.resolve()
+                  .then(() => entry.instance.show())
+                  .then(onShown, (retryErr: unknown) => {
+                    if (!settled) handleFailure(retryErr);
+                  });
               },
-              (retryErr: unknown) => {
-                if (!settled) handleFailure(retryErr);
+              (loadErr: unknown) => {
+                if (!settled) handleFailure(loadErr);
               },
             );
         });
