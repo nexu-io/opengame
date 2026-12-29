@@ -2973,9 +2973,12 @@ export class GameProjects {
     return card.source === 'template' && !card.templatePublicationId ? { ...card, dir: await this.hosted.directory(card.resolvedId, card.dir) } : card;
   }
   async get(id: string, pin?: string, playDetails = false): Promise<GameCard> {
+    return this.readCard(id, pin, playDetails, () => jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
+  }
+  private async readCard(id: string, pin: string | undefined, playDetails: boolean, readState: () => Promise<Record<string, Viewer>>): Promise<GameCard> {
     await this.ensureStorage();
     if (pin === undefined && this.prismEnvironment && runtimeEnv.deploymentMode() === 'cloud') {
-      if (await this.games.read(idPart(id))) return this.cardWithViewer(await this.locateCard(id, true));
+      if (await this.games.read(idPart(id))) return this.cardWithViewer(await this.locateCard(id, true), readState);
       const release = await this.templateRelease();
       if (release?.cards) {
         const card = release.cards.get(id.toLowerCase());
@@ -2983,7 +2986,7 @@ export class GameProjects {
           ? await activeCloudPrismGameIds(this.prismEnvironment, release)
           : await activePrismGameIds(release, this.prismRoot);
         if (!card || !activeIds.has(card.id)) throw new GameError('Game not found', 404, 'GAME_NOT_FOUND', false);
-        return withViewer(card, await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
+        return withViewer(card, await readState());
       }
     }
     if (pin !== undefined) {
@@ -2992,16 +2995,16 @@ export class GameProjects {
         if (!isGamePublicationId(pin)) throw new GameError('Invalid templatePublicationId');
         const card = await getCloudPrismGameCard(this.prismEnvironment, id, pin, playDetails);
         if (!card) throw new GameError('Selected template publication is unavailable', 404);
-        return withViewer(card, await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
+        return withViewer(card, await readState());
       }
       const summary = !playDetails && this.prismEnvironment && runtimeEnv.deploymentMode() === 'cloud'
         ? await unpreparedPrismCard(this.prismEnvironment, this.prismRoot, id, pin) : undefined;
       const card = summary ?? await this.withPublication(id, pin, dir => readGalleryCard(dir, id, 'template', pin));
-      return withViewer(card, await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
+      return withViewer(card, await readState());
     }
-    return this.cardWithViewer(await this.locateCard(id));
+    return this.cardWithViewer(await this.locateCard(id), readState);
   }
-  private async cardWithViewer(location: GameLocation): Promise<GameCard> {
+  private async cardWithViewer(location: GameLocation, readState = () => jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {})): Promise<GameCard> {
     let card: GameCard;
     if (location.source === 'mine') {
       card = await galleryCard(await this.storedGame(location.resolvedId), location.dir, location.resolvedId, 'mine', undefined,
@@ -3013,7 +3016,7 @@ export class GameProjects {
     } else {
       card = await readGalleryCard(location.dir, location.resolvedId, location.source, location.templatePublicationId);
     }
-    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
+    const state = await readState();
     const trailer = await this.readTrailer(location.resolvedId);
     const shareStats = location.source === 'mine' ? await readCachedWebPublishShareStats(path.dirname(this.root), 'game', location.resolvedId) : undefined;
     return { ...withViewer(card, state), ...(trailer ? { trailer } : {}), ...(shareStats ? { shareStats } : {}) };
@@ -3074,6 +3077,8 @@ export class GameProjects {
   }
   async catalog(): Promise<GameCatalog> {
     const games: GameCard[] = [], issues: GameCatalogIssue[] = [];
+    let snapshot: Promise<Record<string, Viewer>> | undefined;
+    const readState = () => snapshot ??= jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
     let release: PrismGameRelease | undefined;
     let templates: string | undefined;
     try {
@@ -3086,7 +3091,7 @@ export class GameProjects {
       const active = isPrismGameObjectStoreEnabled() && this.prismEnvironment
         ? await activeCloudPrismGameIds(this.prismEnvironment, release)
         : await activePrismGameIds(release, this.prismRoot);
-      const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
+      const state = await readState();
       for (const card of release.cards.values()) if (active.has(card.id)) games.push(withViewer(card, state));
       templates = undefined;
     }
@@ -3095,7 +3100,7 @@ export class GameProjects {
       .filter(id => isListedGameTemplate(id) && (!release || release.gameIds.has(id))) : [];
     // One unreadable game (an interrupted create, a malformed game.json) is reported, not allowed to hide every other game.
     for (const id of [...templateIds, ...await this.games.ids()]) {
-      try { games.push(await this.get(id)); }
+      try { games.push(await this.readCard(id, undefined, false, readState)); }
       catch (error) { issues.push({ id, message: (error as Error).message }); }
     }
     games.sort(compareGameCatalogOrder);
