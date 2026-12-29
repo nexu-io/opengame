@@ -697,7 +697,7 @@ ${source}
 
   view(player: string) {
     const result = this.callString(this.api.view, [JSON.stringify(player)]);
-    if (typeof result !== 'string' || result.length > MAX_VIEW_JSON_CHARS) {
+    if (typeof result !== 'string' || Buffer.byteLength(result) > MAX_VIEW_JSON_CHARS) {
       throw new GameError('viewFor must return JSON under 1 MiB', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
     }
     return parseSandboxJson(result, 'viewFor must return synchronous JSON');
@@ -708,7 +708,7 @@ ${source}
       throw new GameError('logic.js does not export referenceRoute(playerIndex)', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
     }
     const result = this.callString(this.api.referenceRoute, [index]);
-    if (typeof result !== 'string' || result.length > MAX_VIEW_JSON_CHARS) {
+    if (typeof result !== 'string' || Buffer.byteLength(result) > MAX_VIEW_JSON_CHARS) {
       throw new GameError('referenceRoute must return a JSON route under 1 MiB', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
     }
     return parseSandboxJson(result, 'referenceRoute must return a JSON route under 1 MiB');
@@ -716,7 +716,7 @@ ${source}
 
   summary(player: string) {
     const json = this.callString(this.api.summary, [JSON.stringify(player)]);
-    if (typeof json !== 'string' || json.length > MAX_SUMMARY_JSON_CHARS) {
+    if (typeof json !== 'string' || Buffer.byteLength(json) > MAX_SUMMARY_JSON_CHARS) {
       throw new GameError('Simulation summary must be JSON under 32 KiB; export summarize(state) for large views', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
     }
     return parseSandboxJson(json, 'Simulation summary must be JSON under 32 KiB; export summarize(state) for large views');
