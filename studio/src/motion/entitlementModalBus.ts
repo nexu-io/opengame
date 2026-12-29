@@ -1,5 +1,6 @@
 import { hostedPopupApi } from '../utils/hostedPopup';
-import { getCachedCloudDisklessMode, useCloudDisklessMode } from '../utils/cloudRuntime';
+import { isDesktopApp } from '../utils/platformHost';
+import { getCachedCloudDisklessMode, isEmbeddedAuthEnabled, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { ENTITLEMENT_HOOK_IDS, type EntitlementHookId } from '../../../shared/entitlement-hooks';
 import { readAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { beginGuestAction } from './guestAction';
@@ -72,6 +73,10 @@ let pendingCheckout: {
   attribution?: EntitlementAttributionContext;
   at: number;
 } | null = null;
+
+export function usesEmbeddedGuestSignIn(): boolean {
+  return Boolean(hostedPopupApi || isEmbeddedAuthEnabled()) && !isDesktopApp();
+}
 
 export function hasEntitlementModalListeners(): boolean {
   return listeners.size > 0;

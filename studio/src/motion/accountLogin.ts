@@ -52,10 +52,17 @@ export function buildLoginUrl(
   return url + guestLoginFragment(attribution?.entryId, manual ? (receipt ? 'receipt' : 'redirect') : undefined);
 }
 
-export async function startAccountLogin(attribution: EntryAttribution & { workType?: string; onAuthCancel?: () => void; onAuthSuccess?: () => void }): Promise<AccountSummary | undefined> {
+export async function startAccountLogin(
+  attribution: EntryAttribution & { workType?: string; onAuthCancel?: () => void; onAuthSuccess?: () => void },
+  // A composer that reports a modal open leaves the next provider click to the dialog.
+  onStart?: (opensModal: boolean) => void,
+): Promise<AccountSummary | undefined> {
   if (attribution.hookId !== 'studio_generate') clearGuestStudioAutoSubmit();
   const returnTo = currentReturnToPath();
-  if (!await resolvePendingCloudDisklessMode()) {
+  const cloud = await resolvePendingCloudDisklessMode();
+  const opensModal = Boolean(cloud && !isDesktopApp() && hostedPopupApi && hasEntitlementModalListeners());
+  onStart?.(opensModal);
+  if (!cloud) {
     return gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
   }
   if (isDesktopApp()) {
@@ -64,14 +71,14 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     if (!result.ok) throw new Error(result.error || 'Could not start sign-in');
     return;
   }
-  if (hostedPopupApi && hasEntitlementModalListeners()) {
+  if (opensModal) {
     openEntitlementModal({
       mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook',
       entryId: attribution.entryId, returnTo,
       attribution: { studioId: attribution.studioId, workType: attribution.workType },
       ...(attribution.onAuthSuccess ? { onAuthSuccess: attribution.onAuthSuccess } : {}),
       ...(attribution.onAuthCancel ? { onAuthCancel: attribution.onAuthCancel } : {}),
-    }, { signInClickReported: true });
+    }, { signInClickReported: !onStart });
     return;
   }
   window.location.assign(publicUrl(buildLoginUrl(returnTo, attribution)));

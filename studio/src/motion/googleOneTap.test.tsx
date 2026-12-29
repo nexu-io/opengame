@@ -600,12 +600,12 @@ it('resolves full od_* product entry attribution by URL -> localStorage -> od_at
   );
   persistOneTapLandingAttribution();
 
-  // Navigate to clean page with no query params -> persisted localStorage + od_attr fallback still resolves all fields
+  // Product entry metadata survives navigation, but older sources must not fill campaign gaps.
   history.replaceState(null, '', '/templates');
   const collected = collectOneTapAttribution();
+  expect(collected.attribution.utmMedium).toBeUndefined();
   expect(collected.attribution).toMatchObject({
     utmSource: 'url_src',
-    utmMedium: 'od_attr_med',
     landingPath: '/explore',
     odEntry: {
       sourceProduct: 'open_design',

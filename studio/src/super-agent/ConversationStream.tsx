@@ -93,7 +93,7 @@ import {
   type StudioPromptStarter,
 } from './studioPromptStarters';
 import { isInstantStarterChat, type InstantStarterHandoff, type InstantStarterMatch, type InstantStarterRunOrigin } from './instantStarterPool';
-import { resolveEligibleInstantStarterMatch, resolveInstantSignInContext, restoreSavedGuestDraft, trackRandomInspirationPick, trackStarterPromptTabAccept, tryRunInstantStarterSubmit, trySubmitInstantStarterChoiceCard, useStarterPromptViewTracking, type InstantHandoffExtras } from './instantStarterComposer';
+import { resolveEligibleInstantStarterMatch, resolveInstantSignInContext, restoreSavedGuestDraft, trackComposerSignInClick, trackRandomInspirationPick, trackStarterPromptTabAccept, tryRunInstantStarterSubmit, trySubmitInstantStarterChoiceCard, useStarterPromptViewTracking, type InstantHandoffExtras } from './instantStarterComposer';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import { communityRemixPrompt, composeBrief, gameApi, gameRemixIntent, firstSendRequestId, isPlayableRemixDraft, genreLabels, genrePlaceholders, rememberInstruction, settingLabels, styleLabels } from '../motion/game/gameCatalogRuntime';
 import {
@@ -180,7 +180,7 @@ import {
   useGuestSendDraftLifecycle,
   type GuestSendDraft,
 } from './useGuestSendDraft';
-import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
+import { hasEntitlementModalListeners, openEntitlementModal, usesEmbeddedGuestSignIn } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
@@ -1365,15 +1365,14 @@ export function ConversationStream({
       modeOptions, designScenarioOptionsPatch, newTrackingId,
     });
     const { resolvedInstantHandoff, instantTracking, instantTrackingAlreadyReported, effectiveDraftText, effectiveGameTemplate, instantTemplateAttachment, effectiveModeIdForDraft, effectiveModeOptionsForDraft, hookId, entryId, studioId, mediaDraft, modalAttribution } = signInCtx;
+    const useHost = Boolean(pickerEntryId) || mediaDraft || hasEntitlementModalListeners();
+    const opensModal = useHost && usesEmbeddedGuestSignIn();
     if (!pickerEntryId && !instantTrackingAlreadyReported) {
       sendMotionReport('ui_click', {
         page_name: 'creative_studio', area: studioId ? 'game_composer' : 'asset_create',
         element: 'sign_in', hook_id: hookId, entry_id: entryId, ...(studioId ? { studio_id: studioId } : {}),
       });
-      trackV2ElementClicked({
-        page: routeCtx.page, ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
-      }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
+      trackComposerSignInClick(routeCtx, signInCtx, opensModal);
     }
     const shouldAutoSend = !pickerEntryId && !resolvedInstantHandoff && hasDraft;
     const { draft, hasSavedDraft, serializedDraft } = resolvedInstantHandoff
@@ -1397,12 +1396,13 @@ export function ConversationStream({
     const saveRedirectDraft = () => saveGuestSendDraft(hasSavedDraft, serializedDraft);
     const confirm = shouldAutoSend ? startAutoSend(entryId) : null;
     saveRedirectDraft();
-    if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
+    if (useHost) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
       openEntitlementModal({
         mode: 'guest', hookId, entryId, returnTo: currentReturnToPath(),
-        ...(pickerEntryId ? { signInClickTracked: true, preferPopup: true } : mediaDraft ? { preferPopup: true } : {}),
+        signInClickTracked: Boolean(pickerEntryId) || (!opensModal && !instantTrackingAlreadyReported),
+        preferPopup: Boolean(pickerEntryId) || mediaDraft,
         ...(modalAttribution ? { attribution: modalAttribution } : {}),
         onBeforeAuthRedirect: () => { if (isCurrentDraft()) saveRedirectDraft(); },
         ...(resolvedInstantHandoff ? {

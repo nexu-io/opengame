@@ -5,7 +5,7 @@ import type {
   SuperAgentPromptSegment,
   SuperAgentResourceAttachment,
 } from '../../../shared/super-agent';
-import { generateRandomUuid, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
+import { generateRandomUuid, normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import type { V2Page, V2PageScene, V2Studio } from '../../../tracking/v2/enums.ts';
 import type { Translate } from '../i18n/messages';
 import { findStarterBundledGame } from '../motion/game/starterBundledGames';
@@ -252,6 +252,24 @@ export function resolveInstantSignInContext(params: {
     effectiveModeIdForDraft, effectiveModeOptionsForDraft,
     hookId, entryId, studioId, mediaDraft, modalAttribution,
   };
+}
+
+export function trackComposerSignInClick(
+  routeCtx: RouteTrackingCtx,
+  { hookId, entryId, studioId }: ReturnType<typeof resolveInstantSignInContext>,
+  opensModal: boolean,
+) {
+  trackV2ElementClicked(
+    {
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'composer',
+      element: opensModal ? 'open_sign_in_modal' : 'sign_in',
+      hook_id: normalizeHookId(hookId),
+      entry_id: entryId,
+    },
+    { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' },
+  );
 }
 
 export async function tryRunInstantStarterSubmit<TDraft>(params: {

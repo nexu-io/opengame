@@ -911,7 +911,7 @@ export function AgentModelPicker({
             if (isTeamNonOwner) { event.preventDefault(); return; }
             const clickedId = campaignEntryId;
             if (mixedPlans) trackGate(clickedId);
-            else if (showYearEnd) reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: studioId });
+            else if (showYearEnd) reportYearEndClickV2('agent_picker_bar', route.page, clickedId, { studio: studioId });
             const method = interactionMethod(event);
             event.currentTarget.href = pricingHref(cloudWeb);
             // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
@@ -937,7 +937,7 @@ export function AgentModelPicker({
               {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
               {open && showYearEnd && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
                 reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: studioId });
-                reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: studioId });
+                reportYearEndViewV2('agent_picker_bar', route.page, campaignEntryId, { studio: studioId });
               }} />}
               <RemixIcon name="flashlight-fill" size={11} />
               <span className="om-sa-model-yearend-copy">{t(mixedPlans ? 'Upgrade plan for this model' : 'Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
