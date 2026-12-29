@@ -262,9 +262,7 @@ export function useAgentRuntimes() {
 }
 
 export async function createBridgeToken(label?: string): Promise<BridgeSetupBundle> {
-  const bundle = await gatewayRequest<BridgeSetupBundle>('agent-runtimes/bridge/tokens', 'POST', { label });
-  notifyRuntimesChanged();
-  return bundle;
+  return gatewayRequest<BridgeSetupBundle>('agent-runtimes/bridge/tokens', 'POST', { label });
 }
 
 export async function revokeBridgeToken(tokenId: string): Promise<{ ok: boolean }> {

@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { getPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import {
   CONTENT_BATCH_API,
   type ContentBatchBundleReceipt,
@@ -14,6 +15,7 @@ import {
 import { Select } from '../components/ui/Select';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
+import { useOneTimeCredential } from './useOneTimeCredential';
 import { RemixIcon } from '../icons/RemixIcons';
 
 function WebhookInstructions({ trigger, secret }: { trigger: TriggerSummary; secret?: string }) {
@@ -78,9 +80,11 @@ export function AgentAutomationCard({
   const [newTriggerKind, setNewTriggerKind] = useState<TriggerKind>('manual');
   const [newTriggerTool, setNewTriggerTool] = useState('openmotion_get_project');
   const [creatingTrigger, setCreatingTrigger] = useState(false);
-  const [createdWebhook, setCreatedWebhook] = useState<{ trigger: TriggerSummary; secret: string } | null>(null);
+  const [createdWebhook, setCreatedWebhook, isCurrent] = useOneTimeCredential<{ trigger: TriggerSummary; secret: string }>();
 
+  const epoch = useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateStorageEpoch);
   const refreshAll = useCallback(async () => {
+    if (epoch !== getPrivateStorageEpoch()) return;
     try {
       const [batchRes, triggerRes] = await Promise.all([
         fetch(CONTENT_BATCH_API),
@@ -88,19 +92,24 @@ export function AgentAutomationCard({
       ]);
       if (batchRes.ok) {
         const data = await batchRes.json();
+        if (epoch !== getPrivateStorageEpoch()) return;
         if (Array.isArray(data?.batches)) setBatches(data.batches);
       }
       if (triggerRes.ok) {
-        manualToken.current = triggerRes.headers.get('X-OpenMotion-Manual-Token');
         const data = await triggerRes.json();
+        if (epoch !== getPrivateStorageEpoch()) return;
+        manualToken.current = triggerRes.headers.get('X-OpenMotion-Manual-Token');
         if (Array.isArray(data?.triggers)) setTriggers(data.triggers);
       }
     } catch {
       // Quiet fallback when offline or unmocked.
     }
-  }, []);
+  }, [epoch]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setBatches([]);
+    setTriggers([]);
+    manualToken.current = null;
     void refreshAll();
   }, [refreshAll]);
 
@@ -202,6 +211,7 @@ export function AgentAutomationCard({
         throw new Error(err?.error || 'Could not create trigger');
       }
       const data = await response.json();
+      if (!isCurrent()) return;
       if (data?.trigger?.kind === 'webhook' && typeof data.webhookSecret === 'string') {
         setCreatedWebhook({ trigger: data.trigger, secret: data.webhookSecret });
       }
@@ -209,6 +219,7 @@ export function AgentAutomationCard({
       showToast(t('Automation trigger created'), 'info');
       void refreshAll();
     } catch (error) {
+      if (!isCurrent()) return;
       showToast(error instanceof Error ? error.message : t('Could not create trigger'), 'error');
     } finally {
       setCreatingTrigger(false);

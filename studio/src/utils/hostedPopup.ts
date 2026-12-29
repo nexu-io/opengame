@@ -39,8 +39,15 @@ export function subscribeHostedPopup(change: () => void) {
   };
 }
 
+/** A session broadcast belongs to this tab. Do not remove another tab's popup claim. */
+export function cancelLocalHostedPopup() {
+  if (!cancelLocal) return false;
+  cancelLocal();
+  return true;
+}
+
 export function cancelHostedPopup() {
-  cancelLocal?.();
+  cancelLocalHostedPopup();
   if (hostedPopupApi) {
     try { safeLocalStorage()?.removeItem(key); } catch { /* fail-open: The local attempt has already been cancelled. */ }
   }

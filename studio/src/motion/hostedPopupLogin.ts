@@ -5,6 +5,7 @@ import { buildLoginUrl } from './accountLogin';
 import { cancelAuthPendingIntent } from './authRecoveryStore';
 import { markOdSilentSignInResolved, odSilentSignInFrame, silentSignInFrameUrl } from './odSilentSignIn';
 import { createAuthPopupAttemptId, openAuthPopup } from './popupAuth';
+import { retireStudioDrafts } from './studioDraftSession';
 import { getV2ActivePageContext } from './trackingV2';
 import { dispatchPrivateAccountChanged, getPrivateStorageEpoch, subscribePrivateAccountChanged } from './swrCache';
 
@@ -60,7 +61,18 @@ export function beginStudioLogin(options: Options) {
   }
   markOdSilentSignInResolved();
   if (!options.preserveAutoSubmit) cancelAuthPendingIntent();
-  const unsubscribe = subscribePrivateAccountChanged(cancel);
+  // A guest probe can confirm this exchange before its own summary is decoded.
+  let expectedLogin: string | undefined;
+  // The guest typed this draft for the popup account. First sign-in adopts guest drafts,
+  // so another confirmed account must not inherit the text.
+  const rejectAccount = () => {
+    cancel();
+    retireStudioDrafts();
+  };
+  const unsubscribe = subscribePrivateAccountChanged(verifiedLogin => {
+    if (verifiedLogin && expectedLogin && verifiedLogin !== expectedLogin) rejectAccount();
+    else if (!verifiedLogin || verifiedLogin !== expectedLogin) cancel();
+  });
   let waitingForProvider = false;
   let exchanging = false;
   const deadline = window.setTimeout(() => {
@@ -104,13 +116,21 @@ export function beginStudioLogin(options: Options) {
     try {
       const expected = await client.account(expectedEmail);
       if (!current()) return;
+      expectedLogin = expected.appUserId;
       if (!await odSilentSignInFrame.run(silentSignInFrameUrl(popupId), 12_000, signal, popupId)) return fallback();
       if (!current()) return;
       const actual = await client.account(expectedEmail);
-      if (actual.appUserId !== expected.appUserId || actual.sessionId !== expected.sessionId) return fallback();
+      // A redirect can restore an armed send under the replacement session.
+      if (actual.appUserId !== expected.appUserId || actual.sessionId !== expected.sessionId) {
+        return options.preserveAutoSubmit ? cancel() : fallback();
+      }
       const { syncHostedAccountAfterSignIn } = await import('./AccountSettings');
       if (!current()) return;
-      const confirmed = await syncHostedAccountAfterSignIn(account => current() && account.appUserId === actual.appUserId);
+      const confirmed = await syncHostedAccountAfterSignIn(account => {
+        if (account.appUserId === actual.appUserId) return current();
+        if (options.preserveAutoSubmit) rejectAccount();
+        return false;
+      });
       if (!confirmed) return fallback();
       if (!current()) return;
       // A confirmed login can close the dialog even if there is insufficient

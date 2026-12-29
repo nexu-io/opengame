@@ -1,5 +1,6 @@
+import { isCurrentPrivateView, readPrivateView, subscribePrivateView } from '../motion/privateSession';
 import { isDeferredP2Error } from '../motion/p2Deferred';
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
@@ -238,7 +239,15 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   );
 });
 
-export function DesignProjectList({
+export function DesignProjectList(props: Parameters<typeof ProjectList>[0]) {
+  const { revision, guest, owner } = useSyncExternalStore(subscribePrivateView, readPrivateView);
+  // The list response itself can establish the first owner. Keep its original mount.
+  const [firstOwner, setFirstOwner] = useState(owner);
+  if (firstOwner == null && owner != null) setFirstOwner(owner);
+  return guest ? null : <ProjectList key={owner === firstOwner ? revision : `${revision}:${owner}`} {...props} />;
+}
+
+function ProjectList({
   scenario,
   compact = false,
   onOpen,
@@ -252,6 +261,10 @@ export function DesignProjectList({
   const { t } = useI18n();
   const toast = useToast();
   const showToast = toast.showToast;
+  const reportError = useCallback((error: unknown, fallback: string) => {
+    if (error instanceof Error && error.name === 'AbortError') return;
+    showToast(error instanceof Error ? error.message : fallback, 'error', 'feedback');
+  }, [showToast]);
   const [projects, setProjects] = useState<DesignProject[]>([]);
   const [editors, setEditors] = useState<DesignEditorApp[]>([]);
   const [loading, setLoading] = useState(true);
@@ -295,7 +308,7 @@ export function DesignProjectList({
         setDeferred(true);
         setProjects([]);
       } else if (!silent) {
-        showToast(err instanceof Error ? err.message : t('Could not load design projects'), 'error', 'feedback');
+        reportError(err, t('Could not load design projects'));
       }
     } finally {
       if (!silent) {
@@ -303,7 +316,7 @@ export function DesignProjectList({
         if (userLoads.current === 0) setLoading(false);
       }
     }
-  }, [scenario, trashed, showToast, t]);
+  }, [scenario, trashed, reportError, t]);
 
   useEffect(() => { void load(); }, [load]);
   // Cloud thumbnails load from signed preview addresses that end after an hour; reload the list for new ones shortly
@@ -322,15 +335,17 @@ export function DesignProjectList({
   }, []);
 
   const handleCreate = async (scen: DesignScenarioId) => {
+    const start = readPrivateView();
     try {
       const { project } = await designClient.createProject({ scenario: scen });
+      if (!isCurrentPrivateView(start)) return;
       if (onCreate) onCreate(project.id); else onOpen(project.id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
         setDeferred(true);
         showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
       } else {
-        showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+        reportError(err, t('Could not create project'));
       }
     }
   };
@@ -339,18 +354,19 @@ export function DesignProjectList({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const start = readPrivateView();
     setImporting(true);
     try {
       const res = await designClient.importZipFile(file);
       showToast(t('Imported {count} design project(s)', { count: res.projects.length }), 'info', 'feedback');
       await load();
-      if (res.projects[0]) onOpen(res.projects[0].id);
+      if (isCurrentPrivateView(start) && res.projects[0]) onOpen(res.projects[0].id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
         setDeferred(true);
         showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
       } else {
-        showToast(err instanceof Error ? err.message : t('Could not import ZIP'), 'error', 'feedback');
+        reportError(err, t('Could not import ZIP'));
       }
     } finally {
       setImporting(false);
@@ -368,9 +384,9 @@ export function DesignProjectList({
       showToast(t('Project renamed'), 'info', 'feedback');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not rename project'), 'error', 'feedback');
+      reportError(err, t('Could not rename project'));
     }
-  }, [renaming, showToast, t, load]);
+  }, [renaming, reportError, showToast, t, load]);
 
   const handleRenameDraftChange = useCallback((draft: string) => {
     setRenaming(current => (current ? { ...current, draft } : current));
@@ -390,7 +406,7 @@ export function DesignProjectList({
       showToast(t('Project duplicated'), 'info', 'feedback');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not duplicate project'), 'error', 'feedback');
+      reportError(err, t('Could not duplicate project'));
     }
   };
 
@@ -400,7 +416,7 @@ export function DesignProjectList({
       showToast(t('Moved to Trash'), 'info', 'feedback');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not trash project'), 'error', 'feedback');
+      reportError(err, t('Could not trash project'));
     }
   };
 
@@ -411,10 +427,10 @@ export function DesignProjectList({
         showToast(t('Project restored'), 'info', 'feedback');
         await load();
       } catch (err) {
-        showToast(err instanceof Error ? err.message : t('Could not restore project'), 'error', 'feedback');
+        reportError(err, t('Could not restore project'));
       }
     })();
-  }, [showToast, t, load]);
+  }, [reportError, showToast, t, load]);
 
   const handleDelete = useCallback((project: DesignProject) => {
     void (async () => {
@@ -423,10 +439,10 @@ export function DesignProjectList({
         showToast(t('Project permanently deleted'), 'info', 'feedback');
         await load();
       } catch (err) {
-        showToast(err instanceof Error ? err.message : t('Could not delete project'), 'error', 'feedback');
+        reportError(err, t('Could not delete project'));
       }
     })();
-  }, [showToast, t, load]);
+  }, [reportError, showToast, t, load]);
 
   const handleExport = async (project: DesignProject, format: 'zip' | 'open-design') => {
     const workId = sanitizeV2EntityId(project.id);
@@ -445,7 +461,7 @@ export function DesignProjectList({
       const filename = await designClient.downloadExport(project.id, { format });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
+      reportError(err, t('Export failed'));
     }
   };
 
@@ -454,7 +470,7 @@ export function DesignProjectList({
       await designClient.openIn(project.id, editor.id);
       showToast(t('Opened in {app}', { app: editor.label }), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not open editor'), 'error', 'feedback');
+      reportError(err, t('Could not open editor'));
     }
   };
 

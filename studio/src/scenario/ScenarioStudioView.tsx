@@ -9,7 +9,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { uploadLibraryAsset } from '../motion/assetClient';
+import { captureUploadOwner, uploadLibraryBatch } from '../motion/libraryUploadBatch';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
 import type { PoolExportOptions } from './AssetPoolPanel';
 import { assetMediaUrl } from '../../../shared/asset-library';
@@ -896,29 +896,29 @@ export function ScenarioStudioView({
 
   const uploadFiles = async (files: File[]) => {
     if (!files.length) return;
+    const current = captureUploadOwner();
     setUploading(true);
     try {
       await api.ensureRun();
-      const uploadRoleTag = scenario.briefFields.some(field => field.id === 'personaName') ? 'persona' : 'product';
-      const items: { ref: PoolRef; label: string; tags: string[]; stepId: null; source: 'upload' }[] = [];
-      for (const file of files) {
-        try {
-          const asset = await uploadLibraryAsset(file);
-          items.push({
-            ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
-            label: asset.name || file.name,
-            tags: [uploadRoleTag, 'manual-upload'],
-            stepId: null,
-            source: 'upload',
-          });
-        } catch (err) {
+      const role = scenario.briefFields.some(field => field.id === 'personaName') ? 'persona' : 'product';
+      const items: Parameters<typeof onAddPoolItems>[0] = [];
+      const complete = await uploadLibraryBatch(files, current, {
+        onUploaded: (asset, file) => items.push({
+          ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
+          label: asset.name || file.name, tags: [role, 'manual-upload'], stepId: null, source: 'upload',
+        }),
+        onFailure(err, file) {
           if (!handleAdsMonetizationError(err, { sceneId: scenario.id, studioId: resolveScenarioMonetizationStudioId(scenario.id, designEntry), modality: 'image' })) {
             toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
           }
-        }
-      }
+        },
+      });
+      if (!complete || !current()) return;
       reportAdsReferenceUpload(files.length, items.length);
       if (items.length) await onAddPoolItems(items);
+    } catch (error) {
+      if (!current() || error instanceof DOMException && error.name === 'AbortError') return;
+      toast.showToast(t('Could not add uploaded files'), 'error', 'feedback');
     } finally {
       setUploading(false);
     }

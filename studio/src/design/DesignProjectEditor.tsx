@@ -1608,7 +1608,7 @@ export function DesignProjectEditor({
   ));
 
   return (
-    <div className="om-design-shell" data-design-editor={project.id} data-embedded={embedded || undefined}>
+    <div className="om-design-shell" data-design-editor={project.id} style={loading ? { display: 'none' } : undefined} data-embedded={embedded || undefined}>
       {/* Standalone top header (omitted in Super Agent embedded mode where ArtifactBrowserPane owns the frame chrome) */}
       {!embedded && (
         <header className="om-design-header">
