@@ -605,6 +605,7 @@ jobs:
         if: matrix.suite == 'runtime'
         run: |
           node --test tests/design-system.test.ts
+          node --test tests/game-session-toolbar-browser.ts
           node --test tests/studio-boot-loading-browser.ts
           node --test tests/studio-login-redirect-browser.mjs
           node --test tests/studio-upgrade-attribution-browser.mjs
