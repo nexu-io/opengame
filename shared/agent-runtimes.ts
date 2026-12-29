@@ -182,7 +182,7 @@ export type AgentToolCallRequest = {
 
 export type AgentToolCallResponse = {
   ok: boolean;
-  contentItems?: { type: string; text?: string; imageUrl?: string }[];
+  contentItems?: { type: string; text?: string; imageUrl?: string; audioUrl?: string }[];
   structuredContent?: unknown;
   error?: string;
 };
