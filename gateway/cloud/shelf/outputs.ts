@@ -20,7 +20,9 @@ import type { LibraryIndexer, ShelfIndexReceipt } from './library-index.ts';
 export const OUTPUTS_MOUNT = '_outputs';
 const MAX_SYNTHESIZED_OUTPUT_CARDS_PER_TURN = 24;
 
-const OUTPUT_MEDIA_EXTENSIONS: Readonly<Record<string, { kind: 'asset-image' | 'asset-video' | 'asset-audio'; mimeType: string }>> = {
+type OutputMedia = { kind: 'asset-image' | 'asset-video' | 'asset-audio' | 'asset-3d'; mimeType: string };
+const OUTPUT_MEDIA_EXTENSIONS: Readonly<Record<string, OutputMedia>> = {
+  glb: { kind: 'asset-3d', mimeType: 'model/gltf-binary' },
   png: { kind: 'asset-image', mimeType: 'image/png' },
   jpg: { kind: 'asset-image', mimeType: 'image/jpeg' },
   jpeg: { kind: 'asset-image', mimeType: 'image/jpeg' },
@@ -100,7 +102,7 @@ function isChatOutputsMediaArtifact(chatId: string, artifact: SuperAgentArtifact
   }
 }
 
-function classifyOutputAssetMedia(relPath: string): { kind: 'asset-image' | 'asset-video' | 'asset-audio'; mimeType: string } | undefined {
+function classifyOutputAssetMedia(relPath: string): OutputMedia | undefined {
   if (!relPath.startsWith('assets/')) return undefined;
   const parts = relPath.split('/');
   if (parts.some(part => !part || part.startsWith('.'))) return undefined;
@@ -122,7 +124,7 @@ function humanizeOutputAssetTitle(relPath: string): string {
  * at turn finish:
  * 1. Prunes stale `_outputs` `pilot-asset:` cards whose files were moved (e.g. into `.components/`)
  *    or deleted so the conversation never retains dead 404 cards.
- * 2. Synthesizes previewable cards for visible media deliverables written under `_outputs/assets/`
+ * 2. Synthesizes downloadable cards for visible media deliverables written under `_outputs/assets/`
  *    outside multimodal tool callbacks (such as Chromium-composited posters or FFmpeg-packaged MP4s).
  */
 export function reconcilePilotOutputArtifacts(params: {
@@ -209,7 +211,7 @@ export function reconcilePilotOutputArtifacts(params: {
       title: humanizeOutputAssetTitle(file.path),
       filePath: file.path,
       url,
-      previewUrl: url,
+      ...(media.kind === 'asset-3d' ? {} : { previewUrl: url }),
       mimeType: media.mimeType,
       sizeBytes: file.size,
       createdAt: presentedAt,

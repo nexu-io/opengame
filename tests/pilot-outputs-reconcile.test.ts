@@ -62,6 +62,29 @@ function memoryScenarioStore(): ScenarioRecordStore {
   };
 }
 
+test('reconciles a standalone GLB as a versioned download without an image preview', () => {
+  const chat: Parameters<typeof reconcilePilotOutputArtifacts>[0]['chat'] = { id: 'glb-chat', artifacts: [] };
+  const path = 'assets/tree.glb';
+  const listedFiles = [
+    { path, size: 256, etag: 'tree' },
+    { path: 'assets/.hidden/tree.glb', size: 256, etag: 'hidden' },
+    { path: 'assets/empty.glb', size: 0, etag: 'empty' },
+    { path: 'assets/provenance.json', size: 42, etag: 'license' },
+  ];
+  const first = reconcilePilotOutputArtifacts({ chat, listedFiles, committedRevision: '1' });
+  assert.deepEqual(first.addedIds, [`pilot-asset:${chat.id}:${path}`]);
+  const [card] = chat.artifacts;
+  assert.equal(card.kind, 'asset-3d');
+  assert.equal(card.mimeType, 'model/gltf-binary');
+  assert.equal(card.filePath, path);
+  assert.equal(card.url, chatOutputsFileUrl(chat.id, path) + '&v=rev-1');
+  assert.ok(!('previewUrl' in card));
+  const updated = reconcilePilotOutputArtifacts({ chat, listedFiles, committedRevision: '2' });
+  assert.deepEqual(updated.addedIds, []);
+  assert.equal(card.url, chatOutputsFileUrl(chat.id, path) + '&v=rev-2');
+  assert.ok(!('previewUrl' in card));
+});
+
 test('reconcilePilotOutputArtifacts prunes moved _outputs cards and surfaces synthesized deliverables while preserving game cards', () => {
   const chatId = 'chat-reconcile-1';
   const movedUrl = `${chatOutputsFileUrl(chatId, 'assets/bf_hero_base.png')}&v=bf-hero-01`;
