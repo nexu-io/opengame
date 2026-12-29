@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,9 +9,9 @@ import {
 import {
   clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
 } from './swrCache';
-import { armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { armGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
-import { getHostedAccountState, signOutHostedAccount } from './AccountSettings';
+import { getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, useAccountSummary } from './AccountSettings';
 import { loadCoveredTemplates } from './useCoveredTemplates';
 import { motionApi } from './useWorkspace';
 import { loadGateway, peekCachedGateway } from './gatewayClient';
@@ -89,6 +91,44 @@ describe('private account cache invalidation', () => {
     setCachedCloudDisklessMode(null);
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it.each([false, true])('keeps the signed-in owner and draft on a truncated cloud page (billing=%s)', async billing => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    setCachedCloudDisklessMode(null);
+    const runtime = document.head.appendChild(Object.assign(document.createElement('meta'), {
+      name: 'openmotion-runtime', content: 'cloud-diskless',
+    }));
+    const key = 'design/text-to-image';
+    const root = createRoot(document.createElement('div'));
+    let summary!: ReturnType<typeof useAccountSummary>;
+    function Consumer() {
+      summary = useAccountSummary({ eager: false });
+      return null;
+    }
+    try {
+      await act(async () => root.render(createElement(Consumer)));
+      fetchMock.mockResolvedValueOnce(Response.json({
+        authenticated: true, user: { id: 'user-a' }, activeWorkspace: { id: 'workspace-a' },
+      }));
+      await act(async () => { await summary.refresh(); });
+      expect(summary.account?.state).toBe('signed-in');
+      savePersistedStudioDraft(key, { modality: 'image', prompt: 'unsent', references: [] });
+
+      fetchMock.mockResolvedValueOnce(new Response('<html><!-- unfinished </html>', {
+        headers: { 'Content-Type': 'text/html' },
+      }));
+      await act(async () => { await summary.refresh(billing); });
+      expect(summary.account?.state).toBe('signed-in');
+      expect(getPrivateSwrIdentity()).toBe('user-a:workspace-a');
+      expect(readPersistedStudioDrafts()[key]?.prompt).toBe('unsent');
+      expect(summary.error).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      clearPersistedStudioDraft(key);
+      runtime.remove();
+      resetAccountSummaryCacheForTest();
+    }
   });
 
   it.each(['account event', 'owner change', 'confirmed logout'])('clears private caches on %s without reusing a preview grant', async transition => {
