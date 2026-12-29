@@ -108,3 +108,21 @@ it('tells reconnect listeners when the subscriber connection is ready again, not
   sub.emit('ready');
   assert.equal(reconnected.mock.callCount(), 1);
 });
+
+it('cancels one pending lease without tearing down a shared subscription', async t => {
+  const { bus, subscriptions, send, unsubscribe } = fixture(t);
+  const controller = new AbortController();
+  const lost = t.mock.fn(), active = t.mock.fn();
+  const first = bus.subscribe('project', lost, controller.signal);
+  const other = bus.subscribe('project', active);
+  controller.abort();
+  await assert.rejects(first, { name: 'AbortError' });
+  assert.equal(unsubscribe.mock.callCount(), 0);
+  subscriptions[0].resolve();
+  const release = await other;
+  send();
+  assert.equal(lost.mock.callCount(), 0);
+  assert.equal(active.mock.callCount(), 1);
+  await release();
+  assert.equal(unsubscribe.mock.callCount(), 1);
+});
