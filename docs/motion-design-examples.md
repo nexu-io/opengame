@@ -24,7 +24,7 @@ These three pairs are **reference / upstream-remix demonstrations from the exist
 
 **Reuse:** Numbered ideas, presenter-led delivery and proof cards. **Make it yours:** Creator, spoken topic, keywords and supporting examples.
 
-[MOTION_DESIGN.md](../library/skills/openmotion-presenter-story/references/presenter-listicle/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-presenter-story/SKILL.md) · [Original](../library/skills/openmotion-presenter-story/assets/careerwithriya-reference.mp4) · [Full upstream remix](../library/skills/openmotion-presenter-story/assets/careerwithriya-result.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-presenter-story/references/presenter-listicle/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-presenter-story/SKILL.md) · [Original](https://releases.open-design.ai/open-game/media/sha256/1ea2daf0de95b8146c1e6dce52eb88559571c5bfe37ff99d1ceefd5ed5880f95.mp4) · [Full upstream remix](https://releases.open-design.ai/open-game/media/sha256/d682e864af5ee41b4fd70f711b2a938c46975bf932a6e360ec7185c8a80c073b.mp4)
 
 #### Show the workflow while you tell the story
 
@@ -37,7 +37,7 @@ These three pairs are **reference / upstream-remix demonstrations from the exist
 
 **Reuse:** Presenter / screen rhythm, quiet captions and readable inserts. **Make it yours:** Your recording, your workflow and your screen captures.
 
-[MOTION_DESIGN.md](../library/skills/openmotion-presenter-story/references/workflow-demo/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-presenter-story/SKILL.md) · [Original](../library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-reference.mp4) · [Full upstream remix](../library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-result.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-presenter-story/references/workflow-demo/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-presenter-story/SKILL.md) · [Original](https://releases.open-design.ai/open-game/media/sha256/3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4.mp4) · [Full upstream remix](https://releases.open-design.ai/open-game/media/sha256/773ab14af75d92790c9c38cdb860c8bb3fd88a7ed4f597a24e7f10856fbd2019.mp4)
 
 #### Put the presenter and the product in one story
 
@@ -50,7 +50,7 @@ These three pairs are **reference / upstream-remix demonstrations from the exist
 
 **Reuse:** Hook, picture-in-picture, callouts and a visible result. **Make it yours:** Product, presenter, demonstration and closing message.
 
-[MOTION_DESIGN.md](../library/skills/openmotion-presenter-story/references/product-walkthrough/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-presenter-story/SKILL.md) · [Original](../library/skills/openmotion-presenter-story/assets/john-tagudin-capso-reference.mp4) · [Full upstream remix](../library/skills/openmotion-presenter-story/assets/john-tagudin-capso-result.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-presenter-story/references/product-walkthrough/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-presenter-story/SKILL.md) · [Original](https://releases.open-design.ai/open-game/media/sha256/8ec55cb822578e896d986a98df51fd450cd9c586b1988724e93d25e7ce5a3d9a.mp4) · [Full upstream remix](https://releases.open-design.ai/open-game/media/sha256/334703c3a0407b4f6a17c798ec7d1f85d70d13fdd552b715ac7d9a03267f266b.mp4)
 
 > Use my camera and screen recordings with this structure. Keep my voice, edit around the actual speech and align captions. Use screenshots, picture-in-picture and motion to explain each point. Show a preview with sound, then deliver the editable project and MP4.
 
@@ -59,67 +59,67 @@ These three pairs are **reference / upstream-remix demonstrations from the exist
 
 <table>
 <tr><th width="50%">Reference · original content</th><th width="50%">Remix · Skill package adaptation</th></tr>
-<tr><td colspan="2"><a href="../library/skills/openmotion-design-remix/previews/wireframe-portal-title.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/wireframe-portal-title.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/d6cd62a5cf75aa06e6091ec56a94ebf6cb3dfe6faade022aded21092d00b9fd4.gif" width="100%" alt="Wireframe portal: synchronized original on the left and changed content on the right"></picture></a></td></tr>
+<tr><td colspan="2"><a href="https://releases.open-design.ai/open-game/media/sha256/fdbf1bda1eb1efbee135d2bd9cbedacc1f59fe7ce9fcdda37648c0f81eb8e4e6.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/wireframe-portal-title.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/d6cd62a5cf75aa06e6091ec56a94ebf6cb3dfe6faade022aded21092d00b9fd4.gif" width="100%" alt="Wireframe portal: synchronized original on the left and changed content on the right"></picture></a></td></tr>
 </table>
 
 **Keep: Portal timing, dimensional lettering and camera push.** **Replace: Title, subtitle and the 3D phrase.**
 
-[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/wireframe-portal-title/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/wireframe-portal-title.json) · [MP4](../library/skills/openmotion-design-remix/previews/wireframe-portal-title.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/wireframe-portal-title/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/wireframe-portal-title.json) · [MP4](https://releases.open-design.ai/open-game/media/sha256/fdbf1bda1eb1efbee135d2bd9cbedacc1f59fe7ce9fcdda37648c0f81eb8e4e6.mp4)
 
 ### Canopy typography · Understory → OpenMotion
 
 <table>
 <tr><th width="50%">Reference · original content</th><th width="50%">Remix · Skill package adaptation</th></tr>
-<tr><td colspan="2"><a href="../library/skills/openmotion-design-remix/previews/canopy-part-title.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/canopy-part-title.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/600a3791258b1b9873bc5626254f6a024a6dfc5df88dded9b468400853c0ccb0.gif" width="100%" alt="Canopy typography: synchronized original on the left and changed content on the right"></picture></a></td></tr>
+<tr><td colspan="2"><a href="https://releases.open-design.ai/open-game/media/sha256/080816d50bc07f681f916c07dc065710906f0397ccf072f348f66bace5de6587.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/canopy-part-title.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/600a3791258b1b9873bc5626254f6a024a6dfc5df88dded9b468400853c0ccb0.gif" width="100%" alt="Canopy typography: synchronized original on the left and changed content on the right"></picture></a></td></tr>
 </table>
 
 **Keep: Leaf sweeps, depth, occlusion and reading holds.** **Replace: Two brand headlines.**
 
-[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/canopy-part-title/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/canopy-part-title.json) · [MP4](../library/skills/openmotion-design-remix/previews/canopy-part-title.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/canopy-part-title/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/canopy-part-title.json) · [MP4](https://releases.open-design.ai/open-game/media/sha256/080816d50bc07f681f916c07dc065710906f0397ccf072f348f66bace5de6587.mp4)
 
 ### Interface reveal · Product tour → AI editing story
 
 <table>
 <tr><th width="50%">Reference · original content</th><th width="50%">Remix · Skill package adaptation</th></tr>
-<tr><td colspan="2"><a href="../library/skills/openmotion-design-remix/previews/ui-3d-reveal.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/ui-3d-reveal.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/bb31f3558e38bde6ee01b3dbf23c8bed8b7d458ae7af851b3a3c198aee382d40.gif" width="100%" alt="Interface reveal: synchronized original on the left and changed content on the right"></picture></a></td></tr>
+<tr><td colspan="2"><a href="https://releases.open-design.ai/open-game/media/sha256/d9f294a454173e0cb859174849ee7be442667c761c3794b4ae970501e340f5ee.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/ui-3d-reveal.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/bb31f3558e38bde6ee01b3dbf23c8bed8b7d458ae7af851b3a3c198aee382d40.gif" width="100%" alt="Interface reveal: synchronized original on the left and changed content on the right"></picture></a></td></tr>
 </table>
 
 **Keep: Tilted canvas, depth hierarchy and continuous camera.** **Replace: Hero headline, document and community copy.**
 
-[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/ui-3d-reveal/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/ui-3d-reveal.json) · [MP4](../library/skills/openmotion-design-remix/previews/ui-3d-reveal.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/ui-3d-reveal/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/ui-3d-reveal.json) · [MP4](https://releases.open-design.ai/open-game/media/sha256/d9f294a454173e0cb859174849ee7be442667c761c3794b4ae970501e340f5ee.mp4)
 
 ### Dimensional code · loadConfig() → cutVideo()
 
 <table>
 <tr><th width="50%">Reference · original content</th><th width="50%">Remix · Skill package adaptation</th></tr>
-<tr><td colspan="2"><a href="../library/skills/openmotion-design-remix/previews/code-3d-extrude.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/code-3d-extrude.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/ad7adbd831a97e3af69ce46d332396cec0b633f04de9f8c5c2cf070d9df7b076.gif" width="100%" alt="Dimensional code: synchronized original on the left and changed content on the right"></picture></a></td></tr>
+<tr><td colspan="2"><a href="https://releases.open-design.ai/open-game/media/sha256/a046da7099b1fd52692252c6af433767c71504b2f2d23b704b7d3fadc3c07d64.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/code-3d-extrude.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/ad7adbd831a97e3af69ce46d332396cec0b633f04de9f8c5c2cf070d9df7b076.gif" width="100%" alt="Dimensional code: synchronized original on the left and changed content on the right"></picture></a></td></tr>
 </table>
 
 **Keep: Extruded slab, syntax colors and the camera move.** **Replace: Function, variables and displayed calls.**
 
-[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/code-3d-extrude/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/code-3d-extrude.json) · [MP4](../library/skills/openmotion-design-remix/previews/code-3d-extrude.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/code-3d-extrude/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/code-3d-extrude.json) · [MP4](https://releases.open-design.ai/open-game/media/sha256/a046da7099b1fd52692252c6af433767c71504b2f2d23b704b7d3fadc3c07d64.mp4)
 
 ### Particle assembly · parse / optimize / emit → select / trim / render
 
 <table>
 <tr><th width="50%">Reference · original content</th><th width="50%">Remix · Skill package adaptation</th></tr>
-<tr><td colspan="2"><a href="../library/skills/openmotion-design-remix/previews/code-particle-assemble.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/code-particle-assemble.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/6866faabec5d5cf7d1a7b609166915e22c2e0ec44202999344491abe5e6df516.gif" width="100%" alt="Particle assembly: synchronized original on the left and changed content on the right"></picture></a></td></tr>
+<tr><td colspan="2"><a href="https://releases.open-design.ai/open-game/media/sha256/c6b9badfa3e7316faaf65695ca7581c1b7ae7bf357bf32e5f45a158596fde703.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/code-particle-assemble.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/6866faabec5d5cf7d1a7b609166915e22c2e0ec44202999344491abe5e6df516.gif" width="100%" alt="Particle assembly: synchronized original on the left and changed content on the right"></picture></a></td></tr>
 </table>
 
 **Keep: Seeded particle motion and assembly rhythm.** **Replace: Pipeline name and steps.**
 
-[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/code-particle-assemble/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/code-particle-assemble.json) · [MP4](../library/skills/openmotion-design-remix/previews/code-particle-assemble.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/code-particle-assemble/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/code-particle-assemble.json) · [MP4](https://releases.open-design.ai/open-game/media/sha256/c6b9badfa3e7316faaf65695ca7581c1b7ae7bf357bf32e5f45a158596fde703.mp4)
 
 ### Glass information cards · Device widgets → creator workspace
 
 <table>
 <tr><th width="50%">Reference · original content</th><th width="50%">Remix · Skill package adaptation</th></tr>
-<tr><td colspan="2"><a href="../library/skills/openmotion-design-remix/previews/liquid-glass-widgets.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/liquid-glass-widgets.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/39d97875c565d4673f5aa74df2a0f0a46244c12d3466b059b5b8de7d09b2ed9f.gif" width="100%" alt="Glass information cards: synchronized original on the left and changed content on the right"></picture></a></td></tr>
+<tr><td colspan="2"><a href="https://releases.open-design.ai/open-game/media/sha256/2598a2785d379020bc55ca0921f3855ff2b75117d69f75fd60eecbfe6c5caae9.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../library/skills/openmotion-design-remix/previews/liquid-glass-widgets.jpg"><img src="https://releases.open-design.ai/open-motion/media/sha256/39d97875c565d4673f5aa74df2a0f0a46244c12d3466b059b5b8de7d09b2ed9f.gif" width="100%" alt="Glass information cards: synchronized original on the left and changed content on the right"></picture></a></td></tr>
 </table>
 
 **Keep: Glass treatment, card hierarchy, stagger and meters.** **Replace: Labels, units and feature story.**
 
-[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/liquid-glass-widgets/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/liquid-glass-widgets.json) · [MP4](../library/skills/openmotion-design-remix/previews/liquid-glass-widgets.mp4)
+[MOTION_DESIGN.md](../library/skills/openmotion-design-remix/references/liquid-glass-widgets/MOTION_DESIGN.md) · [Skill](../library/skills/openmotion-design-remix/SKILL.md) · [Content preset](../library/skills/openmotion-design-remix/presets/liquid-glass-widgets.json) · [MP4](https://releases.open-design.ai/open-game/media/sha256/2598a2785d379020bc55ca0921f3855ff2b75117d69f75fd60eecbfe6c5caae9.mp4)
 
 ## Reuse the package
 
