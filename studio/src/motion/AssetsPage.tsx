@@ -71,6 +71,11 @@ import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import './assets.css';
 import { clearStudioRemixParams, initialStudioMobileView } from './studioUrlPrefill';
 import { publicUrl } from '../utils/publicBase';
+import { shouldShowReturnAssessment } from '../../assessment/return-to-task/enabled';
+
+const ReturnAssessment = import.meta.env.MODE === 'design-assessment'
+  ? lazy(() => import('../../assessment/return-to-task/StudioFixture'))
+  : null;
 
 const LazyStudioCommunityShowcase = lazy(() => Promise.all([
   import('./StudioCommunityShowcase'),
@@ -80,6 +85,7 @@ export type LibraryAssetTab = AssetKind | 'games';
 
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
   const { t } = useI18n(), toast = useToast();
+  const [returnAssessmentClosed, setReturnAssessmentClosed] = useState(false);
   const cloudWeb = useCloudWebMode();
   const knownCloudGuest = useIsKnownCloudGuest();
   const { account } = useAccountSummary({ eager: active && !studio });
@@ -1155,6 +1161,23 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       <GenerationWaitUpsellBar jobs={jobs} job={detailActivityJob} pageName={studio ? 'creative_studio' : 'assets'} studioId={studio?.destination.studio.id ?? 'assets'} />
     </div>
   ) : undefined;
+  // Local design review only. Use the existing image page and the real draft setter,
+  // without mounting the live submit controls under the mock purchase flow.
+  if (ReturnAssessment && typeof window !== 'undefined' && shouldShowReturnAssessment(
+    window.location, { active, inImageDock, cloudWeb, closed: returnAssessmentClosed },
+  )) {
+    return <div ref={pageRef} className="om-assets-page" data-odui-surface="assets">
+      <Suspense fallback={null}>
+        <ReturnAssessment initialPrompt={draft.prompt} onExit={() => setReturnAssessmentClosed(true)} onTransfer={prompt => {
+          setDraft(current => ({
+            ...current,
+            prompt: !current.prompt || prompt.startsWith(current.prompt) ? prompt : [current.prompt, prompt].join('\n'),
+          }));
+          setReturnAssessmentClosed(true);
+        }} />
+      </Suspense>
+    </div>;
+  }
   return <div ref={pageRef} className="om-assets-page" data-odui-surface="assets" data-community={communityView || undefined} data-scene={studio?.destination.scene.id} data-scene-layout={layout} data-image-dock={inImageDock && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined}
     data-studio-tab={studio && (communityView ? 'community' : guide ? 'guide' : 'library')}
     data-create-video-layout={(studio && usesCreateVideoLayout(studio.destination)) || undefined}
