@@ -167,6 +167,22 @@ Studio account), `cancelled` (`cancel_source=silent_sync`) when the browser had 
 cancellations report `cancel_source=browser`), and `failure` with closed `web_failed_stage`, `error_code`, `error_kind`,
 and optional `http_status` otherwise. Client-side 5-second timeouts are not reported by this server event.
 
+The hosted sign-in dialog reports its steps with the v2 `element_clicked` / `element_viewed` events. They use
+`area=entitlement_gate` and the `hook_id` / `entry_id` of the dialog exposure (`element=gate`), so a funnel joins the
+exposure, these steps and AMR's `signin_finished` on `entry_id`. `signin_finished` uses `surface=cloud_web` for both
+the dialog and the full sign-in page. An entry with `signin_page_handoff` finished on the full page, not in the dialog.
+The error screen shown when session recording cannot be stopped does not report these steps.
+
+| Event | `element` | Meaning |
+| --- | --- | --- |
+| `element_clicked` | `signin_method` | A method was submitted. `option_value`: `google`, `github`, `apple` or `email` |
+| `element_viewed` | `signin_password`, `signin_code`, `signin_profile` | The email flow reached this step, once per entry |
+| `element_clicked` | `signin_page` | The user chose to continue on the full sign-in page |
+| `element_viewed` | `signin_page_handoff` | The dialog left for the full sign-in page, by choice or as a fallback |
+| `element_clicked` | `dismiss` | The dialog was closed before sign-in. `option_value`: `close_button` or `escape_key` |
+
+Form values and error text are never sent.
+
 `entitlement_refresh_result` reports Studio's automatic `account/summary?refresh=true` sync when the user returns to the window after opening an external Pricing/Upgrade/Black Friday flow (`outcome`: `success` | `failure`, optional `hook_id`, `entry_id`, `plan_before`, `plan_after`, plus optional monetization attribution fields `model_id`, `model_provider`, `modality`, `studio_id`, `scene_id`, `gate_reason`, `user_plan`). Unavailable billing responses and placeholder plans (`cloud`/`unknown`) report `outcome=failure` without `plan_after`. Inline monetization gates (`FreePlanGenerationGate`, `InsufficientBalanceFailureGate`) also report `surface_view` (`area=entitlement_gate`, `element=banner`) with a fresh `entry_id` and the same attribution fields, joining the impression, click, modal (`area=entitlement_modal`), Pricing handoff, and checkout-return refresh; subsequent clicks rotate `entry_id` so each Pricing visit keeps a unique `od_entry_id`.
 
 The account and subscription settings' **Manage subscription** action, the Free / Go

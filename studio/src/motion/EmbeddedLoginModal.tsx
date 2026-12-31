@@ -1,5 +1,7 @@
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { reportEntitlementPrimaryClick } from './entitlementPrimaryClick';
+import { loginDialogTracking } from './loginDialogTracking';
+import { flushTrackingV2 } from './trackingV2';
 import { newCampaignEntryId } from './campaignAttribution';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
@@ -160,6 +162,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     reported.current = true;
     reportEntitlementPrimaryClick(true, props.hookId, entryId, props.attribution, routeCtx);
   };
+  const steps = loginDialogTracking(props.hookId, entryId, props.attribution, routeCtx);
+  const latestSteps = useRef(steps);
+  latestSteps.current = steps;
   const latest = useRef(props);
   latest.current = props;
   const saveForRedirect = useRef<() => void>(() => {});
@@ -237,8 +242,16 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         // A reaction or favorite owns its own callback, never an earlier composer submission.
         preserveAutoSubmit: isResumableAuthAction(latest.current) && !isGameInteraction(latest.current.pendingRedirectDraft),
         onEmailExpired: () => setEmailExpired(true),
-        onExchanging: () => setRedirecting(true),
-        beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
+        onExchanging: () => {
+          setRedirecting(true);
+          // Changing identity discards queued guest events, including the steps of this login.
+          void flushTrackingV2();
+        },
+        beforeRedirect: () => {
+          latestSteps.current.viewed('signin_page_handoff');
+          setRedirecting(true);
+          saveForRedirect.current();
+        },
         cancel: () => latest.current.onClose(),
         disconnect: failed => {
           setProviderFailed(failed);
@@ -324,7 +337,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     setEmailStarted(false);
     setAttemptVersion(value => value + 1);
   };
-  const close = () => {
+  const close = (method: 'close_button' | 'escape_key') => {
+    if (direct && !closed.current && !committed.current) steps.clicked('dismiss', method);
     const target = opener.current;
     dialog.current?.close();
     // Some browsers lose focus during teardown. Respect any focus chosen by the caller.
@@ -336,6 +350,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     redirectIntent.current = false;
     if (direct && committed.current) (props.onCompleted ?? props.onClose)();
     else props.onClose();
+  };
+  const openSignInPage = () => {
+    steps.clicked('signin_page');
+    direct?.fallback();
   };
   const hosted = async () => {
     if (redirectIntent.current || closed.current || committed.current) return;
@@ -387,10 +405,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
     {...directCaptureAttributes}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
-    onCancel={event => { event.preventDefault(); close(); }}
+    onCancel={event => { event.preventDefault(); close('escape_key'); }}
     {...authCaptureAttributes}>
     <div className="om-embedded-auth-layout">
-      <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
+      <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => close('close_button')} />
       <div className="om-embedded-auth-form-pane">
         {(!configuration || redirecting) && <div className="om-embedded-auth-heading">
           <h1>{t('Welcome to OpenDesign')}</h1>
@@ -400,7 +418,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         {failed && !redirecting && direct && <div className="om-auth-surface">
           <p role="alert">{t('Check your internet connection and try again.')}</p>
           <Button variant="primary" type="button" onClick={() => restart(savedEmail)}>{t('Retry')}</Button>
-          <Button variant="ghost" type="button" onClick={direct.fallback}>{t('Go to sign-in page')}</Button>
+          <Button variant="ghost" type="button" onClick={openSignInPage}>{t('Go to sign-in page')}</Button>
         </div>}
         {failed && !redirecting && !direct && <>
           <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
@@ -428,7 +446,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             }
             setSavedEmail(address);
             reportPrimaryClick();
+            steps.clicked('signin_method', 'email');
           } : undefined}
+          onStep={direct ? step => steps.viewed(step === 'verify' ? 'signin_code' : `signin_${step}`) : undefined}
           onProvider={direct ? provider => {
             setProviderFailed(false);
             // A provider may sever its opener while the same login is still in progress.
@@ -436,10 +456,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             if (openingProviderStarted.current || interactionOwner.current !== 'guest') cancelInteraction();
             openingProviderStarted.current = Boolean(props.onOfferContinue);
             reportPrimaryClick();
+            steps.clicked('signin_method', provider);
             setRedirecting(true);
             void direct.popup(provider);
           } : hosted}
-          onHostedRecovery={direct?.fallback ?? hosted}
+          onHostedRecovery={direct ? openSignInPage : hosted}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
           onRestart={restart}
           termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"

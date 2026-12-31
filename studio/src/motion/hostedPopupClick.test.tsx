@@ -7,13 +7,13 @@ import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { getPrivateStorageEpoch } from './swrCache';
 import { readAuthPendingDraft } from './authRecoveryStore';
 import { trackMotion } from './tracking';
-import { trackV2ElementClicked } from './trackingV2';
+import { flushTrackingV2, trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 
 vi.mock('../utils/hostedPopup', async original => ({
   ...await original<typeof import('../utils/hostedPopup')>(), hostedPopupApi: 'https://accounts.example.test',
 }));
 vi.mock('./tracking', async original => ({ ...await original<typeof import('./tracking')>(), trackMotion: vi.fn() }));
-vi.mock('./trackingV2', async original => ({ ...await original<typeof import('./trackingV2')>(), trackV2ElementClicked: vi.fn() }));
+vi.mock('./trackingV2', async original => ({ ...await original<typeof import('./trackingV2')>(), trackV2ElementClicked: vi.fn(), trackV2ElementViewed: vi.fn(), flushTrackingV2: vi.fn() }));
 let exchange: Parameters<typeof import('./hostedPopupLogin').beginStudioLogin>[0];
 vi.mock('./hostedPopupLogin', () => ({
   beginStudioLogin: (options: typeof exchange) => {
@@ -30,6 +30,9 @@ vi.mock('../api/directEmail', () => ({
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
 
 afterEach(() => vi.clearAllMocks());
+
+const clicks = () => vi.mocked(trackV2ElementClicked).mock.calls.map(([props]) => props);
+const signInClicks = () => clicks().filter(props => props.element === 'sign_in');
 
 it('keeps the original guest attribution when an entry already reported its own click', () => {
   const listener = vi.fn();
@@ -56,7 +59,7 @@ it.each([false, true])('reports one gate click per entry unless previously repor
       await act(async () => host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!.click());
     }
     expect(trackMotion).toHaveBeenCalledTimes(signInClickReported ? 0 : 1);
-    expect(trackV2ElementClicked).toHaveBeenCalledTimes(signInClickReported ? 0 : 1);
+    expect(signInClicks()).toHaveLength(signInClickReported ? 0 : 1);
     if (!signInClickReported) {
       expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({
         area: 'entitlement_modal', element: 'sign_in', hook_id: 'studio_generate', entry_id: 'origin', studio_id: 'design',
@@ -88,7 +91,7 @@ it.each([false, true])('shares a single primary click across email, change and p
     await act(async () => host.querySelector<HTMLButtonElement>('.om-auth-account button')!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!.click());
     expect(trackMotion).toHaveBeenCalledTimes(signInClickReported ? 0 : 1);
-    expect(trackV2ElementClicked).toHaveBeenCalledTimes(signInClickReported ? 0 : 1);
+    expect(signInClicks()).toHaveLength(signInClickReported ? 0 : 1);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -138,6 +141,55 @@ it('displays the GitHub verification instructions and clears them on a new attem
     expect(host.textContent).toContain("Your GitHub email isn't verified yet. Verify it on GitHub and sign in again, or sign in with a code sent to that email.");
     act(() => exchange.disconnect(false));
     expect(host.textContent).not.toContain('Your GitHub email');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('reports the method, each email step, the handoff and the dismissal under one entry', async () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const submit = () => act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  const views = () => vi.mocked(trackV2ElementViewed).mock.calls.map(([props]) => props);
+  try {
+    // The opener already counted its own click. Steps inside the dialog are still reported.
+    await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="studio_generate" entryId="origin"
+      attribution={{ studioId: 'design', signInClickReported: true }} onClose={() => {}} />));
+    expect([...clicks(), ...views()]).toEqual([]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!.click());
+    await submit();
+    expect(host.querySelector('input[type=password]')).toBeTruthy();
+    act(() => exchange.beforeRedirect());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+    const shared = { area: 'entitlement_gate', hook_id: 'onboarding_signin', entry_id: 'origin' };
+    expect(clicks()).toEqual([
+      expect.objectContaining({ ...shared, element: 'signin_method', option_value: 'github' }),
+      expect.objectContaining({ ...shared, element: 'signin_method', option_value: 'email' }),
+      expect.objectContaining({ ...shared, element: 'dismiss', option_value: 'close_button' }),
+    ]);
+    expect(views()).toEqual([
+      expect.objectContaining({ ...shared, element: 'signin_password' }),
+      expect.objectContaining({ ...shared, element: 'signin_page_handoff' }),
+    ]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('does not report a dismissal after a completed login', async () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="studio_generate" entryId="origin" onClose={() => {}} />));
+    expect(flushTrackingV2).not.toHaveBeenCalled();
+    act(() => exchange.onExchanging!());
+    // Queued steps must leave before the account change discards them.
+    expect(flushTrackingV2).toHaveBeenCalledOnce();
+    await act(async () => { await exchange.complete({ method: 'provider' }); });
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+    expect(clicks()).toEqual([]);
   } finally {
     act(() => root.unmount());
     host.remove();

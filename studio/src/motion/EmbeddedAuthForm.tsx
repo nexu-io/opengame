@@ -35,6 +35,8 @@ export type EmbeddedAuthFormProps = {
   providerFailed?: boolean | 'github_email_unverified';
   initialEmail?: string;
   onEmailStart?: (email: string) => void;
+  /** The email flow moved to this step. */
+  onStep?: (step: 'password' | 'verify' | 'profile') => void;
   hostedRecoveryNotice?: string;
 };
 
@@ -165,16 +167,16 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         const result = await props.transport.start({ email: email.trim(), locale: props.locale,
           resend, ...challenge });
         setFlow(result);
-        if (result.kind === 'password') setStep('password');
-        else {
-          setStep('verify');
-          cooldown(60);
-        }
+        const next = result.kind === 'password' ? 'password' : 'verify';
+        setStep(next);
+        if (next === 'verify') cooldown(60);
+        if (!resend) props.onStep?.(next);
       } else if (verifying) {
         const result = await props.transport.verify({ otp });
         setNeedsName(result.needsName);
         setStep('profile');
         setToken(null);
+        props.onStep?.('profile');
       } else {
         if (profile) await props.transport.complete({ password, ...(needsName ? { name: name.trim() } : {}) });
         else await props.transport.password({ email, password, ...challenge });
