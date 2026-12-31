@@ -7,13 +7,13 @@ import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { getPrivateStorageEpoch } from './swrCache';
 import { readAuthPendingDraft } from './authRecoveryStore';
 import { trackMotion } from './tracking';
-import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { flushTrackingV2, trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 
 vi.mock('../utils/hostedPopup', async original => ({
   ...await original<typeof import('../utils/hostedPopup')>(), hostedPopupApi: 'https://accounts.example.test',
 }));
 vi.mock('./tracking', async original => ({ ...await original<typeof import('./tracking')>(), trackMotion: vi.fn() }));
-vi.mock('./trackingV2', async original => ({ ...await original<typeof import('./trackingV2')>(), trackV2ElementClicked: vi.fn(), trackV2ElementViewed: vi.fn() }));
+vi.mock('./trackingV2', async original => ({ ...await original<typeof import('./trackingV2')>(), trackV2ElementClicked: vi.fn(), trackV2ElementViewed: vi.fn(), flushTrackingV2: vi.fn() }));
 let exchange: Parameters<typeof import('./hostedPopupLogin').beginStudioLogin>[0];
 vi.mock('./hostedPopupLogin', () => ({
   beginStudioLogin: (options: typeof exchange) => {
@@ -183,6 +183,10 @@ it('does not report a dismissal after a completed login', async () => {
   const root = createRoot(host);
   try {
     await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="studio_generate" entryId="origin" onClose={() => {}} />));
+    expect(flushTrackingV2).not.toHaveBeenCalled();
+    act(() => exchange.onExchanging!());
+    // Queued steps must leave before the account change discards them.
+    expect(flushTrackingV2).toHaveBeenCalledOnce();
     await act(async () => { await exchange.complete({ method: 'provider' }); });
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
     expect(clicks()).toEqual([]);

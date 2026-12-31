@@ -1,6 +1,7 @@
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { reportEntitlementPrimaryClick } from './entitlementPrimaryClick';
 import { loginDialogTracking } from './loginDialogTracking';
+import { flushTrackingV2 } from './trackingV2';
 import { newCampaignEntryId } from './campaignAttribution';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
@@ -241,7 +242,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         // A reaction or favorite owns its own callback, never an earlier composer submission.
         preserveAutoSubmit: isResumableAuthAction(latest.current) && !isGameInteraction(latest.current.pendingRedirectDraft),
         onEmailExpired: () => setEmailExpired(true),
-        onExchanging: () => setRedirecting(true),
+        onExchanging: () => {
+          setRedirecting(true);
+          // Changing identity discards queued guest events, including the steps of this login.
+          void flushTrackingV2();
+        },
         beforeRedirect: () => {
           latestSteps.current.viewed('signin_page_handoff');
           setRedirecting(true);

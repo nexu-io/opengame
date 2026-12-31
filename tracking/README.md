@@ -170,7 +170,8 @@ and optional `http_status` otherwise. Client-side 5-second timeouts are not repo
 The hosted sign-in dialog reports its steps with the v2 `element_clicked` / `element_viewed` events. They use
 `area=entitlement_gate` and the `hook_id` / `entry_id` of the dialog exposure (`element=gate`), so a funnel joins the
 exposure, these steps and AMR's `signin_finished` on `entry_id`. `signin_finished` uses `surface=cloud_web` for both
-the dialog and the full sign-in page; the joined exposure tells them apart.
+the dialog and the full sign-in page. An entry with `signin_page_handoff` finished on the full page, not in the dialog.
+The error screen shown when session recording cannot be stopped does not report these steps.
 
 | Event | `element` | Meaning |
 | --- | --- | --- |
