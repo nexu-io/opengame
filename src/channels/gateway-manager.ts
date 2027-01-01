@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
 import { getChannelAdapter } from './adapters/index.ts';
+import { validCredentialFormat } from './credentials.ts';
 import { logChannelStructured } from './observability.ts';
+import { CREDENTIAL_ERROR } from './types.ts';
 import type { ChannelRouter } from './router.ts';
 import type {
   ChannelRateLimitDimension,
@@ -41,13 +44,14 @@ type PendingStartEntry = {
 };
 
 function transportConfigSignature(channel: DecryptedChannel): string {
-  return JSON.stringify({
+  return createHash('sha256').update(JSON.stringify({
     platform: channel.platform,
     transport: channel.transport,
     enabled: channel.enabled,
     config: channel.config,
     credentials: channel.credentials,
-  });
+    encrypted: channel.credentialsEncrypted,
+  })).digest('hex');
 }
 
 const RECONCILE_INTERVAL_MS = 20_000;
@@ -231,6 +235,10 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
   const startChannel = async (channel: DecryptedChannel) => {
     if (closed || !channel.enabled) return;
 
+    if (channel.lastError === CREDENTIAL_ERROR) {
+      if (running.has(channel.id) || pendingStarts.has(channel.id)) await stopEntry(channel.id);
+      return;
+    }
     const signature = transportConfigSignature(channel);
     const existing = running.get(channel.id);
     if (existing && existing.configSignature === signature) return;
@@ -253,6 +261,17 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
       return;
     }
 
+    // A different worker may have rejected or replaced this configuration before lease acquisition.
+    const readCurrent = () => store.getByIdPublic(channel.id).catch(() => {
+      logger?.warn('Could not verify channel configuration', { channelId: channel.id });
+      return null;
+    });
+    const latest = await readCurrent();
+    if (closed || channelGeneration.get(channel.id) !== gen || !latest?.enabled
+      || latest.lastError === CREDENTIAL_ERROR || transportConfigSignature(latest) !== signature) {
+      if (channelGeneration.get(channel.id) === gen) await coordinator.releaseLease(channel.id);
+      return;
+    }
     const adapter = getChannelAdapter(channel.platform);
     if (!adapter.startTransport) {
       await coordinator.releaseLease(channel.id);
@@ -294,7 +313,34 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
 
     pendingStarts.set(channel.id, { platform: channel.platform, generation: gen, abort, renewTimer });
 
+    const isCurrent = () => channelGeneration.get(channel.id) === gen && !closed && !abort.signal.aborted;
+    const rejectCredentials = async () => {
+      if (!isCurrent()) return;
+      const fresh = await readCurrent();
+      if (!isCurrent()) return;
+      if (fresh?.enabled && transportConfigSignature(fresh) === signature && fresh.lastError !== CREDENTIAL_ERROR) {
+        connectedChannels.delete(channel.id);
+        recordChannelGatewayEvent({ platform: channel.platform, event: 'error' });
+        logChannelStructured('error', {
+          component: 'worker-channels',
+          event: 'gateway_error',
+          platform: channel.platform,
+          channel_id: channel.id,
+          workspace_id: channel.workspaceId,
+          error_code: 'GATEWAY_ERROR',
+          reason: 'invalid_credentials',
+        });
+        await store.updateRuntimeState(channel.id, { status: 'error', lastError: CREDENTIAL_ERROR }, channel)
+          .catch(() => logger?.warn('Could not persist channel authentication failure', { channelId: channel.id }));
+      }
+      if (isCurrent()) await stopEntry(channel.id);
+    };
+
     try {
+      if (!validCredentialFormat(channel)) {
+        await rejectCredentials();
+        return;
+      }
       const transport = await adapter.startTransport(
         channel,
         {
@@ -332,53 +378,60 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
               if (!isControlCommand) await releaseInboundSlot(fresh.id, event.chatId);
             }
           },
-          onStatus: async (status, error, botIdentity) => {
-            if (channelGeneration.get(channel.id) === gen && !closed && !abort.signal.aborted) {
-              const metricPlatform = normalizeChannelMetricPlatform(channel.platform);
-              if (status === 'connected') {
-                connectedChannels.set(channel.id, metricPlatform);
-                recordChannelGatewayEvent({ platform: metricPlatform, event: 'connected' });
-              } else if (status === 'connecting') {
-                const wasConnected = connectedChannels.delete(channel.id);
-                if (wasConnected || Boolean(error)) {
-                  recordChannelGatewayEvent({ platform: metricPlatform, event: 'reconnecting' });
-                  logChannelStructured('warn', {
-                    component: 'worker-channels',
-                    event: 'gateway_reconnecting',
-                    platform: metricPlatform,
-                    channel_id: channel.id,
-                    workspace_id: channel.workspaceId,
-                    reason: 'reconnecting',
-                  });
-                }
-              } else if (status === 'disconnected') {
-                connectedChannels.delete(channel.id);
-                recordChannelGatewayEvent({ platform: metricPlatform, event: 'disconnected' });
-              } else if (status === 'error') {
-                connectedChannels.delete(channel.id);
-                recordChannelGatewayEvent({ platform: metricPlatform, event: 'error' });
-                logChannelStructured('error', {
+          onStatus: async (status, error, botIdentity, failure) => {
+            if (!isCurrent()) return;
+            if (failure === 'invalid_credentials') return rejectCredentials();
+            const metricPlatform = normalizeChannelMetricPlatform(channel.platform);
+            if (status === 'connected') {
+              connectedChannels.set(channel.id, metricPlatform);
+              recordChannelGatewayEvent({ platform: metricPlatform, event: 'connected' });
+            } else if (status === 'connecting') {
+              const wasConnected = connectedChannels.delete(channel.id);
+              if (wasConnected || Boolean(error)) {
+                recordChannelGatewayEvent({ platform: metricPlatform, event: 'reconnecting' });
+                logChannelStructured('warn', {
                   component: 'worker-channels',
-                  event: 'gateway_error',
+                  event: 'gateway_reconnecting',
                   platform: metricPlatform,
                   channel_id: channel.id,
                   workspace_id: channel.workspaceId,
-                  error_code: 'GATEWAY_ERROR',
-                  reason: error ? error.slice(0, 160) : 'gateway_error',
+                  reason: 'reconnecting',
                 });
               }
+            } else if (status === 'disconnected') {
+              connectedChannels.delete(channel.id);
+              recordChannelGatewayEvent({ platform: metricPlatform, event: 'disconnected' });
+            } else if (status === 'error') {
+              connectedChannels.delete(channel.id);
+              recordChannelGatewayEvent({ platform: metricPlatform, event: 'error' });
+              logChannelStructured('error', {
+                component: 'worker-channels',
+                event: 'gateway_error',
+                platform: metricPlatform,
+                channel_id: channel.id,
+                workspace_id: channel.workspaceId,
+                error_code: 'GATEWAY_ERROR',
+                reason: error ? error.slice(0, 160) : 'gateway_error',
+              });
             }
             await store.updateRuntimeState(channel.id, {
               status,
               lastError: error ?? null,
               ...(status === 'connected' ? { lastConnectedAt: new Date().toISOString() } : {}),
               ...(botIdentity ? { botIdentity } : {}),
-            }).catch(() => {
+            }, channel).catch(() => {
               // fail-open: runtime status persistence is best-effort.
             });
           },
         },
-        { fetchImpl, signal: abort.signal },
+        {
+          fetchImpl: (url, init) => fetchImpl(url, {
+            ...init,
+            redirect: 'error',
+            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]),
+          }),
+          signal: abort.signal,
+        },
       );
 
       if (pendingStarts.get(channel.id)?.generation === gen) {
@@ -392,7 +445,8 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
             // fail-open: treat store lookup failure after startTransport as stale so we stop safely.
             return null;
           });
-      const stillEnabled = Boolean(latestRecord && latestRecord.enabled);
+      const stillEnabled = latestRecord?.enabled && latestRecord.lastError !== CREDENTIAL_ERROR
+        && transportConfigSignature(latestRecord) === signature;
       const stillLeased = !staleGeneration && stillEnabled
         ? await coordinator.renewLease(channel.id, leaseTtlMs).catch(() => {
             // fail-open: treat lease verification failure after startTransport as lost lease.
@@ -424,7 +478,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
         abort,
         renewTimer,
       });
-    } catch (error) {
+    } catch {
       if (pendingStarts.get(channel.id)?.generation === gen) {
         pendingStarts.delete(channel.id);
       }
@@ -432,8 +486,8 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
       connectedChannels.delete(channel.id);
       if (channelGeneration.get(channel.id) === gen) {
         await coordinator.releaseLease(channel.id);
-        if (!closed && !abort.signal.aborted) {
-          const errMsg = error instanceof Error ? error.message : 'Failed to start channel transport';
+        if (isCurrent()) {
+          const errMsg = 'Failed to start channel transport';
           recordChannelGatewayEvent({ platform: channel.platform, event: 'error' });
           logChannelStructured('error', {
             component: 'worker-channels',
@@ -445,7 +499,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
             reason: errMsg.slice(0, 160),
           });
           logger?.warn('Channel transport startup failed', { channelId: channel.id, platform: channel.platform, error: errMsg });
-          await store.updateRuntimeState(channel.id, { status: 'error', lastError: errMsg }).catch(() => {
+          await store.updateRuntimeState(channel.id, { status: 'error', lastError: errMsg }, channel).catch(() => {
             // fail-open: startup failure is already logged above.
           });
         }
@@ -484,7 +538,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     if (!channel || !channel.enabled) {
       await stopEntry(channelId, true);
       if (channel && !channel.enabled) {
-        await store.updateRuntimeState(channelId, { status: 'disconnected', lastError: null }).catch(() => {
+        await store.updateRuntimeState(channelId, { status: 'disconnected', lastError: null }, channel).catch(() => {
           // fail-open: runtime status persistence is best-effort.
         });
       }

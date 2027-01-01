@@ -21,6 +21,8 @@ import {
   createRedisFeishuRegistrationStore,
   FEISHU_REGISTRATION_ENDPOINTS,
 } from '../../src/channels/feishu-registration.ts';
+import { createChannelGatewayManager } from '../../src/channels/gateway-manager.ts';
+import { metricsRegistry } from '../../src/observability/metrics.ts';
 import { createChannelRouter } from '../../src/channels/router.ts';
 import { createChannelRoutes } from '../../src/channels/routes.ts';
 import { createChannelService } from '../../src/channels/service.ts';
@@ -72,6 +74,8 @@ function makeMemoryStore(initial: DecryptedChannel[] = []): ChannelStorePort & {
       if (!prev || prev.workspaceId !== owner.workspaceId || prev.ownerId !== owner.ownerId) return null;
       const next: DecryptedChannel = {
         ...prev,
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.lastError !== undefined ? { lastError: patch.lastError } : {}),
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         ...(patch.transport !== undefined ? { transport: patch.transport } : {}),
@@ -648,7 +652,7 @@ test('Slack prefilled manifest URL, auto-generated 24h owner claim code, non-sla
   const odiTurns: string[] = [];
   const directTurns: string[] = [];
   const fakeSlackFetch: typeof fetch = async () =>
-    Response.json({ ok: true, ts: '1700000000.000100' });
+    Response.json({ ok: true, id: 'discord-fixture', ts: '1700000000.000100' });
 
   const router = createChannelRouter({
     store,
@@ -1231,4 +1235,193 @@ test('Service preserves ownerClaimCode on update/toggle, expires stale owner cod
   assert.equal(await regStore.acquireLock('reg-lock-1', 5000), null, 'Wrong token must not release lock');
   await regStore.releaseLock('reg-lock-1', token1);
   assert.ok(await regStore.acquireLock('reg-lock-1', 5000), 'Matching token releases lock');
+});
+
+function credentialFixture(fetchImpl: typeof fetch) {
+  const store = makeMemoryStore();
+  const coordinator = createLocalChannelCoordinator();
+  const publicOrigin = 'https://studio.example.test';
+  const router = createChannelRouter({ store, coordinator, runner: makeStubRunner(), publicOrigin, fetchImpl });
+  const deps = { store, coordinator, router, publicOrigin, fetchImpl };
+  const owner = { workspaceId: 'ws-probe', ownerId: 'owner-probe' };
+  return { store, coordinator, owner, service: createChannelService(deps), gateway: () => createChannelGatewayManager(deps) };
+}
+
+test('Credential checks reject malformed IDs and bad partial updates before writes or sync', async () => {
+  let calls = 0;
+  const { store, coordinator, owner, service } = credentialFixture(async (url, init) => {
+    calls++;
+    assert.equal(init?.redirect, 'error');
+    assert.ok(init.signal);
+    if (String(url).endsWith('/internal')) {
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.app_id, 'cli_Abc_12345');
+      return body.app_secret === 'rejected'
+        ? Response.json({ code: 10014, msg: 'rejected secret' })
+        : Response.json({ code: 0, tenant_access_token: 'fixture' });
+    }
+    if (String(url).endsWith('/info')) return Response.json({ code: 0, bot: { open_id: 'bot' } });
+    return Response.json({ message: 'rejected secret' }, { status: 401 });
+  });
+  const sync: string[] = [];
+  await coordinator.subscribeSync((msg) => { sync.push(msg.action); });
+  for (const appId of ['owner@example.test', '昵称', 'nickname', 'cli_']) {
+    await assert.rejects(service.create(owner, { platform: 'feishu', credentials: { appId, appSecret: 'fixture' } }),
+      { status: 400 });
+  }
+  assert.equal(calls, 0);
+  await assert.rejects(service.create(owner, { platform: 'discord', credentials: { botToken: 'rejected' } }),
+    { status: 400, message: 'Invalid channel credentials.' });
+  assert.equal(store.channels.size, 0);
+  const { channel } = await service.create(owner, {
+    platform: 'feishu', credentials: { appId: 'cli_Abc_12345', appSecret: 'initial' },
+  });
+  await store.updateRuntimeState(channel.id, { status: 'connected' });
+  const before = store.channels.get(channel.id);
+  await assert.rejects(service.update(owner, channel.id, { name: 'changed', credentials: { appSecret: 'rejected' } }),
+    { status: 400, message: 'Invalid channel credentials.' });
+  assert.equal(store.channels.get(channel.id), before);
+  assert.deepEqual(sync, ['reload']);
+  await service.update(owner, channel.id, { credentials: { appSecret: 'rotated' } });
+  assert.equal(store.channels.get(channel.id)?.credentials.appSecret, 'rotated');
+  const probes = calls;
+  await service.update(owner, channel.id, { name: 'renamed' });
+  assert.equal(calls, probes);
+});
+
+test('A stalled credential probe is aborted and cannot create a channel', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let aborted = false;
+  const { service, owner, store } = credentialFixture(async (_url, init) => {
+    init?.signal?.addEventListener('abort', () => { aborted = true; });
+    return new Promise<Response>(() => {});
+  });
+  const create = service.create(owner, { platform: 'discord', credentials: { botToken: 'fixture' } });
+  t.mock.timers.tick(5000);
+  await assert.rejects(create, { status: 503 });
+  assert.equal(aborted, true);
+  assert.equal(store.channels.size, 0);
+});
+
+test('Discord 401 records one gateway error across reloads and restarts until verified rotation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const original = globalThis.WebSocket;
+  globalThis.WebSocket = class extends EventTarget {
+    constructor() {
+      super();
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {
+        data: JSON.stringify({ op: 0, t: 'READY', d: { user: { id: 'bot' } } }),
+      })));
+    }
+    close() {}
+  } as unknown as typeof WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  let lookups = 0;
+  const { store, service, owner, gateway } = credentialFixture(async (url, init) => {
+    if (String(url).endsWith('/users/@me')) return Response.json({ id: 'bot' });
+    lookups++;
+    const bad = new Headers(init?.headers).get('Authorization') === 'Bot revoked';
+    if (bad) return new Response(null, { status: 401 });
+    if (lookups === 2) return Response.json({ message: '401 revoked' }, { status: 503 });
+    if (lookups === 3) return new Response(null, { status: 429 });
+    if (lookups === 4) throw new Error('network down');
+    return Response.json({ url: 'wss://gateway.example.test' });
+  });
+  const errors = async () => (await metricsRegistry.getMetricsAsJSON())
+    .find((m) => m.name === 'opengame_channel_gateway_events_total')?.values
+    .find((v) => v.labels.platform === 'discord' && v.labels.event === 'error')?.value ?? 0;
+  const baseline = await errors();
+  const { channel } = await service.create(owner, { platform: 'discord', credentials: { botToken: 'revoked' } });
+  const first = gateway();
+  await first.start();
+  await first.reconcile();
+  await first.reloadChannel(channel.id);
+  await first.close();
+  const second = gateway();
+  t.after(() => second.close());
+  await second.start();
+  await second.reconcile();
+  t.mock.timers.tick(60_000);
+  assert.equal(lookups, 1);
+  assert.equal(await errors(), baseline + 1);
+  assert.equal(store.channels.get(channel.id)?.lastError, 'Invalid channel credentials.');
+  await service.update(owner, channel.id, { credentials: { botToken: 'rotated' } });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(lookups, 2);
+  assert.equal(second.activeCount(), 1);
+  t.mock.timers.tick(2000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(lookups, 3, 'a 503 containing the text 401 must still retry');
+  for (const delay of [4000, 8000]) {
+    t.mock.timers.tick(delay);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.equal(lookups, 5);
+  assert.equal(store.channels.get(channel.id)?.status, 'connected');
+  assert.equal(store.channels.get(channel.id)?.lastError, null);
+});
+
+test('An old 401 cannot disable a replacement configuration while a gateway start is pending', async (t) => {
+  const pending = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const { store, service, owner, gateway } = credentialFixture(async (url) => {
+    if (String(url).endsWith('/users/@me')) return Response.json({ id: 'bot' });
+    started.resolve();
+    return pending.promise;
+  });
+  const { channel } = await service.create(owner, { platform: 'discord', credentials: { botToken: 'old' } });
+  const gm = gateway();
+  t.after(() => gm.close());
+  const starting = gm.reconcile();
+  await started.promise;
+  await service.update(owner, channel.id, { credentials: { botToken: 'new' } });
+  pending.resolve(new Response(null, { status: 401 }));
+  await starting;
+  assert.equal(store.channels.get(channel.id)?.lastError, null);
+  assert.equal(store.channels.get(channel.id)?.status, 'connecting');
+});
+
+test('Legacy Feishu IDs and Slack token errors stop only the rejected configuration', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let calls = 0;
+  let rejected = false;
+  const { store, owner, service, gateway } = credentialFixture(async (url) => {
+    calls++;
+    if (rejected) return Response.json({ ok: false, error: 'token_revoked', code: 10014 });
+    if (String(url).endsWith('/internal')) return Response.json({ code: 0, tenant_access_token: 'fixture' });
+    if (String(url).endsWith('/info')) return Response.json({ code: 0, bot: {} });
+    return Response.json({ ok: true, user_id: 'bot' });
+  });
+  const feishu = await service.create(owner, {
+    platform: 'feishu', credentials: { appId: 'cli_id', appSecret: 'fixture' },
+  });
+  const original = store.channels.get(feishu.channel.id)!;
+  store.channels.set(original.id, { ...original, credentials: { ...original.credentials, appId: 'nickname' } });
+  rejected = true;
+  const gm = gateway();
+  t.after(() => gm.close());
+  calls = 0;
+  await gm.reconcile();
+  await gm.reconcile();
+  assert.equal(calls, 0);
+  assert.equal(store.channels.get(original.id)?.lastError, 'Invalid channel credentials.');
+  await assert.rejects(service.create(owner, {
+    platform: 'slack', credentials: { botToken: 'xoxb-test', appToken: 'xapp-test' },
+  }), { status: 400 });
+  assert.equal(store.channels.size, 1);
+  rejected = false;
+  const slack = await service.create(owner, {
+    platform: 'slack', credentials: { botToken: 'xoxb-test', appToken: 'xapp-test' },
+  });
+  store.channels.set(original.id, original);
+  rejected = true;
+  calls = 0;
+  await gm.reconcile();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await gm.reconcile();
+  t.mock.timers.tick(60_000);
+  assert.equal(calls, 3);
+  for (const id of [original.id, slack.channel.id]) {
+    assert.equal(store.channels.get(id)?.lastError, 'Invalid channel credentials.');
+  }
 });

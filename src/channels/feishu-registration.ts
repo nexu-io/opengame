@@ -3,7 +3,6 @@ import { format } from 'node:url';
 import {
   normalizeChannelConfig,
   type ChannelAccessPolicy,
-  type ChannelBotIdentity,
   type ChannelOwnerClaimCode,
   type ChannelSummary,
   type FeishuRegistrationBeginInput,
@@ -12,7 +11,7 @@ import {
   type FeishuRegistrationPollResult,
 } from '../../shared/channels.ts';
 import { CloudError } from '../contracts/errors.ts';
-import { feishuAdapter } from './adapters/feishu.ts';
+import { verifyChannelCredentials } from './credentials.ts';
 import type { ChannelRedisLike } from './stores/redis-coord.ts';
 import {
   CHANNEL_PLATFORM_BY_ID,
@@ -42,10 +41,9 @@ const MIN_SESSION_TTL_SEC = 60;
 const MAX_SESSION_TTL_SEC = 3600;
 const DEFAULT_SESSION_TTL_SEC = 600;
 const COMPLETED_RETENTION_MS = 60_000;
-// Must exceed UPSTREAM_TIMEOUT_MS + BOT_PROBE_TIMEOUT_MS + persistence headroom.
+// Must exceed UPSTREAM_TIMEOUT_MS + credential verification timeout + persistence headroom.
 const POLL_LOCK_TTL_MS = 35_000;
 const UPSTREAM_TIMEOUT_MS = 15_000;
-const BOT_PROBE_TIMEOUT_MS = 5_000;
 const MAX_MEMORY_SESSIONS = 500;
 
 const REDIS_UNLOCK_SCRIPT =
@@ -481,49 +479,28 @@ export async function pollFeishuAppRegistration(
 
     const channelId = randomUUID();
     const spec = CHANNEL_PLATFORM_BY_ID.feishu;
-    let botIdentity: ChannelBotIdentity | null = null;
-    try {
-      const probeDraft: DecryptedChannel = {
-        id: channelId,
-        workspaceId: owner.workspaceId,
-        ownerId: owner.ownerId,
-        platform: 'feishu',
-        name: session.name || spec.name,
-        enabled: true,
-        transport: 'feishu_ws',
-        config,
-        credentialsKeyVersion: 1,
-        credentialsEncrypted: '',
-        webhookSecretHash: null,
-        botIdentity: null,
-        status: 'disconnected',
-        lastError: null,
-        lastConnectedAt: null,
-        lastEventAt: null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        credentials: { appId: clientId, appSecret: clientSecret },
-      };
-      let probeTimer: ReturnType<typeof setTimeout> | null = null;
-      try {
-        const probe = await Promise.race([
-          feishuAdapter.testConnection(probeDraft, deps.fetchImpl),
-          new Promise<null>((resolve) => {
-            probeTimer = setTimeout(() => resolve(null), BOT_PROBE_TIMEOUT_MS);
-            if (typeof (probeTimer as unknown as { unref?: () => void }).unref === 'function') {
-              (probeTimer as unknown as { unref: () => void }).unref();
-            }
-          }),
-        ]);
-        if (probe && probe.ok && probe.botIdentity) {
-          botIdentity = probe.botIdentity;
-        }
-      } finally {
-        if (probeTimer) clearTimeout(probeTimer);
-      }
-    } catch {
-      // fail-open: bot identity probe is optional and populated by the gateway on connect.
-    }
+    const probeDraft: DecryptedChannel = {
+      id: channelId,
+      workspaceId: owner.workspaceId,
+      ownerId: owner.ownerId,
+      platform: 'feishu',
+      name: session.name || spec.name,
+      enabled: true,
+      transport: 'feishu_ws',
+      config,
+      credentialsKeyVersion: 1,
+      credentialsEncrypted: '',
+      webhookSecretHash: null,
+      botIdentity: null,
+      status: 'disconnected',
+      lastError: null,
+      lastConnectedAt: null,
+      lastEventAt: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      credentials: { appId: clientId, appSecret: clientSecret },
+    };
+    const botIdentity = await verifyChannelCredentials(probeDraft, deps.fetchImpl);
 
     const feishuCredentials = { appId: clientId, appSecret: clientSecret };
     let botUniqueKey: string | null = null;

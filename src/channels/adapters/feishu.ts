@@ -61,6 +61,8 @@ function buildFeishuTokenCacheKey(
   return `${base}:${workspaceId}:${ownerId}:${channelId}:${appId}:${secretHash}`;
 }
 
+class InvalidFeishuCredentials extends Error {}
+
 export async function getFeishuTenantToken(
   channel: DecryptedChannel,
   fetchImpl: typeof fetch = fetch,
@@ -95,7 +97,10 @@ export async function getFeishuTenantToken(
     expire?: number;
   };
   if (!res.ok || data.code !== 0 || !data.tenant_access_token) {
-    throw new Error(data.msg || `Feishu auth failed (${res.status})`);
+    if (res.status === 401 || ((res.ok || res.status === 400) && (data.code === 10003 || data.code === 10014))) {
+      throw new InvalidFeishuCredentials('Feishu invalid app_secret or App ID.');
+    }
+    throw new Error(`Feishu auth failed (${res.status})`);
   }
   if (!bypassCache) {
     const ttlMs = Math.max(120, Number(data.expire ?? 7200)) * 1000;
@@ -347,7 +352,10 @@ export const feishuAdapter: ChannelAdapter = {
           : 'Feishu credentials verified.',
       };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : 'Feishu connection failed.' };
+      if (error instanceof InvalidFeishuCredentials) {
+        return { ok: false, error: error.message, errorCode: 'FEISHU_INVALID_CREDENTIALS' };
+      }
+      return { ok: false, error: 'Feishu connection failed.' };
     }
   },
 
@@ -387,6 +395,9 @@ export const feishuAdapter: ChannelAdapter = {
         await callbacks.onStatus?.('connecting', null);
         if (!botOpenId) {
           const check = await feishuAdapter.testConnection(channel, fetchImpl);
+          if (check.errorCode === 'FEISHU_INVALID_CREDENTIALS') {
+            throw new InvalidFeishuCredentials();
+          }
           if (check.ok && check.botIdentity?.botId) {
             botOpenId = check.botIdentity.botId;
             await callbacks.onStatus?.('connecting', null, check.botIdentity);
@@ -406,7 +417,12 @@ export const feishuAdapter: ChannelAdapter = {
           data?: { URL?: string; ClientConfig?: { PingInterval?: number; ReconnectInterval?: number } };
         };
         if (!endpointRes.ok || endpointData.code !== 0 || !endpointData.data?.URL) {
-          throw new Error(endpointData.msg || `Feishu WS endpoint failed (${endpointRes.status})`);
+          if (endpointRes.status === 401) throw new InvalidFeishuCredentials();
+          if (botOpenId && (endpointRes.ok || endpointRes.status === 400)) {
+            // Confirm a rejected WS handshake against the credential endpoint, even for cached bots.
+            await getFeishuTenantToken(channel, fetchImpl, { bypassCache: true });
+          }
+          throw new Error(`Feishu WS endpoint failed (${endpointRes.status})`);
         }
         const wsUrl = endpointData.data.URL;
         const parsedWs = new URL(wsUrl);
@@ -495,8 +511,12 @@ export const feishuAdapter: ChannelAdapter = {
       } catch (error) {
         clearTimers();
         if (stopped || options?.signal?.aborted) return;
-        const msg = error instanceof Error ? error.message : 'Feishu WebSocket connection failed';
-        await callbacks.onStatus?.('error', msg);
+        if (error instanceof InvalidFeishuCredentials) {
+          stopped = true;
+          await callbacks.onStatus?.('error', 'Feishu authentication failed', null, 'invalid_credentials');
+          return;
+        }
+        await callbacks.onStatus?.('error', 'Feishu WebSocket connection failed');
         reconnectTimer = setTimeout(() => {
           void connect();
         }, backoffMs);

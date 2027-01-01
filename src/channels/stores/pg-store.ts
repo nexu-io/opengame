@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type {
   ChannelBotIdentity,
   ChannelMessageRecord,
@@ -8,6 +8,7 @@ import type {
   ChannelSessionRecord,
   ChannelStatus,
 } from '../../../shared/channels.ts';
+import { CloudError } from '../../contracts/errors.ts';
 import type { Database } from '../../db/client.ts';
 import { asInsert, asUpdate } from '../../db/helpers.ts';
 import { workspaces } from '../../db/schema/auth.ts';
@@ -17,6 +18,7 @@ import {
   deriveChannelBotUniqueKey,
   isPgBotUniqueViolation,
 } from '../bot-identity-key.ts';
+import { CREDENTIAL_ERROR } from '../types.ts';
 import type { ChannelCredentialCipher } from '../crypto.ts';
 import type {
   ChannelOwner,
@@ -262,7 +264,7 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
       return hydrateChannel(row!, cipher, wsName);
     },
 
-    async update(owner: ChannelOwner, id: string, patch: UpdateChannelRecordPatch) {
+    async update(owner: ChannelOwner, id: string, patch: UpdateChannelRecordPatch, expected?: DecryptedChannel) {
       const updates: Record<string, unknown> = { updatedAt: new Date() };
       if (patch.name !== undefined) updates.name = patch.name;
       if (patch.enabled !== undefined) updates.enabled = patch.enabled;
@@ -294,8 +296,11 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
           eq(channels.id, id),
           eq(channels.workspaceId, owner.workspaceId),
           eq(channels.ownerId, owner.ownerId),
+          expected && eq(channels.credentialsEncrypted, expected.credentialsEncrypted),
+          expected && sql`date_trunc('milliseconds', ${channels.updatedAt}) = ${expected.updatedAt}::timestamptz`,
         ))
         .returning();
+      if (!row && expected) throw new CloudError('VERSION_CONFLICT', 'Channel configuration changed.', { status: 409 });
       if (!row) return null;
       const wsName = await lookupWorkspaceName(row.workspaceId);
       return hydrateChannel(row, cipher, wsName);
@@ -310,6 +315,7 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
         lastEventAt?: string | null;
         botIdentity?: ChannelBotIdentity | null;
       },
+      expected?: DecryptedChannel,
     ) {
       const updates: Record<string, unknown> = {};
       if (patch.status !== undefined) updates.status = patch.status;
@@ -338,14 +344,23 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
         }
       }
       if (Object.keys(updates).length === 0) return;
+      // Compare at write time, including the retry after a duplicate bot identity.
+      const target = and(
+        eq(channels.id, id),
+        expected && eq(channels.credentialsEncrypted, expected.credentialsEncrypted),
+        expected && eq(channels.enabled, expected.enabled),
+        expected && eq(channels.transport, expected.transport),
+        expected && sql`${channels.configJson}->>'domain' is not distinct from ${expected.config.domain ?? null}`,
+        expected && sql`${channels.lastError} is distinct from ${CREDENTIAL_ERROR}`,
+      );
       try {
-        await db.update(channels).set(asUpdate(channels, updates)).where(eq(channels.id, id));
+        await db.update(channels).set(asUpdate(channels, updates)).where(target);
       } catch (error) {
         if (updates.botUniqueKey !== undefined && isPgBotUniqueViolation(error)) {
           // fail-open: legacy duplicate runtime status update must not crash gateway heartbeat.
           const { botUniqueKey: _ignored, ...rest } = updates;
           if (Object.keys(rest).length > 0) {
-            await db.update(channels).set(asUpdate(channels, rest)).where(eq(channels.id, id));
+            await db.update(channels).set(asUpdate(channels, rest)).where(target);
           }
           return;
         }

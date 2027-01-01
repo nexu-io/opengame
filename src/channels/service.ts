@@ -18,6 +18,7 @@ import {
 import { CloudError } from '../contracts/errors.ts';
 import { recordChannelBotTest, recordChannelPairing } from '../observability/metrics.ts';
 import { getChannelAdapter } from './adapters/index.ts';
+import { verifyChannelCredentials } from './credentials.ts';
 import { createChannelBotBindingGuard } from './service-bot-binding.ts';
 import { generatePairingCode, maskChannelCredentials } from './crypto.ts';
 import { enrichChannelTestFailure } from './error-presenter.ts';
@@ -35,6 +36,7 @@ import type { ChannelGatewayManager } from './gateway-manager.ts';
 import type { ChannelRouter } from './router.ts';
 import {
   CHANNEL_CREDENTIAL_FIELDS,
+  CREDENTIAL_ERROR,
   CHANNEL_PLATFORM_BY_ID,
   CHANNEL_SLASH_COMMANDS,
   hasBoundChannelOwner,
@@ -63,7 +65,8 @@ function sanitizeCredentials(input: unknown): ChannelCredentialsInput {
     const val = raw[field];
     if (typeof val === 'string') {
       const trimmed = val.trim();
-      if (trimmed.length > 0 && trimmed.length <= 4096) {
+      if (trimmed.length > 4096) throw new CloudError('INVALID_ARGUMENT', CREDENTIAL_ERROR, { status: 400 });
+      if (trimmed.length > 0) {
         out[field] = trimmed;
       }
     }
@@ -139,35 +142,6 @@ export function createChannelService(deps: ChannelServiceDeps) {
   };
 
   const OWNER_CLAIM_PAIRING_SCAN_LIMIT = 100;
-  const CREATE_BOT_PROBE_TIMEOUT_MS = 3_000;
-
-  async function probeInitialBotIdentity(
-    draft: DecryptedChannel,
-  ): Promise<DecryptedChannel['botIdentity']> {
-    // Resolve Discord botId eagerly on create so the 1-click server invite link renders immediately on the saved card.
-    if (draft.platform !== 'discord' || !draft.credentials.botToken) {
-      return null;
-    }
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    try {
-      const probe = await Promise.race([
-        getChannelAdapter('discord').testConnection(draft, fetchImpl),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), CREATE_BOT_PROBE_TIMEOUT_MS);
-          if (typeof (timer as unknown as { unref?: () => void }).unref === 'function') {
-            (timer as unknown as { unref: () => void }).unref();
-          }
-        }),
-      ]);
-      return probe && probe.ok && probe.botIdentity ? probe.botIdentity : null;
-    } catch {
-      // fail-open: gateway READY will populate botIdentity on connect if initial probe fails.
-      return null;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
   async function expireUnboundOwnerClaimCodes(channelId: string): Promise<void> {
     if (typeof store.listPairings !== 'function' || typeof store.updatePairingStatus !== 'function') {
       return;
@@ -339,7 +313,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
       const channelId = randomUUID();
       const nowIso = new Date().toISOString();
-      const initialBotIdentity = await probeInitialBotIdentity({
+      const initialBotIdentity = await verifyChannelCredentials({
         id: channelId,
         workspaceId: owner.workspaceId,
         ownerId: owner.ownerId,
@@ -359,7 +333,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
         createdAt: nowIso,
         updatedAt: nowIso,
         credentials,
-      });
+      }, fetchImpl);
 
       const botUniqueKey = await assertBotAvailableForOwner(owner, input.platform, credentials, initialBotIdentity);
 
@@ -408,26 +382,24 @@ export function createChannelService(deps: ChannelServiceDeps) {
         ? { ...current.credentials, ...incomingCreds }
         : undefined;
 
-
       const nextName = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 80) : undefined;
       const nextEnabled = typeof input.enabled === 'boolean' ? input.enabled : current.enabled;
       const effectiveCreds = mergedCreds ?? current.credentials;
-      const nextBotIdentity = mergedCreds
-        ? await probeInitialBotIdentity({
+      const verify = Boolean(mergedCreds) || nextConfig.domain !== current.config.domain
+        || nextTransport !== current.transport || (nextEnabled && !current.enabled);
+      const nextBotIdentity = verify
+        ? await verifyChannelCredentials({
             ...current,
             transport: nextTransport,
             config: nextConfig,
             credentials: effectiveCreds,
             botIdentity: null,
-          })
+          }, fetchImpl)
         : current.botIdentity;
-      const shouldCheckUniqueness = Boolean(mergedCreds) || (nextEnabled && !current.enabled);
-      const nextBotUniqueKey = shouldCheckUniqueness
+      const nextBotUniqueKey = verify
         ? await assertBotAvailableForOwner(owner, current.platform, effectiveCreds, nextBotIdentity, id)
         : undefined;
-      const shouldResetRuntimeError = Boolean(mergedCreds)
-        || nextTransport !== current.transport
-        || nextEnabled !== current.enabled;
+      const shouldResetRuntimeError = verify || nextEnabled !== current.enabled;
       let updated: DecryptedChannel | null;
       try {
         updated = await store.update(owner, id, {
@@ -435,12 +407,13 @@ export function createChannelService(deps: ChannelServiceDeps) {
           ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
           transport: nextTransport,
           config: nextConfig,
-          ...(mergedCreds ? { credentials: mergedCreds, botIdentity: nextBotIdentity } : {}),
+          ...(mergedCreds ? { credentials: mergedCreds } : {}),
+          ...(verify ? { botIdentity: nextBotIdentity } : {}),
           ...(nextBotUniqueKey !== undefined ? { botUniqueKey: nextBotUniqueKey } : {}),
           ...(shouldResetRuntimeError
             ? { lastError: null, status: nextEnabled ? 'connecting' : 'disconnected' }
             : {}),
-        });
+        }, current);
       } catch (error) {
         await handleUniqueBotRaceError(error, owner, current.platform, effectiveCreds, nextBotIdentity, id);
         throw error;
@@ -643,10 +616,11 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const result = enrichChannelTestFailure(channel.platform, rawResult);
       if (result.ok) {
         recordChannelBotTest({ platform: channel.platform, outcome: 'ok', reason: 'none' });
+        if (channel.lastError === CREDENTIAL_ERROR) return result;
         await store.updateRuntimeState(channel.id, {
           ...(result.botIdentity ? { botIdentity: result.botIdentity } : {}),
           lastError: null,
-        }).catch(() => {
+        }, channel).catch(() => {
           // fail-open: connection probe result is still returned when runtime-state persistence fails.
         });
       } else {
@@ -661,9 +635,10 @@ export function createChannelService(deps: ChannelServiceDeps) {
           error_code: result.errorCode ?? 'BOT_TEST_FAILED',
           reason,
         });
+        if (channel.lastError === CREDENTIAL_ERROR) return result;
         await store.updateRuntimeState(channel.id, {
           lastError: result.error ?? 'Connection test failed',
-        }).catch(() => {
+        }, channel).catch(() => {
           // fail-open: connection probe result is still returned when runtime-state persistence fails.
         });
       }

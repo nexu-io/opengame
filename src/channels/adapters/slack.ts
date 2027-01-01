@@ -26,6 +26,11 @@ const SLACK_AUTH_ERROR_CODES = new Set([
   'not_allowed_token_type',
 ]);
 
+function rejectedToken(status: number, code?: string): boolean {
+  return status === 401 || ((status === 200 || status === 400) && !!code
+    && ['invalid_auth', 'token_revoked', 'token_expired', 'invalid_app_token', 'not_allowed_token_type'].includes(code));
+}
+
 function formatSlackEndpointError(
   endpoint: 'auth.test' | 'apps.connections.open',
   tokenKind: 'Bot Token' | 'App Token',
@@ -37,11 +42,10 @@ function formatSlackEndpointError(
     return `Slack ${tokenKind} error (${endpoint}): ${trimmed}`;
   }
   if (status === 401 || status === 403) {
-    return trimmed
-      ? `Slack ${tokenKind} error (${endpoint}): ${trimmed}`
-      : `Slack ${tokenKind} unauthorized (${status})`;
+    return `Slack ${tokenKind} unauthorized (${status})`;
   }
-  return trimmed || `Slack API failed (${status})`;
+  if (trimmed === 'ratelimited' || trimmed === 'request_timeout') return trimmed;
+  return `Slack API failed (${status})`;
 }
 
 function stripSlackMentions(text: string): string {
@@ -221,6 +225,7 @@ export const slackAdapter: ChannelAdapter = {
       if (!authRes.ok || !authData.ok) {
         return {
           ok: false,
+          ...(rejectedToken(authRes.status, authData.error) ? { errorCode: 'SLACK_BOT_TOKEN_INVALID' } : {}),
           error: formatSlackEndpointError('auth.test', 'Bot Token', authData.error, authRes.status),
         };
       }
@@ -238,6 +243,7 @@ export const slackAdapter: ChannelAdapter = {
         if (!openRes.ok || !openData.ok) {
           return {
             ok: false,
+            ...(rejectedToken(openRes.status, openData.error) ? { errorCode: 'SLACK_APP_TOKEN_INVALID' } : {}),
             error: formatSlackEndpointError('apps.connections.open', 'App Token', openData.error, openRes.status),
           };
         }
@@ -256,8 +262,8 @@ export const slackAdapter: ChannelAdapter = {
           ? `Connected to ${authData.team} as @${authData.user ?? authData.user_id}`
           : `Connected as @${authData.user ?? authData.user_id}`,
       };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : 'Slack connection failed.' };
+    } catch {
+      return { ok: false, error: 'Slack connection failed.' };
     }
   },
 
@@ -281,7 +287,6 @@ export const slackAdapter: ChannelAdapter = {
     let identityProbePromise: Promise<ChannelBotIdentity | undefined> | null = null;
 
     const probeBotIdentity = (): Promise<ChannelBotIdentity | undefined> => {
-      if (cachedBotIdentity?.botId) return Promise.resolve(cachedBotIdentity);
       if (!botToken) return Promise.resolve(undefined);
       if (identityProbePromise) return identityProbePromise;
       identityProbePromise = (async () => {
@@ -296,11 +301,19 @@ export const slackAdapter: ChannelAdapter = {
             return {};
           })) as {
             ok?: boolean;
+            error?: string;
             user_id?: string;
             user?: string;
             bot_id?: string;
             team?: string;
           };
+          if (rejectedToken(authRes.status, authData.error) && !stopped && !options?.signal?.aborted) {
+            stopped = true;
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            activeWs?.close();
+            await callbacks.onStatus?.('error', 'Slack Bot Token rejected', null, 'invalid_credentials');
+            return undefined;
+          }
           if (!authRes.ok || !authData.ok) return undefined;
           const identity: ChannelBotIdentity = {
             ...(authData.user_id || authData.bot_id ? { botId: authData.user_id ?? authData.bot_id } : {}),
@@ -334,6 +347,12 @@ export const slackAdapter: ChannelAdapter = {
           url?: string;
           error?: string;
         };
+        if (stopped || options?.signal?.aborted) return;
+        if (rejectedToken(openRes.status, openData.error)) {
+          stopped = true;
+          await callbacks.onStatus?.('error', 'Slack App Token rejected', null, 'invalid_credentials');
+          return;
+        }
         if (!openRes.ok || !openData.ok || !openData.url) {
           throw new Error(
             formatSlackEndpointError('apps.connections.open', 'App Token', openData.error, openRes.status),
@@ -345,6 +364,7 @@ export const slackAdapter: ChannelAdapter = {
         activeWs = ws;
 
         ws.addEventListener('open', () => {
+          if (stopped || activeWs !== ws) return;
           backoffMs = 2000;
           if (cachedBotIdentity) {
             void callbacks.onStatus?.('connected', null, cachedBotIdentity);
@@ -446,11 +466,11 @@ export const slackAdapter: ChannelAdapter = {
         });
 
         ws.addEventListener('error', () => {
-          void callbacks.onStatus?.('error', 'Slack Socket Mode error');
+          if (!stopped) void callbacks.onStatus?.('error', 'Slack Socket Mode error');
         });
-      } catch (error) {
+      } catch {
         if (stopped || options?.signal?.aborted) return;
-        await callbacks.onStatus?.('error', error instanceof Error ? error.message : 'Slack Socket Mode failed');
+        await callbacks.onStatus?.('error', 'Slack Socket Mode failed');
         reconnectTimer = setTimeout(() => {
           void connect();
         }, backoffMs);
