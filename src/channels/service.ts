@@ -616,12 +616,17 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const result = enrichChannelTestFailure(channel.platform, rawResult);
       if (result.ok) {
         recordChannelBotTest({ platform: channel.platform, outcome: 'ok', reason: 'none' });
-        if (channel.lastError === CREDENTIAL_ERROR) return result;
+        const recovering = channel.lastError === CREDENTIAL_ERROR;
         await store.updateRuntimeState(channel.id, {
           ...(result.botIdentity ? { botIdentity: result.botIdentity } : {}),
+          ...(recovering ? { status: 'disconnected' } : {}),
           lastError: null,
-        }, channel).catch(() => {
-          // fail-open: connection probe result is still returned when runtime-state persistence fails.
+        }, channel).catch((error) => {
+          if (error instanceof CloudError && error.code === 'VERSION_CONFLICT') throw error;
+          logChannelStructured('warn', {
+            component: 'channels-service', event: 'channel_status_write_failed', channel_id: channel.id,
+          });
+          if (recovering) throw new CloudError('SERVICE_UNAVAILABLE', 'Could not restore channel status.', { status: 503 });
         });
       } else {
         const reason = classifyChannelBotTestErrorReason(result.errorCode, result.error ?? result.message);
@@ -639,7 +644,9 @@ export function createChannelService(deps: ChannelServiceDeps) {
         await store.updateRuntimeState(channel.id, {
           lastError: result.error ?? 'Connection test failed',
         }, channel).catch(() => {
-          // fail-open: connection probe result is still returned when runtime-state persistence fails.
+          logChannelStructured('warn', {
+            component: 'channels-service', event: 'channel_status_write_failed', channel_id: channel.id,
+          });
         });
       }
       return result;

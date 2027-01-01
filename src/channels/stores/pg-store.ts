@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNull, lt, ne, or } from 'drizzle-orm';
 import type {
   ChannelBotIdentity,
   ChannelMessageRecord,
@@ -112,6 +112,12 @@ function toMessageRecord(row: typeof channelMessages.$inferSelect): ChannelMessa
     error: row.error ?? null,
     createdAt: iso(row.createdAt) ?? new Date().toISOString(),
   };
+}
+
+// pg decodes timestamptz into millisecond-precision Dates, including legacy microsecond rows.
+function matchesRevision(expected: DecryptedChannel) {
+  const start = new Date(expected.updatedAt);
+  return and(gte(channels.updatedAt, start), lt(channels.updatedAt, new Date(start.getTime() + 1)));
 }
 
 export function createPgChannelStore(db: Database, cipher: ChannelCredentialCipher): ChannelStorePort {
@@ -297,7 +303,7 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
           eq(channels.workspaceId, owner.workspaceId),
           eq(channels.ownerId, owner.ownerId),
           expected && eq(channels.credentialsEncrypted, expected.credentialsEncrypted),
-          expected && sql`date_trunc('milliseconds', ${channels.updatedAt}) = ${expected.updatedAt}::timestamptz`,
+          expected && matchesRevision(expected),
         ))
         .returning();
       if (!row && expected) throw new CloudError('VERSION_CONFLICT', 'Channel configuration changed.', { status: 409 });
@@ -345,22 +351,31 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
       }
       if (Object.keys(updates).length === 0) return;
       // Compare at write time, including the retry after a duplicate bot identity.
+      const recovering = expected?.lastError === CREDENTIAL_ERROR && patch.lastError === null;
       const target = and(
         eq(channels.id, id),
         expected && eq(channels.credentialsEncrypted, expected.credentialsEncrypted),
         expected && eq(channels.enabled, expected.enabled),
         expected && eq(channels.transport, expected.transport),
-        expected && sql`${channels.configJson}->>'domain' is not distinct from ${expected.config.domain ?? null}`,
-        expected && sql`${channels.lastError} is distinct from ${CREDENTIAL_ERROR}`,
+        expected && eq(channels.configJson, expected.config),
+        expected && (recovering
+          ? and(matchesRevision(expected), eq(channels.lastError, CREDENTIAL_ERROR))
+          : or(isNull(channels.lastError), ne(channels.lastError, CREDENTIAL_ERROR))),
       );
+      const write = async (values: Record<string, unknown>) => {
+        const result = await db.update(channels).set(asUpdate(channels, values)).where(target);
+        if (recovering && result.rowCount === 0) {
+          throw new CloudError('VERSION_CONFLICT', 'Channel configuration changed.', { status: 409 });
+        }
+      };
       try {
-        await db.update(channels).set(asUpdate(channels, updates)).where(target);
+        await write(updates);
       } catch (error) {
         if (updates.botUniqueKey !== undefined && isPgBotUniqueViolation(error)) {
           // fail-open: legacy duplicate runtime status update must not crash gateway heartbeat.
           const { botUniqueKey: _ignored, ...rest } = updates;
           if (Object.keys(rest).length > 0) {
-            await db.update(channels).set(asUpdate(channels, rest)).where(target);
+            await write(rest);
           }
           return;
         }

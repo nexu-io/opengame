@@ -28,7 +28,7 @@ const SLACK_AUTH_ERROR_CODES = new Set([
 
 function rejectedToken(status: number, code?: string): boolean {
   return status === 401 || ((status === 200 || status === 400) && !!code
-    && ['invalid_auth', 'token_revoked', 'token_expired', 'invalid_app_token', 'not_allowed_token_type'].includes(code));
+    && SLACK_AUTH_ERROR_CODES.has(code));
 }
 
 function formatSlackEndpointError(

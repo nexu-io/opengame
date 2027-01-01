@@ -232,6 +232,12 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     }
   };
 
+  const reportStatusWriteFailure = (channelId: string) => {
+    logChannelStructured('warn', {
+      component: 'worker-channels', event: 'channel_status_write_failed', channel_id: channelId,
+    });
+  };
+
   const startChannel = async (channel: DecryptedChannel) => {
     if (closed || !channel.enabled) return;
 
@@ -331,7 +337,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
           reason: 'invalid_credentials',
         });
         await store.updateRuntimeState(channel.id, { status: 'error', lastError: CREDENTIAL_ERROR }, channel)
-          .catch(() => logger?.warn('Could not persist channel authentication failure', { channelId: channel.id }));
+          .catch(() => reportStatusWriteFailure(channel.id));
       }
       if (isCurrent()) await stopEntry(channel.id);
     };
@@ -420,7 +426,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
               ...(status === 'connected' ? { lastConnectedAt: new Date().toISOString() } : {}),
               ...(botIdentity ? { botIdentity } : {}),
             }, channel).catch(() => {
-              // fail-open: runtime status persistence is best-effort.
+              reportStatusWriteFailure(channel.id);
             });
           },
         },
@@ -500,7 +506,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
           });
           logger?.warn('Channel transport startup failed', { channelId: channel.id, platform: channel.platform, error: errMsg });
           await store.updateRuntimeState(channel.id, { status: 'error', lastError: errMsg }, channel).catch(() => {
-            // fail-open: startup failure is already logged above.
+            reportStatusWriteFailure(channel.id);
           });
         }
       }
@@ -539,7 +545,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
       await stopEntry(channelId, true);
       if (channel && !channel.enabled) {
         await store.updateRuntimeState(channelId, { status: 'disconnected', lastError: null }, channel).catch(() => {
-          // fail-open: runtime status persistence is best-effort.
+          reportStatusWriteFailure(channelId);
         });
       }
       return;

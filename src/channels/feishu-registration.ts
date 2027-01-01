@@ -11,6 +11,7 @@ import {
   type FeishuRegistrationPollResult,
 } from '../../shared/channels.ts';
 import { CloudError } from '../contracts/errors.ts';
+import type { ChannelCredentialCipher } from './crypto.ts';
 import { verifyChannelCredentials } from './credentials.ts';
 import type { ChannelRedisLike } from './stores/redis-coord.ts';
 import {
@@ -62,6 +63,8 @@ export type PendingFeishuRegistrationSession = {
   intervalSeconds: number;
   expiresAt: string;
   expiresAtMs: number;
+  issued?: { appId: string; appSecret: string };
+  openId?: string;
   completedChannelId?: string;
   autoBoundOwner?: boolean;
 };
@@ -134,24 +137,39 @@ export function createMemoryFeishuRegistrationStore(): FeishuRegistrationStorePo
   };
 }
 
-export function createRedisFeishuRegistrationStore(redis: ChannelRedisLike): FeishuRegistrationStorePort {
+export function createRedisFeishuRegistrationStore(
+  redis: ChannelRedisLike,
+  cipher: ChannelCredentialCipher,
+): FeishuRegistrationStorePort {
+  const scope = (session: PendingFeishuRegistrationSession) => ({
+    workspaceId: session.workspaceId, ownerId: session.ownerId, channelId: `registration:${session.registrationId}`,
+  });
   const sessionKey = (id: string) => `og:channel:feishu-reg:${id}`;
   const lockKey = (id: string) => `og:channel:feishu-reg-lock:${id}`;
 
   return {
     async save(session, ttlMs) {
-      await redis.set(sessionKey(session.registrationId), JSON.stringify(session), 'PX', Math.max(1_000, Math.floor(ttlMs)));
+      const { issued, ...metadata } = session;
+      const sealed = issued ? cipher.seal(scope(session), issued) : undefined;
+      await redis.set(sessionKey(session.registrationId), JSON.stringify({ ...metadata, sealed }), 'PX', Math.max(1_000, Math.floor(ttlMs)));
     },
 
     async get(registrationId) {
       const raw = await redis.get(sessionKey(registrationId));
       if (!raw) return null;
+      let stored: Omit<PendingFeishuRegistrationSession, 'issued'> & { sealed?: ReturnType<ChannelCredentialCipher['seal']> };
       try {
-        return JSON.parse(raw) as PendingFeishuRegistrationSession;
+        stored = JSON.parse(raw);
       } catch {
         // fail-open: corrupted Redis session payload treated as expired/missing.
         return null;
       }
+      if (stored.registrationId !== registrationId) return null;
+      const { sealed, ...session } = stored;
+      if (!sealed) return session;
+      const { appId, appSecret } = cipher.open(scope(session), sealed);
+      if (!appId || !appSecret) return null;
+      return { ...session, issued: { appId, appSecret } };
     },
 
     async delete(registrationId) {
@@ -332,6 +350,83 @@ export async function beginFeishuAppRegistration(
   };
 }
 
+async function exchangeDeviceCode(
+  deps: FeishuRegistrationServiceDeps,
+  session: PendingFeishuRegistrationSession,
+): Promise<FeishuRegistrationPollResult | {
+  issued: { appId: string; appSecret: string };
+  openId: string;
+  domain: FeishuRegistrationDomain;
+}> {
+  const { registrationId } = session;
+  const { status, data } = await postRegistrationForm(
+    session.domain,
+    {
+      action: 'poll',
+      device_code: session.deviceCode,
+    },
+    deps.fetchImpl,
+  );
+
+  const errorCode = typeof data.error === 'string' ? data.error.trim().toLowerCase() : '';
+  const errorDescription = typeof data.error_description === 'string' ? data.error_description.trim() : '';
+
+  if (errorCode === 'authorization_pending') {
+    return {
+      status: 'pending',
+      intervalSeconds: session.intervalSeconds,
+      expiresAt: session.expiresAt,
+    };
+  }
+
+  if (errorCode === 'slow_down') {
+    const nextInterval = Math.min(30, session.intervalSeconds + 5);
+    const remainingMs = Math.max(1_000, session.expiresAtMs - Date.now());
+    await deps.registrationStore.save({ ...session, intervalSeconds: nextInterval }, remainingMs);
+    return {
+      status: 'pending',
+      intervalSeconds: nextInterval,
+      expiresAt: session.expiresAt,
+    };
+  }
+
+  if (errorCode === 'expired_token' || errorCode === 'invalid_grant') {
+    await deps.registrationStore.delete(registrationId);
+    return { status: 'expired' };
+  }
+
+  if (errorCode === 'access_denied') {
+    await deps.registrationStore.delete(registrationId);
+    return {
+      status: 'denied',
+      error: errorDescription || 'Authorization was declined.',
+    };
+  }
+
+  const clientId = typeof data.client_id === 'string' ? data.client_id.trim() : '';
+  const clientSecret = typeof data.client_secret === 'string' ? data.client_secret.trim() : '';
+  if (status < 200 || status >= 300 || !clientId || !clientSecret) {
+    throw new CloudError(
+      'SERVICE_UNAVAILABLE',
+      errorDescription || errorCode || `Feishu registration poll failed (${status})`,
+      { status: 502 },
+    );
+  }
+
+  const userInfo = (data.user_info && typeof data.user_info === 'object' && !Array.isArray(data.user_info))
+    ? (data.user_info as Record<string, unknown>)
+    : null;
+  const rawOpenId = typeof userInfo?.open_id === 'string'
+    ? userInfo.open_id
+    : typeof data.open_id === 'string'
+      ? data.open_id
+      : '';
+  const openId = rawOpenId.trim();
+  const resolvedDomain = resolveTenantBrandDomain(userInfo?.tenant_brand ?? data.tenant_brand, session.domain);
+
+  return { issued: { appId: clientId, appSecret: clientSecret }, openId, domain: resolvedDomain };
+}
+
 export async function pollFeishuAppRegistration(
   deps: FeishuRegistrationServiceDeps,
   owner: ChannelOwner,
@@ -398,79 +493,29 @@ export async function pollFeishuAppRegistration(
       await deps.registrationStore.delete(registrationId);
       return { status: 'expired' };
     }
-    if (Date.now() >= session.expiresAtMs || !session.deviceCode) {
+    if (Date.now() >= session.expiresAtMs || (!session.deviceCode && !session.issued)) {
       await deps.registrationStore.delete(registrationId);
       return { status: 'expired' };
     }
 
-    const { status, data } = await postRegistrationForm(
-      session.domain,
-      {
-        action: 'poll',
-        device_code: session.deviceCode,
-      },
-      deps.fetchImpl,
-    );
-
-    const errorCode = typeof data.error === 'string' ? data.error.trim().toLowerCase() : '';
-    const errorDescription = typeof data.error_description === 'string' ? data.error_description.trim() : '';
-
-    if (errorCode === 'authorization_pending') {
-      return {
-        status: 'pending',
-        intervalSeconds: session.intervalSeconds,
-        expiresAt: session.expiresAt,
-      };
+    if (!session.issued) {
+      const result = await exchangeDeviceCode(deps, session);
+      if ('status' in result) return result;
+      // The provider consumes the device code once. Checkpoint before any fallible verification.
+      session.deviceCode = '';
+      session.issued = result.issued;
+      session.domain = result.domain;
+      session.openId = result.openId;
+      session.expiresAtMs = Math.max(session.expiresAtMs, Date.now() + 60_000);
+      session.expiresAt = new Date(session.expiresAtMs).toISOString();
+      await deps.registrationStore.save(session, session.expiresAtMs - Date.now());
     }
 
-    if (errorCode === 'slow_down') {
-      const nextInterval = Math.min(30, session.intervalSeconds + 5);
-      const remainingMs = Math.max(1_000, session.expiresAtMs - Date.now());
-      await deps.registrationStore.save({ ...session, intervalSeconds: nextInterval }, remainingMs);
-      return {
-        status: 'pending',
-        intervalSeconds: nextInterval,
-        expiresAt: session.expiresAt,
-      };
-    }
-
-    if (errorCode === 'expired_token' || errorCode === 'invalid_grant') {
-      await deps.registrationStore.delete(registrationId);
-      return { status: 'expired' };
-    }
-
-    if (errorCode === 'access_denied') {
-      await deps.registrationStore.delete(registrationId);
-      return {
-        status: 'denied',
-        error: errorDescription || 'Authorization was declined.',
-      };
-    }
-
-    const clientId = typeof data.client_id === 'string' ? data.client_id.trim() : '';
-    const clientSecret = typeof data.client_secret === 'string' ? data.client_secret.trim() : '';
-    if (status < 200 || status >= 300 || !clientId || !clientSecret) {
-      throw new CloudError(
-        'SERVICE_UNAVAILABLE',
-        errorDescription || errorCode || `Feishu registration poll failed (${status})`,
-        { status: 502 },
-      );
-    }
-
-    const userInfo = (data.user_info && typeof data.user_info === 'object' && !Array.isArray(data.user_info))
-      ? (data.user_info as Record<string, unknown>)
-      : null;
-    const rawOpenId = typeof userInfo?.open_id === 'string'
-      ? userInfo.open_id
-      : typeof data.open_id === 'string'
-        ? data.open_id
-        : '';
-    const openId = rawOpenId.trim();
-    const resolvedDomain = resolveTenantBrandDomain(userInfo?.tenant_brand ?? data.tenant_brand, session.domain);
-
+    const feishuCredentials = session.issued;
+    const openId = session.openId ?? '';
     const allowedSenders = openId ? [openId] : [];
     const config = normalizeChannelConfig('feishu', {
-      domain: resolvedDomain,
+      domain: session.domain,
       accessPolicy: session.accessPolicy,
       allowedSenders,
       groupRequireMention: session.groupRequireMention,
@@ -498,16 +543,24 @@ export async function pollFeishuAppRegistration(
       lastEventAt: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      credentials: { appId: clientId, appSecret: clientSecret },
+      credentials: feishuCredentials,
     };
-    const botIdentity = await verifyChannelCredentials(probeDraft, deps.fetchImpl);
+    let botIdentity: DecryptedChannel['botIdentity'];
+    try {
+      botIdentity = await verifyChannelCredentials(probeDraft, deps.fetchImpl);
+    } catch (error) {
+      if (error instanceof CloudError && error.code === 'SERVICE_UNAVAILABLE') {
+        return { status: 'pending', intervalSeconds: session.intervalSeconds, expiresAt: session.expiresAt };
+      }
+      await deps.registrationStore.delete(registrationId);
+      throw error;
+    }
 
-    const feishuCredentials = { appId: clientId, appSecret: clientSecret };
     let botUniqueKey: string | null = null;
     try {
       botUniqueKey = deps.assertBotAvailable
         ? await deps.assertBotAvailable(owner, 'feishu', feishuCredentials, botIdentity)
-        : `app:${clientId}`;
+        : `app:${feishuCredentials.appId}`;
     } catch (error) {
       await deps.registrationStore.delete(registrationId);
       throw error;
@@ -548,6 +601,8 @@ export async function pollFeishuAppRegistration(
       {
         ...session,
         deviceCode: '',
+        issued: undefined,
+        openId: undefined,
         completedChannelId: created.id,
         autoBoundOwner: Boolean(openId),
       },

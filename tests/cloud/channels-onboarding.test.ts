@@ -21,6 +21,8 @@ import {
   createRedisFeishuRegistrationStore,
   FEISHU_REGISTRATION_ENDPOINTS,
 } from '../../src/channels/feishu-registration.ts';
+import { CREDENTIAL_ERROR } from '../../src/channels/types.ts';
+import { ChannelCredentialCipher } from '../../src/channels/crypto.ts';
 import { createChannelGatewayManager } from '../../src/channels/gateway-manager.ts';
 import { metricsRegistry } from '../../src/observability/metrics.ts';
 import { createChannelRouter } from '../../src/channels/router.ts';
@@ -191,6 +193,13 @@ function makeMemoryStore(initial: DecryptedChannel[] = []): ChannelStorePort & {
   };
 }
 
+function registrationCipher() {
+  return new ChannelCredentialCipher({
+    AUTH_MODE: 'oidc', ALLOW_INSECURE_DEV_AUTH: false, NODE_ENV: 'test',
+    CHANNEL_CREDENTIAL_ENCRYPTION_KEY: 'v1:0123456789abcdef0123456789abcdef',
+  });
+}
+
 function makeFakeRedis(): ChannelRedisLike {
   const map = new Map<string, { value: string; expiresAt: number }>();
   return {
@@ -243,8 +252,8 @@ test('Feishu/Lark 1-click registration enforces hardcoded hosts, hides device_co
   await coordinator.subscribeSync((msg) => syncEvents.push({ channelId: msg.channelId, action: msg.action }));
 
   const fakeRedis = makeFakeRedis();
-  const regStorePodA = createRedisFeishuRegistrationStore(fakeRedis);
-  const regStorePodB = createRedisFeishuRegistrationStore(fakeRedis);
+  const regStorePodA = createRedisFeishuRegistrationStore(fakeRedis, registrationCipher());
+  const regStorePodB = createRedisFeishuRegistrationStore(fakeRedis, registrationCipher());
 
   const outboundCalls: Array<{ url: string; body: string; redirect?: RequestRedirect }> = [];
   let pollStep = 0;
@@ -1227,7 +1236,7 @@ test('Service preserves ownerClaimCode on update/toggle, expires stale owner cod
 
   // 6. Feishu registration Redis lock enforces token-checked unlock so a slow holder cannot release a newer lock.
   const fakeRedis = makeFakeRedis();
-  const regStore = createRedisFeishuRegistrationStore(fakeRedis);
+  const regStore = createRedisFeishuRegistrationStore(fakeRedis, registrationCipher());
   const token1 = await regStore.acquireLock('reg-lock-1', 5000);
   assert.ok(token1);
   assert.equal(await regStore.acquireLock('reg-lock-1', 5000), null);
@@ -1237,14 +1246,18 @@ test('Service preserves ownerClaimCode on update/toggle, expires stale owner cod
   assert.ok(await regStore.acquireLock('reg-lock-1', 5000), 'Matching token releases lock');
 });
 
-function credentialFixture(fetchImpl: typeof fetch) {
+function credentialFixture(fetchImpl: typeof fetch, redis?: ChannelRedisLike) {
   const store = makeMemoryStore();
   const coordinator = createLocalChannelCoordinator();
   const publicOrigin = 'https://studio.example.test';
   const router = createChannelRouter({ store, coordinator, runner: makeStubRunner(), publicOrigin, fetchImpl });
   const deps = { store, coordinator, router, publicOrigin, fetchImpl };
   const owner = { workspaceId: 'ws-probe', ownerId: 'owner-probe' };
-  return { store, coordinator, owner, service: createChannelService(deps), gateway: () => createChannelGatewayManager(deps) };
+  const createService = () => createChannelService({
+    ...deps,
+    feishuRegistrationStore: redis ? createRedisFeishuRegistrationStore(redis, registrationCipher()) : undefined,
+  });
+  return { store, coordinator, owner, service: createService(), createService, gateway: () => createChannelGatewayManager(deps) };
 }
 
 test('Credential checks reject malformed IDs and bad partial updates before writes or sync', async () => {
@@ -1344,7 +1357,7 @@ test('Discord 401 records one gateway error across reloads and restarts until ve
   t.mock.timers.tick(60_000);
   assert.equal(lookups, 1);
   assert.equal(await errors(), baseline + 1);
-  assert.equal(store.channels.get(channel.id)?.lastError, 'Invalid channel credentials.');
+  assert.equal(store.channels.get(channel.id)?.lastError, CREDENTIAL_ERROR);
   await service.update(owner, channel.id, { credentials: { botToken: 'rotated' } });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(lookups, 2);
@@ -1404,7 +1417,7 @@ test('Legacy Feishu IDs and Slack token errors stop only the rejected configurat
   await gm.reconcile();
   await gm.reconcile();
   assert.equal(calls, 0);
-  assert.equal(store.channels.get(original.id)?.lastError, 'Invalid channel credentials.');
+  assert.equal(store.channels.get(original.id)?.lastError, CREDENTIAL_ERROR);
   await assert.rejects(service.create(owner, {
     platform: 'slack', credentials: { botToken: 'xoxb-test', appToken: 'xapp-test' },
   }), { status: 400 });
@@ -1422,6 +1435,110 @@ test('Legacy Feishu IDs and Slack token errors stop only the rejected configurat
   t.mock.timers.tick(60_000);
   assert.equal(calls, 3);
   for (const id of [original.id, slack.channel.id]) {
-    assert.equal(store.channels.get(id)?.lastError, 'Invalid channel credentials.');
+    assert.equal(store.channels.get(id)?.lastError, CREDENTIAL_ERROR);
   }
+});
+
+test('Feishu registration retries a timeout and 503 across replicas without another device exchange', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const redis = makeFakeRedis();
+  const stalled = Promise.withResolvers<void>();
+  let exchanges = 0;
+  let probes = 0;
+  let permanent = false;
+  const { owner, service, createService, store } = credentialFixture(async (url, init) => {
+    if (String(url) === FEISHU_REGISTRATION_ENDPOINTS.feishu) {
+      if (String(init?.body).includes('action=begin')) {
+        return Response.json({ device_code: 'one-use', verification_uri: 'https://open.feishu.cn/authorize' });
+      }
+      exchanges++;
+      return Response.json({
+        client_id: 'cli_issued', client_secret: 'issued-secret', user_info: { open_id: 'owner-id', tenant_brand: 'lark' },
+      });
+    }
+    if (String(url).endsWith('/internal')) {
+      probes++;
+      if (permanent) return Response.json({ code: 10015 });
+      if (probes === 1) {
+        stalled.resolve();
+        return new Promise<Response>(() => {});
+      }
+      if (probes === 2) return new Response(null, { status: 503 });
+      return Response.json({ code: 0, tenant_access_token: 'fixture' });
+    }
+    return Response.json({ code: 0, bot: { open_id: 'bot-id' } });
+  }, redis);
+  const { registrationId } = await service.beginFeishuRegistration(owner, {});
+  const key = `og:channel:feishu-reg:${registrationId}`;
+  const first = service.pollFeishuRegistration(owner, registrationId);
+  await stalled.promise;
+  const raw = (await redis.get(key))!;
+  assert.doesNotMatch(raw, /one-use|issued-secret/);
+  assert.ok(JSON.parse(raw).sealed.encrypted);
+  t.mock.timers.tick(5000);
+  assert.equal((await first).status, 'pending');
+  assert.equal((await createService().pollFeishuRegistration(owner, registrationId)).status, 'pending');
+  assert.equal(store.channels.size, 0);
+  const done = await createService().pollFeishuRegistration(owner, registrationId);
+  assert.equal(done.status, 'completed');
+  assert.equal(done.channel?.config.domain, 'lark');
+  assert.deepEqual(done.channel?.config.allowedSenders, ['owner-id']);
+  assert.equal(store.channels.get(done.channel!.id)?.credentials.appSecret, 'issued-secret');
+  assert.equal(JSON.parse((await redis.get(key))!).sealed, undefined);
+  assert.equal(exchanges, 1);
+  assert.equal(probes, 3);
+
+  permanent = true;
+  const next = await service.beginFeishuRegistration(owner, {});
+  await assert.rejects(service.pollFeishuRegistration(owner, next.registrationId), { status: 400 });
+  assert.equal(await redis.get(`og:channel:feishu-reg:${next.registrationId}`), null);
+  assert.equal(store.channels.size, 1);
+});
+
+test('Slack rejects permanent errors on either token while keeping rate limits and outages retryable', async () => {
+  for (const error of ['account_inactive', 'not_authed', 'missing_scope']) {
+    for (const endpoint of ['/auth.test', '/apps.connections.open']) {
+      let status = 200;
+      const { service, store, owner } = credentialFixture(async (url) => String(url).endsWith(endpoint)
+        ? Response.json({ ok: false, error }, { status })
+        : Response.json({ ok: true, user_id: 'fixture' }));
+      const create = () => service.create(owner, {
+        platform: 'slack', credentials: { botToken: 'xoxb-test', appToken: 'xapp-test' },
+      });
+      await assert.rejects(create(), { status: 400 });
+      for (status of [429, 503]) await assert.rejects(create(), { status: 503 });
+      assert.equal(store.channels.size, 0);
+    }
+  }
+});
+
+test('Feishu distinguishes token and bot-info credential failures from transient responses', async () => {
+  for (const [endpoint, code, status] of [
+    ['/internal', 10013, 200], ['/internal', 10015, 400], ['/info', 99991663, 200], ['/info', 0, 401],
+  ] as const) {
+    let httpStatus: number = status;
+    const { service, owner, store } = credentialFixture(async (url) => String(url).endsWith(endpoint)
+      ? Response.json({ code, msg: 'untrusted provider text' }, { status: httpStatus })
+      : Response.json({ code: 0, tenant_access_token: 'fixture' }));
+    const input = { platform: 'feishu', credentials: { appId: 'cli_fixture', appSecret: 'fixture' } } as const;
+    const draft = await service.testDraft(owner, input);
+    assert.equal(draft.errorCode, 'FEISHU_INVALID_CREDENTIALS');
+    assert.doesNotMatch(draft.error ?? '', /untrusted/);
+    await assert.rejects(service.create(owner, input), { status: 400 });
+    for (httpStatus of [429, 503]) await assert.rejects(service.create(owner, input), { status: 503 });
+    assert.equal(store.channels.size, 0);
+  }
+});
+
+test('A failed recovery write reports a sanitized warning and leaves the channel parked', async (t) => {
+  const { service, store, owner } = credentialFixture(async () => Response.json({ id: 'fixture' }));
+  const { channel } = await service.create(owner, { platform: 'discord', credentials: { botToken: 'fixture' } });
+  await store.updateRuntimeState(channel.id, { status: 'error', lastError: CREDENTIAL_ERROR });
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (line: string) => warnings.push(line));
+  t.mock.method(store, 'updateRuntimeState', async () => { throw new Error('private database detail'); });
+  await assert.rejects(service.testSaved(owner, channel.id), { status: 503, message: 'Could not restore channel status.' });
+  assert.equal(store.channels.get(channel.id)?.lastError, CREDENTIAL_ERROR);
+  assert.ok(warnings.some((line) => JSON.parse(line).event === 'channel_status_write_failed'));
+  assert.doesNotMatch(warnings.join(''), /private database detail/);
 });

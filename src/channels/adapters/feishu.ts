@@ -63,6 +63,14 @@ function buildFeishuTokenCacheKey(
 
 class InvalidFeishuCredentials extends Error {}
 
+function rejectedFeishuAuth(response: Response, code: number | undefined, endpoint: 'tenant' | 'bot'): boolean {
+  if (response.status === 401) return true;
+  if (!response.ok && response.status !== 400) return false;
+  return endpoint === 'tenant'
+    ? code === 10003 || code === 10013 || code === 10014 || code === 10015
+    : code === 99991663;
+}
+
 export async function getFeishuTenantToken(
   channel: DecryptedChannel,
   fetchImpl: typeof fetch = fetch,
@@ -97,7 +105,7 @@ export async function getFeishuTenantToken(
     expire?: number;
   };
   if (!res.ok || data.code !== 0 || !data.tenant_access_token) {
-    if (res.status === 401 || ((res.ok || res.status === 400) && (data.code === 10003 || data.code === 10014))) {
+    if (rejectedFeishuAuth(res, data.code, 'tenant')) {
       throw new InvalidFeishuCredentials('Feishu invalid app_secret or App ID.');
     }
     throw new Error(`Feishu auth failed (${res.status})`);
@@ -338,6 +346,9 @@ export const feishuAdapter: ChannelAdapter = {
         bot?: { app_name?: string; open_id?: string };
       };
       if (!res.ok || data.code !== 0) {
+        if (rejectedFeishuAuth(res, data.code, 'bot')) {
+          return { ok: false, error: 'Feishu bot authentication failed.', errorCode: 'FEISHU_INVALID_CREDENTIALS' };
+        }
         return { ok: false, error: data.msg || `Feishu bot info check failed (${res.status})` };
       }
       const botIdentity: ChannelBotIdentity = {
