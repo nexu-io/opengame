@@ -65,7 +65,11 @@ export const discordAdapter: ChannelAdapter = {
         message?: string;
       };
       if (!res.ok || !data.id) {
-        return { ok: false, error: data.message || `Discord auth failed (${res.status})` };
+        return {
+          ok: false,
+          error: `Discord auth failed (${res.status})`,
+          ...(res.status === 401 ? { errorCode: 'DISCORD_INVALID_TOKEN' } : {}),
+        };
       }
       const botIdentity: ChannelBotIdentity = {
         botId: data.id,
@@ -77,8 +81,8 @@ export const discordAdapter: ChannelAdapter = {
         botIdentity,
         message: `Connected as @${data.username ?? data.id}`,
       };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : 'Discord connection failed.' };
+    } catch {
+      return { ok: false, error: 'Discord connection failed.' };
     }
   },
 
@@ -123,12 +127,17 @@ export const discordAdapter: ChannelAdapter = {
           const gwRes = await fetchImpl(`${DISCORD_API}/gateway/bot`, {
             headers: { Authorization: `Bot ${botToken}` },
           });
+          if (gwRes.status === 401) {
+            stopped = true;
+            await callbacks.onStatus?.('error', 'Discord authentication failed (401)', null, 'invalid_credentials');
+            return;
+          }
           const gwData = (await gwRes.json().catch(() => {
             /* fail-open: non-JSON Discord gateway lookup error falls back to HTTP status */
             return {};
           })) as { url?: string; message?: string };
           if (!gwRes.ok || !gwData.url) {
-            throw new Error(gwData.message || `Discord gateway lookup failed (${gwRes.status})`);
+            throw new Error(`Discord gateway lookup failed (${gwRes.status})`);
           }
           wsUrl = gwData.url;
         }
@@ -369,13 +378,13 @@ export const discordAdapter: ChannelAdapter = {
           if (stopped || options?.signal?.aborted) return;
           const closeEvt = evt as { code?: unknown; reason?: unknown };
           const code = typeof closeEvt.code === 'number' ? closeEvt.code : undefined;
-          const reason = typeof closeEvt.reason === 'string' ? closeEvt.reason.trim() : '';
           if (code !== undefined && DISCORD_FATAL_CLOSE_CODES.has(code)) {
             // Stop blind reconnect loops on fatal Gateway close codes (e.g. 4014 Disallowed intent, 4004 Auth failed).
             stopped = true;
-            void callbacks.onStatus?.('error', formatDiscordFatalCloseError(code, reason));
+            void callbacks.onStatus?.('error', formatDiscordFatalCloseError(code, ''), null, code === 4004 ? 'invalid_credentials' : undefined);
             return;
           }
+          const reason = typeof closeEvt.reason === 'string' ? closeEvt.reason.trim().replaceAll(botToken, '[redacted]') : '';
           const detail = code !== undefined
             ? `Discord Gateway closed (${code}${reason ? `: ${reason}` : ''}); reconnecting...`
             : 'Discord Gateway closed; reconnecting...';
@@ -399,10 +408,10 @@ export const discordAdapter: ChannelAdapter = {
           if (stopped || activeWs !== ws || options?.signal?.aborted) return;
           void callbacks.onStatus?.('error', 'Discord Gateway WebSocket error');
         });
-      } catch (error) {
+      } catch {
         clearTimers();
         if (stopped || options?.signal?.aborted) return;
-        await callbacks.onStatus?.('error', error instanceof Error ? error.message : 'Discord Gateway failed');
+        await callbacks.onStatus?.('error', 'Discord Gateway failed');
         reconnectTimer = setTimeout(() => {
           void connect(false);
         }, backoffMs);

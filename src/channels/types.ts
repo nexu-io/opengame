@@ -19,6 +19,9 @@ import {
   type ChannelTransport,
 } from '../../shared/channels.ts';
 
+// Persisted in lastError until a verified configuration replaces the rejected one.
+export const CREDENTIAL_ERROR = 'Invalid channel credentials.';
+
 export const CHANNEL_CREDENTIAL_FIELDS: readonly ChannelCredentialField[] = [
   'appId',
   'appSecret',
@@ -184,7 +187,7 @@ export type OutboundChannelMessage = {
 
 export type AdapterInboundCallbacks = {
   onInbound: (event: InboundChannelEvent) => Promise<void>;
-  onStatus?: (status: ChannelStatus, error?: string | null, botIdentity?: ChannelBotIdentity | null) => Promise<void>;
+  onStatus?: (status: ChannelStatus, error?: string | null, botIdentity?: ChannelBotIdentity | null, failure?: 'invalid_credentials') => Promise<void>;
 };
 
 export type AdapterRuntimeOptions = {
@@ -280,10 +283,11 @@ export type ChannelStorePort = {
     options?: { excludeChannelId?: string },
   ) => Promise<ConflictingBotBinding | null>;
   create: (input: CreateChannelRecordInput) => Promise<DecryptedChannel>;
-  update: (owner: ChannelOwner, id: string, patch: UpdateChannelRecordPatch) => Promise<DecryptedChannel | null>;
+  update: (owner: ChannelOwner, id: string, patch: UpdateChannelRecordPatch, expected?: DecryptedChannel) => Promise<DecryptedChannel | null>;
   updateRuntimeState: (
     id: string,
     patch: { status?: ChannelStatus; lastError?: string | null; lastConnectedAt?: string | null; lastEventAt?: string | null; botIdentity?: ChannelBotIdentity | null },
+    expected?: DecryptedChannel,
   ) => Promise<void>;
   delete: (owner: ChannelOwner, id: string) => Promise<boolean>;
 

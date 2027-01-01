@@ -390,7 +390,7 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
 
   // Persistent WS gateways run exclusively in standalone `worker-channels` replicas.
   const feishuRegistrationStore = deps.channelRedis
-    ? createRedisFeishuRegistrationStore(deps.channelRedis as unknown as ChannelRedisLike)
+    ? createRedisFeishuRegistrationStore(deps.channelRedis as unknown as ChannelRedisLike, channelCipher)
     : undefined;
   const channelService = createChannelService({
     store: channelStore,

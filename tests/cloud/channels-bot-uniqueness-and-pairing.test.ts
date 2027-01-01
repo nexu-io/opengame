@@ -354,7 +354,13 @@ test('OPEND-9170: ChannelService blocks binding the same bot across workspaces w
     ws_gamma: 'Team Gamma',
   };
   const memberships = new Set<string>(['ws_alpha:owner_1', 'ws_beta:owner_1', 'ws_alpha:member_2']);
-  const noopFetch: typeof fetch = async () => Response.json({ ok: false }, { status: 404 });
+  const probeFetch: typeof fetch = async (url, init) => {
+    if (String(url).endsWith('/users/@me')) {
+      const token = new Headers(init?.headers).get('Authorization')?.slice(4);
+      return Response.json({ id: decodeDiscordBotIdFromToken(token) });
+    }
+    return Response.json({ ok: true, code: 0, tenant_access_token: 'fixture', bot: {} });
+  };
 
   const service = createChannelService({
     store,
@@ -365,7 +371,7 @@ test('OPEND-9170: ChannelService blocks binding the same bot across workspaces w
       abortChannelTurns: () => 0,
     },
     publicOrigin: 'https://cloud.example.test',
-    fetchImpl: noopFetch,
+    fetchImpl: probeFetch,
     resolveWorkspaceName: async (wsId) => workspaceNames[wsId] ?? null,
     hasWorkspaceMembership: async (wsId, userId) => memberships.has(`${wsId}:${userId}`),
   });
@@ -601,7 +607,7 @@ test('OPEND-9170: PG unique constraint race on create maps cleanly to 409 CHANNE
       abortChannelTurns: () => 0,
     },
     publicOrigin: 'https://cloud.example.test',
-    fetchImpl: async () => Response.json({ ok: false }, { status: 404 }),
+    fetchImpl: async () => Response.json({ code: 0, tenant_access_token: 'fixture', bot: {} }),
   });
 
   await assert.rejects(
@@ -649,7 +655,7 @@ test('OPEND-9170: Feishu 1-click registration rejects already-bound appId with 4
         user_info: { open_id: 'ou_owner_quick' },
       });
     }
-    return Response.json({ code: 0, bot: { app_name: 'Odi Quick' } });
+    return Response.json({ code: 0, tenant_access_token: 'fixture', bot: { app_name: 'Odi Quick' } });
   };
 
   const service = createChannelService({

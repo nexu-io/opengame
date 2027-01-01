@@ -767,6 +767,7 @@ test('service.update clears stale DB lastError when updating credentials or togg
       abortChannelTurns: () => 0,
     },
     publicOrigin: 'https://cloud.example.test',
+    fetchImpl: async () => Response.json({ ok: true }),
   });
 
   const credUpdate = await service.update(
